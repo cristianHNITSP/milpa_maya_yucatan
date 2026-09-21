@@ -1,27 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-    IonCard,
-    IonCardHeader,
-    IonCardTitle,
-    IonCardSubtitle,
-    IonCardContent,
-    IonBadge,
-    IonSkeletonText,
-    IonNote,
-    IonChip,
-    IonButton,
-    IonIcon,
-    IonLabel,
-    IonText,
-    IonGrid,
-    IonRow,
-    IonCol,
-    IonItem,
-    IonCheckbox,
-    useIonActionSheet,
-    useIonAlert,
-    useIonRouter,
-} from '@ionic/react';
+import { IonIcon, useIonActionSheet, useIonAlert, useIonRouter } from '@ionic/react';
+import { Hueso } from './LoadingSkeletons';
+import Boton from './bits/Boton';
+import CountUp from './bits/CountUp';
+import WarmTooltip from './bits/WarmTooltip';
+import './MecateCard.css';
+import SpringCheck from './bits/SpringCheck';
+import SpotlightCard from './bits/SpotlightCard';
+import BorderGlow from './bits/BorderGlow';
 import {
     waterOutline,
     locationOutline,
@@ -54,34 +40,8 @@ import { vistaDeProyecto } from '../utils/parcelasGuardadas';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
 import IconoCultivo from './IconoCultivo';
+import Pastilla from './bits/Pastilla';
 
-const mapWrap = { position: 'relative', height: 160 };
-// El hueco del mapa mientras la tarjeta no está a la vista. Ocupa el mismo
-// alto para que la lista no dé saltos al desplazarse.
-const mapaEnEspera = {
-    position: 'absolute',
-    inset: 0,
-    background: 'var(--ion-color-light, #eee)',
-};
-const mapStyle = { position: 'absolute', inset: 0 };
-const badgeWrap = { position: 'absolute', top: 8, right: 8 };
-// Casilla de selección masiva (ver MiParcelasPage.jsx), en la ESQUINA
-// CONTRARIA al folio: los dos son metadatos superpuestos a la miniatura y
-// compartir esquina los amontonaría. El fondo oscuro es el mismo truco que ya
-// usa `IonBadge color="dark"` de al lado para leerse sobre un mapa de
-// cualquier color — alfa, no `backdrop-filter` (§1.8): esto vive ENCIMA del
-// mapa y no se mueve con él, así que no hay nada que recalcular al desplazar.
-const checkboxWrap = {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    display: 'grid',
-    placeItems: 'center',
-    width: 28,
-    height: 28,
-    borderRadius: '50%',
-    background: 'rgba(0, 0, 0, 0.55)',
-};
 const chipsWrap = {
     position: 'absolute',
     left: 4,
@@ -465,83 +425,61 @@ const MecateCard = ({
             },
         });
 
+    const verMas = (
+        <Boton variante="claro" tam="sm" onClick={() => setDetalleAbierto(true)}>
+            Ver más información
+        </Boton>
+    );
+
     return (
-        <IonCard
-            style={{
-                marginBottom: 22,
-                // Filo tintado cuando está marcada — mismo criterio que el
-                // resto de la app (§1 del sistema de diseño: el color vive en
-                // el elemento, no en una franja aparte). `outline` y no
-                // `border`: no desplaza nada del contenido de dentro.
-                ...(seleccionActiva && seleccionada
-                    ? { outline: '2px solid var(--ion-color-primary)', outlineOffset: -1 }
-                    : {}),
-            }}
-        >
-            {/* Ubicación de la parcela (mini-mapa) */}
+        // SpotlightCard (bits/): la luz que sigue al cursor o al dedo, como
+        // capa DENTRO de la tarjeta — el minimapa no se vuelve a montar.
+        <SpotlightCard as="article" className="mc-tarjeta">
             <div
-                style={seleccionActiva ? { ...mapWrap, cursor: 'pointer' } : mapWrap}
+                className={`mc-miniatura${seleccionActiva ? ' mc-miniatura--seleccion' : ''}`}
                 ref={refMapa}
-                // En modo selección, TODO el mini-mapa marca/desmarca — no
-                // solo la casilla de 28px de la esquina. Reportado tal cual:
-                // "debo ser exacto en presionar un check... son elementos
-                // grandes, son cartas". El check sigue existiendo (es lo que
-                // lee un lector de pantalla y lo que se enfoca con teclado),
-                // pero para el dedo/mouse el objetivo real es esta miniatura
-                // entera — de las más grandes de la tarjeta.
+                // En modo selección, TODA la miniatura marca/desmarca — no
+                // solo la casilla de la esquina. Reportado tal cual: "debo
+                // ser exacto en presionar un check... son elementos grandes,
+                // son cartas". La casilla sigue siendo lo que lee un lector
+                // de pantalla y lo que se enfoca con teclado.
                 onClick={seleccionActiva ? () => onAlternarSeleccion?.() : undefined}
             >
+                {/* Esqueleto mientras se dibuja, la imagen con un fundido al
+                    llegar, y el hueco quieto si no salió. (Antes un
+                    RefineFrame pixelado que se afinaba: se veía raro y ajeno
+                    al resto de la app — reportado.) */}
+                {miniatura ? (
+                    <img className="mc-miniatura__img" src={miniatura} alt={`Vista de ${parcela.nombre}`} />
+                ) : (
+                    <div className="mc-miniatura__espera" aria-hidden="true">
+                        {mapaVisible && miniatura === undefined && (
+                            <Hueso alto="100%" radio={0} />
+                        )}
+                    </div>
+                )}
                 {seleccionActiva && (
-                    // `stopPropagation`: sin esto, tocar la casilla dispara SU
-                    // PROPIO onIonChange Y ADEMÁS burbujea hasta el onClick de
-                    // arriba — dos alternancias por un solo toque, que se
-                    // cancelan entre sí y la casilla no responde.
-                    <div style={checkboxWrap} onClick={(e) => e.stopPropagation()}>
-                        <IonCheckbox
+                    // `stopPropagation`: sin esto, tocar la casilla alterna
+                    // dos veces (la suya y la de la miniatura) y no responde.
+                    <div className="mc-miniatura__casilla" onClick={(e) => e.stopPropagation()}>
+                        <SpringCheck
                             checked={seleccionada}
                             onIonChange={onAlternarSeleccion}
                             aria-label={`Seleccionar ${parcela.nombre}`}
                         />
                     </div>
                 )}
-                {miniatura ? (
-                    <img
-                        src={miniatura}
-                        alt={`Vista de ${parcela.nombre}`}
-                        style={{ ...mapStyle, width: '100%', height: '100%',
-                                 objectFit: 'cover' }}
-                    />
-                ) : (
-                    // Mientras se prepara — y también si no salió: una
-                    // miniatura que falla deja este hueco, no un error. La
-                    // tarjeta sigue diciendo todo lo demás.
-                    <div style={mapaEnEspera} aria-hidden="true">
-                        {mapaVisible && miniatura === undefined && (
-                            <IonSkeletonText
-                                animated
-                                style={{ width: '100%', height: '100%', margin: 0 }}
-                            />
-                        )}
-                    </div>
-                )}
-                {/* El número de la parcela. Antes solo decía "#536" y no
-                    había forma de saber qué era —¿mecates? ¿hectáreas?—; con
-                    "Parcela" delante se lee como lo que es: su folio, el que
-                    sirve para nombrarla al pedir ayuda. */}
-                <div style={badgeWrap}>
-                    <IonBadge color="dark" title="Número de parcela">
-                        Parcela {parcela.id.split('-')[1]}
-                    </IonBadge>
-                </div>
+                {/* "Parcela 536", no "#536": su folio, el que sirve para
+                    nombrarla al pedir ayuda. */}
+                <span className="mc-miniatura__folio" title="Número de parcela">
+                    Parcela {parcela.id.split('-')[1]}
+                </span>
                 <div style={chipsWrap}>
-                    {/* TODOS los cultivos, no solo el dominante. `parcela.cultivo`
-                        es el de más mecates y se guarda solo para las vistas que
-                        enseñan uno: aquí enseñaba "Frijol" en una parcela con
-                        tres cultivos y no había forma de saber que había más.
-                        El color sale del catálogo, el mismo que pinta sus
-                        mecates en la miniatura. */}
+                    {/* TODOS los cultivos, no solo el dominante, con el color
+                        del catálogo — el mismo que pinta sus mecates en la
+                        miniatura. */}
                     {cultivosDeLaParcela.map((c) => (
-                        <IonChip
+                        <Pastilla
                             key={c.cultivo_id}
                             style={{
                                 flexShrink: 0,
@@ -549,8 +487,8 @@ const MecateCard = ({
                                 '--color': '#fff',
                             }}
                         >
-                            {/* El icono del cultivo en una pastilla blanca: sobre
-                                el color del chip un dibujo a color no se lee. */}
+                            {/* El icono en una pastilla blanca: sobre el color
+                                del chip un dibujo a color no se lee. */}
                             <span style={{
                                 display: 'inline-flex', background: '#fff', borderRadius: 999,
                                 padding: 2, marginInlineEnd: 6,
@@ -558,321 +496,155 @@ const MecateCard = ({
                             >
                                 <IconoCultivo nombre={c.nombre} tam={14} />
                             </span>
-                            <IonLabel>{c.nombre}</IonLabel>
-                        </IonChip>
+                            {c.nombre}
+                        </Pastilla>
                     ))}
-                    {/* Con qué se riega. Faltaba entero: una parcela con maíz
-                        por aspersión y calabaza por goteo se veía igual que una
-                        de un solo método. */}
-                    {/* UN chip, no uno por método. Con tres cultivos y dos
-                        métodos la fila se llenaba y el último quedaba cortado
-                        por el borde de la tarjeta. Lo que hay que saber de un
-                        vistazo es si se riega de una forma o de dos; el
-                        desglose está en el detalle. */}
+                    {/* UN chip de riego, no uno por método: con tres cultivos
+                        y dos métodos la fila se cortaba. El desglose está en
+                        el detalle. */}
                     {metodosDeLaParcela.length > 0 && (
-                        <IonChip outline style={{ flexShrink: 0, '--color': '#fff', '--border-color': '#fff' }}>
+                        // Fondo oscuro con alfa: el chip blanco sobre una miniatura clara
+                        // (o todavía sin dibujar) no se leía.
+                        <Pastilla style={{ flexShrink: 0, '--background': 'color-mix(in srgb, black 55%, transparent)', '--color': '#fff' }}>
                             <IonIcon icon={waterOutline} style={{ color: '#fff' }} aria-hidden="true" />
-                            <IonLabel>
-                                {metodosDeLaParcela.length === 1
+                            {metodosDeLaParcela.length === 1
                                     ? metodosDeLaParcela[0]
                                     : `${metodosDeLaParcela.length} riegos`}
-                            </IonLabel>
-                        </IonChip>
+                        </Pastilla>
                     )}
-                    <IonChip style={solidChip(estadoProyectoColor[parcela.estadoProyecto] ?? 'medium')}>
-                        <IonLabel>{parcela.estadoProyecto}</IonLabel>
-                    </IonChip>
+                    <Pastilla style={solidChip(estadoProyectoColor[parcela.estadoProyecto] ?? 'medium')}>
+                        {parcela.estadoProyecto}
+                    </Pastilla>
                 </div>
             </div>
 
-            {/* Título + menú */}
-            <IonCardHeader>
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-                    <div>
-                        <IonCardTitle>{parcela.nombre}</IonCardTitle>
-                        <IonCardSubtitle style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                            <IonIcon icon={locationOutline} />
-                            {parcela.municipio}
-                        </IonCardSubtitle>
-                    </div>
-                    {/* ── "Verla en el mapa grande", a la vista ──────────
-                        Existía, pero enterrada en el menú de tres puntos:
-                        reportado como "en Mis Parcelas no hay un elemento que
-                        me redirija a dicha parcela pero en el mapa grande".
-                        Una acción que nadie encuentra es una acción que no
-                        existe. Se queda TAMBIÉN en el menú (mismo handler, no
-                        una copia) para quien ya la busca ahí.
-
-                        Solo con trazo: sin vértices no hay nada que enseñar y
-                        el mapa se abriría en cualquier sitio. */}
-                    <div style={{ display: 'flex', alignItems: 'center' }}>
-                        {parcela.vertices?.length >= 3 && (
-                            <IonButton
-                                fill="clear"
-                                color="medium"
-                                size="small"
-                                onClick={verEnMapaGrande}
-                                aria-label={`Ver ${parcela.nombre} en el mapa grande`}
-                                title="Ver en el mapa grande"
-                            >
-                                <IonIcon slot="icon-only" icon={mapOutline} />
-                            </IonButton>
-                        )}
-                        {/* Con nombre: es el único botón de la tarjeta que
-                            era un icono sin etiqueta, así que un lector de
-                            pantalla en una lista de seis tarjetas leía seis
-                            veces "botón" sin decir de cuál. */}
-                        <IonButton
-                            fill="clear"
-                            color="medium"
-                            size="small"
-                            onClick={abrirOpciones}
-                            aria-label={`Más opciones de ${parcela.nombre}`}
-                            title="Más opciones"
-                        >
-                            <IonIcon slot="icon-only" icon={ellipsisVertical} />
-                        </IonButton>
-                    </div>
+            <header className="mc-cabecera">
+                <div className="mc-cabecera__texto">
+                    <h3 className="mc-titulo">{parcela.nombre}</h3>
+                    <span className="mc-lugar">
+                        <IonIcon icon={locationOutline} aria-hidden="true" />
+                        {parcela.municipio}
+                    </span>
                 </div>
-            </IonCardHeader>
+                {/* "Verla en el mapa grande", a la vista y no solo en el menú
+                    (reportado: "no hay un elemento que me redirija a dicha
+                    parcela pero en el mapa grande"). Solo con trazo. */}
+                {parcela.vertices?.length >= 3 && (
+                    <WarmTooltip content="Ver en el mapa grande">
+                        <Boton
+                            variante="claro"
+                            tam="sm"
+                            icono={mapOutline}
+                            onClick={verEnMapaGrande}
+                            aria-label={`Ver ${parcela.nombre} en el mapa grande`}
+                        />
+                    </WarmTooltip>
+                )}
+                <WarmTooltip content="Más opciones">
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={ellipsisVertical}
+                        onClick={abrirOpciones}
+                        aria-label={`Más opciones de ${parcela.nombre}`}
+                    />
+                </WarmTooltip>
+            </header>
 
-            <IonCardContent>
-                {/* Propuesta de dimensionamiento.
-
-                    Puede NO existir: una parcela trazada en el mapa
-                    (utils/parcelasGuardadas.js) nace con el terreno medido pero
-                    sin dimensionar. Antes esta tarjeta leía `propuesta.*` a
-                    pelo, y al entrar a Mis Parcelas con una parcela trazada la
-                    excepción dejaba la pantalla ENTERA en blanco. En su lugar
-                    se dice lo que falta y se enseña la superficie, que es el
-                    dato que esa parcela sí tiene. */}
+            <div className="mc-cuerpo">
+                {/* La propuesta puede NO existir: una parcela recién trazada
+                    nace medida pero sin dimensionar. Leer `propuesta.*` a
+                    pelo dejaba la pantalla ENTERA en blanco. */}
                 {parcela.precalculoEn && (
-                    <IonItem lines="none" className="ion-no-padding">
-                        <IonIcon slot="start" icon={calculatorOutline} color="warning" />
-                        <IonLabel className="ion-text-wrap">
-                            <IonText color="warning">Tienes un cálculo sin guardar</IonText>
-                            <IonNote>
-                                {' '}Del {new Date(parcela.precalculoEn).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}.
-                                Ábrelo en «Ver más información» para guardarlo.
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
+                    <Nota icono={calculatorOutline} color="warning" titulo="Tienes un cálculo sin guardar">
+                        Del {new Date(parcela.precalculoEn).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}.
+                        Ábrelo en «Ver más información» para guardarlo.
+                    </Nota>
                 )}
                 {propuestaVigente ? (
                     <>
-                    {/* El MOTOR cambió después de este cálculo. Distinto de
-                        `obsoleta`, que es "cambió el terreno o la
-                        instalación": ahí lo que dejó de valer es SOBRE QUÉ
-                        se calculó —y por eso las cifras ya no se enseñan,
-                        ver `propuestaVigente`—, aquí lo que dejó de valer es
-                        CÓMO — mismo terreno, otras cuentas, cifras que
-                        siguen describiendo la parcela. Por eso son dos
-                        avisos y no uno, y por eso este vive en la rama de la
-                        propuesta vigente.
-
-                        Sale solo, sin migración ni tarea que lo marque: se
-                        compara `version_capacidades` contra
-                        `VERSION_CAPACIDADES_ACTUAL` al leer (ver
-                        `ProyectoDimensionamiento.to_dict`). */}
-                    {propuesta.desactualizado && (
-                        <IonItem lines="none" className="ion-no-padding">
-                            <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonText color="warning">Conviene volver a calcular</IonText>
-                                <IonNote>
-                                    {' '}Recalcular trae los goteros o aspersores de cada
-                                    zona, el aviso si el pozo queda lejos y el horario
-                                    de cada turno.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    )}
-                    {/* Se pidió ver un escenario que este proyecto no tiene
-                        guardado. Las cifras de abajo SÍ salen: son las del
-                        escenario que sí está guardado, dicho aquí con todas
-                        las letras.
-
-                        Antes se ocultaban y la tarjeta enseñaba "Sin dato"
-                        en una parcela ya dimensionada. Se hacía por no
-                        inventar un número, y el efecto era peor: parecía
-                        que el cálculo se había perdido y no había forma de
-                        saber si el recálculo había servido de algo. */}
-                    {vista?.esRespaldo && (
-                        <IonItem lines="none" className="ion-no-padding">
-                            <IonIcon slot="start" icon={alertCircleOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonNote>
-                                    Abajo van las cifras{' '}
-                                    <strong>
-                                        {ETIQUETA_ESCENARIO[vista.escenarioReal] ?? vista.escenarioReal}
-                                    </strong>
-                                    , que son las que este proyecto tiene guardadas.
-                                    Para ver la vista{' '}
-                                    {ETIQUETA_ESCENARIO[vistaEscenario] ?? vistaEscenario},
-                                    recalcula pidiéndola.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
-                    )}
-                    <IonGrid className="ion-no-padding">
-                        <IonRow>
-                            <IonCol size="6">
-                                <IonCard className="ion-no-margin metric-card">
-                                    <IonCardContent>
-                                        <p className="metric-card__label">Potencia FV</p>
-                                        {vista?.potenciaFvKwp != null ? (
-                                            <>
-                                                <span className="metric-card__value">{vista.potenciaFvKwp}</span>{' '}
-                                                <IonText color="medium">kWp</IonText>
-                                            </>
-                                        ) : (
-                                            <IonText color="medium">Sin dato</IonText>
-                                        )}
-                                    </IonCardContent>
-                                </IonCard>
-                            </IonCol>
-                            <IonCol size="6">
-                                <IonCard className="ion-no-margin metric-card">
-                                    <IonCardContent>
-                                        <p className="metric-card__label">Agua al día</p>
-                                        {/* Este recuadro decía "Paneles" y
-                                            pintaba `potenciaFvKwp`: EL MISMO
-                                            número y la misma unidad que el
-                                            recuadro de al lado. Dos veces el
-                                            mismo dato, uno bajo una etiqueta
-                                            que no le corresponde — se lee como
-                                            un error, y lo era.
-                                            
-                                            Venía de quitar el "N uds" (cuántos
-                                            paneles depende del módulo que se
-                                            compre: con 550 W hacen falta menos
-                                            que con 250 W), y al quitarlo se
-                                            dejó la potencia en su sitio en vez
-                                            de otra cosa.
-                                            
-                                            Ahora va el agua que pide la parcela
-                                            en su mes más exigente. Es lo que el
-                                            agricultor reconoce de un vistazo,
-                                            no está en ningún otro sitio de la
-                                            tarjeta, y es de donde sale todo lo
-                                            demás. Las piezas siguen en la lista
-                                            del detalle. */}
-                                        {vista?.deficitM3Dia ? (
-                                            <>
-                                                <span className="metric-card__value">
-                                                    {Math.round(vista.deficitM3Dia * 10) / 10}
-                                                </span>{' '}
-                                                <IonText color="medium">m³</IonText>
-                                            </>
-                                        ) : (
-                                            <IonText color="danger">no sale</IonText>
-                                        )}
-                                    </IonCardContent>
-                                </IonCard>
-                            </IonCol>
-                        </IonRow>
-                    </IonGrid>
-
-                    {/* Costo estimado + acción */}
-                    <IonItem lines="none" className="ion-no-padding">
-                        <IonIcon slot="start" icon={cashOutline} color="success" />
-                        <IonLabel>
-                            {/* Puede faltar: una parcela demasiado grande
-                                no cierra el arreglo y se guarda sin costo.
-                                `.toLocaleString()` sobre null revienta el
-                                render, y sin ErrorBoundary eso era la
-                                pantalla en blanco entera. */}
-                            {vista?.costoMxn != null ? (
-                                <>
-                                    <strong>${vista.costoMxn.toLocaleString('es-MX')}</strong> MXN
-                                    {/* "aprox." porque lo es: es el precio de en
-                                        medio de los equipos que cumplen, no el de
-                                        uno. Sin la palabra, la cifra se lee como
-                                        un presupuesto cerrado. */}
-                                    <IonText color="medium"> aprox.</IonText>
-                                </>
-                            ) : (
-                                <IonText color="medium">Sin costo estimado</IonText>
-                            )}
-                        </IonLabel>
-                        <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
-                            Ver más información
-                        </IonButton>
-                    </IonItem>
+                        {/* El MOTOR cambió después de este cálculo (distinto
+                            de `obsoleta`, que es "cambió el terreno"): mismo
+                            terreno, otras cuentas, cifras que siguen
+                            describiendo la parcela. */}
+                        {propuesta.desactualizado && (
+                            <Nota icono={alertCircleOutline} color="warning" titulo="Conviene volver a calcular">
+                                Recalcular trae los goteros o aspersores de cada zona, el aviso si
+                                el pozo queda lejos y el horario de cada turno.
+                            </Nota>
+                        )}
+                        {/* Se pidió un escenario que este proyecto no tiene
+                            guardado: las cifras son las del que sí, dicho con
+                            todas las letras (ocultarlas hacía creer que el
+                            cálculo se había perdido). */}
+                        {vista?.esRespaldo && (
+                            <Nota icono={alertCircleOutline} color="medium">
+                                Abajo van las cifras{' '}
+                                <strong>{ETIQUETA_ESCENARIO[vista.escenarioReal] ?? vista.escenarioReal}</strong>
+                                , que son las que este proyecto tiene guardadas. Para ver la vista{' '}
+                                {ETIQUETA_ESCENARIO[vistaEscenario] ?? vistaEscenario}, recalcula pidiéndola.
+                            </Nota>
+                        )}
+                        <div className="mc-cifras">
+                            <Cifra rotulo="Potencia FV" valor={vista?.potenciaFvKwp} unidad="kWp" />
+                            {/* El agua del mes más exigente: lo que el
+                                agricultor reconoce de un vistazo y de donde
+                                sale todo lo demás. (Aquí decía "Paneles" y
+                                repetía la potencia de al lado.) */}
+                            <Cifra
+                                rotulo="Agua al día"
+                                valor={vista?.deficitM3Dia ? Math.round(vista.deficitM3Dia * 10) / 10 : null}
+                                unidad="m³"
+                                vacio={<span className="mc-cifra__falta">no sale</span>}
+                            />
+                        </div>
+                        <div className="mc-pie">
+                            <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
+                            {/* Puede faltar: una parcela demasiado grande no
+                                cierra el arreglo y se guarda sin costo.
+                                "aprox." porque es el precio de en medio de
+                                los equipos que cumplen, no un presupuesto. */}
+                            <span className="mc-pie__texto">
+                                {vista?.costoMxn != null ? (
+                                    <><strong className="mono">${vista.costoMxn.toLocaleString('es-MX')}</strong> MXN <span className="mc-tenue">aprox.</span></>
+                                ) : (
+                                    <span className="mc-tenue">Sin costo estimado</span>
+                                )}
+                            </span>
+                            {verMas}
+                        </div>
                     </>
                 ) : (
                     <>
-                        {/* HABÍA un cálculo y dejó de valer. Va ARRIBA de
-                            las medidas del terreno: es lo primero que hay
-                            que saber de esta tarjeta, y sin decirlo la
-                            parcela se leería como "nunca calculada" —que
-                            haría creer que el trabajo se perdió. */}
+                        {/* HABÍA un cálculo y dejó de valer: va arriba, o la
+                            parcela se leería como "nunca calculada". */}
                         {propuesta?.obsoleta && (
-                            <IonItem lines="none" className="ion-no-padding">
-                                <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
-                                <IonLabel className="ion-text-wrap">
-                                    <IonText color="warning">Hay que volver a calcular</IonText>
-                                    <IonNote>
-                                        {` ${porQueDejoDeValer} Las cifras de antes ya no `}
-                                        se enseñan porque no describen esta parcela.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonItem>
+                            <Nota icono={alertCircleOutline} color="warning" titulo="Hay que volver a calcular">
+                                {`${porQueDejoDeValer} Las cifras de antes ya no se enseñan porque no describen esta parcela.`}
+                            </Nota>
                         )}
-                        <IonGrid className="ion-no-padding">
-                            <IonRow>
-                                <IonCol size="6">
-                                    <IonCard className="ion-no-margin metric-card">
-                                        <IonCardContent>
-                                            <p className="metric-card__label">Superficie</p>
-                                            <span className="metric-card__value">{textoMecates(parcela.areaM2)}</span>
-                                        </IonCardContent>
-                                    </IonCard>
-                                </IonCol>
-                                <IonCol size="6">
-                                    <IonCard className="ion-no-margin metric-card">
-                                        <IonCardContent>
-                                            <p className="metric-card__label">Equivale a</p>
-                                            <span className="metric-card__value">{textoArea(parcela.areaM2)}</span>
-                                        </IonCardContent>
-                                    </IonCard>
-                                </IonCol>
-                            </IonRow>
-                        </IonGrid>
-
-                        {/* "Falta" contra "Hay que volver a": una pide
-                            hacerlo por primera vez y la otra rehacerlo, y
-                            confundirlas hace que alguien crea que perdió su
-                            cálculo. El aviso de arriba ya dice por qué. */}
-                        <IonItem lines="none" className="ion-no-padding">
-                            <IonIcon slot="start" icon={cashOutline} color="medium" />
-                            <IonLabel className="ion-text-wrap">
-                                <IonText color="medium">
-                                    {propuesta?.obsoleta
-                                        ? 'Sin costo hasta volver a calcular'
-                                        : 'Falta calcular'}
-                                </IonText>
-                            </IonLabel>
-                            <IonButton slot="end" fill="clear" size="small" onClick={() => setDetalleAbierto(true)}>
-                                Ver más información
-                            </IonButton>
-                        </IonItem>
+                        <div className="mc-cifras">
+                            <Cifra rotulo="Superficie" texto={textoMecates(parcela.areaM2)} />
+                            <Cifra rotulo="Equivale a" texto={textoArea(parcela.areaM2)} />
+                        </div>
+                        {/* "Falta" contra "Hay que volver a": una pide hacerlo
+                            por primera vez y la otra rehacerlo. */}
+                        <div className="mc-pie">
+                            <IonIcon icon={cashOutline} className="mc-pie__icono" aria-hidden="true" />
+                            <span className="mc-pie__texto mc-tenue">
+                                {propuesta?.obsoleta ? 'Sin costo hasta volver a calcular' : 'Falta calcular'}
+                            </span>
+                            {verMas}
+                        </div>
                     </>
                 )}
-            </IonCardContent>
+            </div>
 
             {/* ── El detalle no existe hasta que se abre POR PRIMERA VEZ ──
                 El modal mantiene su contenido montado entre aperturas para
-                que el mapa no se rehaga cada vez (ver `keepContentsMounted`
-                en MecateDetalleModal). Eso es justo lo que hace falta… y a la
-                vez la razón de esta guarda: este componente se renderiza en
-                CADA tarjeta de la lista, así que sin ella veinte parcelas
-                serían veinte mapas vivos y veinte contextos de dibujo, que es
-                más de los que un navegador concede.
-
-                Montándolo solo desde la primera apertura, vive el de la
-                parcela que se ha mirado — que es la que se va a volver a
-                mirar. */}
+                que el mapa no se rehaga (`keepContentsMounted`); sin esta
+                guarda, veinte tarjetas serían veinte mapas vivos y más
+                contextos de dibujo de los que un navegador concede. */}
             {(detalleAbierto || yaSeAbrio) && (
             <MecateDetalleModal
                 parcela={parcela}
@@ -880,14 +652,43 @@ const MecateCard = ({
                 autoCalcular={autoCalcular}
                 onDidDismiss={() => { setDetalleAbierto(false); setAutoCalcular(false); }}
                 // El MISMO editar del menú de tres puntos, confirmación
-                // incluida. Estando dentro del detalle —que es donde se ve
-                // lo que hay que cambiar— había que cerrar, buscar la
-                // tarjeta y abrir el menú para llegar a él.
+                // incluida, sin tener que cerrar y buscar la tarjeta.
                 onEditar={(paso) => { setDetalleAbierto(false); editar(paso); }}
             />
             )}
-        </IonCard>
+            {/* Marcada en modo selección: el filo de BorderGlow (bits/). */}
+            <BorderGlow encendido={seleccionActiva && seleccionada} />
+        </SpotlightCard>
     );
 };
+
+// Un aviso dentro de la tarjeta: icono tintado + texto.
+function Nota({ icono, color, titulo, children }) {
+    return (
+        <div className="mc-nota" style={{ '--mc-nota-c': `var(--ion-color-${color})` }}>
+            <IonIcon icon={icono} className="mc-nota__icono" aria-hidden="true" />
+            <p className="mc-nota__texto">
+                {titulo && <strong className="mc-nota__titulo">{titulo} </strong>}
+                {children}
+            </p>
+        </div>
+    );
+}
+
+// Una cifra de la tarjeta: cuenta hasta su valor (bits/CountUp) o enseña un
+// texto ya armado. Sin dato, "Sin dato" SIN unidad.
+function Cifra({ rotulo, valor, texto, unidad, vacio }) {
+    const hay = valor != null && Number.isFinite(Number(valor));
+    return (
+        <div className="mc-cifra">
+            <p className="mc-cifra__rotulo">{rotulo}</p>
+            <p className="mc-cifra__valor">
+                {hay ? <CountUp to={Number(valor)} decimales={String(valor).split('.')[1]?.length ?? 0} />
+                    : texto ?? vacio ?? <span className="mc-tenue">Sin dato</span>}
+                {hay && unidad && <span className="mc-cifra__unidad"> {unidad}</span>}
+            </p>
+        </div>
+    );
+}
 
 export default MecateCard;

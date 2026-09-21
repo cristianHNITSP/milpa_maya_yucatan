@@ -26,9 +26,10 @@
 html {
     /* Tamaño de celda compartido: es lo que hace que las dos columnas se lean
        como el mismo control aunque una la dibuje MapLibre y la otra Ionic.
-       2rem = 32px, justo en el mínimo cómodo para tocar sin comerse el mapa;
-       por debajo de eso se vuelve difícil de acertar con el pulgar. */
-    --map-ctrl-size: 2rem;
+       2.25rem = 36px: el alto de la barra de lectura de arriba (HUD), así las
+       dos familias miden lo mismo; cómodo para el pulgar sin comerse el
+       mapa. */
+    --map-ctrl-size: 2.25rem;
     /* Aire desde el borde inferior del mapa hasta el primer control. */
     --map-ctrl-bottom: 1rem;
     /* Aire LATERAL, desde el borde del lienzo hasta lo que flote encima. Un
@@ -40,24 +41,20 @@ html {
     --map-gutter: 10px;
 }
 
-/* En iOS la barra de pestañas FLOTA por encima del mapa (theme/ios-tabbar.css):
-   hay que despejarla o los controles de abajo quedan bajo el cristal e
-   intocables. Se compone con los mismos tokens que definen la barra, así que si
-   cambia su alto o su margen, los controles acompañan solos.
-
-   OJO con el alcance: `html.ios` es la PIEL, no el aparato — en un navegador de
-   escritorio con MODO_UI='ios' también matchea. Y con el armazón ancho la barra
-   no existe (hay raíl lateral), así que no hay nada que despejar y esta holgura
-   dejaba los controles flotando con un hueco muerto debajo.
-
-   Cuelga de la MISMA condición que decide el armazón (utils/armazon.js) en vez
-   de repetir la media query: era una de las que el zoom de página descuadraba
-   por su cuenta. */
-html.ios:not(.armazon-ancho) {
-    --map-ctrl-bottom: calc(
-        1rem + var(--tabbar-flotante-alto) + var(--tabbar-flotante-margen) * 2 + var(--ion-safe-area-bottom, 0px)
-    );
+/* En el teléfono la celda vuelve a 32 px, y a 30 en pantallas bajas: la
+   columna de controles es alta (siete celdas) y a 36 subía hasta la barra de
+   lectura (reportado con captura). */
+@media (max-width: 767px) {
+    html { --map-ctrl-size: 2rem; }
 }
+@media (max-width: 767px) and (max-height: 740px) {
+    html { --map-ctrl-size: 1.875rem; }
+}
+
+/* (Aquí vivía la holgura para la barra flotante de iOS. Ya no hace falta:
+   la navegación es el Dock, y su hueco invisible abajo — ver
+   theme/desktop-nav.css — hace que el mapa TERMINE encima del Dock, así que
+   los controles de abajo nunca quedan tapados.) */
 
 .maplibregl-ctrl-group,
 .map-fab-stack {
@@ -74,7 +71,10 @@ html.ios:not(.armazon-ancho) {
        propósito — si todos llevaran ese verde, no habría forma de ver cuál
        está activado. */
     background: var(--surface-raised);
-    border-radius: var(--radius-sm);
+    /* El lenguaje del HUD (CoordinateChips.css) y de las losetas del kit:
+       filo claro, radio 12, sombra corta. Igual en todas las pieles. */
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
     box-shadow: var(--shadow-sm);
     /* Recorta las esquinas de la primera y última celda contra el radio del
        grupo, que es lo que da el aspecto de bloque único. */
@@ -115,7 +115,7 @@ html.ios:not(.armazon-ancho) {
     --background-activated: var(--tint-primary);
     --box-shadow: none;
     --border-radius: 0;
-    --color: var(--ion-color-primary);
+    --color: var(--text-secondary);
     --color-activated: var(--ion-color-primary);
     margin: 0;
 }
@@ -712,11 +712,11 @@ html.ios .raster-cursor-valor {
         /* El hueco vertical que dejaba libre el dosel ya no hace falta: ahora
            el dosel está AL LADO, no debajo. Se reserva su ancho en su lugar. */
         margin-bottom: var(--map-ctrl-bottom);
-        /* 10px = lo que `IonFab` se aparta del borde por su cuenta; el inset
-           del área segura, lo mismo que se acaba de dar a las esquinas. La
-           fila tiene que acabar justo antes del dosel, y el dosel arranca en
-           esa suma. */
-        margin-inline-end: calc(var(--map-gutter) + var(--map-ctrl-size) + 0.5rem);
+        /* A ras del borde (con el mismo aire que las esquinas). Antes reservaba
+           el ancho del dosel a la derecha; hoy el dosel está DENTRO de la fila
+           (es un control de MapLibre), y ese hueco se veía vacío (reportado:
+           "los botones no están 100 % pegados al end"). */
+        margin-inline-end: var(--map-gutter);
     }
 
     .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-bottom-right .maplibregl-ctrl {

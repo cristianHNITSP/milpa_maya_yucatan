@@ -55,3 +55,62 @@
 .seg-entra-izq .lq-enter {
     animation: none;
 }
+
+/* ── Aire bajo las secciones (RubberSegment) ─────────────────────────────────
+   El contenido de cada sección (PanelDeSegmento → `.pagina-columnas`) iba
+   pegado a la barra de secciones: las tarjetas de Administración → Operación
+   tocaban el segmento (reportado con captura). 16 px, el mismo hueco que hay
+   entre tarjetas; el primer hijo pierde su margen propio para no sumarlos. */
+.pagina-columnas {
+    padding-top: 16px;
+}
+
+.pagina-columnas > :first-child {
+    margin-top: 0;
+}
+
+/* ── Lo que un filtro cambia, entra por el lado del que viene ──────────────
+   Bajo una fila de pastillas (bits/JellyRadio: recurso del catálogo, tipo de
+   cuenta, ámbito de la auditoría, proyecto de los documentos) el contenido se
+   sustituía de golpe: la pastilla saltaba con su gelatina y la lista de abajo
+   aparecía ya cambiada, sin nada que ligara una cosa con la otra (reportado:
+   "el contenido que cambia no tiene animación"). components/Filtrado.jsx
+   remonta el bloque (`key`) con el valor del filtro y dice DE QUÉ LADO
+   llega —la misma lógica y la misma animación que las pestañas de arriba
+   (`seg-entra`), porque una fila de pastillas también es una fila. Sin
+   orden conocido, solo aparece.
+
+   El envoltorio no genera caja (`display: contents`): en escritorio
+   `.pagina-columnas` reparte a sus hijos en columnas (theme/desktop-nav.css)
+   y una caja de más los metía todos en una sola. Lo que se anima es cada
+   hijo, a la vez. */
+.filtrado {
+    display: contents;
+}
+
+.filtrado > * {
+    animation: seg-entra var(--lq-dur-in, 0.28s) var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
+    --seg-desde: 0%;
+}
+
+.filtrado--der > * { --seg-desde: 2.5%; }
+.filtrado--izq > * { --seg-desde: -2.5%; }
+
+/* Como con `seg-entra`, lo de adentro no suma su propia entrada. */
+.filtrado .lq-stagger,
+.filtrado .lq-stagger > *,
+.filtrado .lq-enter {
+    animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .filtrado > * {
+        animation: none;
+    }
+}
+
+.ax-reduce-motion .filtrado > *,
+.bits-gama-baja .filtrado > *,
+.filtrado--quieto > * {
+    animation: none;
+}

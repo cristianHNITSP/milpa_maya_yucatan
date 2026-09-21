@@ -59,17 +59,9 @@ ion-modal.modal-referencias {
     --backdrop-opacity: 0.4 !important;
 }
 
-/* La lista de dentro se sube con una sombra real: en Material los
- * `ion-list[inset]` no traen una por su cuenta (los `ion-card` sí — ver
- * el comentario de §2 en material.css: "lo que la levanta del fondo es
- * la SOMBRA, no un borde").
- *
- * `.list-inset`, NO `[inset]`: `<IonList inset>` de React pasa una prop
- * booleana, y lo que Ionic refleja en el DOM es la CLASE `list-inset`
- * (confirmado leyendo el HTML real: `class="md list-md list-inset
- * hydrated"`), no un atributo `inset`. El selector de atributo nunca
- * encontraba nada — otro de los motivos por los que esto no se veía. */
-ion-modal.modal-referencias ion-list.list-inset {
+/* Las secciones de dentro (bits/Seccion) se suben con una sombra real
+ * sobre el fondo de página del modal. */
+ion-modal.modal-referencias .seccion {
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
 }
 
@@ -241,8 +233,8 @@ button.chip-mapa:disabled {
  * final de su lista, fuera de pantalla, y con dos paneles eran dos viajes.
  * Aquí no hay que buscarlo. */
 .modal-parcela__pie ion-toolbar {
-    --padding-top: 8px;
-    --padding-bottom: 8px;
+    --padding-top: 6px;
+    --padding-bottom: 6px;
     --padding-start: 16px;
     --padding-end: 16px;
     --border-width: 1px 0 0 0;
@@ -422,29 +414,6 @@ button.chip-mapa:disabled {
     font-size: 0.8125rem;
 }
 
-/* ── Nota al final de una fila de una sola línea ──────────────────────────
-   Mismo fallo, mismo arreglo que ya se documentó en AcercaDeModal.css:
-   Ionic Material alinea `ion-note[slot="end"]` con la línea de ARRIBA
-   (`align-self: flex-start` + relleno superior de 18px, pensado para un
-   título con subtítulo debajo) — correcto en las filas de dos líneas de
-   este mismo modal ("Lo que la bomba tiene que dar", "Lo que puede
-   costar"...), pero en una fila de una sola línea (Municipio, Superficie,
-   Riego, Tubería al pozo, Cultivo cuando no hay reparto) ese relleno
-   asimétrico empuja la nota hacia abajo del centro. Reportado con
-   captura, en "Tubería al pozo": la distancia y el botón de editar
-   quedaban más abajo que la etiqueta.
-
-   Por eso el arreglo NO es global (`ion-note[slot="end"]` a secas
-   rompería las filas de dos líneas que sí necesitan el comportamiento de
-   fábrica): son dos clases que solo se ponen en las filas que de verdad
-   son de una sola línea. */
-.detalle__lista-simple ion-note[slot="end"],
-.detalle__fila-simple ion-note[slot="end"] {
-    align-self: center;
-    padding-top: 0;
-    padding-bottom: 0;
-}
-
 /* El ancla que envuelve cada chip de tienda.
    Sin decoración propia: quien se ve es el chip, el ancla solo aporta lo que
    `ion-chip` no puede dar (abrir en otra pestaña, copiar la dirección, que un
@@ -472,7 +441,74 @@ button.chip-mapa:disabled {
    de arriba lo dice con palabras; esto lo dice de un vistazo.
 
    El aviso se excluye del atenuado: es lo único que sigue siendo cierto. */
-.propuesta--actualizando > *:not(ion-list-header):not(ion-item:first-of-type) {
+.propuesta--actualizando > *:not(.seccion__titulo):not(.renglon:first-of-type) {
     opacity: 0.5;
     pointer-events: none;
+}
+
+/* ── Pie: dos filas como mucho ─────────────────────────────────────────
+   Fila 1, la acción (Guardar los ajustes | Calcular, SIEMPRE lado a lado;
+   o Guardar la propuesta). Fila 2, el documento con Recalcular al final.
+   Antes eran hasta cuatro filas y en el teléfono se comían un tercio de la
+   pantalla (reportado con captura). */
+.modal-parcela__acciones {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 0;
+}
+
+/* Guardada: el botón se queda, en verde y quieto, diciéndolo. */
+.boton.boton--hecho,
+.boton.boton--hecho:disabled {
+    --boton-fondo: var(--tint-success);
+    --boton-tinta: var(--tint-success-fg);
+    --boton-filo: color-mix(in srgb, var(--ion-color-success) 30%, transparent);
+    opacity: 1;
+}
+
+/* El documento: la honda (bits/SlingButton), su texto en UNA línea (la
+   nota completa en el `title`) y Recalcular al final. */
+.modal-parcela__documento {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 0;
+    min-width: 0;
+}
+
+.modal-parcela__documento-texto {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.875rem;
+    color: var(--text-strong);
+}
+
+.modal-parcela__documento-texto > * {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.modal-parcela__documento-texto .renglon__nota {
+    font-size: 0.75rem;
+}
+
+/* En el pie, la honda más apretada contra sus vecinos. */
+.modal-parcela__documento .sling-button {
+    margin: 4px;
+}
+
+/* Prudente | optimista: dos casillas lado a lado (bits/JellyRadio,
+   OpcionRadio). */
+.modal-parcela__escenarios {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: 4px 12px;
+    width: 100%;
+    padding: 4px 8px;
 }

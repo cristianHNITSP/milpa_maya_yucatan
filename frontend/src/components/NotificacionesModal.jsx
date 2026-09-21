@@ -5,19 +5,23 @@ import {
     IonToolbar,
     IonTitle,
     IonButtons,
-    IonButton,
     IonContent,
     IonIcon,
-    IonNote,
-    IonSpinner,
-    IonProgressBar,
     useIonRouter,
 } from '@ionic/react';
+import Boton from './bits/Boton';
+import BellToggle from './bits/BellToggle';
+import Counter from './bits/Counter';
+import LatticeLoader from './bits/LatticeLoader';
+import SwipeRow from './bits/SwipeRow';
+import ListaVacia from './ListaVacia';
+import usePreferenciasGenerales from '../hooks/usePreferenciasGenerales';
+import SpotlightCard from './bits/SpotlightCard';
+import BorderGlow from './bits/BorderGlow';
 import {
     notificationsOffOutline, chevronForwardOutline,
     downloadOutline, leafOutline, cloudDownloadOutline,
 } from 'ionicons/icons';
-import { esModoIOS } from '../utils/platform';
 import RefreshButton from './ui/RefreshButton';
 import { conTiempoMinimo } from '../utils/tiempoMinimo';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
@@ -38,6 +42,9 @@ const TOPE_PANEL = 4;
 import { useAuth } from '../context/AuthContext';
 import { saludoPorHora } from '../utils/saludo';
 import './NotificacionesModal.css';
+import BlurText from './bits/BlurText';
+import ProgresoTrabajo from './bits/ProgresoTrabajo';
+import StatusMark from './bits/StatusMark';
 
 /**
  * Avisos de SIMDES. Panel propio, no un apartado de Preferencias.
@@ -60,7 +67,7 @@ import './NotificacionesModal.css';
  */
 
 const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
-    <article className="aviso aviso--accion" onClick={onClick} role="button" tabIndex={0}>
+    <SpotlightCard as="article" className="aviso aviso--accion" onClick={onClick} role="button" tabIndex={0}>
         <div className="aviso__cabecera">
             <span className="aviso__ic">
                 <IonIcon icon={icono} aria-hidden="true" />
@@ -76,7 +83,7 @@ const PasoOnboarding = ({ icono, titulo, cuerpo, onClick }) => (
         <p className="aviso__titulo">{titulo}</p>
         <p className="aviso__cuerpo">{cuerpo}</p>
         <IonIcon className="aviso__flecha" icon={chevronForwardOutline} aria-hidden="true" />
-    </article>
+    </SpotlightCard>
 );
 
 const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
@@ -293,6 +300,9 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     }, [isOpen, avisosListos, marcarLeidos, marcarVistos, idsProyectos]);
     const { perfil } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
+    const [general, setGeneral] = usePreferenciasGenerales();
+    const totalAvisos = proyectosVisibles.length + reportesVisibles.length
+        + desactualizados.length + busquedas.vivas.length + busquedas.terminadas.length;
 
     // Un paso puede llevar a una PANTALLA o disparar una ACCIÓN. El de "crea
     // una cuenta" es lo segundo: no hay ruta de login a la que ir, salir del
@@ -363,17 +373,35 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                             loading={refrescando}
                             onReload={alActualizar}
                         />
-                        <IonButton strong={esModoIOS()} onClick={onDidDismiss}>
+                        <Boton variante="claro" onClick={onDidDismiss}>
                             Listo
-                        </IonButton>
+                        </Boton>
                     </IonButtons>
                 </IonToolbar>
             </IonHeader>
 
             <IonContent className="avisos__contenido">
                 {primerNombre && (
-                    <p className="avisos__saludo">{saludoPorHora()}, {primerNombre}</p>
+                    <BlurText as="p" className="avisos__saludo" text={`${saludoPorHora()}, ${primerNombre}`} />
                 )}
+
+                {/* Cuántos hay (bits/Counter, la cifra rueda al cambiar) y si
+                    quieres avisos (bits/BellToggle, la MISMA preferencia que
+                    en Preferencias: hooks/usePreferenciasGenerales.js). */}
+                <div className="avisos__estado">
+                    <span className="avisos__cuenta">
+                        <span className="avisos__cuenta-cifra mono"><Counter value={totalAvisos} /></span>
+                        {totalAvisos === 1 ? 'aviso' : 'avisos'}
+                    </span>
+                    <BellToggle
+                        size="sm"
+                        pressed={general.notif}
+                        onChange={(v) => setGeneral({ notif: v })}
+                        label="Notificaciones"
+                        offLabel="Apagadas"
+                        onLabel="Activas"
+                    />
+                </div>
 
                 {/* ── Un solo spinner, hasta que TODO esté asentado ────────
                     Antes cada sección se enseñaba en cuanto su propio dato
@@ -392,7 +420,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     sentía como que no hacía nada. Reportado tal cual. */}
                 {!avisosListos || cargando || refrescando ? (
                     <div className="avisos__vacio">
-                        <IonSpinner name="dots" />
+                        <LatticeLoader label="Trayendo tus avisos" />
                     </div>
                 ) : (
                 <>
@@ -453,11 +481,32 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                 // ninguna tarea que fuera a moverla nunca.
                                 const sinPedir = !doc;
                                 const generando = Boolean(doc) && !listo && !fallo;
+                                const verParcela = () => {
+                                    onDidDismiss();
+                                    router.push('/Parcelas', 'forward');
+                                };
+                                // Deslizar descubre las dos acciones (bits/
+                                // SwipeRow). Sin "deslizar del todo": las dos
+                                // llevan a otro sitio, no quitan el aviso.
                                 return (
-                                    <article
+                                    <SwipeRow
                                         key={p.proyecto_id}
+                                        fullSwipe={false}
+                                        radius={16}
+                                        label={`Aviso de ${p.nombre || 'la parcela'}`}
+                                        actions={[
+                                            ...(listo ? [{ id: 'descargar', label: 'Descargar', icon: downloadOutline, color: 'primary', onSelect: () => descargarReporte(doc.id, doc.titulo) }] : []),
+                                            { id: 'ver', label: 'Ver', icon: leafOutline, color: 'success', onSelect: verParcela },
+                                        ]}
+                                    >
+                                    <SpotlightCard
+                                        as="article"
                                         className="aviso aviso--doc"
                                     >
+                                        {/* Proyecto sin ver: siempre "Nuevo", así
+                                            que el filo luminoso (BorderGlow) lo
+                                            recorre al aparecer. */}
+                                        <BorderGlow encendido />
                                         <div className="aviso__cabecera">
                                             <span className="aviso__ic">
                                                 <IonIcon icon={leafOutline} aria-hidden="true" />
@@ -466,6 +515,13 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                 <MarcaSimdes /><span className="aviso__categoria">Parcelas</span>
                                             </span>
                                             <span className="aviso__nuevo">Nuevo</span>
+                                            {/* El documento, en un glifo (bits/StatusMark). */}
+                                            <StatusMark
+                                                size={18}
+                                                label=""
+                                                status={listo ? 'done' : fallo ? 'failed' : generando ? 'running' : 'pending'}
+                                                progress={generando && doc?.progreso != null ? doc.progreso / 100 : undefined}
+                                            />
                                         </div>
                                         <p className="aviso__titulo">
                                             {p.nombre || `Parcela ${p.parcela_id}`} ha sido dimensionada
@@ -485,18 +541,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                         {/* Qué está haciendo, no solo que está
                                             haciendo algo, y por dónde va. */}
                                         {generando && (
-                                            <>
-                                                <p className="aviso__cuerpo">
-                                                    {doc?.paso ? `${doc.paso}…` : 'Generando el documento…'}
-                                                    <span className="aviso__pct">
-                                                        {doc?.progreso ?? 0} %
-                                                    </span>
-                                                </p>
-                                                <IonProgressBar
-                                                    className="aviso__barra"
-                                                    value={Math.min(1, (doc?.progreso ?? 0) / 100)}
-                                                />
-                                            </>
+                                            <ProgresoTrabajo paso={doc?.paso} progreso={doc?.progreso} />
                                         )}
                                         {sinPedir && (
                                             <p className="aviso__cuerpo">
@@ -524,35 +569,16 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             tarjeta" según el estado. */}
                                         <div className="aviso__acciones">
                                             {listo && (
-                                                <IonButton
-                                                    className="aviso__accion"
-                                                    size="small"
-                                                    fill="solid"
-                                                    onClick={() => descargarReporte(doc.id, doc.titulo)}
-                                                >
-                                                    <IonIcon slot="start" icon={downloadOutline} />
+                                                <Boton tam="sm" icono={downloadOutline} onClick={() => descargarReporte(doc.id, doc.titulo)}>
                                                     Descargar
-                                                </IonButton>
+                                                </Boton>
                                             )}
-                                            <IonButton
-                                                className="aviso__accion"
-                                                size="small"
-                                                fill="clear"
-                                                onClick={() => {
-                                                    onDidDismiss();
-                                                    // La ruta real es '/Parcelas' (MainTabs.jsx) — '/mis-parcelas'
-                                                    // no existe y caía al Redirect de respaldo, así que este
-                                                    // botón nunca llevaba a ningún lado. Reportado como parte del
-                                                    // mismo bug de redirección; 'forward' es el patrón que ya usa
-                                                    // esta misma pantalla dos líneas más abajo.
-                                                    router.push('/Parcelas', 'forward');
-                                                }}
-                                            >
+                                            <Boton variante="claro" tam="sm" iconoFin={chevronForwardOutline} onClick={verParcela}>
                                                 Ver la parcela
-                                                <IonIcon slot="end" icon={chevronForwardOutline} />
-                                            </IonButton>
+                                            </Boton>
                                         </div>
-                                    </article>
+                                    </SpotlightCard>
+                                    </SwipeRow>
                                 );
                             })}
                         </div>
@@ -591,7 +617,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                 const progreso = descargasEnCurso.get(d.id);
                                 const actualizando = progreso !== undefined;
                                 return (
-                                    <article key={d.id} className="aviso aviso--doc">
+                                    <SpotlightCard as="article" key={d.id} className="aviso aviso--doc">
                                         <div className="aviso__cabecera">
                                             <span className="aviso__ic">
                                                 <IonIcon icon={cloudDownloadOutline} aria-hidden="true" />
@@ -602,32 +628,30 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             <span className="aviso__nuevo">Nuevo</span>
                                         </div>
                                         <p className="aviso__titulo">Hay una versión nueva de {d.nombre}</p>
-                                        <p className="aviso__cuerpo">
-                                            {actualizando
-                                                ? 'Descargando la versión nueva…'
-                                                : 'Lo que tienes guardado sigue funcionando; vuelve a descargarlo para tener los datos al día.'}
-                                            {actualizando && <span className="aviso__pct">{Math.round(progreso * 100)} %</span>}
-                                        </p>
-                                        {actualizando && (
-                                            <IonProgressBar className="aviso__barra" value={progreso} />
+                                        {actualizando ? (
+                                            <StatusMark
+                                                className="descarga-progreso"
+                                                status="running"
+                                                progress={progreso}
+                                                label={`Descargando la versión nueva, ${Math.round(progreso * 100)} %`}
+                                                fontSize={13}
+                                            />
+                                        ) : (
+                                            <p className="aviso__cuerpo">
+                                                Lo que tienes guardado sigue funcionando; vuelve a descargarlo para tener los datos al día.
+                                            </p>
                                         )}
                                         {cuando(d.detectadoEn) && !actualizando && (
                                             <p className="aviso__meta">Detectada {cuando(d.detectadoEn).toLowerCase()}</p>
                                         )}
                                         {!actualizando && (
                                             <div className="aviso__acciones">
-                                                <IonButton
-                                                    className="aviso__accion"
-                                                    size="small"
-                                                    fill="solid"
-                                                    onClick={() => actualizarDescarga(d)}
-                                                >
-                                                    <IonIcon slot="start" icon={downloadOutline} />
+                                                <Boton tam="sm" icono={downloadOutline} onClick={() => actualizarDescarga(d)}>
                                                     Actualizar
-                                                </IonButton>
+                                                </Boton>
                                             </div>
                                         )}
-                                    </article>
+                                    </SpotlightCard>
                                 );
                             })}
                         </div>
@@ -648,14 +672,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                       || busquedas.vivas.length > 0 || busquedas.terminadas.length > 0) ? null : (
                     // Estado real: no hay avisos pendientes. Se dice con todas las
                     // letras — inventar avisos aquí se leería como recibidos.
-                    <div className="avisos__vacio">
-                        <IonIcon icon={notificationsOffOutline} aria-hidden="true" />
-                        <p className="avisos__vacio-titulo">Todavía no tienes avisos</p>
-                        <IonNote className="avisos__vacio-sub">
-                            Cuando tu propuesta de riego esté lista o toque un mantenimiento,
-                            aparecerá aquí.
-                        </IonNote>
-                    </div>
+                    <ListaVacia
+                        icono={notificationsOffOutline}
+                        detalle="Cuando tu propuesta de riego esté lista o toque un mantenimiento, aparecerá aquí."
+                    >
+                        Todavía no tienes avisos
+                    </ListaVacia>
                 )}
                 </>
                 )}
@@ -677,18 +699,18 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                     pestaña ni enlace en ninguna otra parte). Un acceso que
                     aparece y desaparece según cuántas filas haya no se
                     aprende nunca. */}
-                <IonButton
-                    expand="block"
-                    fill="clear"
+                <Boton
+                    variante="claro"
+                    bloque
                     className="avisos__ver-todas"
+                    iconoFin={chevronForwardOutline}
                     onClick={() => {
                         onDidDismiss();
                         router.push('/notificaciones', 'forward');
                     }}
                 >
                     Ver todas las notificaciones
-                    <IonIcon slot="end" icon={chevronForwardOutline} />
-                </IonButton>
+                </Boton>
             </IonContent>
         </IonModal>
     );

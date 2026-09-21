@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import {
-    IonButton, IonIcon, IonModal, IonHeader, IonToolbar, IonTitle,
-    IonButtons, IonContent, IonLabel, IonNote,
-} from '@ionic/react';
+import { IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent } from '@ionic/react';
+import Boton from './bits/Boton';
+import './QueEsEsto.css';
 import { helpCircleOutline, close } from 'ionicons/icons';
 import { explicacionDe } from '../data/explicaciones';
+import { Rotulo, Nota } from './bits/Seccion';
 
 /**
  * "¿Qué es esto?" — la explicación de un término, a un toque.
@@ -37,14 +37,14 @@ const QueEsEsto = ({ clave, tamano = 'small' }) => {
 
     return (
         <>
-            <IonButton
-                fill="clear"
-                size={tamano}
+            <button
+                type="button"
+                className={`que-es-esto que-es-esto--${tamano}`}
                 onClick={(e) => { e.stopPropagation(); setAbierto(true); }}
                 aria-label={`Qué es ${info.titulo}`}
             >
-                <IonIcon slot="icon-only" icon={helpCircleOutline} color="medium" />
-            </IonButton>
+                <IonIcon icon={helpCircleOutline} aria-hidden="true" />
+            </button>
 
             {/* Hoja y no popover: en un teléfono el popover queda apretado
                 contra el borde y el texto sale en columna de cinco palabras.
@@ -60,14 +60,12 @@ const QueEsEsto = ({ clave, tamano = 'small' }) => {
                     <IonToolbar>
                         <IonTitle>{info.titulo}</IonTitle>
                         <IonButtons slot="end">
-                            <IonButton onClick={() => setAbierto(false)}>
-                                <IonIcon slot="icon-only" icon={close} />
-                            </IonButton>
+                            <Boton variante="claro" icono={close} onClick={() => setAbierto(false)} aria-label="Cerrar" />
                         </IonButtons>
                     </IonToolbar>
                 </IonHeader>
                 <IonContent className="ion-padding">
-                    <IonLabel className="ion-text-wrap">
+                    <Rotulo className="ion-text-wrap">
                         <p style={{ fontSize: '1.02rem' }}>{info.quees}</p>
                         <p style={{ marginTop: 14 }}>
                             <strong>Para qué sirve saberlo</strong>
@@ -76,10 +74,10 @@ const QueEsEsto = ({ clave, tamano = 'small' }) => {
                         {info.ejemplo && (
                             <>
                                 <p style={{ marginTop: 14 }}><strong>Por ejemplo</strong></p>
-                                <IonNote className="ion-text-wrap">{info.ejemplo}</IonNote>
+                                <Nota className="ion-text-wrap">{info.ejemplo}</Nota>
                             </>
                         )}
-                    </IonLabel>
+                    </Rotulo>
                 </IonContent>
             </IonModal>
         </>

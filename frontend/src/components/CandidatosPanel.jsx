@@ -1,15 +1,13 @@
-import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
-import {
-    IonList, IonItem, IonLabel, IonBadge, IonButton, IonIcon, IonNote, IonCheckbox,
-    IonSelect, IonSelectOption, IonListHeader,
-    useIonAlert,
-} from '@ionic/react';
+import { Fragment, useEffect, useState, useCallback, useRef, startTransition } from 'react';
+import { IonIcon, useIonAlert } from '@ionic/react';
+import SpringCheck from './bits/SpringCheck';
 import {
     checkmarkCircleOutline, checkmarkDoneOutline, closeCircleOutline, locationOutline,
     pricetagOutline, alertCircleOutline, refreshOutline, openOutline, searchOutline,
     timeOutline, warningOutline,
 } from 'ionicons/icons';
 import { SkeletonList } from './LoadingSkeletons';
+import Cargado from './bits/Cargado';
 import ListaVacia from './ListaVacia';
 import Paginador from './Paginador';
 import BarraSeleccionMasiva from './BarraSeleccionMasiva';
@@ -32,6 +30,10 @@ import { avisarResultadoMasivo } from '../utils/accionMasiva';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { consumirFiltroCandidatos, onSeccionAdmin, onCandidatosCambiados } from '../utils/busquedasEnCurso';
 import { cuando } from '../utils/formatoAviso';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
+import Pastilla from './bits/Pastilla';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
 // mapeo que _RECURSOS en backend/app/catalogo/routes.py, del lado del
@@ -140,8 +142,14 @@ function camposEditarCandidato(tipoProducto) {
  *     precio/enlaces), se queda 'pendiente'.
  */
 const CandidatosPanel = ({ onCambio } = {}) => {
-    const [candidatos, setCandidatos] = useState([]);
-    const [meta, setMeta] = useState(null);
+    // Lo cargado lleva la FIRMA de los filtros con que se pidió: mientras
+    // no coincida con los filtros de ahora, se está cargando. Antes la
+    // bandera se encendía en un microtask y la lista del filtro anterior
+    // se veía un cuadro bajo los controles nuevos (y entraba animada,
+    // como si fuera la nueva). Derivado, no hay cuadro de más.
+    const [cargado, setCargado] = useState({ firma: null, candidatos: [], meta: null });
+    const candidatos = cargado.candidatos;
+    const meta = cargado.meta;
     const [pagina, setPagina] = useState(1);
     // Filtros — reportado tal cual: "no me muestra filtros de candidatos".
     // Los tres van al SERVIDOR (ver `cargar` más abajo), no recortan en
@@ -173,7 +181,6 @@ const CandidatosPanel = ({ onCambio } = {}) => {
         setDesde(filtro.desde || null);
         setPagina(1);
     }), []);
-    const [cargando, setCargando] = useState(true);
     const [enRevision, setEnRevision] = useState(null); // { candidato, item, prefill, modo, recurso }
     // El panel de revisión es UNA sola instancia compartida, renderizada
     // DESPUÉS de la lista entera (ver más abajo) — no "debajo de su fila"
@@ -225,33 +232,41 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // último, se tira. Lo mismo para el esqueleto: la primera respuesta
     // en llegar apagaba `cargando` con la segunda todavía en vuelo.
     const turnoRef = useRef(0);
-    // `silencioso`: recarga de fondo (el bot guardó un candidato, ver
-    // `onCandidatosCambiados`) — sin voltear la lista a esqueleto bajo
-    // las manos de quien está revisando.
-    const cargar = useCallback((p = pagina, silencioso = false) => {
+    // La recarga de fondo (el bot guardó un candidato, ver
+    // `onCandidatosCambiados`) pide con la MISMA firma, así que no voltea la
+    // lista a esqueleto bajo las manos de quien está revisando.
+    const firmaFiltros = JSON.stringify([pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
+    const cargando = cargado.firma !== firmaFiltros;
+    const cargar = useCallback((p = pagina) => {
         const turno = ++turnoRef.current;
         const esVigente = () => turno === turnoRef.current;
-        return Promise.resolve().then(() => { if (!silencioso) setCargando(true); })
-            .then(() => listarCandidatos({
-                estado: 'pendiente', pagina: p,
-                tipoProducto: tipoFiltro || null,
-                enPeninsula: soloPeninsula,
-                completo: soloListos,
-                masDeUnaTienda: soloVariasTiendas,
-                desde,
-            }))
+        const firma = JSON.stringify([p, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
+        return listarCandidatos({
+            estado: 'pendiente', pagina: p,
+            tipoProducto: tipoFiltro || null,
+            enPeninsula: soloPeninsula,
+            completo: soloListos,
+            masDeUnaTienda: soloVariasTiendas,
+            desde,
+        })
             .then(({ candidatos: filas, meta: m }) => {
                 if (!esVigente()) return;
-                setCandidatos(filas); setMeta(m);
+                // En transición: diez fichas son la tarea larga que congelaba
+                // el indicador de secciones al llegar a mitad de su animación.
+                startTransition(() => setCargado({ firma, candidatos: filas, meta: m }));
             })
-            .catch((err) => { if (esVigente()) avisoError(err, 'No se pudieron cargar los candidatos.'); })
-            .finally(() => { if (esVigente()) setCargando(false); });
+            .catch((err) => {
+                if (!esVigente()) return;
+                avisoError(err, 'No se pudieron cargar los candidatos.');
+                // Que no se quede el esqueleto para siempre: lista vacía.
+                setCargado((c) => (c.firma === firma ? c : { firma, candidatos: [], meta: null }));
+            });
     }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
 
     useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]); // eslint-disable-line react-hooks/exhaustive-deps
     // Lo que el bot va guardando mientras se mira la cola, sin refrescar
     // a mano (reportado: "debo refrescar yo manual").
-    useEffect(() => onCandidatosCambiados(() => cargar(undefined, true)), [cargar]);
+    useEffect(() => onCandidatosCambiados(() => cargar()), [cargar]);
 
     // Cambiar un filtro y quedarse en la página 3 de un resultado que ya
     // no existe deja la lista vacía sin explicación — se vuelve a la 1.
@@ -570,48 +585,46 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // desaparecer junto con la lista. Reportado: "no me muestra filtros
     // de candidatos".
     const filtros = (
-        <IonList inset>
-            <IonListHeader>
-                <IonLabel>Filtros</IonLabel>
-            </IonListHeader>
-            <IonItem lines="none">
-                <IonSelect
+        <Seccion>
+            <SeccionTitulo>
+                <Rotulo>Filtros</Rotulo>
+            </SeccionTitulo>
+            <Renglon lines="none">
+                <GlideSelect
                     label="Tipo de producto"
                     labelPlacement="start"
-                    interface="action-sheet"
-                    cancelText="Cancelar"
                     value={tipoFiltro}
                     placeholder="Todos"
                     onIonChange={(e) => cambiarTipoFiltro(e.detail.value)}
                 >
-                    <IonSelectOption value="">Todos</IonSelectOption>
+                    <Opcion value="">Todos</Opcion>
                     {Object.entries(ETIQUETA_TIPO).map(([valor, etiqueta]) => (
-                        <IonSelectOption key={valor} value={valor}>{etiqueta}</IonSelectOption>
+                        <Opcion key={valor} value={valor}>{etiqueta}</Opcion>
                     ))}
-                </IonSelect>
-            </IonItem>
+                </GlideSelect>
+            </Renglon>
             {/* Solo aparece cuando se llegó desde el aviso de una búsqueda;
                 se quita tocándolo, y con él vuelve la cola entera. */}
             {desde && (
-                <IonItem lines="none" button detail={false} onClick={() => { setDesde(null); setPagina(1); }}>
+                <Renglon lines="none" button detail={false} onClick={() => { setDesde(null); setPagina(1); }}>
                     <IonIcon slot="start" icon={searchOutline} color="success" />
-                    <IonLabel>
+                    <Rotulo>
                         Solo los de la última búsqueda
-                        <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                        <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                             {`Encontrados desde ${cuando(desde)?.toLowerCase() ?? 'que arrancó'}. Toca para ver la cola entera.`}
-                        </IonNote>
-                    </IonLabel>
+                        </Nota>
+                    </Rotulo>
                     <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />
-                </IonItem>
+                </Renglon>
             )}
-            <IonItem lines="none" button detail={false} onClick={alternarPeninsula}>
+            <Renglon lines="none" button detail={false} onClick={alternarPeninsula}>
                 <IonIcon slot="start" icon={locationOutline} color={soloPeninsula ? 'success' : 'medium'} />
-                <IonLabel>Solo Península de Yucatán</IonLabel>
+                <Rotulo>Solo Península de Yucatán</Rotulo>
                 {soloPeninsula && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </IonItem>
-            <IonItem lines="none" button detail={false} onClick={alternarListos}>
+            </Renglon>
+            <Renglon lines="none" button detail={false} onClick={alternarListos}>
                 <IonIcon slot="start" icon={checkmarkCircleOutline} color={soloListos ? 'success' : 'medium'} />
-                <IonLabel>
+                <Rotulo>
                     Listos para aprobar
                     {/* La CUENTA, no solo el nombre del filtro: es el
                         número que decide a qué dedicar el rato. Un
@@ -621,31 +634,38 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                         datos. Sin la cuenta había que activar el filtro y
                         leer el total para saber si valía la pena. */}
                     {meta?.listos != null && (
-                        <IonNote style={{ marginInlineStart: 6 }}>
+                        <Nota style={{ marginInlineStart: 6 }}>
                             {`${meta.listos} de ${meta.total ?? '?'}`}
-                        </IonNote>
+                        </Nota>
                     )}
-                    <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                    <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                         Ya traen todos los datos obligatorios, sin nada que completar a mano.
-                    </IonNote>
-                </IonLabel>
+                    </Nota>
+                </Rotulo>
                 {soloListos && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </IonItem>
-            <IonItem lines="none" button detail={false} onClick={alternarVariasTiendas}>
+            </Renglon>
+            <Renglon lines="none" button detail={false} onClick={alternarVariasTiendas}>
                 <IonIcon slot="start" icon={pricetagOutline} color={soloVariasTiendas ? 'success' : 'medium'} />
-                <IonLabel>
+                <Rotulo>
                     Vistos en más de una tienda
-                    <IonNote className="ion-text-wrap" style={{ display: 'block' }}>
+                    <Nota className="ion-text-wrap" style={{ display: 'block' }}>
                         Tienen al menos un enlace agregado además del que encontró la búsqueda automática.
-                    </IonNote>
-                </IonLabel>
+                    </Nota>
+                </Rotulo>
                 {soloVariasTiendas && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </IonItem>
-        </IonList>
+            </Renglon>
+        </Seccion>
     );
 
+    // El esqueleto y la lista pasan por `Cargado` (bits/): fundido y el
+    // alto acompañando, en vez de sustituirse de golpe — las filas reales
+    // son del triple de alto que las del esqueleto (reportado con captura).
+    // Tres renglones del esqueleto, con todo lo que trae una fila: icono,
+    // chips y las acciones.
+    const esqueleto = <SkeletonList title="Candidatos pendientes" rows={6} icono chip acciones={3} lineas={5} anchos={['70%', '62%', '74%', '58%', '66%', '72%']} />;
+
     if (cargando) {
-        return (<>{filtros}<SkeletonList title="Candidatos pendientes" rows={3} icono chip /></>);
+        return (<>{filtros}<Cargado cargando esqueleto={esqueleto} /></>);
     }
 
     if (candidatos.length === 0) {
@@ -657,13 +677,15 @@ const CandidatosPanel = ({ onCambio } = {}) => {
         return (
             <>
                 {filtros}
-                <IonList inset>
+                <Cargado cargando={false} esqueleto={esqueleto}>
+                <Seccion>
                     <ListaVacia icono={checkmarkCircleOutline} className="candidatos-vacio">
                         {tipoFiltro || soloPeninsula || soloListos || soloVariasTiendas
                             ? 'Ningún candidato pendiente cumple estos filtros.'
                             : 'No hay candidatos pendientes de revisión.'}
                     </ListaVacia>
-                </IonList>
+                </Seccion>
+                </Cargado>
             </>
         );
     }
@@ -671,16 +693,17 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     return (
         <>
             {filtros}
-            <IonList inset>
-                <IonListHeader>
-                    <IonLabel>Candidatos pendientes</IonLabel>
+            <Cargado cargando={false} esqueleto={esqueleto}>
+            <Seccion>
+                <SeccionTitulo>
+                    <Rotulo>Candidatos pendientes</Rotulo>
                     {candidatos.length > 0 && (
-                        <IonButton onClick={() => selCandidatos.alternarTodos(candidatos.map((c) => c.id))}>
-                            <IonIcon slot="start" icon={checkmarkDoneOutline} />
+                        <Boton variante="claro" tam="sm" icono={checkmarkDoneOutline} onClick={() => selCandidatos.alternarTodos(candidatos.map((c) => c.id))}>
+                            
                             {selCandidatos.cantidad === candidatos.length ? 'Ninguno' : 'Todos'}
-                        </IonButton>
+                        </Boton>
                     )}
-                </IonListHeader>
+                </SeccionTitulo>
                 {candidatos.map((c) => {
                     const faltantes = camposFaltantes(c);
                     // Un enlace a PDF es casi siempre la ficha técnica del
@@ -696,26 +719,26 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                         los datos cortos (precio/tienda/región), y la fila entera
                         es el botón que despliega el panel de edición — no hace
                         falta un ícono de lápiz aparte para eso. */}
-                    <IonItem
+                    <Renglon
                         lines="full"
                         button
                         detail={false}
                         onClick={() => alternarCompletar(c.id)}
                     >
-                        <IonCheckbox
+                        <SpringCheck
                             slot="start"
                             checked={selCandidatos.estaMarcado(c.id)}
                             onIonChange={(e) => { e.stopPropagation(); selCandidatos.alternar(c.id); }}
                             onClick={(e) => e.stopPropagation()}
                             aria-label={`Seleccionar ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
                         />
-                        <IonLabel className="ion-text-wrap">
+                        <Rotulo className="ion-text-wrap">
                             <h3 style={{ fontWeight: 600 }}>
                                 {c.marca ? `${c.marca} ` : ''}{c.modelo || c.titulo_pagina || 'Sin título'}
                                 {c.reingresado && (
-                                    <IonBadge color="tertiary" style={{ marginLeft: '0.4em' }}>
+                                    <Pastilla color="tertiary" style={{ marginLeft: '0.4em' }}>
                                         <IonIcon icon={refreshOutline} style={{ verticalAlign: 'middle' }} /> Reingresado
-                                    </IonBadge>
+                                    </Pastilla>
                                 )}
                             </h3>
                             {/* Dos fechas distintas, dos etiquetas distintas — no
@@ -724,10 +747,10 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                 actualización o una etiqueta que diga producto
                                 actualizado con fecha". */}
                             <p style={{ margin: '2px 0 0' }}>
-                                <IonNote color="medium" style={{ fontSize: '0.75rem' }}>
+                                <Nota color="medium" style={{ fontSize: '0.75rem' }}>
                                     Actualizado {relativo(c.actualizado_en)}
                                     {c.enlace_verificado_en && <> · Verificado {relativo(c.enlace_verificado_en)}</>}
-                                </IonNote>
+                                </Nota>
                             </p>
                             {/* Reportado: "veo muchos que tienen el link, pero
                                 está muerto, de dónde sacaste la info si el link
@@ -736,23 +759,23 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             {c.enlace_activo === false && (
                                 <p style={{ margin: '2px 0 0' }}>
                                     <IonIcon icon={warningOutline} color="danger" style={{ verticalAlign: 'middle' }} />{' '}
-                                    <IonNote color="danger">
+                                    <Nota color="danger">
                                         El enlace de origen no responde desde {relativo(c.enlace_verificado_en)}
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {c.descuento_pct != null && (
                                 <p style={{ margin: '2px 0 0' }}>
-                                    <IonBadge color="success">
+                                    <Pastilla color="success">
                                         -{c.descuento_pct}%
-                                    </IonBadge>
+                                    </Pastilla>
                                     {' '}
-                                    <IonNote color="medium" style={{ fontSize: '0.75rem' }}>
+                                    <Nota color="medium" style={{ fontSize: '0.75rem' }}>
                                         {c.descuento_precio_antes_mxn != null && (
                                             <>antes ${c.descuento_precio_antes_mxn.toLocaleString('es-MX')} MXN</>
                                         )}
                                         {c.descuento_vigente_hasta && <> · hasta {c.descuento_vigente_hasta}</>}
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {/* El enlace de origen, directo desde la fila: antes había
@@ -805,7 +828,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             </div>
                             {c.specs_detectadas?.precio_referencia_por_metro_mxn != null && (
                                 <p>
-                                    <IonNote color="warning">
+                                    <Nota color="warning">
                                         La tienda anuncia ${c.specs_detectadas.precio_referencia_por_metro_mxn.toLocaleString('es-MX')}
                                         {' '}MXN <strong>por metro</strong>, no el precio del catálogo (que es del
                                         tramo/rollo completo).
@@ -815,17 +838,17 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                                 rollo), verifica que el rollo real sea de ese largo antes de aprobar.</>
                                             : <> No se pudo calcular el total: la página no dice de cuántos metros es el rollo,
                                                 así que no se puso ningún precio en el enlace a propósito.</>}
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {esFichaTecnica ? (
                                 <p>
-                                    <IonNote color="medium">
+                                    <Nota color="medium">
                                         Es la ficha técnica del fabricante, no una tienda.
                                         Útil para las especificaciones, no dice dónde
                                         comprarlo. Si otra fuente lo vende, aparece
                                         también en "Tiendas".
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             ) : !c.en_peninsula && !c.envia_zona_rural && (
                                 // Ausencia de señal, NO señal de "es extranjera" —
@@ -835,26 +858,26 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                 // consigue en la península o no, si es extranjero".
                                 <p>
                                     <IonIcon icon={locationOutline} style={{ verticalAlign: 'middle' }} />{' '}
-                                    <IonNote color="medium">
+                                    <Nota color="medium">
                                         Sin confirmar: la página no menciona la región ni
                                         declara envíos amplios, podría ser una tienda de
                                         fuera, o simplemente no lo dice.
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {c.señas_ubicacion && (
                                 <p>
-                                    <IonNote color="medium" className="ion-text-wrap">
+                                    <Nota color="medium" className="ion-text-wrap">
                                         {c.señas_ubicacion}
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {faltantes.length > 0 && (
                                 <p>
                                     <IonIcon icon={alertCircleOutline} color="danger" style={{ verticalAlign: 'middle' }} />{' '}
-                                    <IonNote color="danger">
+                                    <Nota color="danger">
                                         Faltan datos obligatorios para aprobarlo: {faltantes.join(', ')}.
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {/* Por qué "Buscar más tiendas" está apagado. Iba en
@@ -871,12 +894,12 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             {(!c.marca || !c.modelo) && (
                                 <p>
                                     <IonIcon icon={searchOutline} color="medium" style={{ verticalAlign: 'middle' }} />{' '}
-                                    <IonNote color="medium">
+                                    <Nota color="medium">
                                         {`Sin ${!c.marca && !c.modelo ? 'marca ni modelo' : !c.marca ? 'marca' : 'modelo'} `}
                                         no se puede buscar en más tiendas: la búsqueda dirigida va por
                                         «marca modelo». Complétal{!c.marca && !c.modelo ? 'os' : !c.marca ? 'a' : 'o'} en
                                         "Revisar y actualizar" y el botón se enciende.
-                                    </IonNote>
+                                    </Nota>
                                 </p>
                             )}
                             {c.producto_relacionado_id && (() => {
@@ -892,20 +915,20 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                 return (
                                     <p>
                                         <IonIcon icon={alertCircleOutline} color="warning" style={{ verticalAlign: 'middle' }} />{' '}
-                                        <IonNote color="warning">
+                                        <Nota color="warning">
                                             {c.consulta_busqueda === 'ficha técnica'
                                                 ? `Ficha técnica sugerida para el producto #${c.producto_relacionado_id}`
                                                 : `Posible actualización del producto #${c.producto_relacionado_id}`}
                                             {relacionado ? ` (${relacionado.marca ?? ''} ${relacionado.modelo ?? ''}`.trim() + ')' : ''}
-                                        </IonNote>
+                                        </Nota>
                                         {hayComparacion && (
                                             <>
                                                 {'. '}
-                                                <IonNote color={c.precio_mxn < precioActual ? 'success' : 'medium'}>
+                                                <Nota color={c.precio_mxn < precioActual ? 'success' : 'medium'}>
                                                     Catálogo ${precioActual.toLocaleString('es-MX')} MXN, candidato $
                                                     {c.precio_mxn.toLocaleString('es-MX')} MXN
                                                     {c.precio_mxn < precioActual && ', más barato'}
-                                                </IonNote>
+                                                </Nota>
                                             </>
                                         )}
                                     </p>
@@ -913,26 +936,18 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             })()}
                             {c.consulta_busqueda && (
                                 <p>
-                                    <IonNote color="medium">Encontrado buscando "{c.consulta_busqueda}"</IonNote>
+                                    <Nota color="medium">Encontrado buscando "{c.consulta_busqueda}"</Nota>
                                 </p>
                             )}
-                        </IonLabel>
-                        <IonButton
-                            slot="end" fill="clear"
-                            onClick={(e) => { e.stopPropagation(); alternarEnlaces(c.id); }}
-                            aria-label={`Tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
-                        >
-                            <IonIcon slot="start" icon={pricetagOutline} />
+                        </Rotulo>
+                        <Boton variante="claro" tam="sm" icono={pricetagOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarEnlaces(c.id); }} aria-label={`Tiendas de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}>
+                            
                             Tiendas ({1 + (c.fuentes_adicionales?.filter((f) => f.activo !== false).length ?? 0)})
-                        </IonButton>
-                        <IonButton
-                            slot="end" fill="clear"
-                            onClick={(e) => { e.stopPropagation(); alternarHistorial(c.id); }}
-                            aria-label={`Historial de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}
-                        >
-                            <IonIcon slot="start" icon={timeOutline} />
+                        </Boton>
+                        <Boton variante="claro" tam="sm" icono={timeOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarHistorial(c.id); }} aria-label={`Historial de ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || 'candidato'}`}>
+                            
                             Historial
-                        </IonButton>
+                        </Boton>
                         {/* Con `keepLabel`: sin él, el botón se leía como
                             desaparecido junto a "Tiendas"/"Historial", aunque
                             el detalle ya esté contado abajo en
@@ -956,11 +971,10 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             cual: "presiono para aceptar al candidato... no pasa
                             nada" — sí pasaba (abría el panel), solo que el botón
                             no se veía como algo que se pudiera pulsar. */}
-                        <IonButton slot="end" fill="clear" color="danger"
-                            onClick={(e) => { e.stopPropagation(); confirmarDescarte(c); }} aria-label="Descartar">
-                            <IonIcon slot="start" icon={closeCircleOutline} />
+                        <Boton variante="claro" tam="sm" icono={closeCircleOutline} slot="end" onClick={(e) => { e.stopPropagation(); confirmarDescarte(c); }} aria-label="Descartar" className="boton--tinta-peligro">
+                            
                             Descartar
-                        </IonButton>
+                        </Boton>
                         {/* La etiqueta dice DE ANTEMANO qué va a pasar al
                             tocarla — antes las dos rutas ("alta nueva" vs
                             "actualizar un producto que ya existe", ver el
@@ -968,18 +982,16 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             del mismo texto "Revisar y aprobar" hasta que se
                             abría el panel. Reportado: "no se entiende...
                             no sé si estoy actualizando un producto". */}
-                        <IonButton slot="end" fill="clear" color="success"
-                            onClick={(e) => { e.stopPropagation(); abrirRevision(c); }}
-                            aria-label={c.producto_relacionado_id
+                        <Boton variante="claro" tam="sm" icono={checkmarkCircleOutline} slot="end" className="boton--tinta-exito" onClick={(e) => { e.stopPropagation(); abrirRevision(c); }} aria-label={c.producto_relacionado_id
                                 ? 'Revisar y actualizar producto existente'
                                 : 'Revisar y aprobar como producto nuevo'}>
-                            <IonIcon slot="start" icon={checkmarkCircleOutline} />
+                            
                             {c.producto_relacionado_id ? 'Revisar y actualizar' : 'Revisar y aprobar'}
-                        </IonButton>
-                    </IonItem>
+                        </Boton>
+                    </Renglon>
 
                     {/* Por dónde va la búsqueda y qué salió, bajo SU fila.
-                        Fuera del <IonItem> a propósito: ion-item maqueta su
+                        Fuera del <Renglon> a propósito: ion-item maqueta su
                         contenido con flex dentro de su shadow DOM y recorta
                         cualquier bloque que se le meta dentro — el mismo
                         motivo por el que el panel de enlaces del catálogo
@@ -1039,7 +1051,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
 
                     {/* "Revisar y aprobar" — bajo SU fila, no al final de la
                         lista entera. Antes era una sola instancia después
-                        del <IonList>: pulsar en una fila que no fuera la
+                        del <Seccion>: pulsar en una fila que no fuera la
                         última abría el panel fuera de la pantalla y el
                         scroll "mandaba hasta abajo". Reportado tal cual.
                         Ahora sale acordeón bajo la fila, igual que
@@ -1096,7 +1108,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     );
                 })}
                 <Paginador meta={meta} onPagina={setPagina} etiqueta="candidatos" />
-            </IonList>
+            </Seccion>
 
             {selCandidatos.cantidad > 0 && (
                 <BarraSeleccionMasiva
@@ -1113,7 +1125,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     ]}
                 />
             )}
-
+            </Cargado>
         </>
     );
 };

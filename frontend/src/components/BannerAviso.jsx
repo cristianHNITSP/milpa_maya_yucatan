@@ -1,5 +1,6 @@
-import { IonButton, IonIcon } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import './AvisoUbicacion.css';
+import Boton from './bits/Boton';
 
 /**
  * La banda de aviso de la parte de arriba de una pantalla.
@@ -44,16 +45,9 @@ const BannerAviso = ({
                 {acciones.length > 0 && (
                     <div className="aviso-ubicacion__acciones">
                         {acciones.map((a, i) => (
-                            <IonButton
-                                key={a.texto}
-                                size="small"
-                                fill={a.fill ?? (i === 0 ? 'solid' : 'clear')}
-                                disabled={a.disabled}
-                                onClick={a.onClick}
-                            >
-                                {a.icono && <IonIcon slot="start" icon={a.icono} />}
+                            <Boton tam="sm" icono={a.icono} key={a.texto} variante={(a.fill ?? (i === 0 ? 'solid' : 'clear')) === 'clear' ? 'claro' : (a.fill === 'outline' ? 'secundario' : 'principal')} disabled={a.disabled} onClick={a.onClick}>
                                 {a.texto}
-                            </IonButton>
+                            </Boton>
                         ))}
                     </div>
                 )}

@@ -220,7 +220,14 @@ const AppLayout = ({
             quedan RAISED encima en ambos modos. Con color="light" el orden se
             invertía en oscuro (light = #2A3538 es más claro que la card #20282a,
             así que las cards se veían hundidas). Ver §2 del sistema de diseño. */}
-        <IonContent ref={asignarContentRef} scrollY={scrollY} fullscreen={fullscreen}>
+        <IonContent
+            ref={asignarContentRef}
+            scrollY={scrollY}
+            fullscreen={fullscreen}
+            // Con scroll, el final gana el hueco del Dock del teléfono
+            // (desktop-nav.css); sin scroll (el mapa) va entero por debajo.
+            className={scrollY === false ? undefined : 'contenido-bajo-dock'}
+        >
             {/* Pull-to-refresh nativo: debe ir como primer hijo de IonContent.
                 `disabled` con mouse/trackpad (puntero fino) — ver el porqué
                 largo junto a `usaMousePrimario` arriba. En táctil sigue tal

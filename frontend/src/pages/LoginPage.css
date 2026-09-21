@@ -1,17 +1,12 @@
 /* =============================================================================
-   SIMDES · Pantalla de acceso
+   SIMDES · Acceso y registro (LoginPage.jsx, RegistroPage.jsx)
    -----------------------------------------------------------------------------
-   Tres presentaciones sobre la MISMA estructura (§14: dos pieles nativas, y el
-   escritorio como tercer contexto):
-
-     iOS        · campos agrupados en una tarjeta con separador hairline, CTA
-                  prominente de 50px y radio 14 — el formulario "inset" de iOS.
-     Material 3 · campos con relleno y esquina superior redondeada (text field
-                  `filled`), CTA de píldora completa.
-     Escritorio · tarjeta centrada de ancho fijo sobre el fondo de la app.
-
-   Los colores salen todos de tokens: esta pantalla también funciona en claro,
-   oscuro y alto contraste sin reglas propias.
+   Una sola presentación, la del kit (bits/), en las tres pieles: la tarjeta
+   es una SpotlightCard (loseta mate, filo claro, radio 20), los campos son
+   `Campo` con el icono DENTRO, Entrar es un Boton destacado. Todo por tokens:
+   claro, oscuro y alto contraste sin reglas propias. Antes había tres
+   variantes (iOS con azul del sistema, Material con campos rellenos,
+   escritorio con tarjeta) y dos cajas por campo.
    ========================================================================== */
 
 .login {
@@ -20,28 +15,45 @@
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    gap: 1.5rem;
-    /* Safe areas: en iPhone la caja no puede quedar bajo la isla ni bajo el
-       home indicator. */
+    /* Áreas seguras: ni bajo la isla ni bajo el indicador de inicio. */
     padding:
-        calc(2rem + var(--ion-safe-area-top, 0px))
-        1.5rem
+        calc(1.5rem + var(--ion-safe-area-top, 0px))
+        1rem
         calc(1.5rem + var(--ion-safe-area-bottom, 0px));
 }
 
+/* La tarjeta (SpotlightCard como <form>). */
 .login__caja {
     width: 100%;
     max-width: 26rem;
     display: flex;
     flex-direction: column;
-    gap: 1rem;
+    gap: 14px;
+    padding: 28px 22px 22px;
+    border-radius: 20px;
+    background: var(--surface-raised);
+    border: 1px solid var(--id-filo, var(--border-light));
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+}
+
+@media (min-width: 992px) {
+    .login__caja {
+        padding: 36px 32px 28px;
+    }
 }
 
 /* ── Marca ───────────────────────────────────────────────────────────────── */
-
 .login__marca {
     text-align: center;
-    margin-bottom: 0.5rem;
+    margin-bottom: 6px;
+}
+
+/* Logotipo institucional: no se toca su color ni se invierte en oscuro. */
+.login__logo {
+    display: block;
+    width: auto;
+    height: 5rem;
+    margin: 0 auto 12px;
 }
 
 .login__titulo {
@@ -53,93 +65,133 @@
 }
 
 .login__sub {
-    margin: 0.25rem 0 0;
+    margin: 4px 0 0;
     font-size: 0.9375rem;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 /* ── Campos ──────────────────────────────────────────────────────────────── */
-
 .login__campos {
     display: flex;
     flex-direction: column;
+    gap: 12px;
 }
 
+/* El campo del kit, con su icono dentro a la izquierda (y el ojo a la
+   derecha). El rótulo va arriba, así que ambos se alinean con la CAJA del
+   control (40 px al pie), no con el bloque entero. */
 .login__campo {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    padding: 0.25rem 0.875rem;
-    background: var(--surface-solid);
-    border: 1px solid var(--border-light);
+    position: relative;
 }
 
-/* El grupo se comporta como una tarjeta única: solo la primera y la última
-   celda redondean, y entre ellas queda un hairline en vez de un borde doble. */
-.login__campo:first-child {
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
+.login__campo .campo__entrada {
+    padding-inline-start: 2.6rem;
 }
 
-.login__campo:last-child {
-    border-radius: 0 0 var(--radius-md) var(--radius-md);
-    border-top: none;
+.login__campo--ojo .campo__entrada {
+    padding-inline-end: 2.8rem;
 }
 
-.login__campo-ic {
-    flex-shrink: 0;
-    font-size: 1.125rem;
-    color: var(--text-muted);
-}
-
-.login__campo ion-input {
-    --padding-start: 0;
-    --padding-end: 0;
-    --background: transparent;
-}
-
+.login__campo-ic,
 .login__ojo {
-    flex-shrink: 0;
+    position: absolute;
+    bottom: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    padding: 0;
-    border: none;
-    background: transparent;
+    height: 40px;
     color: var(--text-muted);
     font-size: 1.125rem;
+    pointer-events: none;
+}
+
+.login__campo-ic {
+    left: 12px;
+}
+
+.login__ojo {
+    right: 2px;
+    width: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
     cursor: pointer;
+    pointer-events: auto;
     -webkit-tap-highlight-color: transparent;
 }
 
-/* ── Error ───────────────────────────────────────────────────────────────── */
+.login__ojo:hover {
+    color: var(--text-strong);
+}
 
+.login__ojo:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: -3px;
+}
+
+/* Con el foco en el campo, el icono toma el color de marca. */
+.login__campo:focus-within .login__campo-ic {
+    color: var(--ion-color-primary);
+}
+
+/* ── Casillas ────────────────────────────────────────────────────────────── */
+.login__recordar {
+    font-size: 0.875rem;
+    color: var(--text-strong);
+}
+
+.login__recordar .spring-check__press {
+    --sc-box: 20px;
+}
+
+/* Consentimiento: dos líneas de texto menudo que ENVUELVEN. */
+.login__legal {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.login__legal .spring-check__press {
+    --sc-box: 20px;
+    align-self: flex-start;
+    margin-top: 2px;
+}
+
+/* ── Error ───────────────────────────────────────────────────────────────── */
 .login__error {
     display: flex;
-    align-items: center;
-    gap: 0.4rem;
+    align-items: flex-start;
+    gap: 8px;
     margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--tint-danger);
+    color: var(--tint-danger-fg);
     font-size: 0.875rem;
-    color: var(--ion-color-danger);
+    line-height: 1.4;
+}
+
+.login__error ion-icon {
+    flex: none;
+    margin-top: 2px;
+    font-size: 1.1rem;
 }
 
 /* ── Acciones ────────────────────────────────────────────────────────────── */
-
 .login__cta {
-    margin-top: 0.25rem;
+    margin-top: 4px;
 }
 
 .login__sep {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 12px;
     color: var(--text-muted);
     font-size: 0.8125rem;
 }
 
-/* Las dos líneas del separador son divisores REALES (§3 prohíbe caracteres
-   decorativos del tipo "─── o ───"). */
+/* Las dos líneas del separador son divisores REALES (§3). */
 .login__sep::before,
 .login__sep::after {
     content: '';
@@ -152,181 +204,39 @@
     display: block;
     text-align: center;
     font-size: 0.8125rem;
-    line-height: 1.35;
+    line-height: 1.4;
 }
 
-/* Logotipo institucional, arriba del todo. El activo es el oficial de
-   Wikimedia Commons (1993x2126), reescalado a 247x264 — 3x del tamaño en el
-   que se muestra, para que no se vea pixelado en pantallas Retina — y con el
-   fondo blanco convertido en transparencia, porque sobre la superficie mate de
-   la app se veía como un recuadro blanco.
-
-   NO se toca el color: es un logotipo institucional. En oscuro se sostiene solo
-   (el olivo y el azul del CICY contrastan contra la superficie oscura), así que
-   tampoco lleva filtro de inversión, que lo desvirtuaría. */
-.login__logo {
-    display: block;
-    width: auto;
-    height: 5.5rem;
-    margin: 0 auto 1rem;
-}
-
-/* ── iOS ─────────────────────────────────────────────────────────────────── */
-
-html.ios .login__cta {
-    --border-radius: 14px;
-    min-height: 50px;
-    font-size: 1.0625rem;
-    font-weight: 600;
-}
-
-html.ios .login__invitado {
-    --border-radius: 14px;
-    min-height: 50px;
-    font-size: 1.0625rem;
-}
-
-/* ── Material 3 ──────────────────────────────────────────────────────────── */
-
-/* Text field `filled` de MD3: relleno, sin borde salvo la línea inferior, y
-   esquina redondeada solo arriba. */
-html.md .login__campo {
-    background: var(--surface-sunken);
-    border: none;
-    border-bottom: 1px solid var(--border-light);
-    padding-block: 0.5rem;
-}
-
-html.md .login__campo:first-child {
-    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-
-html.md .login__campo:last-child {
-    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-    margin-top: 0.25rem;
-    border-top: none;
-}
-
-/* El radio de píldora del CTA ya lo pone `html.md ion-button` en material.css;
-   aquí solo la altura, que MD3 marca en 40dp+ para botones de acción. */
-html.md .login__cta,
-html.md .login__invitado {
-    min-height: 2.75rem;
-}
-
-/* ── Escritorio ──────────────────────────────────────────────────────────── */
-
-@media (min-width: 992px) {
-    .login__caja {
-        padding: 2.5rem;
-        border-radius: var(--radius-lg);
-        background: var(--surface-solid);
-        border: 1px solid var(--border-light);
-        box-shadow: var(--shadow-md);
-    }
-
-    /* Dentro de una tarjeta, los campos no necesitan su propia superficie
-       elevada: se hunden para leerse como formulario, no como cards apiladas. */
-    .login__campo {
-        background: var(--surface-sunken);
-    }
-}
-
-/* ── Registro (pages/RegistroPage.jsx) ───────────────────────────────────────
-   Comparte hoja con el acceso a propósito: son la misma pantalla en dos
-   momentos —mismo logo, misma caja, mismos campos, mismas tres pieles— y en
-   hojas separadas se habrían separado con el primer retoque a una de las dos.
-   Aquí solo viven las piezas que el registro añade. */
-
-/* Vuelta al acceso. Dentro de la caja y arriba del todo: es la salida de este
-   formulario, no una acción de la app. Sin relleno ni caja — en las tres
-   pieles, un "atrás" es texto con su flecha. */
-.login__volver {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    align-self: flex-start;
-    margin-bottom: 0.25rem;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--ion-color-primary);
-    font-size: 0.85rem;
-    font-weight: 500;
-    cursor: pointer;
-}
-
-/* En iOS, azul del sistema como el resto de acciones de navegación
-   (theme/ios-overlays.css sigue el mismo criterio para las barras). */
-html.ios .login__volver {
-    color: #007aff;
-}
-
-html.ios.ion-palette-dark .login__volver {
-    color: #0a84ff;
-}
-
-/* Consentimiento: texto de cuerpo pequeño que ENVUELVE. IonCheckbox no
-   envuelve su etiqueta por defecto y aquí son dos líneas largas. */
-.login__legal {
-    margin-top: 0.25rem;
-    font-size: 0.78rem;
-    line-height: 1.35;
-    color: var(--text-muted);
-}
-
-.login__legal::part(label) {
-    white-space: normal;
-    margin-inline-start: 0.5rem;
-}
-
-/* "Mantener sesión iniciada" — misma línea que un checkbox de una sola
-   opción corta, no envuelve como `.login__legal` (dos líneas de consentimiento). */
-.login__recordar {
-    margin-top: 0.25rem;
-    font-size: 0.85rem;
-    color: var(--text-body, inherit);
-}
-
-.login__recordar::part(label) {
-    margin-inline-start: 0.5rem;
-}
-
-/* Aviso de resultado. Tono neutro y no de éxito: hoy este formulario NO crea
-   ninguna cuenta, así que pintarlo de verde prometería algo que no ocurre. */
-.login__aviso {
-    display: flex;
-    margin: 0.25rem 0 0;
-    padding: 0.5rem 0.7rem;
-    border-radius: var(--radius-sm);
-    background: var(--surface-sunken);
-    color: var(--text-muted);
-    font-size: 0.8rem;
-    line-height: 1.35;
-}
-
-/* Enlace al registro, al pie del acceso. En texto y no como tercer botón:
-   crear cuenta es lo que menos gente hace de las tres cosas que ofrece esta
-   pantalla, y con tres botones apilados ninguna destacaba. */
+/* Enlace al registro, al pie: texto, no un tercer botón. */
 .login__registro {
-    margin-top: 0.9rem;
-    padding: 0.35rem;
-    border: 0;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 0.85rem;
-    cursor: pointer;
+    align-self: center;
+    margin-top: 6px;
+    --boton-tinta: var(--text-secondary);
 }
 
 .login__registro strong {
+    margin-inline-start: 4px;
     color: var(--ion-color-primary);
-    font-weight: 600;
 }
 
-html.ios .login__registro strong {
-    color: #007aff;
+/* Vuelta al acceso (Registro): arriba y a la izquierda de la tarjeta. */
+.login__volver {
+    align-self: flex-start;
+    margin: -8px 0 0 -10px;
 }
 
-html.ios.ion-palette-dark .login__registro strong {
-    color: #0a84ff;
+/* Aviso de resultado del registro, en tono neutro. */
+.login__aviso {
+    display: flex;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface-sunken);
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.ion-palette-high-contrast .login__caja {
+    border-color: var(--border-strong);
 }

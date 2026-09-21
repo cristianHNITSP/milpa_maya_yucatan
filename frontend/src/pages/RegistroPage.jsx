@@ -1,12 +1,6 @@
 import { useState } from 'react';
-import {
-    IonPage,
-    IonContent,
-    IonInput,
-    IonIcon,
-    IonText,
-    IonCheckbox,
-} from '@ionic/react';
+import { IonPage, IonContent, IonIcon } from '@ionic/react';
+import SpringCheck from '../components/bits/SpringCheck';
 import {
     mailOutline,
     lockClosedOutline,
@@ -16,10 +10,12 @@ import {
     personOutline,
     arrowBackOutline,
 } from 'ionicons/icons';
-import LqBtn from '../components/ui/LqBtn';
+import Boton from '../components/bits/Boton';
+import SpotlightCard from '../components/bits/SpotlightCard';
 import { useAuth } from '../context/AuthContext';
 import logoCicy from '../assets/logo-cicy.png';
 import './LoginPage.css';
+import { Campo } from '../components/bits/Seccion';
 
 // Mismos topes que el backend (auth/schemas.py) — sin esto, alguien podía
 // escribir un valor de sobra largo en el formulario y enterarse recién al
@@ -38,7 +34,7 @@ const EMAIL_MAX = 254;
  * ── Por qué reutiliza LoginPage.css ─────────────────────────────────────────
  *
  * Acceso y registro son la MISMA pantalla en dos momentos: mismo logo, misma
- * caja, mismos campos, mismas tres pieles (iOS, Material y escritorio). Darles
+ * caja, mismos campos, mismo kit en las tres pieles. Darles
  * hojas separadas garantizaba que se separaran con el primer retoque a una de
  * las dos. Las clases nuevas de aquí (`login__volver`, `login__legal`) viven en
  * esa misma hoja, junto a las que extienden.
@@ -103,7 +99,7 @@ const RegistroPage = ({ onVolver }) => {
         <IonPage>
             <IonContent fullscreen>
                 <div className="login">
-                    <form className="login__caja lq-enter" onSubmit={enviar}>
+                    <SpotlightCard as="form" className="login__caja" onSubmit={enviar}>
                         {/* Vuelta al acceso. Va DENTRO de la caja y arriba del
                             todo: es la salida de este formulario, no una acción
                             de la app — fuera de la caja quedaba flotando sobre
@@ -137,17 +133,19 @@ const RegistroPage = ({ onVolver }) => {
                             `enRegistro` ya esté en `false` cuando
                             `AccesoShell` se vuelva a montar y le toque
                             elegir entre login y registro. */}
-                        <button
+                        <Boton
                             type="button"
+                            variante="claro"
+                            tam="sm"
+                            icono={arrowBackOutline}
                             className="login__volver"
                             onClick={() => {
                                 if (esInvitado) cerrarSesion();
                                 onVolver();
                             }}
                         >
-                            <IonIcon icon={arrowBackOutline} aria-hidden="true" />
                             Ya tengo cuenta
-                        </button>
+                        </Boton>
 
                         <header className="login__marca">
                             <img
@@ -158,85 +156,39 @@ const RegistroPage = ({ onVolver }) => {
                                 height="96"
                             />
                             <h1 className="login__titulo">Crear cuenta</h1>
-                            <IonText>
-                                <p className="login__sub">
+                            <p className="login__sub">
                                     Para guardar tus parcelas y tus propuestas de riego
                                 </p>
-                            </IonText>
                         </header>
 
                         <div className="login__campos">
-                            <label className="login__campo">
+                            <div className="login__campo">
                                 <IonIcon className="login__campo-ic" icon={personOutline} aria-hidden="true" />
-                                <IonInput
-                                    type="text"
-                                    label="Nombre"
-                                    labelPlacement="floating"
-                                    autocomplete="name"
-                                    autocapitalize="words"
-                                    maxlength={NOMBRE_MAX}
-                                    value={nombre}
-                                    onIonInput={(e) => setNombre(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type="text" label="Nombre" placeholder="María" autoComplete="name" autoCapitalize="words" maxLength={NOMBRE_MAX} value={nombre} onIonInput={(e) => setNombre(e.detail.value ?? '')} />
+                            </div>
 
                             {/* Apellidos por separado (convención mexicana:
                                 paterno + materno) — ambos opcionales, igual
                                 que en Mi Perfil (PerfilUpdateSchema), quien no
                                 los tenga puede dejarlos en blanco. */}
-                            <label className="login__campo">
+                            <div className="login__campo">
                                 <IonIcon className="login__campo-ic" icon={personOutline} aria-hidden="true" />
-                                <IonInput
-                                    type="text"
-                                    label="Apellido paterno"
-                                    labelPlacement="floating"
-                                    autocomplete="family-name"
-                                    autocapitalize="words"
-                                    maxlength={APELLIDO_MAX}
-                                    value={apellidoPaterno}
-                                    onIonInput={(e) => setApellidoPaterno(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type="text" label="Apellido paterno" placeholder="Canul" autoComplete="family-name" autoCapitalize="words" maxLength={APELLIDO_MAX} value={apellidoPaterno} onIonInput={(e) => setApellidoPaterno(e.detail.value ?? '')} />
+                            </div>
 
-                            <label className="login__campo">
+                            <div className="login__campo">
                                 <IonIcon className="login__campo-ic" icon={personOutline} aria-hidden="true" />
-                                <IonInput
-                                    type="text"
-                                    label="Apellido materno"
-                                    labelPlacement="floating"
-                                    autocomplete="additional-name"
-                                    autocapitalize="words"
-                                    maxlength={APELLIDO_MAX}
-                                    value={apellidoMaterno}
-                                    onIonInput={(e) => setApellidoMaterno(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type="text" label="Apellido materno" placeholder="Pech" autoComplete="additional-name" autoCapitalize="words" maxLength={APELLIDO_MAX} value={apellidoMaterno} onIonInput={(e) => setApellidoMaterno(e.detail.value ?? '')} />
+                            </div>
 
-                            <label className="login__campo">
+                            <div className="login__campo">
                                 <IonIcon className="login__campo-ic" icon={mailOutline} aria-hidden="true" />
-                                <IonInput
-                                    type="email"
-                                    label="Correo"
-                                    labelPlacement="floating"
-                                    autocomplete="email"
-                                    inputmode="email"
-                                    maxlength={EMAIL_MAX}
-                                    value={correo}
-                                    onIonInput={(e) => setCorreo(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type="email" label="Correo" placeholder="tucorreo@ejemplo.com" autoComplete="email" inputMode="email" maxLength={EMAIL_MAX} value={correo} onIonInput={(e) => setCorreo(e.detail.value ?? '')} />
+                            </div>
 
-                            <label className="login__campo">
+                            <div className="login__campo login__campo--ojo">
                                 <IonIcon className="login__campo-ic" icon={lockClosedOutline} aria-hidden="true" />
-                                <IonInput
-                                    type={verPass ? 'text' : 'password'}
-                                    label="Contraseña"
-                                    labelPlacement="floating"
-                                    autocomplete="new-password"
-                                    maxlength={PASSWORD_MAX}
-                                    value={password}
-                                    onIonInput={(e) => setPassword(e.detail.value ?? '')}
-                                />
+                                <Campo type={verPass ? 'text' : 'password'} label="Contraseña" placeholder="Mínimo 8 caracteres" autoComplete="new-password" maxLength={PASSWORD_MAX} value={password} onIonInput={(e) => setPassword(e.detail.value ?? '')} />
                                 {/* Un solo ojo para los dos campos: alterna el
                                     tipo de ambos. Dos ojos independientes
                                     invitan a dejar uno visible y otro no, que es
@@ -250,26 +202,18 @@ const RegistroPage = ({ onVolver }) => {
                                 >
                                     <IonIcon icon={verPass ? eyeOffOutline : eyeOutline} />
                                 </button>
-                            </label>
+                            </div>
 
-                            <label className="login__campo">
+                            <div className="login__campo">
                                 <IonIcon className="login__campo-ic" icon={lockClosedOutline} aria-hidden="true" />
-                                <IonInput
-                                    type={verPass ? 'text' : 'password'}
-                                    label="Repite la contraseña"
-                                    labelPlacement="floating"
-                                    autocomplete="new-password"
-                                    maxlength={PASSWORD_MAX}
-                                    value={repetir}
-                                    onIonInput={(e) => setRepetir(e.detail.value ?? '')}
-                                />
-                            </label>
+                                <Campo type={verPass ? 'text' : 'password'} label="Repite la contraseña" placeholder="La misma de arriba" autoComplete="new-password" maxLength={PASSWORD_MAX} value={repetir} onIonInput={(e) => setRepetir(e.detail.value ?? '')} />
+                            </div>
                         </div>
 
                         {/* Consentimiento explícito y en palabras llanas: dice
                             QUÉ se guarda y PARA QUÉ, no un "acepto los términos"
                             que nadie lee. */}
-                        <IonCheckbox
+                        <SpringCheck
                             className="login__legal"
                             labelPlacement="end"
                             checked={acepta}
@@ -277,7 +221,7 @@ const RegistroPage = ({ onVolver }) => {
                         >
                             Acepto que se guarden mis parcelas y mis datos de contacto
                             para calcular mis propuestas de riego
-                        </IonCheckbox>
+                        </SpringCheck>
 
                         {error && (
                             <p className="login__error" role="alert">
@@ -286,15 +230,16 @@ const RegistroPage = ({ onVolver }) => {
                             </p>
                         )}
 
-                        <LqBtn
+                        <Boton
                             type="submit"
-                            expand="block"
+                            bloque
+                            tam="lg"
                             className="login__cta"
-                            loading={enviando}
-                            keepLabel
-                            label={enviando ? 'Creando cuenta…' : 'Crear cuenta'}
-                        />
-                    </form>
+                            cargando={enviando}
+                        >
+                            {enviando ? 'Creando cuenta…' : 'Crear cuenta'}
+                        </Boton>
+                    </SpotlightCard>
                 </div>
             </IonContent>
         </IonPage>

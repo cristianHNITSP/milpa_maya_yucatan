@@ -21,87 +21,69 @@
     margin-bottom: 0;
 }
 
-/* ── Acción principal del mapa: marcar parcela ───────────────────────────────
-   Arriba a la derecha, JUSTO DEBAJO de la barra de chips de coordenadas (que
-   ocupa el borde superior completo, ver CoordinateChips.jsx: top = safe-area +
-   8px). El desplazamiento es esa misma cuenta más el alto del chip, para que
-   los dos elementos no se pisen ni en móvil con notch.
-
-   No va en `.map-fab-stack`: esa columna la comparten los controles de
-   MapLibre, y meter aquí un botón más empujaba y tapaba el de capa base
-   (topográfico). Al vivir en su propia esquina, no compite con nada.
-
-   Lleva TEXTO y no solo icono a propósito: es la acción principal de la
-   pantalla y entre siete iconos redondos iguales no se encontraba. */
-.map-accion-crear {
+/* ── La franja de arriba: lectura + "Marcar parcela" ──────────────────────
+   Una fila que ENVUELVE. La lectura (`.hud-cima`) pide lo que mide y llena
+   el resto; el botón va al final. Si los dos no caben, el botón baja a la
+   segunda fila —la del buscador— pegado a la derecha (pedido: "en la primera
+   fila junto a coordenadas; a la segunda solo cuando ya no hay espacio"). */
+.map-hud-arriba {
     position: absolute;
-    top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
-    inset-inline-end: var(--map-gutter);
+    top: calc(var(--ion-safe-area-top, 0px) + 8px);
+    left: 0;
+    right: 0;
     z-index: 1000;
-    margin: 0;
-
-    --border-radius: var(--radius-pill);
-    --padding-start: 0.9rem;
-    --padding-end: 0.9rem;
-    --box-shadow: var(--shadow-md, var(--shadow-sm));
-    font-size: 0.8rem;
-    font-weight: 600;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 0 var(--map-gutter) 0 8px;
+    pointer-events: none;
 }
 
-/* ── En iOS: superficie clara + azul del sistema, no relleno de marca ────────
-   En iOS un botón flotante sobre un mapa es una cápsula CLARA con el glifo y
-   el texto en azul del sistema — es lo que hacen Mapas, Fotos o Buscar. Un
-   relleno sólido de color de marca es vocabulario de Material, y sobre la foto
-   satelital se leía como un bloque pegado encima, no como un control del mapa.
-
-   Se apoya en la misma superficie y sombra que los controles flotantes del
-   mapa (MapView.css), así que el botón pasa a formar parte de esa familia en
-   vez de ser un elemento suelto con otro lenguaje.
-
-   Solo `html.ios`. En Material el relleno de marca es lo correcto y no se
-   toca — mismo criterio que theme/ios-overlays.css. */
-html.ios .map-accion-crear {
-    /* Vidrio compartido con el resto de lo que flota sobre el mapa
-       (`--surface-glass` + `--fx-lente`, §1.8). Era superficie SÓLIDA y se
-       recortaba como una ficha pegada sobre la foto mientras los controles de
-       al lado ya eran translúcidos. */
-    --background: var(--surface-glass);
-    --background-hover: var(--surface-glass);
-    --background-activated: var(--surface-glass);
-    --background-focused: var(--surface-glass);
-    --color: #007aff;
-    --box-shadow: var(--shadow-md, var(--shadow-sm));
-    /* El peso baja de 600 a 500: en iOS el texto de un control va en regular o
-       medium, y la semibold pertenece a los títulos. */
-    font-weight: 500;
+.map-hud-arriba > * {
+    pointer-events: auto;
 }
 
-/* La lente va en `::part(native)`, NO en el host. Un `backdrop-filter` filtra
-   la CAJA DE BORDE del elemento al que se aplica, y el host de un `ion-button`
-   es un rectángulo recto: el radio de píldora lo lleva el botón nativo de
-   dentro. Puesto en el host se veía el rectángulo aclarado asomando por detrás
-   de la píldora, como un recuadro fantasma (reportado con captura). En la parte
-   nativa el filtro se recorta contra el mismo radio que se ve. */
-html.ios .map-accion-crear::part(native) {
-    backdrop-filter: var(--fx-lente);
-    -webkit-backdrop-filter: var(--fx-lente);
+.hud-cima {
+    flex: 1 0 auto;
+    max-width: 100%;
+    min-width: 0;
 }
 
-html.ios.ion-palette-dark .map-accion-crear {
-    --color: #0a84ff;
+/* Del MISMO tamaño que la lectura y el buscador: 38 px de alto, radio 14 y
+   la letra de los datos del HUD. Con 34/11/13 era la pieza rara de la
+   franja (reportado: "causa ruido visual"). */
+/* La caja que anima la posición del botón (FranjaMapa.jsx). */
+.map-accion-crear-caja {
+    flex: none;
+    margin-inline-start: auto;
+}
+
+.map-accion-crear.boton {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 14px;
+    font-size: 0.8125rem;
+    box-shadow: inset 0 0 0 1px var(--boton-filo), var(--shadow-sm);
+    transition: scale 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.map-accion-crear.boton:not(:disabled):active {
+    scale: 0.95;
+}
+
+/* Responde al gesto, no solo: se levanta al pasar y se hunde al pulsar (el
+   Boton ya escala al pulsar y echa chispas con `data-chispa`). */
+@media (hover: hover) and (pointer: fine) {
+    .map-accion-crear.boton:not(:disabled):hover {
+        box-shadow: inset 0 0 0 1px var(--boton-filo), var(--shadow-md, var(--shadow-sm));
+        scale: 1.04;
+    }
 }
 
 /* No hay estado "activo": el botón desaparece al entrar en modo dibujo, porque
    a partir de ahí manda el panel de trazado, que ya tiene su propio "Salir".
    Tener los dos a la vez era repetir el mismo botón arriba y abajo. */
-
-/* En pantalla estrecha el texto compite con los chips: se queda el icono, que
-   ya es el mismo de la acción, y la etiqueta la da el aria-label. */
-@media (max-width: 26rem) {
-    .map-accion-crear {
-        top: calc(var(--ion-safe-area-top, 0px) + 8px + 2.75rem);
-    }
-}
 
 /* ── Leyendas del mapa (datos + vegetación) ──────────────────────────────────
    En pantalla ancha, invisible para el layout: cada leyenda (LeyendaRaster.css,
@@ -347,10 +329,12 @@ html.ios.ion-palette-dark .map-accion-crear {
     align-items: center;
     gap: 0.35rem;
 
-    padding: 0.5rem 0.6rem;
-    border-radius: var(--radius-lg, 14px);
-    background: var(--ion-card-background, var(--ion-background-color));
-    box-shadow: var(--shadow-md, var(--shadow-sm));
+    padding: 0.5rem 0.6rem 0.6rem;
+    /* El lenguaje del HUD: superficie mate, filo claro, radio 14. */
+    border-radius: 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
 }
 
 .map-parcela-vista__nombre {
@@ -385,13 +369,6 @@ html.ios.ion-palette-dark .map-accion-crear {
     gap: 0.15rem;
 }
 
-.map-parcela-vista__acciones ion-button {
-    margin: 0;
-    --border-radius: var(--radius-pill);
-    font-size: 0.78rem;
-    font-weight: 600;
-}
-
 /* La nota de "esta parcela todavía no tiene nada que dibujar". Va dentro de
    la barra de la parcela vista (`.map-parcela-vista`), en tinta apagada: es
    una explicación, no una alarma — el borrador está bien, solo está a medias.
@@ -409,8 +386,6 @@ html.ios.ion-palette-dark .map-accion-crear {
 /* La tachita de la tarjeta de la parcela: 44 px de área táctil (§8), sin
    empujar el nombre. */
 .map-parcela-vista__cerrar {
-    margin: -0.5rem -0.5rem -0.5rem 0.1rem;
-    --padding-start: 0.35rem;
-    --padding-end: 0.35rem;
-    min-height: 2.75rem;
+    margin: -0.25rem -0.35rem -0.25rem 0.1rem;
 }
+

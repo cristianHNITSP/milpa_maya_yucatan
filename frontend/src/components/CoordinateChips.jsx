@@ -1,57 +1,33 @@
 import { useRef } from 'react';
-import { IonChip, IonIcon, IonLabel } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline } from 'ionicons/icons';
+import { PiezaFranja } from './FranjaMapa';
 import './CoordinateChips.css';
 
 // Sin dato se dice con palabras, no con un guion (§3 del sistema de diseño).
 const fmt = (v, digits) =>
     v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(digits);
 
-// Capa flotante sobre el mapa. pointerEvents: none deja pasar los toques al
-// mapa; solo los hijos interactivos (la fila scrollable) lo reactivan.
-const overlay = {
-    position: 'absolute',
-    // Safe area: en móvil la fila queda bajo el notch/barra de estado si no.
-    top: 'calc(var(--ion-safe-area-top, 0px) + 8px)',
-    left: 0,
-    right: 0,
-    zIndex: 1000,
-    padding: '0 8px',
-    pointerEvents: 'none',
-};
-
-// Fila con scroll horizontal: los chips nunca saltan a otra línea ni se encogen.
-const scrollRow = {
-    display: 'flex',
-    flexWrap: 'nowrap',
-    alignItems: 'center',
-    gap: 8,
-    overflowX: 'auto',
-    overflowY: 'hidden',
-    scrollbarWidth: 'none', // Firefox
-    WebkitOverflowScrolling: 'touch',
-    pointerEvents: 'auto',
-};
-
+// Va DENTRO de la franja de arriba del mapa (`.map-hud-arriba`, MapPage):
+// crece para llenar la fila y nunca se encoge por debajo de lo que mide
+// (así "Marcar parcela" baja de fila solo cuando la lectura no cabe entera).
 // Chip de lectura: icono con el color semántico + valor mono + unidad muted.
 const ChipLectura = ({ icono, tono, valor, unidad }) => (
-    <IonChip className="map-chip">
+    <span className="hud-dato">
         <IonIcon
             icon={icono}
-            className={`map-chip__ic map-chip__ic--${tono}`}
+            className={`hud-dato__ic hud-dato__ic--${tono}`}
             aria-hidden="true"
         />
-        <IonLabel>
-            {valor === null ? (
-                <span className="map-chip__unit">Sin dato</span>
+        {valor === null ? (
+                <span className="hud-dato__unit">Sin dato</span>
             ) : (
                 <>
-                    <span className="map-chip__val">{valor}</span>
-                    <span className="map-chip__unit">{unidad}</span>
+                    <span className="hud-dato__val">{valor}</span>
+                    <span className="hud-dato__unit">{unidad}</span>
                 </>
             )}
-        </IonLabel>
-    </IonChip>
+    </span>
 );
 
 // Altura de dosel: undefined = todavía consultando (ver utils/dosel.js, es
@@ -64,40 +40,38 @@ const ChipLectura = ({ icono, tono, valor, unidad }) => (
 const ChipDosel = ({ altura }) => {
     if (altura === undefined) {
         return (
-            <IonChip className="map-chip">
-                <IonIcon icon={leafOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
-                <IonLabel><span className="map-chip__unit">Vegetación…</span></IonLabel>
-            </IonChip>
+            <span className="hud-dato">
+                <IonIcon icon={leafOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+                <span className="hud-dato__unit">Vegetación…</span>
+            </span>
         );
     }
     if (altura === false) {
         return (
-            <IonChip className="map-chip">
-                <IonIcon icon={leafOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
-                <IonLabel><span className="map-chip__unit">Capa no activada</span></IonLabel>
-            </IonChip>
+            <span className="hud-dato">
+                <IonIcon icon={leafOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+                <span className="hud-dato__unit">Capa no activada</span>
+            </span>
         );
     }
     return (
-        <IonChip className="map-chip">
+        <span className="hud-dato">
             <IonIcon
                 icon={leafOutline}
-                className={`map-chip__ic map-chip__ic--${altura > 0 ? 'success' : 'medium'}`}
+                className={`hud-dato__ic hud-dato__ic--${altura > 0 ? 'success' : 'medium'}`}
                 aria-hidden="true"
             />
-            <IonLabel>
-                {altura === null ? (
-                    <span className="map-chip__unit">Sin dato</span>
+            {altura === null ? (
+                    <span className="hud-dato__unit">Sin dato</span>
                 ) : altura > 0 ? (
                     <>
-                        <span className="map-chip__val">{altura.toFixed(1)}</span>
-                        <span className="map-chip__unit">m dosel</span>
+                        <span className="hud-dato__val">{altura.toFixed(1)}</span>
+                        <span className="hud-dato__unit">m dosel</span>
                     </>
                 ) : (
-                    <span className="map-chip__unit">Sin vegetación</span>
+                    <span className="hud-dato__unit">Sin vegetación</span>
                 )}
-            </IonLabel>
-        </IonChip>
+        </span>
     );
 };
 
@@ -115,27 +89,25 @@ const ChipDosel = ({ altura }) => {
 const ChipRaster = ({ raster }) => {
     if (!raster) {
         return (
-            <IonChip className="map-chip">
-                <IonIcon icon={layersOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
-                <IonLabel><span className="map-chip__unit">Consultando…</span></IonLabel>
-            </IonChip>
+            <span className="hud-dato">
+                <IonIcon icon={layersOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+                <span className="hud-dato__unit">Consultando…</span>
+            </span>
         );
     }
     const { valor, dim } = raster;
     return (
-        <IonChip className="map-chip">
-            <IonIcon icon={layersOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
-            <IonLabel>
-                {valor === null ? (
-                    <span className="map-chip__unit">Sin dato</span>
+        <span className="hud-dato">
+            <IonIcon icon={layersOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+            {valor === null ? (
+                    <span className="hud-dato__unit">Sin dato</span>
                 ) : (
                     <>
-                        <span className="map-chip__val">{fmt(valor, 1)}</span>
-                        <span className="map-chip__unit">{dim.unidad}</span>
+                        <span className="hud-dato__val">{fmt(valor, 1)}</span>
+                        <span className="hud-dato__unit">{dim.unidad}</span>
                     </>
                 )}
-            </IonLabel>
-        </IonChip>
+        </span>
     );
 };
 
@@ -146,23 +118,21 @@ const ChipRaster = ({ raster }) => {
 const ChipLugar = ({ lugar }) => {
     if (lugar === undefined) {
         return (
-            <IonChip className="map-chip">
-                <IonIcon icon={pinOutline} className="map-chip__ic map-chip__ic--medium" aria-hidden="true" />
-                <IonLabel><span className="map-chip__unit">Buscando…</span></IonLabel>
-            </IonChip>
+            <span className="hud-dato">
+                <IonIcon icon={pinOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+                <span className="hud-dato__unit">Buscando…</span>
+            </span>
         );
     }
     return (
-        <IonChip className="map-chip">
-            <IonIcon icon={pinOutline} className="map-chip__ic map-chip__ic--primary" aria-hidden="true" />
-            <IonLabel>
-                {lugar === null ? (
-                    <span className="map-chip__unit">Sin referencia cercana</span>
+        <span className="hud-dato">
+            <IonIcon icon={pinOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
+            {lugar === null ? (
+                    <span className="hud-dato__unit">Sin referencia cercana</span>
                 ) : (
-                    <span className="map-chip__val">{lugar}</span>
+                    <span className="hud-dato__val">{lugar}</span>
                 )}
-            </IonLabel>
-        </IonChip>
+        </span>
     );
 };
 
@@ -171,10 +141,10 @@ const ChipLugar = ({ lugar }) => {
 // la fila a propósito: los de lectura primero (lo que el usuario vino a
 // ver), la acción al final (lo que puede hacer con eso).
 const ChipCopiar = ({ onCopiar }) => (
-    <IonChip className="map-chip map-chip--accion" onClick={onCopiar} button>
-        <IonIcon icon={copyOutline} className="map-chip__ic map-chip__ic--primary" aria-hidden="true" />
-        <IonLabel>Copiar</IonLabel>
-    </IonChip>
+    <button type="button" className="hud-dato hud-dato--accion" onClick={onCopiar}>
+        <IonIcon icon={copyOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
+        Copiar
+    </button>
 );
 
 // Solo aparece donde el navegador de verdad tiene Web Share (típicamente
@@ -183,10 +153,10 @@ const ChipCopiar = ({ onCopiar }) => (
 // WhatsApp/Maps/lo que el usuario elija en la hoja nativa del sistema, sin
 // pasar por copiar y pegar a mano.
 const ChipCompartir = ({ onCompartir }) => (
-    <IonChip className="map-chip map-chip--accion" onClick={onCompartir} button>
-        <IonIcon icon={shareOutline} className="map-chip__ic map-chip__ic--primary" aria-hidden="true" />
-        <IonLabel>Compartir</IonLabel>
-    </IonChip>
+    <button type="button" className="hud-dato hud-dato--accion" onClick={onCompartir}>
+        <IonIcon icon={shareOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
+        Compartir
+    </button>
 );
 
 const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
@@ -198,10 +168,13 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
 
 
     return (
-        <div style={overlay}>
+        <PiezaFranja className="hud-cima">
             {readout ? (
-                <div className="chip-scroll-wrap">
-                    <div style={scrollRow} ref={filaRef}>
+                // UNA barra de lectura (el HUD), no ocho chips sueltos: los
+                // datos son segmentos con un filete entre ellos y las
+                // acciones van al final, en la misma pieza.
+                <div className="hud-lectura chip-scroll-wrap">
+                    <div className="hud-lectura__fila" ref={filaRef}>
                         <ChipLugar lugar={readout.lugar} />
                         <ChipLectura
                             icono={earthOutline}
@@ -232,16 +205,18 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
                 // otro estado —la guía cuando aún no has tocado el mapa— y
                 // tiene que entrar igual que la fila de datos, o el cambio
                 // entre los dos estados se ve como un corte.
-                <IonChip className="map-chip map-chip--full chip-scroll-wrap">
+                <div className="hud-lectura hud-lectura--guia chip-scroll-wrap">
+                    <span className="hud-dato">
                     <IonIcon
                         icon={locationOutline}
-                        className="map-chip__ic map-chip__ic--primary"
+                        className="hud-dato__ic hud-dato__ic--primary"
                         aria-hidden="true"
                     />
-                    <IonLabel>Toca el mapa para ver coordenadas</IonLabel>
-                </IonChip>
+                    Toca el mapa para ver coordenadas
+                    </span>
+                </div>
             )}
-        </div>
+        </PiezaFranja>
     );
 };
 

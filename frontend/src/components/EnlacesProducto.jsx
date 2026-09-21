@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { avisoOk, avisoError } from '../utils/avisos';
-import { IonButton, IonIcon, IonNote, IonSpinner, useIonAlert } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import {
     addOutline, closeOutline, openOutline, callOutline,
     pricetagOutline, checkmarkCircle, trashOutline, createOutline,
@@ -11,10 +11,15 @@ import {
     restaurarEnlace, eliminarEnlacePermanente, historialEnlaces,
     candidatosPendientesDeProducto,
 } from '../utils/catalogoAdmin';
+import HoldButton from './bits/HoldButton';
 import './EnlacesProducto.css';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
 import TablaComparativaCandidatos from './TablaComparativaCandidatos';
 import { RECURSOS_CATALOGO } from '../pages/data/catalogoCampos.data';
+import FuseButton from './bits/FuseButton';
+import { Nota } from './bits/Seccion';
+import LatticeLoader from './bits/LatticeLoader';
+import Boton from './bits/Boton';
 
 const pesos = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 2 })}`;
 
@@ -59,7 +64,6 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
     const [form, setForm] = useState(VACIO);
     const [guardando, setGuardando] = useState(false);
     const [error, setError] = useState(null);
-    const [presentAlert] = useIonAlert();
     // Vista de eliminados e historial: ninguna de las dos se pide hasta que
     // alguien la abre — son datos que la mayoría de las veces nadie mira.
     const [eliminados, setEliminados] = useState(null);
@@ -224,28 +228,19 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
 
     // ANTES esto borraba sin preguntar y sin vuelta atrás. Así se perdió un
     // enlace real con su descuento: un toque de más y no había dónde ir a
-    // buscarlo. Ahora confirma y la baja es reversible.
-    const borrar = (e) => presentAlert({
-        header: 'Eliminar tienda',
-        message: `"${e.tienda}" pasará a "Eliminadas", junto con su precio y su descuento. Se puede restaurar después.`,
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            {
-                text: 'Eliminar',
-                role: 'destructive',
-                handler: async () => {
-                    try {
-                        await eliminarEnlace(recurso, producto.id, e.id);
-                        await recargar();
-                        if (eliminados) await cargarEliminados();
-                        avisoOk(`${e.tienda} eliminada. Se puede restaurar.`);
-                    } catch (err) {
-                        avisoError(err, 'No se pudo eliminar la tienda.');
-                    }
-                },
-            },
-        ],
-    });
+    // buscarlo. Ahora da unos segundos para deshacer, y la baja es reversible.
+    // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
+    // deshacer mientras arde, y esto corre cuando se consume.
+    const borrar = async (e) => {
+        try {
+            await eliminarEnlace(recurso, producto.id, e.id);
+            await recargar();
+            if (eliminados) await cargarEliminados();
+            avisoOk(`${e.tienda} eliminada. Se puede restaurar.`);
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar la tienda.');
+        }
+    };
 
     const restaurar = async (e) => {
         try {
@@ -258,26 +253,17 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         }
     };
 
-    const borrarParaSiempre = (e) => presentAlert({
-        header: 'Borrar para siempre',
-        message: `"${e.tienda}" se borrará de la base de datos y no se podrá recuperar. Su historial de precios y descuentos SÍ se conserva.`,
-        buttons: [
-            { text: 'Cancelar', role: 'cancel' },
-            {
-                text: 'Borrar para siempre',
-                role: 'destructive',
-                handler: async () => {
-                    try {
-                        await eliminarEnlacePermanente(recurso, producto.id, e.id);
-                        await cargarEliminados();
-                        avisoOk(`${e.tienda} borrada definitivamente.`);
-                    } catch (err) {
-                        avisoError(err, 'No se pudo borrar la tienda.');
-                    }
-                },
-            },
-        ],
-    });
+    // Mantener pulsado = confirmado (bits/HoldButton), sin alerta. El
+    // historial de precios y descuentos de la tienda SÍ se conserva.
+    const borrarParaSiempre = async (e) => {
+        try {
+            await eliminarEnlacePermanente(recurso, producto.id, e.id);
+            await cargarEliminados();
+            avisoOk(`${e.tienda} borrada definitivamente.`);
+        } catch (err) {
+            avisoError(err, 'No se pudo borrar la tienda.');
+        }
+    };
 
     // Los dos campos del descuento se completan MUTUAMENTE: con el precio
     // vigente y uno de los dos, el otro sale por despeje. Antes había que
@@ -332,30 +318,22 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
         <div className="enlaces">
             <div className="enlaces__cabecera">
                 <span className="enlaces__titulo">Dónde comprarlo</span>
-                {cargando && <IonSpinner name="dots" />}
-                <IonButton fill="clear" size="small" onClick={abrirNuevo}>
-                    <IonIcon slot="start" icon={addOutline} />
+                {cargando && <LatticeLoader soloGlifo cellSize={4} />}
+                <Boton variante="claro" tam="sm" icono={addOutline} onClick={abrirNuevo}>
+                    
                     Agregar tienda
-                </IonButton>
+                </Boton>
                 {/* Las dos vistas se piden solo al abrirlas: la mayoría de
                     las veces nadie las mira, y cargarlas siempre serían dos
                     peticiones de más por producto abierto. */}
-                <IonButton
-                    fill="clear"
-                    size="small"
-                    onClick={() => (eliminados ? setEliminados(null) : cargarEliminados())}
-                >
-                    <IonIcon slot="start" icon={eliminados ? eyeOutline : eyeOffOutline} />
+                <Boton variante="claro" tam="sm" icono={eliminados ? eyeOutline : eyeOffOutline} onClick={() => (eliminados ? setEliminados(null) : cargarEliminados())}>
+                    
                     {eliminados ? 'Ocultar eliminadas' : 'Eliminadas'}
-                </IonButton>
-                <IonButton
-                    fill="clear"
-                    size="small"
-                    onClick={() => (historial ? setHistorial(null) : cargarHistorial())}
-                >
-                    <IonIcon slot="start" icon={timeOutline} />
+                </Boton>
+                <Boton variante="claro" tam="sm" icono={timeOutline} onClick={() => (historial ? setHistorial(null) : cargarHistorial())}>
+                    
                     {historial ? 'Ocultar historial' : 'Historial'}
-                </IonButton>
+                </Boton>
             </div>
 
             {/* Siempre visible en cuanto hay algo, no detrás de un tercer
@@ -394,24 +372,27 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                 <div className="enlaces__panel">
                     <span className="enlaces__panel-titulo">Tiendas eliminadas</span>
                     {eliminados.length === 0 ? (
-                        <IonNote className="enlaces__vacio">Ninguna. Nada que recuperar.</IonNote>
+                        <Nota className="enlaces__vacio">Ninguna. Nada que recuperar.</Nota>
                     ) : eliminados.map((e) => (
                         <div key={e.id} className="enlaces__fila-baja">
                             <div className="enlaces__fila-baja-datos">
                                 <span className="enlaces__fila-baja-tienda">{e.tienda}</span>
-                                <IonNote>
+                                <Nota>
                                     {e.precio_mxn != null ? pesos(e.precio_mxn) : 'sin precio'}
                                     {e.descuento_pct != null && ` (−${e.descuento_pct}%)`}
-                                </IonNote>
+                                </Nota>
                             </div>
-                            <IonButton fill="clear" size="small" onClick={() => restaurar(e)}>
-                                <IonIcon slot="start" icon={refreshOutline} />
+                            <Boton variante="claro" tam="sm" icono={refreshOutline} onClick={() => restaurar(e)}>
+                                
                                 Restaurar
-                            </IonButton>
-                            <IonButton fill="clear" size="small" color="danger"
-                                       onClick={() => borrarParaSiempre(e)}>
-                                <IonIcon slot="icon-only" icon={trashOutline} />
-                            </IonButton>
+                            </Boton>
+                            <HoldButton
+                                soloIcono
+                                size="sm"
+                                icon={<IonIcon icon={trashOutline} aria-hidden="true" />}
+                                aria-label={`Mantén pulsado para borrar para siempre ${e.tienda}`}
+                                onHold={() => borrarParaSiempre(e)}
+                            />
                         </div>
                     ))}
                 </div>
@@ -421,7 +402,7 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                 <div className="enlaces__panel">
                     <span className="enlaces__panel-titulo">Precios y descuentos anteriores</span>
                     {historial.length === 0 ? (
-                        <IonNote className="enlaces__vacio">Todavía no hay capturas.</IonNote>
+                        <Nota className="enlaces__vacio">Todavía no hay capturas.</Nota>
                     ) : historial.map((h) => (
                         <div key={h.id} className="enlaces__fila-historial">
                             <span className="enlaces__hist-fecha">
@@ -444,19 +425,19 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                             {/* Quién escribió la fila: una persona o el bot. Un
                                 precio confirmado por teléfono y uno raspado de
                                 una página no valen lo mismo. */}
-                            <IonNote className="enlaces__hist-origen">
+                            <Nota className="enlaces__hist-origen">
                                 {h.origen === 'manual' ? 'a mano'
                                     : h.origen === 'baja' ? 'al eliminar' : 'rutina'}
-                            </IonNote>
+                            </Nota>
                         </div>
                     ))}
                 </div>
             )}
 
             {enlaces.length === 0 && editando === null && (
-                <IonNote className="enlaces__vacio">
+                <Nota className="enlaces__vacio">
                     Sin tiendas registradas. Nadie puede saber dónde conseguirlo.
-                </IonNote>
+                </Nota>
             )}
 
             <ul className="enlaces__lista">
@@ -601,12 +582,8 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                                     <IonIcon icon={callOutline} />
                                 </a>
                             )}
-                            <IonButton fill="clear" size="small" className="sin-medallon" aria-label="Editar tienda" onClick={() => abrirEditar(e)}>
-                                <IonIcon slot="icon-only" icon={createOutline} />
-                            </IonButton>
-                            <IonButton fill="clear" size="small" color="danger" className="sin-medallon" aria-label="Quitar tienda" onClick={() => borrar(e)}>
-                                <IonIcon slot="icon-only" icon={trashOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={createOutline} className="sin-medallon" aria-label="Editar tienda" onClick={() => abrirEditar(e)} />
+                            <FuseButton soloIcono size="sm" aria-label="Quitar tienda" onCommit={() => borrar(e)} />
                         </div>
                     </li>
                 ))}
@@ -662,13 +639,13 @@ const EnlacesProducto = ({ recurso, producto, onCambio }) => {
                     </label>
                     {error && <p className="enlaces__error" role="alert">{error}</p>}
                     <div className="enlaces__form-acciones">
-                        <IonButton fill="clear" size="small" onClick={cerrarFormulario}>
-                            <IonIcon slot="start" icon={closeOutline} />
+                        <Boton variante="claro" tam="sm" icono={closeOutline} onClick={cerrarFormulario}>
+                            
                             Cancelar
-                        </IonButton>
-                        <IonButton size="small" disabled={guardando} onClick={guardar}>
+                        </Boton>
+                        <Boton tam="sm" disabled={guardando} onClick={guardar}>
                             {guardando ? 'Guardando…' : 'Guardar tienda'}
-                        </IonButton>
+                        </Boton>
                     </div>
                 </div>
             )}

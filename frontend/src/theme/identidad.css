@@ -26,8 +26,11 @@
      4. El foco de teclado es un anillo de marca, no el contorno del navegador.
 
    ── Qué NO toca ─────────────────────────────────────────────────────────────
-   · La barra inferior de iOS (TabPill y ion-tab-bar): terminada, prohibido
-     tocarla — se pidió expresamente.
+   · La navegación principal: es el Dock (components/bits/Dock.jsx), que
+     trae sus propios estilos y ya usa estos tokens (--id-filo, --id-toque,
+     --id-foco). Sustituyó a la barra inferior de iOS (TabPill), que antes
+     estaba aquí como "terminada, prohibido tocarla": el usuario pidió
+     después cambiar la navegación por un Dock, igual en iOS y Android.
    · El mapa y sus superficies flotantes: ya resueltos aparte (§1.8 y §14).
    · Nada de layout: ni tamaños, ni márgenes, ni rejillas, ni puntos de corte.
      Todo aquí es color, borde y relleno. La responsividad no se toca porque
@@ -192,7 +195,7 @@ ion-item.ion-focusable:focus-visible,
 ion-button:focus-visible,
 button:focus-visible,
 a:focus-visible,
-ion-chip:focus-visible,
+.pastilla:focus-visible,
 ion-segment-button:focus-visible {
     outline: 2px solid var(--id-foco);
     outline-offset: 2px;
@@ -335,6 +338,25 @@ ion-label h3,
     padding: 1rem 1rem 0.75rem;
     overflow-x: auto;
     scrollbar-width: none;
+}
+
+/* Con JellyRadio (bits/) dentro: las pastillas se ALINEAN con el resto del
+   contenido (16 px del borde, como `.seccion`, y 16 px bajo la barra de
+   secciones que ya pone `.pagina-columnas`). El grupo trae su propio aire
+   (`--jr-pad-x/y`) para hincharse sin recortarse; ese aire se saca FUERA con
+   margen negativo, para que sea el borde de la pastilla —no el del aire— lo
+   que quede a ras: antes la primera pastilla caía 10 px más adentro y 12 px
+   más abajo que las tarjetas (reportado: "px extra que hace que no se vean
+   alineadas"). La fila deja de recortar (`overflow: visible`) o taparía el
+   rebote que ahora asoma por fuera de su caja. */
+.filtro-pildoras:has(> .jelly-radio) {
+    padding: 0 16px 16px;
+    overflow: visible;
+}
+
+.filtro-pildoras > .jelly-radio {
+    margin: calc(-1 * var(--jr-pad-y, 0px)) calc(-1 * var(--jr-pad-x, 0px));
+    max-width: calc(100% + 2 * var(--jr-pad-x, 0px));
 }
 
 .filtro-pildoras::-webkit-scrollbar {

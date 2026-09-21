@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useState } from 'react';
-import { IonButton, IonInput, IonSelect, IonSelectOption, IonNote, IonIcon } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import {
     alertCircle, closeOutline, personAddOutline,
     eyeOutline, eyeOffOutline, copyOutline, refreshOutline,
@@ -8,6 +8,9 @@ import './EditarUsuarioPanel.css';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
 import { generarContrasenaSegura } from '../utils/contrasena';
 import { avisoOk, avisoError } from '../utils/avisos';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Nota, Campo } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * Dar de alta un usuario, DESPLEGADO en la propia lista — mismo patrón que
@@ -100,62 +103,34 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
                     <div className="panel-edicion__cuerpo">
                         <header className="panel-edicion__cabecera">
                             <p className="panel-edicion__quien">Dar de alta usuario</p>
-                            <IonButton
-                                fill="clear"
-                                size="small"
-                                className="sin-medallon"
-                                aria-label="Cerrar el alta"
-                                onClick={cerrarConAviso}
-                            >
-                                <IonIcon slot="icon-only" icon={closeOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={closeOutline} className="sin-medallon" aria-label="Cerrar el alta" onClick={cerrarConAviso} />
                         </header>
 
                         <div className="panel-edicion__campos">
                             <label className="campo">
                                 <span className="campo__etiqueta">Nombre<span aria-hidden="true"> *</span></span>
-                                <IonInput
-                                    value={form.nombre}
-                                    maxlength={150}
-                                    onIonInput={set('nombre')}
-                                    className={nombreVacio ? 'ion-invalid ion-touched' : ''}
-                                />
+                                <Campo value={form.nombre} maxLength={150} onIonInput={set('nombre')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido paterno</span>
-                                <IonInput value={form.apellidoPaterno} maxlength={100} onIonInput={set('apellidoPaterno')} />
+                                <Campo value={form.apellidoPaterno} maxLength={100} onIonInput={set('apellidoPaterno')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido materno</span>
-                                <IonInput value={form.apellidoMaterno} maxlength={100} onIonInput={set('apellidoMaterno')} />
+                                <Campo value={form.apellidoMaterno} maxLength={100} onIonInput={set('apellidoMaterno')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Correo<span aria-hidden="true"> *</span></span>
-                                <IonInput
-                                    type="email"
-                                    inputmode="email"
-                                    autocapitalize="off"
-                                    value={form.email}
-                                    maxlength={254}
-                                    onIonInput={set('email')}
-                                    className={emailVacio ? 'ion-invalid ion-touched' : ''}
-                                />
+                                <Campo type="email" inputMode="email" autoCapitalize="off" value={form.email} maxLength={254} onIonInput={set('email')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Contraseña (mín. 8 caracteres)<span aria-hidden="true"> *</span></span>
                                 <div className="campo__fila">
-                                    <IonInput
-                                        type={verPassword ? 'text' : 'password'}
-                                        autocomplete="new-password"
-                                        value={form.password}
-                                        maxlength={128}
-                                        onIonInput={set('password')}
-                                        className={passwordVacia || passwordCorta ? 'ion-invalid ion-touched' : ''}
-                                    />
+                                    <Campo type={verPassword ? 'text' : 'password'} autoComplete="new-password" value={form.password} maxLength={128} onIonInput={set('password')} />
                                     {/* Botón nativo y no IonButton, mismo motivo que
                                         LoginPage.jsx: IonButton mete su propia caja
                                         de 44px y desalinea el campo. */}
@@ -194,17 +169,15 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
 
                             <label className="campo campo--select">
                                 <span className="campo__etiqueta">Rol</span>
-                                <IonSelect
+                                <GlideSelect
                                     value={form.rol}
                                     placeholder="Agricultor (por defecto)"
-                                    interface="action-sheet"
-                                    cancelText="Cancelar"
                                     onIonChange={set('rol')}
                                 >
                                     {opciones.map((r) => (
-                                        <IonSelectOption key={r} value={r}>{r}</IonSelectOption>
+                                        <Opcion key={r} value={r}>{r}</Opcion>
                                     ))}
-                                </IonSelect>
+                                </GlideSelect>
                             </label>
                         </div>
 
@@ -216,15 +189,15 @@ const NuevoUsuarioPanel = forwardRef(({ abierto, rolesAsignables, puedeAsignarAd
                         )}
 
                         <div className="panel-edicion__pie">
-                            <IonNote className="panel-edicion__nota">
+                            <Nota className="panel-edicion__nota">
                                 Los campos con <span aria-hidden="true">*</span> son obligatorios.
-                            </IonNote>
+                            </Nota>
                             <div className="panel-edicion__acciones">
-                                <IonButton fill="clear" size="small" onClick={cerrarConAviso}>Cancelar</IonButton>
-                                <IonButton size="small" disabled={!puedeGuardar || guardando} onClick={guardar}>
-                                    <IonIcon slot="start" icon={personAddOutline} />
+                                <Boton variante="claro" tam="sm" onClick={cerrarConAviso}>Cancelar</Boton>
+                                <Boton tam="sm" icono={personAddOutline} disabled={!puedeGuardar || guardando} onClick={guardar}>
+                                    
                                     Dar de alta
-                                </IonButton>
+                                </Boton>
                             </div>
                         </div>
                     </div>

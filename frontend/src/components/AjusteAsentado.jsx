@@ -1,5 +1,7 @@
-import { IonItem, IonIcon, IonLabel, IonNote, IonButton, useIonAlert } from '@ionic/react';
+import { IonIcon, useIonAlert } from '@ionic/react';
 import { lockClosedOutline, createOutline } from 'ionicons/icons';
+import { Renglon, Rotulo, Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * "Esto ya está decidido" — la cabecera de un ajuste que entró en el cálculo.
@@ -31,22 +33,22 @@ const AjusteAsentado = ({ resumen, onAbrir }) => {
     });
 
     return (
-        <IonItem lines="full">
+        <Renglon lines="full">
             <IonIcon slot="start" icon={lockClosedOutline} color="medium" />
-            <IonLabel className="ion-text-wrap">
+            <Rotulo className="ion-text-wrap">
                 {/* Lo que se eligió, con todas sus letras. Un campo bloqueado
                     que no dice su valor solo estorba. */}
                 {resumen}
-                <IonNote>
+                <Nota>
                     Con esto se hizo tu propuesta. Cambiarlo obliga a volver a
                     dimensionar.
-                </IonNote>
-            </IonLabel>
-            <IonButton slot="end" size="small" fill="clear" onClick={abrir}>
-                <IonIcon slot="start" icon={createOutline} />
+                </Nota>
+            </Rotulo>
+            <Boton variante="claro" tam="sm" icono={createOutline} slot="end" onClick={abrir}>
+                
                 Cambiar
-            </IonButton>
-        </IonItem>
+            </Boton>
+        </Renglon>
     );
 };
 

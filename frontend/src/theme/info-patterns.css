@@ -301,23 +301,9 @@ ion-list-header > ion-badge {
   color: var(--text-muted);
 }
 
-/* ── Etiquetas de IonToggle: que envuelvan ───────────────────────────────────
-   Ionic pone `white-space: nowrap` + `text-overflow: ellipsis` en el envoltorio
-   de la etiqueta del toggle (`.label-text-wrapper`, dentro de su shadow DOM).
-   Con textos cortos en inglés se nota poco; en español, con títulos como
-   "Mostrar capa de datos" o "Reducir movimiento", el título se cortaba a media
-   palabra mientras la descripción de debajo sí envolvía — porque `.prefs-hint`
-   ya traía `white-space: normal` por su cuenta. Quedaba un bloque incoherente.
-
-   Se llega por `::part(label)`, que es la parte que Ionic expone justo para
-   esto (junto con `track` y `handle`). No hay otra forma desde fuera.
-
-   Global y no acotado a un archivo: es el mismo problema en cualquier toggle
-   con etiqueta larga, y todas las de esta app lo son. Vale para las dos pieles
-   — el `nowrap` viene del CSS común de Ionic, no de una piel. */
-ion-toggle::part(label) {
-    white-space: normal;
-}
+/* (Aquí se destapaba el `nowrap` de la etiqueta de `ion-toggle` con
+   `::part(label)`. Ya no hay ion-toggle: el SquishSwitch de components/bits/
+   lleva la etiqueta como texto normal, que envuelve sola.) */
 
 /* ── Valores numéricos / coordenadas: siempre tabular ────────────────────── */
 .mono {

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { IonSearchbar, IonButton, IonIcon, IonNote } from '@ionic/react';
+import { IonSearchbar } from '@ionic/react';
 import './PanelDeBusqueda.css';
+import { Nota } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * El buscador de escritorio, con sus herramientas al lado.
@@ -79,27 +81,19 @@ const PanelDeBusqueda = ({
             </div>
 
             {valor !== '' && resultados !== null && (
-                <IonNote className="panel-busqueda__cuenta">
+                <Nota className="panel-busqueda__cuenta">
                     {resultados === 0
                         ? 'Nada coincide'
                         : `${resultados} ${resultados === 1 ? 'resultado' : 'resultados'}`}
-                </IonNote>
+                </Nota>
             )}
 
             {herramientas.length > 0 && (
                 <div className="panel-busqueda__herramientas">
                     {herramientas.map((h) => (
-                        <IonButton
-                            key={h.texto}
-                            size="small"
-                            fill={h.activo ? 'solid' : 'clear'}
-                            onClick={h.onClick}
-                            title={h.ayuda ?? h.texto}
-                            aria-pressed={h.activo != null ? Boolean(h.activo) : undefined}
-                        >
-                            {h.icono && <IonIcon slot="start" icon={h.icono} />}
+                        <Boton tam="sm" icono={h.icono} key={h.texto} variante={h.activo ? 'principal' : 'claro'} onClick={h.onClick} title={h.ayuda ?? h.texto} aria-pressed={h.activo != null ? Boolean(h.activo) : undefined}>
                             {h.texto}
-                        </IonButton>
+                        </Boton>
                     ))}
                 </div>
             )}

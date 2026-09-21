@@ -1,0 +1,274 @@
+/* Dock (adaptado de React Bits). Ver Dock.jsx.
+ *
+ * Todo por tokens y con los gestos de la capa de identidad
+ * (theme/identidad.css): el filo teñido de marca (`--id-filo`), el tinte de
+ * toque (`--id-toque`) y el anillo de foco (`--id-foco`).
+ *
+ * `translate` aquí SÍ: la navegación es la excepción a la regla de "cero
+ * translate" (§1.4 del sistema de diseño), decidido con el usuario. */
+
+:root {
+    /* Lo que tapa el Dock del teléfono, contando su margen: el contenido
+       añade esto al final de su scroll (desktop-nav.css) para que la última
+       fila se pueda subir por encima del Dock. No es una franja: la pantalla
+       sigue siendo entera y el contenido pasa por debajo. */
+    --dock-reserva: 80px;
+    /* Ancho de la barra lateral de escritorio: el icono aumentado (70) +
+       aire. */
+    --dock-ancho: 90px;
+}
+
+.bits-dock {
+    z-index: 900;
+    pointer-events: none;
+}
+
+.bits-dock__panel {
+    pointer-events: auto;
+    display: flex;
+    gap: 10px;
+    /* El dedo manda: sin esto el navegador se queda el arrastre para hacer
+       scroll y corta el "mantener y arrastrar" de la lupa. */
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.bits-dock__hueco,
+.bits-dock__grupo {
+    display: flex;
+    gap: 10px;
+}
+
+/* ── Teléfono: flotante abajo ─────────────────────────────────────────── */
+.bits-dock--horizontal {
+    position: fixed;
+    left: 50%;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.bits-dock--horizontal.bits-dock--oculto {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.92);
+}
+
+.bits-dock--horizontal .bits-dock__panel {
+    align-items: flex-end;
+    height: calc(var(--dock-tam) + 16px);
+    padding: 0 8px 8px;
+    border-radius: 18px;
+    background: var(--surface-raised);
+    border: 1px solid var(--id-filo, var(--border-light));
+    box-shadow: var(--shadow-lg, var(--shadow-sm));
+}
+
+.bits-dock--horizontal .bits-dock__hueco {
+    align-items: flex-end;
+}
+
+/* ── Escritorio: barra lateral a todo lo alto ─────────────────────────── */
+.bits-dock--vertical {
+    position: relative;
+    /* El ancho sigue al icono (encoge con el alto disponible, Dock.jsx). */
+    --dock-ancho: calc(var(--dock-aumento) + 20px);
+    flex: 0 0 var(--dock-ancho);
+    width: var(--dock-ancho);
+    height: 100%;
+}
+
+.bits-dock--vertical .bits-dock__panel {
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    height: 100%;
+    padding: 12px 0;
+    background: var(--surface-nav, var(--surface-raised));
+    border-inline-end: 1px solid var(--id-filo, var(--border-light));
+}
+
+.bits-dock--vertical .bits-dock__grupo,
+.bits-dock--vertical .bits-dock__hueco {
+    flex-direction: column;
+    align-items: center;
+}
+
+/* ── Separador ────────────────────────────────────────────────────────── */
+.bits-dock__separador {
+    background: var(--border-light);
+}
+
+.bits-dock--horizontal .bits-dock__separador {
+    align-self: stretch;
+    width: 1px;
+    margin: 6px 3px;
+}
+
+.bits-dock--vertical .bits-dock__separador {
+    width: 60%;
+    height: 1px;
+    margin: 4px 0;
+}
+
+/* ── Botones ──────────────────────────────────────────────────────────── */
+/* Cada icono es una loseta, como en el original (`dock-item`): fondo y
+   filo propios dentro del panel. */
+.bits-dock__item {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border-light);
+    padding: 0;
+    border-radius: 12px;
+    background: var(--surface-sunken, var(--surface-raised));
+    color: var(--text-secondary);
+    cursor: pointer;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.bits-dock__item ion-icon {
+    /* El icono crece con el botón (la lupa): siempre la mitad de su lado. */
+    width: 50%;
+    height: 50%;
+    pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .bits-dock__item:hover {
+        background: var(--id-toque, var(--tint-primary));
+    }
+}
+
+.bits-dock__item:focus-visible {
+    box-shadow: 0 0 0 2px var(--id-foco, var(--ion-color-primary));
+}
+
+.bits-dock__item--activo {
+    border-color: color-mix(in srgb, var(--ion-color-primary) 25%, transparent);
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+}
+
+/* El punto del activo: una señal que se ve aunque el color no se distinga
+   (daltonismo, alto contraste). Abajo en horizontal, a la izquierda en
+   vertical — del lado del borde de la pantalla, como un indicador. */
+.bits-dock__item--activo::after {
+    content: '';
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.bits-dock--horizontal .bits-dock__item--activo::after {
+    bottom: 4px;
+    left: 50%;
+    margin-left: -2px;
+}
+
+.bits-dock--vertical .bits-dock__item--activo::after {
+    left: 4px;
+    top: 50%;
+    margin-top: -2px;
+}
+
+/* El «+» de nueva parcela: la acción, no un sitio. Lleno de marca y algo
+   más chico que los destinos (pedido: "para que destaque, más pequeño"). */
+.bits-dock__item--destacado {
+    scale: 0.82;
+    border-color: transparent;
+    background: var(--ion-color-primary);
+    color: var(--ion-color-primary-contrast);
+    border-radius: 50%;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .bits-dock__item--destacado:hover {
+        background: var(--ion-color-primary-shade, var(--ion-color-primary));
+    }
+}
+
+.bits-dock__insignia {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: var(--radius-pill, 999px);
+    background: var(--ion-color-danger);
+    color: var(--ion-color-danger-contrast);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+}
+
+/* La etiqueta (DockLabel del original): hija del icono, encima en
+   horizontal, a la derecha en vertical, con su flecha CENTRADA porque se
+   mueve con el icono. El centrado lo pone motion (`x`/`y: '-50%'`). */
+.bits-dock__etiqueta {
+    position: absolute;
+    z-index: 2;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: var(--text-strong);
+    color: var(--surface-raised);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.bits-dock--horizontal .bits-dock__etiqueta {
+    bottom: calc(100% + 4px);
+    left: 50%;
+}
+
+.bits-dock--vertical .bits-dock__etiqueta {
+    left: 100%;
+    top: 50%;
+}
+
+.bits-dock__etiqueta::after {
+    content: '';
+    position: absolute;
+    border: 5px solid transparent;
+}
+
+.bits-dock--horizontal .bits-dock__etiqueta::after {
+    top: 100%;
+    left: 50%;
+    margin-left: -5px;
+    border-top-color: var(--text-strong);
+}
+
+.bits-dock--vertical .bits-dock__etiqueta::after {
+    right: 100%;
+    top: 50%;
+    margin-top: -5px;
+    border-right-color: var(--text-strong);
+}
+
+/* Alto contraste: superficie sólida y bordes firmes, como el resto. */
+.ion-palette-high-contrast .bits-dock__panel {
+    border-color: var(--border-strong);
+    box-shadow: none;
+}
+
+/* Si ni con los iconos a 32 px cabe (Dock.jsx, `bits-dock--desborda`), la
+   barra se desliza en vez de cortar el último. Solo entonces: el desplazamiento
+   recorta también de lado, y las etiquetas salen a la derecha. */
+.bits-dock--desborda .bits-dock__panel {
+    justify-content: flex-start;
+    overflow-y: auto;
+    scrollbar-width: none;
+}

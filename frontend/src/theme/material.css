@@ -347,18 +347,14 @@ html.md ion-toolbar.toolbar-segment ion-segment-button.ion-focused {
 }
 
 /* ── 8. Sheets y overlays ────────────────────────────────────────────────────
-   Mismo criterio que cards/paneles (§2) y el toolbar del segmento (§7.b):
-   esquina cuadrada en Android, sin --radius-*. */
-html.md ion-modal {
-    --border-radius: 0;
-}
+   Ya no se cuadran aquí: llevan el lenguaje del kit en overlays-bits.css. */
 
 /* ── 9. Chips ────────────────────────────────────────────────────────────────
    Los chips de MD3 son algo más cuadrados que la píldora de iOS. Se aplica
    solo a los chips de datos; los `.chip-tint` de estado siguen siendo píldora
    porque ahí la forma es la que comunica "esto es una etiqueta". */
-html.md ion-chip:not(.chip-tint):not(.map-chip) {
-    --border-radius: var(--radius-sm);
+html.md .pastilla:not(.chip-tint) {
+    border-radius: var(--radius-sm);
 }
 
 /* ── 10. El mapa, en Material ─────────────────────────────────────────────────
@@ -397,16 +393,8 @@ html.md .vertice-rotulo--ultimo {
     box-shadow: var(--shadow-sm);
 }
 
-/* Chips de coordenadas: en MD3 un "assist chip" es un rectángulo de 8dp, no una
-   píldora. */
-html.md .map-chip {
-    border-radius: 8px;
-}
-
-/* Controles del mapa (zoom, brújula, capas) y los del pintor del mini-mapa:
-   superficie opaca elevada, sin el borde de 1px que es el recurso de iOS. */
-html.md .maplibregl-ctrl-group,
-html.md .map-fab-stack,
+/* Los del pintor del mini-mapa: superficie opaca elevada. (Los controles del
+   mapa ya no se tocan aquí: llevan el lenguaje del HUD en MapView.css.) */
 html.md .pintor__control {
     border: 0;
     box-shadow: var(--shadow-md);

@@ -1,8 +1,11 @@
 import { forwardRef, useImperativeHandle, useState, useMemo } from 'react';
-import { IonButton, IonInput, IonSelect, IonSelectOption, IonNote, IonIcon } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { alertCircle, closeOutline, createOutline } from 'ionicons/icons';
 import './EditarUsuarioPanel.css';
 import { confirmarDescarte } from '../utils/confirmarDescarte';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { Nota, Campo } from './bits/Seccion';
+import Boton from './bits/Boton';
 
 /**
  * Edición de un usuario, DENTRO de la propia lista.
@@ -109,67 +112,43 @@ const EditarUsuarioPanel = forwardRef(({
                             {/* A quién editas. Equivocarse de persona es el error
                                 caro de esta pantalla, así que va primero. */}
                             <p className="panel-edicion__quien">{usuario.email}</p>
-                            <IonButton
-                                fill="clear"
-                                size="small"
-                                className="sin-medallon"
-                                aria-label="Cerrar la edición"
-                                onClick={cerrarConAviso}
-                            >
-                                <IonIcon slot="icon-only" icon={closeOutline} />
-                            </IonButton>
+                            <Boton variante="claro" tam="sm" icono={closeOutline} className="sin-medallon" aria-label="Cerrar la edición" onClick={cerrarConAviso} />
                         </header>
 
                         <div className={`panel-edicion__campos${soloLectura ? ' panel-edicion__campos--lectura' : ''}`}>
                             <label className="campo">
                                 <span className="campo__etiqueta">Nombre</span>
-                                <IonInput
-                                    disabled={soloLectura}
-                                    value={form.nombre}
-                                    maxlength={150}
-                                    onIonInput={set('nombre')}
-                                    className={!soloLectura && nombreVacio ? 'ion-invalid ion-touched' : ''}
-                                />
+                                <Campo disabled={soloLectura} value={form.nombre} maxLength={150} onIonInput={set('nombre')} className={!soloLectura && nombreVacio ? 'ion-invalid ion-touched' : ''} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido paterno</span>
-                                <IonInput disabled={soloLectura} value={form.apellidoPaterno} maxlength={100} onIonInput={set('apellidoPaterno')} />
+                                <Campo disabled={soloLectura} value={form.apellidoPaterno} maxLength={100} onIonInput={set('apellidoPaterno')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Apellido materno</span>
-                                <IonInput disabled={soloLectura} value={form.apellidoMaterno} maxlength={100} onIonInput={set('apellidoMaterno')} />
+                                <Campo disabled={soloLectura} value={form.apellidoMaterno} maxLength={100} onIonInput={set('apellidoMaterno')} />
                             </label>
 
                             <label className="campo">
                                 <span className="campo__etiqueta">Correo</span>
-                                <IonInput
-                                    type="email"
-                                    inputmode="email"
-                                    autocapitalize="off"
-                                    disabled={soloLectura}
-                                    value={form.email}
-                                    maxlength={254}
-                                    onIonInput={set('email')}
-                                />
+                                <Campo type="email" inputMode="email" autoCapitalize="off" disabled={soloLectura} value={form.email} maxLength={254} onIonInput={set('email')} />
                             </label>
 
                             {/* El rol, ELEGIDO. Antes se tecleaba a mano. */}
                             <label className="campo campo--select">
                                 <span className="campo__etiqueta">Rol</span>
-                                <IonSelect
+                                <GlideSelect
                                     value={form.rol}
                                     placeholder="Sin rol asignado"
-                                    interface="action-sheet"
-                                    cancelText="Cancelar"
                                     disabled={soloLectura}
                                     onIonChange={set('rol')}
                                 >
                                     {opciones.map((r) => (
-                                        <IonSelectOption key={r} value={r}>{r}</IonSelectOption>
+                                        <Opcion key={r} value={r}>{r}</Opcion>
                                     ))}
-                                </IonSelect>
+                                </GlideSelect>
                             </label>
                         </div>
 
@@ -181,47 +160,35 @@ const EditarUsuarioPanel = forwardRef(({
                         )}
 
                         <div className="panel-edicion__pie">
-                            <IonNote className="panel-edicion__nota">
+                            <Nota className="panel-edicion__nota">
                                 {soloLectura
                                     ? 'Solo lectura. Da en Editar para cambiar algo.'
                                     : 'Se guarda solo lo que cambies.'}
-                            </IonNote>
+                            </Nota>
                             <div className="panel-edicion__acciones">
                                 {soloLectura ? (
                                     <>
-                                        <IonButton fill="clear" size="small" onClick={cerrarConAviso}>Cerrar</IonButton>
-                                        <IonButton size="small" onClick={() => setEditando(true)}>
-                                            <IonIcon slot="start" icon={createOutline} />
+                                        <Boton variante="claro" tam="sm" onClick={cerrarConAviso}>Cerrar</Boton>
+                                        <Boton tam="sm" icono={createOutline} onClick={() => setEditando(true)}>
+                                            
                                             Editar
-                                        </IonButton>
+                                        </Boton>
                                     </>
                                 ) : (
                                     <>
                                         {/* Cancelar vuelve a LECTURA, no cierra: se
                                             descarta la edición sin perder de vista
                                             a quién se estaba mirando. */}
-                                        <IonButton
-                                            fill="clear"
-                                            size="small"
-                                            // Volver a lectura DESCARTA lo escrito, así que pasa
-                                            // por el mismo aviso que cerrar. Y se reponen los
-                                            // valores de arranque: sin eso, al dar "Editar" otra
-                                            // vez reaparecía lo que se acababa de descartar.
-                                            onClick={async () => {
+                                        <Boton variante="claro" tam="sm" onClick={async () => {
                                                 if (hayCambios && !(await confirmarDescarte())) return;
                                                 setForm(inicial);
                                                 setEditando(false);
-                                            }}
-                                        >
+                                            }}>
                                             Cancelar
-                                        </IonButton>
-                                        <IonButton
-                                            size="small"
-                                            disabled={nombreVacio}
-                                            onClick={() => onGuardar(form)}
-                                        >
+                                        </Boton>
+                                        <Boton tam="sm" disabled={nombreVacio} onClick={() => onGuardar(form)}>
                                             Guardar
-                                        </IonButton>
+                                        </Boton>
                                     </>
                                 )}
                             </div>

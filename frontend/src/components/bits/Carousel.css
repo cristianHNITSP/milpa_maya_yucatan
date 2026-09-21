@@ -1,0 +1,99 @@
+/* Carousel (adaptado de React Bits). Ver Carousel.jsx. Tokens: la caja y las
+   tarjetas son losetas del kit (superficie, filo claro); el giro 3D sale de
+   `rotateY` y se apaga con reducir movimiento. */
+.carrusel {
+    position: relative;
+    overflow: hidden;
+    padding: 16px;
+    border-radius: 18px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+    outline: none;
+}
+
+.carrusel:focus-visible {
+    box-shadow: 0 0 0 2px var(--id-foco, var(--ion-color-primary));
+}
+
+.carrusel__pista {
+    display: flex;
+    touch-action: pan-y;
+}
+
+.carrusel__item {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 132px;
+    padding: 16px;
+    border-radius: 12px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border-light);
+    overflow: hidden;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.carrusel__item:active {
+    cursor: grabbing;
+}
+
+.carrusel__icono {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+    font-size: 1.05rem;
+}
+
+.carrusel__titulo {
+    margin: 0 0 4px;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.carrusel__texto {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.carrusel__puntos {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.carrusel__punto {
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--border);
+    cursor: pointer;
+    transition: background-color 150ms;
+}
+
+.carrusel__punto[data-on] {
+    background: var(--ion-color-primary);
+}
+
+.carrusel__punto:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+.ion-palette-high-contrast .carrusel,
+.ion-palette-high-contrast .carrusel__item {
+    border-color: var(--border-strong);
+}

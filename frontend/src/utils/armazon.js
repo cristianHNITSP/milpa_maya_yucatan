@@ -96,6 +96,10 @@ export function altoDeArmazon() {
     return document.documentElement?.clientHeight || window.innerHeight || CORTE_ALTO;
 }
 
+/** ¿Falta ALTO (teléfono tumbado)? El raíl vertical con todos sus iconos
+ *  no cabe: quien lo pinta quita lo prescindible (el «+», Dock). */
+export const esArmazonBajo = () => altoDeArmazon() < CORTE_ALTO;
+
 /**
  * Decisión con histéresis. Se entra al armazón de raíl por DOS caminos:
  *

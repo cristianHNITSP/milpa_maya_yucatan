@@ -1,11 +1,9 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import {
-    IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonContent,
-    IonFooter, IonProgressBar,
-    IonList, IonLabel, IonItem, IonInput, IonSelect, IonSelectOption, IonSkeletonText, IonCheckbox,
-    IonNote, IonIcon, IonSpinner, IonChip, useIonAlert,
-} from '@ionic/react';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline } from 'ionicons/icons';
+import { Hueso } from './LoadingSkeletons';
+import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
+import Boton from './bits/Boton';
+import SpringCheck from './bits/SpringCheck';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import CuadriculaPozo from './CuadriculaPozo';
 import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
@@ -16,12 +14,17 @@ import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import PasoRiegoCultivos from './PasoRiegoCultivos';
 import PasoSeparacionGoteros from './PasoSeparacionGoteros';
+import Stepper from './bits/Stepper';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
 import {
     celdasMecate, microceldasBorde, hojasVisibles, normalizarExpandidas,
 } from '../utils/rejillaMecates';
 import { lugarCercano } from '../utils/lugarCercano';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
+import GlideSelect, { Opcion } from './bits/GlideSelect';
+import Pastilla from './bits/Pastilla';
+import { Seccion, Renglon, Rotulo, Nota, Campo } from './bits/Seccion';
+import LatticeLoader from './bits/LatticeLoader';
 
 // El catálogo de cultivos (con su color y su Kc) vive en utils/cultivos.js.
 // Los métodos de riego (con su aprovechamiento) vienen del mismo catálogo
@@ -1040,8 +1043,8 @@ const NuevaParcelaModal = ({
                             cualquier paso existe, pero por el gesto de bajar la
                             hoja — ver `breakpoints` más abajo. */}
                         {paso === 1
-                            ? <IonButton onClick={salir}>Cancelar</IonButton>
-                            : <IonButton onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</IonButton>}
+                            ? <Boton variante="claro" onClick={salir}>Cancelar</Boton>
+                            : <Boton variante="claro" icono={chevronBack} onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</Boton>}
                     </IonButtons>
                     <IonTitle>
                         {PASOS[paso - 1].titulo}
@@ -1063,17 +1066,23 @@ const NuevaParcelaModal = ({
                         la forma. */}
                     {esModoIOS() && (
                         <IonButtons slot="end">
-                            <IonButton strong disabled={!puedeSeguir || guardando} onClick={avanzar}>
+                            <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir} onClick={avanzar} data-chispa>
                                 {esUltimo && guardando ? 'Guardando…' : textoAccion}
-                            </IonButton>
+                            </Boton>
                         </IonButtons>
                     )}
                 </IonToolbar>
-                {/* Progreso con el componente nativo (§1.5), no con puntos o
-                    barras dibujadas a mano. Debajo del toolbar es donde iOS y
-                    Material lo ponen, y así ocupa alto solo mientras hace
-                    falta. */}
-                <IonProgressBar value={paso / PASOS.length} />
+                {/* Progreso: los pasos de React Bits (bits/Stepper), decidido
+                    con el usuario en lugar del IonProgressBar. Dice cuántos
+                    hay, cuál toca y cuáles están hechos, y un paso hecho se
+                    puede tocar para volver a él (adelante, solo con
+                    "Continuar": ahí se valida). */}
+                <Stepper
+                    pasos={PASOS}
+                    actual={paso}
+                    etiqueta="Pasos del alta de la parcela"
+                    onIrA={(n) => { setSentido('atras'); setPaso(n); }}
+                />
             </IonHeader>
 
             <IonContent>
@@ -1090,28 +1099,28 @@ const NuevaParcelaModal = ({
                     ajusta a lo que escriba. */}
                 {paso === 1 && (
                     <div key="paso1" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
-                        <IonList inset>
-                            <IonItem>
+                        <Seccion>
+                            <Renglon>
                                 <IonIcon slot="start" icon={resizeOutline} color="primary" />
-                                <IonLabel>Superficie</IonLabel>
-                                <IonNote slot="end" style={{ fontWeight: 700 }}>{textoMecates(area)}</IonNote>
-                            </IonItem>
-                            <IonItem>
+                                <Rotulo>Superficie</Rotulo>
+                                <Nota slot="end" style={{ fontWeight: 700 }}>{textoMecates(area)}</Nota>
+                            </Renglon>
+                            <Renglon>
                                 <IonIcon slot="start" icon={leafOutline} color="medium" />
-                                <IonLabel>Equivale a</IonLabel>
-                                <IonNote slot="end">{textoArea(area)}</IonNote>
-                            </IonItem>
-                            <IonItem lines="none">
+                                <Rotulo>Equivale a</Rotulo>
+                                <Nota slot="end">{textoArea(area)}</Nota>
+                            </Renglon>
+                            <Renglon lines="none">
                                 <IonIcon slot="start" icon={locationOutline} color="medium" />
-                                <IonLabel>Esquinas marcadas</IonLabel>
-                                <IonNote slot="end">{vertices.length}</IonNote>
-                            </IonItem>
-                        </IonList>
+                                <Rotulo>Esquinas marcadas</Rotulo>
+                                <Nota slot="end">{vertices.length}</Nota>
+                            </Renglon>
+                        </Seccion>
 
-                        <IonNote className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
+                        <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
                             Comprueba que es la tierra que querías marcar. En el
                             siguiente paso repartes qué se siembra en cada mecate.
-                        </IonNote>
+                        </Nota>
 
                         {/* Qué se le va a calcular a esa tierra, dibujado. Aquí
                             y no en el paso final: es el momento en que el
@@ -1188,7 +1197,7 @@ const NuevaParcelaModal = ({
                                     que hoy en el caso normal). */}
                                 <div className="paso-pozo__zonas" role="tablist" aria-label="Zona de riego">
                                     {[{ numero: 1 }, ...zonasExtra].map(({ numero }) => (
-                                        <IonChip
+                                        <Pastilla
                                             key={numero}
                                             role="tab"
                                             aria-selected={zonaActiva === numero}
@@ -1196,18 +1205,18 @@ const NuevaParcelaModal = ({
                                             className={`chip-tint${zonaActiva === numero ? ' chip-tint--primary' : ''}`}
                                             onClick={() => setZonaActiva(numero)}
                                         >
-                                            <IonLabel>Zona {numero}</IonLabel>
-                                        </IonChip>
+                                            Zona {numero}
+                                        </Pastilla>
                                     ))}
-                                    <IonChip outline onClick={anexarZona}>
+                                    <Pastilla onClick={anexarZona}>
                                         <IonIcon icon={addOutline} />
-                                        <IonLabel>Anexar otra infraestructura</IonLabel>
-                                    </IonChip>
+                                        Anexar otra infraestructura
+                                    </Pastilla>
                                     {zonaActiva !== 1 && (
-                                        <IonChip outline color="danger" onClick={quitarZonaActiva}>
+                                        <Pastilla color="danger" onClick={quitarZonaActiva}>
                                             <IonIcon icon={closeOutline} />
-                                            <IonLabel>Quitar Zona {zonaActiva}</IonLabel>
-                                        </IonChip>
+                                            Quitar Zona {zonaActiva}
+                                        </Pastilla>
                                     )}
                                 </div>
                                 <CuadriculaPozo
@@ -1238,32 +1247,31 @@ const NuevaParcelaModal = ({
                                     en cuanto se toca el mapa, la distancia se
                                     mide del dibujo y esto desaparece. */}
                                 {zonaActiva === 1 && !puntoEquipo && (
-                                    <IonList inset className="paso-pozo__sin-marcar">
-                                        <IonItem lines="none">
-                                            <IonLabel className="ion-text-wrap">
+                                    <Seccion className="paso-pozo__sin-marcar">
+                                        <Renglon lines="none">
+                                            <Rotulo className="ion-text-wrap">
                                                 ¿No sabes dónde marcarlo?
-                                                <IonNote className="prefs-hint">
+                                                <Nota className="prefs-hint">
                                                     Elige qué tan lejos está y lo usamos para la
                                                     bomba. El equipo del mapa será un ejemplo a esa
                                                     distancia hasta que lo marques.
-                                                </IonNote>
-                                            </IonLabel>
-                                            <IonSelect
+                                                </Nota>
+                                            </Rotulo>
+                                            <GlideSelect
                                                 slot="end"
                                                 aria-label="Distancia al pozo"
-                                                interface="popover"
                                                 placeholder="Elige"
                                                 value={distanciaPozo ?? undefined}
                                                 onIonChange={(e) => setDistanciaPozo(e.detail.value ?? null)}
                                             >
                                                 {DISTANCIAS_POZO.map((d) => (
-                                                    <IonSelectOption key={d.valor} value={String(d.valor)}>
+                                                    <Opcion key={d.valor} value={String(d.valor)}>
                                                         {`${d.etiqueta} · ${d.valor} m`}
-                                                    </IonSelectOption>
+                                                    </Opcion>
                                                 ))}
-                                            </IonSelect>
-                                        </IonItem>
-                                    </IonList>
+                                            </GlideSelect>
+                                        </Renglon>
+                                    </Seccion>
                                 )}
                             </>
                         )}
@@ -1318,9 +1326,9 @@ const NuevaParcelaModal = ({
                                     igual, no hay nada que repartir, y
                                     dejarlo a la vista invita a tocar algo
                                     que no va a contar. */}
-                                <IonList className="alta-parcela__lista">
-                                    <IonItem lines={mismoParaTodos ? 'full' : 'none'}>
-                                        <IonCheckbox
+                                <Seccion className="alta-parcela__lista">
+                                    <Renglon lines={mismoParaTodos ? 'full' : 'none'}>
+                                        <SpringCheck
                                             checked={mismoParaTodos}
                                             onIonChange={(e) => {
                                                 const marcado = e.detail.checked;
@@ -1334,23 +1342,21 @@ const NuevaParcelaModal = ({
                                             }}
                                         >
                                             Regar todos los cultivos igual
-                                        </IonCheckbox>
-                                    </IonItem>
+                                        </SpringCheck>
+                                    </Renglon>
 
                                     {mismoParaTodos && (
-                                        <IonItem lines="none">
+                                        <Renglon lines="none">
                                             {(cargandoCatalogos || metodosRiego.length === 0) ? (
-                                                <IonLabel>
-                                                    <IonSkeletonText animated style={{ width: '18%', height: 11, marginBottom: 8 }} />
-                                                    <IonSkeletonText animated style={{ width: '55%', height: 17 }} />
-                                                </IonLabel>
+                                                <span className="esqueleto__textos">
+                                                    <Hueso ancho="18%" alto={11} />
+                                                    <Hueso ancho="55%" alto={17} />
+                                                </span>
                                             ) : (
-                                                <IonSelect
+                                                <GlideSelect
                                                     label="Con qué se riega todo"
                                                     labelPlacement="stacked"
                                                     placeholder="Elige el método"
-                                                    cancelText="Cancelar"
-                                                    okText="Aceptar"
                                                     value={metodoRiegoId}
                                                     onIonChange={(e) => setMetodoRiegoId(e.detail.value)}
                                                 >
@@ -1358,13 +1364,13 @@ const NuevaParcelaModal = ({
                                                         mañana se da de alta un método nuevo
                                                         desde el panel, aparece sin tocar código. */}
                                                     {metodosRiego.map((m) => (
-                                                        <IonSelectOption key={m.id} value={m.id}>{m.nombre}</IonSelectOption>
+                                                        <Opcion key={m.id} value={m.id}>{m.nombre}</Opcion>
                                                     ))}
-                                                </IonSelect>
+                                                </GlideSelect>
                                             )}
-                                        </IonItem>
+                                        </Renglon>
                                     )}
-                                </IonList>
+                                </Seccion>
 
                                 {/* El reparto por cultivo se oculta con el
                                     atajo marcado: si todo se riega igual, no
@@ -1398,19 +1404,18 @@ const NuevaParcelaModal = ({
                 {/* ── 5. Datos de la parcela ─────────────────────────────── */}
                 {paso === 5 && (
                     <div key="paso5" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
-                        <IonList inset>
-                            <IonItem>
-                                <IonInput
+                        <Seccion>
+                            <Renglon>
+                                <Campo
                                     label="Nombre"
-                                    labelPlacement="stacked"
                                     placeholder="Por ejemplo, Parcela del cenote"
                                     value={nombre}
                                     onIonInput={(e) => setNombre(e.detail.value)}
-                                    maxlength={40}
-                                    autocapitalize="sentences"
+                                    maxLength={40}
+                                    autoCapitalize="sentences"
                                 />
-                            </IonItem>
-                            <IonItem lines="none">
+                            </Renglon>
+                            <Renglon lines="none">
                                 {/* SOLO LECTURA: sale de la geocodificación inversa
                                     sobre las coordenadas que se acaban de
                                     trazar, así que ya está resuelto y no hay
@@ -1419,21 +1424,20 @@ const NuevaParcelaModal = ({
                                     corresponderse con el punto marcado, que es
                                     de donde salen los datos de clima del
                                     dimensionamiento. */}
-                                <IonInput
+                                <Campo
                                     label="Municipio"
-                                    labelPlacement="stacked"
                                     placeholder={municipio === null ? 'Buscando…' : 'Sin determinar'}
                                     value={municipio ?? ''}
-                                    readonly
+                                    readOnly
                                 />
-                                {municipio === null && <IonSpinner slot="end" name="dots" />}
-                            </IonItem>
-                        </IonList>
+                                {municipio === null && <LatticeLoader soloGlifo cellSize={4} slot="end" />}
+                            </Renglon>
+                        </Seccion>
 
-                        <IonNote className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
+                        <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
                             Se guarda en este dispositivo. Todavía no se calcula el sistema de
                             riego; eso es un paso aparte.
-                        </IonNote>
+                        </Nota>
                     </div>
                 )}
                 {/* En iOS la acción vive arriba y no hay pie donde explicar por
@@ -1441,9 +1445,9 @@ const NuevaParcelaModal = ({
                     contenido — cerca de lo que hay que completar, no de un
                     botón que está en la otra punta de la pantalla. */}
                 {esModoIOS() && !puedeSeguir && (
-                    <IonNote className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
+                    <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
                         {motivoBloqueo}
-                    </IonNote>
+                    </Nota>
                 )}
             </IonContent>
 
@@ -1453,19 +1457,22 @@ const NuevaParcelaModal = ({
             {!esModoIOS() && (
                 <IonFooter>
                     <IonToolbar>
-                        <IonButton
-                            expand="block"
-                            strong
-                            className="ion-margin-horizontal"
-                            disabled={!puedeSeguir || guardando}
-                            onClick={avanzar}
-                        >
-                            {esUltimo && guardando ? 'Guardando…' : textoAccion}
-                        </IonButton>
+                        <div className="ion-margin-horizontal">
+                            <Boton
+                                bloque
+                                destacado
+                                cargando={esUltimo && guardando}
+                                disabled={!puedeSeguir}
+                                onClick={avanzar}
+                                data-chispa
+                            >
+                                {esUltimo && guardando ? 'Guardando…' : textoAccion}
+                            </Boton>
+                        </div>
                         {!puedeSeguir && (
-                            <IonNote className="ion-margin-horizontal" style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}>
+                            <Nota className="ion-margin-horizontal" style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}>
                                 {motivoBloqueo}
-                            </IonNote>
+                            </Nota>
                         )}
                     </IonToolbar>
                 </IonFooter>

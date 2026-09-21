@@ -1,6 +1,7 @@
-import { IonButton, IonIcon } from '@ionic/react';
+
 import { closeOutline } from 'ionicons/icons';
 import './FilaDesplegable.css';
+import Boton from './bits/Boton';
 
 /**
  * Envoltorio de un panel que se despliega DENTRO de una lista (bajo su
@@ -18,15 +19,7 @@ const FilaDesplegable = ({ titulo, onCerrar, children, className = '' }) => (
         <div className="fila-desplegable__cab">
             <span className="fila-desplegable__titulo">{titulo}</span>
             {onCerrar && (
-                <IonButton
-                    fill="clear"
-                    size="small"
-                    className="sin-medallon"
-                    onClick={onCerrar}
-                    aria-label={`Cerrar ${titulo}`}
-                >
-                    <IonIcon slot="icon-only" icon={closeOutline} />
-                </IonButton>
+                <Boton variante="claro" tam="sm" icono={closeOutline} className="sin-medallon" onClick={onCerrar} aria-label={`Cerrar ${titulo}`} />
             )}
         </div>
         {children}

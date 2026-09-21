@@ -164,7 +164,7 @@
     color: var(--text-strong);
 }
 
-.horario__lluvia ion-label strong {
+.horario__lluvia .renglon__texto strong {
     color: var(--text-strong);
 }
 
@@ -213,4 +213,18 @@
     .horario__fila > :last-child {
         display: none;
     }
+}
+
+/* Los consejos (bits/Carousel), con el título de sección del kit. */
+.horario__consejos {
+    margin: 0 16px 16px;
+}
+
+.horario__consejos-titulo {
+    margin: 4px 0 10px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
 }

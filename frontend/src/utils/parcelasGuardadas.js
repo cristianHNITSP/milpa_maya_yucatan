@@ -489,9 +489,18 @@ let dibujoPedido = false;
 // que evita empezar a buscar la parcela desde el estado entero.
 let centroPedido = null;
 
+// Quien esté escuchando (MapPage, si ya está montado) atiende el pedido AL
+// MOMENTO. Sin esto, pedir "nueva parcela" estando YA en el mapa no hacía
+// nada: `router.push('/map')` no cambia de página y `useIonViewWillEnter`
+// —que es quien consume la bandera— nunca disparaba (reportado: "el + en el
+// mapa principal no se activa").
+const oyentesDibujo = new Set();
+export const onPedidoDibujo = (cb) => { oyentesDibujo.add(cb); return () => oyentesDibujo.delete(cb); };
+
 export const pedirModoDibujo = (centro = null) => {
     dibujoPedido = true;
     centroPedido = centro;
+    oyentesDibujo.forEach((cb) => cb());
 };
 
 export function consumirModoDibujo() {

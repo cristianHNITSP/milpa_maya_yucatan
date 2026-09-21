@@ -1,18 +1,19 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import {
-    IonList, IonListHeader, IonLabel, IonItem, IonInput, IonNote,
-    IonIcon, IonButton, IonSpinner, IonRadioGroup, IonRadio,
-} from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import Boton from './bits/Boton';
+import ScrubField from './bits/ScrubField';
 import {
     waterOutline, resizeOutline, informationCircleOutline, createOutline,
-    checkmarkCircleOutline,
-} from 'ionicons/icons';
+    checkmarkCircleOutline, saveOutline } from 'ionicons/icons';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { texturasSuelo } from '../utils/texturasSuelo';
 import { separacionesPreset } from '../utils/separacionesPreset';
 import { cultivoPorId } from '../utils/cultivos';
 import AjusteAsentado from './AjusteAsentado';
+import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import LatticeLoader from './bits/LatticeLoader';
 
 /**
  * Cuánta superficie moja el goteo — SIN pedir que se mida lo que no existe.
@@ -325,40 +326,40 @@ const RiegoMedidoPanel = forwardRef(({
     if (!esGoteo) return null;
 
     return (
-        <IonList inset>
-            <IonListHeader>
-                <IonLabel>Cuánto moja el goteo</IonLabel>
-            </IonListHeader>
+        <Seccion>
+            <SeccionTitulo>
+                <Rotulo>Cuánto moja el goteo</Rotulo>
+            </SeccionTitulo>
 
             {bloqueado && (
                 <AjusteAsentado resumen={resumenElegido} onAbrir={() => setAbierto(true)} />
             )}
 
             {!bloqueado && (
-            <IonItem lines="none">
+            <Renglon lines="none">
                 <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>
+                <Rotulo className="ion-text-wrap">
+                    <Nota>
                         El goteo no moja toda la parcela: moja una franja a lo
                         largo de cada manguera y entre franja y franja el suelo
                         queda seco. Regar solo esa parte es lo que abarata el
                         sistema, y por eso hay que saber cuánta es.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
             )}
 
             {bloqueado ? null : !midiendo ? (
                 <>
-                    <IonItem lines="none">
-                        <IonLabel className="ion-text-wrap">
+                    <Renglon lines="none">
+                        <Rotulo className="ion-text-wrap">
                             <h3>¿Cómo es tu tierra?</h3>
-                            <IonNote>
+                            <Nota>
                                 De esto depende cuánto se abre el agua a los
                                 lados de la manguera.
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
                     {/* El grupo NO se monta hasta tener la lista.
                         `ion-radio-group` reparte su `value` entre los
                         radios que existen EN ESE MOMENTO, y las texturas
@@ -383,40 +384,27 @@ const RiegoMedidoPanel = forwardRef(({
                         más molestan porque parece que el guardado falló
                         cuando lo que falla es el dibujo. */}
                     {texturas.length === 0 ? (
-                        <IonItem lines="none">
-                            <IonSpinner name="dots" slot="start" />
-                            <IonNote>Cargando los tipos de suelo…</IonNote>
-                        </IonItem>
+                        <Renglon lines="none">
+                            <LatticeLoader soloGlifo cellSize={4} slot="start" />
+                            <Nota>Cargando los tipos de suelo…</Nota>
+                        </Renglon>
                     ) : (
-                        <IonRadioGroup
+                        <GrupoRadio
                             key={`suelo-${texturas.length}-${parcela?.textura_suelo_id ?? 'sin'}`}
                             value={textura}
                             onIonChange={(e) => setTextura(e.detail.value)}
                         >
-                            {/* El texto va DENTRO del `IonRadio`, no al lado.
-                                Con la etiqueta como hermana (`slot="start"` en
-                                el radio y un `IonLabel` aparte) solo el círculo
-                                de 20 px respondía al toque: tocar el nombre del
-                                suelo o su descripción no seleccionaba nada.
-                                Reportado tal cual: "no basta con presionar,
-                                debe presionar exactamente la casilla".
-
-                                Metido dentro, el área pulsable es la fila
-                                entera — que es como Ionic 8 lo resuelve y como
-                                ya lo hace la lista de paletas de
-                                PreferenciasMenu.jsx. `labelPlacement="end"` +
-                                `justify="start"` conservan la maqueta de antes:
-                                el círculo a la izquierda y el texto a su
+                            {/* El texto va DENTRO de la `OpcionRadio`, no al
+                                lado: la fila ENTERA es el botón. Con la
+                                etiqueta como hermana solo el círculo respondía
+                                al toque. Reportado tal cual: "no basta con
+                                presionar, debe presionar exactamente la
+                                casilla". Círculo a la izquierda, texto a su
                                 derecha. */}
                             {texturas.map((t) => (
-                                <IonItem key={t.id}>
-                                    <IonRadio
-                                        value={t.id}
-                                        labelPlacement="end"
-                                        justify="start"
-                                        className="ion-text-wrap"
-                                    >
-                                        <IonLabel className="ion-text-wrap">
+                                <Renglon key={t.id}>
+                                    <OpcionRadio value={t.id}>
+                                        <Rotulo className="ion-text-wrap">
                                             {/* El nombre maya junto al genérico. No es
                                                 adorno: es el nombre con el que quien
                                                 trabaja esa tierra la reconoce, y el que
@@ -431,12 +419,12 @@ const RiegoMedidoPanel = forwardRef(({
                                                     </span>
                                                 )}
                                             </h3>
-                                            <IonNote>{t.como_se_reconoce}</IonNote>
-                                        </IonLabel>
-                                    </IonRadio>
-                                </IonItem>
+                                            <Nota>{t.como_se_reconoce}</Nota>
+                                        </Rotulo>
+                                    </OpcionRadio>
+                                </Renglon>
                             ))}
-                        </IonRadioGroup>
+                        </GrupoRadio>
                     )}
 
                     {/* Sin cultivo que sugiera una separación, se ofrece el
@@ -447,21 +435,21 @@ const RiegoMedidoPanel = forwardRef(({
                         nada. */}
                     {sepSugerida == null && (
                         <>
-                            <IonItem lines="none">
-                                <IonLabel className="ion-text-wrap">
+                            <Renglon lines="none">
+                                <Rotulo className="ion-text-wrap">
                                     <h3>¿Qué tan juntas van tus hileras?</h3>
-                                    <IonNote>
+                                    <Nota>
                                         De esto depende cuánta cinta hace falta.
-                                    </IonNote>
-                                </IonLabel>
-                            </IonItem>
+                                    </Nota>
+                                </Rotulo>
+                            </Renglon>
                             {separacionesDisponibles.length === 0 ? (
-                                <IonItem lines="none">
-                                    <IonSpinner name="dots" slot="start" />
-                                    <IonNote>Cargando…</IonNote>
-                                </IonItem>
+                                <Renglon lines="none">
+                                    <LatticeLoader soloGlifo cellSize={4} slot="start" />
+                                    <Nota>Cargando…</Nota>
+                                </Renglon>
                             ) : (
-                                <IonRadioGroup
+                                <GrupoRadio
                                     // El dato GUARDADO, no la selección en
                                     // curso: con el estado local la key
                                     // cambiaba en cada clic y el grupo se
@@ -473,21 +461,16 @@ const RiegoMedidoPanel = forwardRef(({
                                     onIonChange={(e) => setSeparacionPreset(e.detail.value)}
                                 >
                                     {separacionesDisponibles.map((s) => (
-                                        <IonItem key={s.id}>
-                                            <IonRadio
-                                                value={s.id}
-                                                labelPlacement="end"
-                                                justify="start"
-                                                className="ion-text-wrap"
-                                            >
-                                                <IonLabel className="ion-text-wrap">
+                                        <Renglon key={s.id}>
+                                            <OpcionRadio value={s.id}>
+                                                <Rotulo className="ion-text-wrap">
                                                     <h3>{s.nombre}</h3>
-                                                    <IonNote>{s.como_se_reconoce}</IonNote>
-                                                </IonLabel>
-                                            </IonRadio>
-                                        </IonItem>
+                                                    <Nota>{s.como_se_reconoce}</Nota>
+                                                </Rotulo>
+                                            </OpcionRadio>
+                                        </Renglon>
                                     ))}
-                                </IonRadioGroup>
+                                </GrupoRadio>
                             )}
                         </>
                     )}
@@ -495,9 +478,9 @@ const RiegoMedidoPanel = forwardRef(({
                     {/* Lo que se va a usar, dicho con todas sus letras: es una
                         estimación, y de dónde sale cada mitad. */}
                     {textura != null && (
-                        <IonItem lines="none">
+                        <Renglon lines="none">
                             <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
-                            <IonLabel className="ion-text-wrap">
+                            <Rotulo className="ion-text-wrap">
                                 <p>
                                     {/* Nunca un guion como "sin dato": §3.1
                                         del sistema de diseño lo prohíbe. Si
@@ -519,54 +502,51 @@ const RiegoMedidoPanel = forwardRef(({
                                             de la superficie</>
                                     )}.
                                 </p>
-                                <IonNote>
+                                <Nota>
                                     {dominante?.marco_siembra_nota
                                         ?? (sepSugerida != null
                                             ? 'La separación sale del marco de siembra de tu cultivo.'
                                             : 'La separación sale de lo que elegiste arriba.')}
                                     {' '}Es una estimación: si ya tienes el riego
                                     puesto, medirlo da un número mejor.
-                                </IonNote>
-                            </IonLabel>
-                        </IonItem>
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
                     )}
 
-                    <IonItem lines="none">
-                        <IonButton size="small" fill="clear" onClick={() => setMidiendo(true)}>
-                            <IonIcon slot="start" icon={createOutline} />
+                    <Renglon lines="none">
+                        <Boton variante="claro" tam="sm" icono={createOutline} onClick={() => setMidiendo(true)}>
                             Ya tengo el riego puesto, prefiero medir
-                        </IonButton>
-                    </IonItem>
+                        </Boton>
+                    </Renglon>
                 </>
             ) : (
                 <>
-                    <IonItem>
+                    <Renglon>
                         <IonIcon slot="start" icon={resizeOutline} color="primary" />
-                        <IonInput
-                            type="number" inputMode="decimal" step="0.05" min="0" max="20"
+                        {/* ScrubField (bits/): se arrastra para ajustar o se
+                            escribe. Vacío arranca en lo sugerido. */}
+                        <ScrubField
+                            step={0.05} min={0} max={20} unidad=" m"
                             label="De una manguera a la siguiente"
-                            labelPlacement="stacked"
-                            placeholder={sepSugerida ? `${sepSugerida}` : '0.75'}
+                            defaultValue={sepSugerida || 0.75}
                             value={separacion}
                             onIonInput={(e) => setSeparacion(e.detail.value)}
                         />
-                        <IonNote slot="end">m</IonNote>
-                    </IonItem>
-                    <IonItem>
+                    </Renglon>
+                    <Renglon>
                         <IonIcon slot="start" icon={waterOutline} color="primary" />
-                        <IonInput
-                            type="number" inputMode="decimal" step="0.05" min="0" max="20"
+                        <ScrubField
+                            step={0.05} min={0} max={20} unidad=" m"
                             label="Ancho de la franja mojada"
-                            labelPlacement="stacked"
-                            placeholder={anchoSugerido ? `${anchoSugerido}` : '0.40'}
+                            defaultValue={anchoSugerido || 0.4}
                             value={ancho}
                             onIonInput={(e) => setAncho(e.detail.value)}
                         />
-                        <IonNote slot="end">m</IonNote>
-                    </IonItem>
-                    <IonItem lines="none">
-                        <IonLabel className="ion-text-wrap">
-                            <IonNote>
+                    </Renglon>
+                    <Renglon lines="none">
+                        <Rotulo className="ion-text-wrap">
+                            <Nota>
                                 Riega un rato y mide en el suelo lo que se mojó a
                                 lo ancho, de un borde húmedo al otro.
                                 {fwMedida != null && (
@@ -574,14 +554,14 @@ const RiegoMedidoPanel = forwardRef(({
                                         <strong>{Math.round(fwMedida * 100)} %</strong>{' '}
                                         de la superficie.</>
                                 )}
-                            </IonNote>
-                        </IonLabel>
-                    </IonItem>
-                    <IonItem lines="none">
-                        <IonButton size="small" fill="clear" onClick={() => setMidiendo(false)}>
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
+                    <Renglon lines="none">
+                        <Boton variante="claro" tam="sm" onClick={() => setMidiendo(false)}>
                             Todavía no lo tengo, estímalo
-                        </IonButton>
-                    </IonItem>
+                        </Boton>
+                    </Renglon>
                 </>
             )}
 
@@ -589,17 +569,18 @@ const RiegoMedidoPanel = forwardRef(({
                 guardar en la misma pantalla, uno por panel y otro general,
                 es preguntarle al usuario cuál de los dos vale. */}
             {!bloqueado && !conPie && (
-                <IonItem lines="none">
-                    <IonButton
-                        slot="end" size="small"
-                        disabled={guardando || (!midiendo && textura == null)}
+                <Renglon lines="none">
+                    <Boton
+                        slot="end" tam="sm" icono={saveOutline}
+                        cargando={guardando}
+                        disabled={!midiendo && textura == null}
                         onClick={guardar}
                     >
-                        {guardando ? <IonSpinner name="dots" /> : 'Guardar'}
-                    </IonButton>
-                </IonItem>
+                        Guardar
+                    </Boton>
+                </Renglon>
             )}
-        </IonList>
+        </Seccion>
     );
 });
 

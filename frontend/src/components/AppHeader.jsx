@@ -1,16 +1,6 @@
 import { useState } from 'react';
 import { usePlatform } from '../context/PlatformContext';
-import {
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
-    IonButton,
-    IonIcon,
-    IonBadge,
-    IonProgressBar,
-    useIonActionSheet,
-} from '@ionic/react';
+import { IonHeader, IonToolbar, IonTitle, IonButtons, IonProgressBar, useIonActionSheet } from '@ionic/react';
 import { menuController } from '@ionic/core/components';
 import {
     search,
@@ -20,6 +10,8 @@ import {
     cog,
     settings,
     exit,
+    person,
+    personOutline,
 } from 'ionicons/icons';
 import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
@@ -28,6 +20,12 @@ import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
 import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import NotificacionesModal from './NotificacionesModal';
+import { useAuth } from '../context/AuthContext';
+import { perfilEnCabeceraMovil } from '../utils/pestanas';
+import { useLocation } from 'react-router';
+import Counter from './bits/Counter';
+import Boton from './bits/Boton';
+import { esModoIOS } from '../utils/platform';
 
 /**
  * Barra de navegación superior (móvil).
@@ -50,6 +48,13 @@ import NotificacionesModal from './NotificacionesModal';
 const AppHeader = ({ title, loading = false, onSearch }) => {
 
     const { isIOS } = usePlatform();
+    const { puedeAdministrar } = useAuth();
+    // Con un número impar de pestañas, "Mi perfil" sale del Dock (para que
+    // el «+» quede al centro) y vive aquí, como avatar (utils/pestanas.js).
+    const perfilAqui = perfilEnCabeceraMovil(puedeAdministrar);
+    // Estando en Mi perfil, el avatar hace de "pestaña activa" (el Dock no
+    // tiene ninguna encendida entonces).
+    const enPerfil = useLocation().pathname.toLowerCase() === '/perfil';
 
     const [present] = useIonActionSheet();
     const confirmLogout = useLogoutConfirm();
@@ -104,15 +109,20 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                 hace nada es peor que no tener botón: invita a tocarlo. */}
             {onSearch && (
                 <IonButtons slot="start">
-                    <IonButton onClick={onSearch}>
-                        <IonIcon slot="icon-only" icon={search} />
-                    </IonButton>
+                    <Boton variante="claro" icono={search} onClick={onSearch} aria-label="Buscar" />
                 </IonButtons>
             )}
 
             <IonTitle>{title}</IonTitle>
 
             <IonButtons slot="end">
+                {/* Mi perfil, cuando no cabe simétrico en el Dock: un icono
+                    más de la barra, como sus vecinos (antes una foto que el
+                    botón recortaba en un cuadro). Relleno y de color de
+                    marca estando en Mi perfil: la "pestaña activa". */}
+                {perfilAqui && (
+                    <Boton variante="claro" icono={enPerfil ? person : personOutline} className={`header-perfil${enPerfil ? ' header-perfil--activo' : ''}`} aria-current={enPerfil ? 'page' : undefined} onClick={() => document.getElementById('tab-button-perfil')?.click()} aria-label="Mi perfil" />
+                )}
                 {/* La campana, ANTES del menú de opciones. Los avisos tienen
                     panel propio (components/NotificacionesModal.jsx) y no viven
                     dentro de Preferencias: ahí se decide si los quieres, aquí se
@@ -122,32 +132,28 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                     A la izquierda del botón de opciones porque en las dos
                     plataformas lo accesorio va pegado al borde y lo frecuente
                     hacia dentro. */}
-                {/* `header-avisos`: el botón nativo de Ionic recorta lo que se
-                    sale de él, y la insignia vive A PROPÓSITO fuera de la
-                    esquina del icono —así es como se marca una campana—, así
-                    que salía cortada (reportado con captura). La regla que lo
-                    destapa está en index.css. */}
-                <IonButton className="header-avisos" onClick={() => setAvisosAbierto(true)} aria-label={`Avisos${pendientes ? `, ${pendientes} sin leer` : ''}`}>
-                    <span style={{ position: 'relative', display: 'inline-flex' }}>
-                        <IonIcon slot="icon-only" icon={notificationsOutline} />
-                        {pendientes > 0 && (
-                            <IonBadge
-                                color="danger"
-                                style={{
-                                    position: 'absolute', top: -2, right: -6,
-                                    fontSize: '0.6rem', minWidth: 15, height: 15,
-                                    borderRadius: '50%', padding: 0,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                }}
-                            >
-                                {pendientes}
-                            </IonBadge>
-                        )}
-                    </span>
-                </IonButton>
-                <IonButton onClick={openOptions}>
-                    <IonIcon slot="icon-only" ios={ellipsisHorizontal} md={ellipsisVertical} />
-                </IonButton>
+                {/* La insignia cuelga de la esquina del icono, como se marca
+                    una campana; va en el propio botón (bits/Boton ya no recorta
+                    lo que sale de él, a diferencia del IonButton de antes). */}
+                <Boton
+                    variante="claro"
+                    icono={notificationsOutline}
+                    className="header-avisos"
+                    onClick={() => setAvisosAbierto(true)}
+                    aria-label={`Avisos${pendientes ? `, ${pendientes} sin leer` : ''}`}
+                >
+                    {pendientes > 0 && (
+                        <span className="header-avisos__insignia mono" aria-hidden="true">
+                            <Counter value={pendientes} />
+                        </span>
+                    )}
+                </Boton>
+                <Boton
+                    variante="claro"
+                    icono={esModoIOS() ? ellipsisHorizontal : ellipsisVertical}
+                    onClick={openOptions}
+                    aria-label="Más opciones"
+                />
             </IonButtons>
 
             {/* Dentro del IonToolbar, Ionic la ancla en absoluto a su borde

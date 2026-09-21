@@ -2,20 +2,24 @@
  *
  * Discreto A PROPÓSITO: un hueco no es una noticia. Ver ListaVacia.jsx. */
 .lista-vacia {
-    --min-height: 0;
-    --padding-top: 18px;
-    --padding-bottom: 18px;
-    /* Sin fondo propio ni línea: es el hueco de la lista, no una fila más. */
-    --background: transparent;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 16px;
+}
+
+.lista-vacia__cuerpo {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 /* El icono, pequeño y apagado. A tamaño normal compite con los iconos de las
  * filas de verdad, y aquí no hay ninguna fila de verdad con la que competir:
  * eso es justo lo que se está diciendo. */
-.lista-vacia ion-icon {
+.lista-vacia__icono {
+    flex: none;
     font-size: 1.1rem;
     color: var(--text-muted);
-    margin-inline-end: 12px;
 }
 
 .lista-vacia__texto {
@@ -33,4 +37,30 @@
     font-size: 0.8125rem;
     line-height: 1.4;
     color: var(--text-muted);
+}
+
+/* El marco de las ondas (bits/Waves): la capa va debajo y la fila encima. */
+.lista-vacia-marco {
+    position: relative;
+    isolation: isolate;
+}
+
+.lista-vacia-marco > .lista-vacia {
+    position: relative;
+    z-index: 1;
+}
+
+/* Entre las listas nuevas (bits/Lista), con su margen lateral. */
+.lista-vacia-marco {
+    margin: 0 16px 16px;
+    border-radius: 14px;
+    border: 1px dashed var(--border);
+    overflow: hidden;
+}
+
+/* Dentro de una lista de Ionic que aún la contenga: el marco ya es la lista. */
+ion-list .lista-vacia-marco {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
 }

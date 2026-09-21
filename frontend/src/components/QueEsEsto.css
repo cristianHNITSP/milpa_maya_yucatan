@@ -1,0 +1,46 @@
+/* El "?" de QueEsEsto.jsx: un botón redondo en línea con el texto que
+   explica (dentro de rótulos y cifras), no un botón de acción. */
+.que-es-esto {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: -4px 0 -4px 2px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-muted);
+    font-size: 1.05rem;
+    vertical-align: middle;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.que-es-esto--default,
+.que-es-esto--large {
+    width: 30px;
+    height: 30px;
+    font-size: 1.3rem;
+}
+
+/* Objetivo táctil de 44 px sin ensanchar la línea de texto. */
+.que-es-esto::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .que-es-esto:hover {
+        background: var(--tint-primary);
+        color: var(--ion-color-primary);
+    }
+}
+
+.que-es-esto:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 1px;
+}

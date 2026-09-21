@@ -10,8 +10,10 @@
  * rango del total se propaga como en el costo de una zona (√Σσ²), no
  * sumando rangos, así que no se rehace aquí.
  */
-import { IonBadge, IonIcon, IonItem, IonLabel, IonList, IonListHeader, IonNote } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { cartOutline } from 'ionicons/icons';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import Pastilla from './bits/Pastilla';
 
 const mxn = (v) => (v == null ? 'Sin dato' : `$${Math.round(v).toLocaleString('es-MX')}`);
 const n = (v, d = 1) => (v == null ? null : Number(v).toLocaleString('es-MX', { maximumFractionDigits: d }));
@@ -44,44 +46,44 @@ const CompraPorZonas = ({ compra, escenarioEtiqueta }) => {
         t.riel_m && `${n(t.riel_m, 1)} m de riel`,
     ].filter(Boolean);
     return (
-        <IonList inset>
-            <IonListHeader>
-                <IonLabel>Lo que se compra para las {compra.zonas.length} zonas</IonLabel>
-            </IonListHeader>
-            <IonItem lines="full">
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>
+        <Seccion>
+            <SeccionTitulo>
+                <Rotulo>Lo que se compra para las {compra.zonas.length} zonas</Rotulo>
+            </SeccionTitulo>
+            <Renglon lines="full">
+                <Rotulo className="ion-text-wrap">
+                    <Nota>
                         Cada zona es un sistema aparte, con su bomba y sus paneles. Así queda la
                         compra con los supuestos {escenarioEtiqueta?.toLowerCase() ?? ''}.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
             {compra.zonas.map((z) => (
-                <IonItem key={z.numero} lines="full">
-                    <IonBadge slot="start" color="medium">{`Zona ${z.numero}`}</IonBadge>
-                    <IonLabel className="ion-text-wrap">
+                <Renglon key={z.numero} lines="full">
+                    <Pastilla slot="start" color="medium">{`Zona ${z.numero}`}</Pastilla>
+                    <Rotulo className="ion-text-wrap">
                         <p>{lineaDeZona(z)}</p>
-                    </IonLabel>
-                    <IonNote slot="end" className="mono">{mxn(z.costo_total_mxn)}</IonNote>
-                </IonItem>
+                    </Rotulo>
+                    <Nota slot="end" className="mono">{mxn(z.costo_total_mxn)}</Nota>
+                </Renglon>
             ))}
-            <IonItem lines="none">
+            <Renglon lines="none">
                 <IonIcon slot="start" icon={cartOutline} color="success" />
-                <IonLabel className="ion-text-wrap">
+                <Rotulo className="ion-text-wrap">
                     En total
-                    <IonNote>{` ${totalPartes.join(', ')}.`}</IonNote>
+                    <Nota>{` ${totalPartes.join(', ')}.`}</Nota>
                     {t.costo_rango_bajo_mxn != null && (
-                        <IonNote style={{ display: 'block' }}>
+                        <Nota style={{ display: 'block' }}>
                             {`Lo razonable es esperar entre ${mxn(t.costo_rango_bajo_mxn)} y ${mxn(t.costo_rango_alto_mxn)}.`}
                             {t.incompleto && ' A alguna zona le falta precio: el total se queda corto.'}
-                        </IonNote>
+                        </Nota>
                     )}
-                </IonLabel>
-                <IonNote slot="end" color="success" style={{ fontWeight: 700 }} className="mono">
+                </Rotulo>
+                <Nota slot="end" color="success" style={{ fontWeight: 700 }} className="mono">
                     {mxn(t.costo_total_mxn)}
-                </IonNote>
-            </IonItem>
-        </IonList>
+                </Nota>
+            </Renglon>
+        </Seccion>
     );
 };
 

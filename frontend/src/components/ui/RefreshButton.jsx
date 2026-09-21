@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { IonButton, IonIcon } from '@ionic/react';
+import Boton from '../bits/Boton';
 import { refreshOutline } from 'ionicons/icons';
 
 /**
@@ -29,26 +29,20 @@ const RefreshButton = ({
         onReload?.();
     }, [loading, onReload, debounceMs]);
 
+    // bits/Boton claro: mientras recarga, el LatticeLoader del kit en el
+    // sitio del icono y el rótulo se queda (el ancho no brinca).
     return (
-        <IonButton
-            fill="clear"
-            size="small"
+        <Boton
+            variante="claro"
+            tam="sm"
+            icono={refreshOutline}
+            cargando={loading}
             onClick={handleClick}
-            disabled={loading}
             aria-label={label}
-            aria-busy={loading || undefined}
             {...rest}
         >
-            <IonIcon
-                slot={iconOnly ? 'icon-only' : 'start'}
-                icon={refreshOutline}
-                className={loading ? 'lq-spin' : undefined}
-                aria-hidden="true"
-            />
-            {!iconOnly && (
-                <span style={{ visibility: loading ? 'hidden' : 'visible' }}>{label}</span>
-            )}
-        </IonButton>
+            {iconOnly ? null : label}
+        </Boton>
     );
 };
 

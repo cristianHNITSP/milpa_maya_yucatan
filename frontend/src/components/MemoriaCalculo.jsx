@@ -1,7 +1,9 @@
-import {
-    IonItem, IonLabel, IonNote, IonAccordion, IonAccordionGroup, IonButton,
-} from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import { chevronDown, refreshOutline } from 'ionicons/icons';
+import Boton from './bits/Boton';
+import LatticeLoader from './bits/LatticeLoader';
 import './MemoriaCalculo.css';
+import { Renglon, Rotulo, Nota } from './bits/Seccion';
 
 /**
  * El cálculo entero, paso a paso.
@@ -42,21 +44,20 @@ const MemoriaCalculo = ({
     // reportó ("el cómo se calculó no envía nada").
     if (error) {
         return (
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
                     <h3>No se pudo traer el paso a paso</h3>
-                    <IonNote>
+                    <Nota>
                         La propuesta y sus cifras están completas; lo único que
                         falló es traer el detalle del cálculo.
-                    </IonNote>
-                </IonLabel>
+                    </Nota>
+                </Rotulo>
                 {onReintentar && (
-                    <IonButton slot="end" fill="clear" size="small"
-                        onClick={onReintentar}>
+                    <Boton slot="end" variante="claro" tam="sm" icono={refreshOutline} onClick={onReintentar}>
                         Reintentar
-                    </IonButton>
+                    </Boton>
                 )}
-            </IonItem>
+            </Renglon>
         );
     }
     // El proyecto SÍ tiene con qué armarla y todavía está en camino: son
@@ -66,56 +67,63 @@ const MemoriaCalculo = ({
     // propuestas recién calculadas.
     if (cargando && !memoria?.secciones?.length) {
         return (
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
-                    <h3>Armando el paso a paso…</h3>
-                    <IonNote>
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
+                    <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <LatticeLoader soloGlifo cellSize={4} label="Armando el paso a paso" />
+                        Armando el paso a paso…
+                    </h3>
+                    <Nota>
                         Se reconstruye desde lo que se guardó al calcular, no se
                         recalcula.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
         );
     }
     if (!disponible || !memoria?.secciones?.length) {
         return (
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
                     <h3>Sin memoria de cálculo</h3>
-                    <IonNote>
+                    <Nota>
                         Esta propuesta se calculó antes de que el sistema guardara
                         el detalle. Recalcularla hoy daría otros números, no los de
                         este documento. Vuelve a dimensionar la parcela para tener
                         el paso a paso.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
         );
     }
 
     return (
         <>
-            <IonItem lines="none">
-                <IonLabel className="ion-text-wrap">
-                    <IonNote>
+            <Renglon lines="none">
+                <Rotulo className="ion-text-wrap">
+                    <Nota>
                         El camino completo, desde los datos de tu parcela hasta los
                         paneles. Cada fórmula lleva los valores que de verdad
                         entraron en ella.
-                    </IonNote>
-                </IonLabel>
-            </IonItem>
+                    </Nota>
+                </Rotulo>
+            </Renglon>
 
             {/* Plegado por secciones: son siete bloques y unas cuarenta
                 líneas. Abrir el primero por omisión evita que la pestaña
                 parezca vacía al entrar. */}
-            <IonAccordionGroup value="entradas">
-                {memoria.secciones.map((s) => (
-                    <IonAccordion key={s.clave} value={s.clave}>
-                        <IonItem slot="header">
-                            <IonLabel className="ion-text-wrap">{s.titulo}</IonLabel>
-                        </IonItem>
+            {memoria.secciones.map((s) => (
+                    // <details> nativo (MecateDetalleModal.css, `.plegable`):
+                    // el primero ("entradas") abierto de entrada.
+                    <details key={s.clave} className="plegable" open={s.clave === 'entradas' || undefined}>
+                        <summary className="renglon plegable__cabecera">
+                            <span className="renglon__cuerpo">
+                                <Rotulo>{s.titulo}</Rotulo>
+                            </span>
+                            <IonIcon className="plegable__flecha" icon={chevronDown} aria-hidden="true" />
+                        </summary>
 
-                        <div slot="content" className="mem">
+                        <div className="mem">
                             {s.descripcion && <p className="mem__intro">{s.descripcion}</p>}
 
                             {s.tabla && (
@@ -166,9 +174,8 @@ const MemoriaCalculo = ({
                                 </div>
                             ))}
                         </div>
-                    </IonAccordion>
+                    </details>
                 ))}
-            </IonAccordionGroup>
         </>
     );
 };

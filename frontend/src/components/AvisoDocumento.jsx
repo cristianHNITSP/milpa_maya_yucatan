@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import { IonIcon, IonButton, IonProgressBar, IonSpinner } from '@ionic/react';
-import { documentTextOutline, downloadOutline, refreshOutline } from 'ionicons/icons';
+import { IonIcon } from '@ionic/react';
+import Boton from './bits/Boton';
+import SlideCommit from './bits/SlideCommit';
+import SpotlightCard from './bits/SpotlightCard';
+import BorderGlow from './bits/BorderGlow';
+import { documentTextOutline, downloadOutline } from 'ionicons/icons';
 import { cuando, peso } from '../utils/formatoAviso';
 import { descargarReporte, solicitarReporte } from '../utils/reportes';
-import { avisoOk, avisoError } from '../utils/avisos';
+import { avisoError } from '../utils/avisos';
 import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
+import ProgresoTrabajo from './bits/ProgresoTrabajo';
 
 /**
  * Un documento en la lista de avisos.
@@ -46,7 +51,10 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
     const huerfano = listo && a.proyecto_id == null;
 
     return (
-        <article className={`aviso aviso--doc${a.leido ? ' aviso--leido' : ''}`}>
+        <SpotlightCard as="article" className={`aviso aviso--doc${a.leido ? ' aviso--leido' : ''}`}>
+            {/* Sin leer: el filo luminoso (BorderGlow) lo recorre y se queda
+                hasta que se lee. */}
+            <BorderGlow encendido={!a.leido} />
             <div className="aviso__cabecera">
                 <span className="aviso__ic">
                     <IonIcon icon={documentTextOutline} aria-hidden="true" />
@@ -116,16 +124,7 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
                 "generando…" que no cambia en veinte segundos se lee como
                 colgado. */}
             {!listo && !fallo && (
-                <>
-                    <p className="aviso__cuerpo">
-                        {a.paso ? `${a.paso}…` : 'Generando el documento…'}
-                        <span className="aviso__pct">{a.progreso ?? 0} %</span>
-                    </p>
-                    <IonProgressBar
-                        className="aviso__barra"
-                        value={Math.min(1, (a.progreso ?? 0) / 100)}
-                    />
-                </>
+                <ProgresoTrabajo paso={a.paso} progreso={a.progreso} />
             )}
 
             {fallo && (
@@ -159,19 +158,18 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
                 cosas distintas y merecen dos botones. */}
             <div className="aviso__acciones">
                 {listo && (
-                    <IonButton
-                        className="aviso__accion"
-                        size="small"
-                        fill="solid"
-                        disabled={ocupado}
+                    <Boton
+                        tam="sm"
+                        icono={downloadOutline}
+                        cargando={ocupado === 'descargando'}
+                        disabled={Boolean(ocupado)}
                         onClick={async () => {
                             setOcupado('descargando');
                             try {
                                 await descargarReporte(a.id, a.titulo);
                                 // Descargado: quien lo enseña en una hoja
                                 // (la campana) la cierra — lo que se vino a
-                                // hacer ya está hecho. Reportado: "si le doy
-                                // a descargar el modal no desaparece".
+                                // hacer ya está hecho.
                                 onDescargado?.();
                             } catch (e) {
                                 avisoError(e, 'No se pudo descargar el documento.');
@@ -180,47 +178,41 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
                             }
                         }}
                     >
-                        {ocupado === 'descargando'
-                            ? <IonSpinner name="dots" />
-                            : <><IonIcon slot="start" icon={downloadOutline} />Descargar</>}
-                    </IonButton>
+                        Descargar
+                    </Boton>
                 )}
 
                 {/* También cuando falló: si no se pudo generar, lo que hace
                     falta es justamente volver a intentarlo. */}
+                {/* Volver a generar re-encola el documento en el servidor:
+                    un gesto deliberado (bits/SlideCommit), no un toque que
+                    se escapa. `forzar`: sin él el backend devolvía el
+                    documento vivo sin encolar nada (200 `reutilizado`). */}
                 {(listo || fallo) && a.proyecto_id != null && (
-                    <IonButton
-                        className="aviso__accion"
-                        size="small"
-                        fill="clear"
-                        disabled={ocupado}
-                        onClick={async () => {
+                    <SlideCommit
+                        className="aviso__deslizar"
+                        height={44}
+                        radius={14}
+                        label="Desliza para volver a generar"
+                        doneLabel="Se está generando de nuevo"
+                        errorLabel="No se pudo volver a pedir"
+                        disabled={Boolean(ocupado)}
+                        onConfirm={async () => {
                             setOcupado('generando');
                             try {
-                                // `forzar`: sin esto el backend veía que ya
-                                // había un documento vivo y devolvía ESE
-                                // mismo sin encolar nada (200 `reutilizado`),
-                                // así que el botón decía "Se está generando
-                                // de nuevo" y no se generaba nada. Que es
-                                // justo lo contrario de lo que promete —
-                                // "volver a generar" ES rehacerlo.
                                 await solicitarReporte(a.proyecto_id, { forzar: true });
-                                avisoOk('Se está generando de nuevo.');
                                 onRegenerado?.();
                             } catch (e) {
                                 avisoError(e, 'No se pudo volver a pedir el documento.');
+                                throw e;
                             } finally {
                                 setOcupado(null);
                             }
                         }}
-                    >
-                        {ocupado === 'generando'
-                            ? <IonSpinner name="dots" />
-                            : <><IonIcon slot="start" icon={refreshOutline} />Volver a generar</>}
-                    </IonButton>
+                    />
                 )}
             </div>
-        </article>
+        </SpotlightCard>
     );
 };
 

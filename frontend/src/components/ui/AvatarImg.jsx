@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { IonSkeletonText } from '@ionic/react';
+import { Hueso } from '../LoadingSkeletons';
 
 /**
  * `<img>` de avatar con skeleton real: no se oculta solo porque `cargando`
@@ -30,7 +30,7 @@ const AvatarImg = ({ src, alt, cargando = false }) => {
 
     return (
         <>
-            {!listo && <IonSkeletonText animated style={{ margin: 0, height: '100%' }} />}
+            {!listo && <Hueso alto="100%" radio="50%" />}
             <img
                 alt={alt}
                 src={src}

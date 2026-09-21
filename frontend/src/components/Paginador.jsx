@@ -1,4 +1,5 @@
-import { IonButton, IonIcon, IonNote } from '@ionic/react';
+import Boton from './bits/Boton';
+import Counter from './bits/Counter';
 import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons';
 import './Paginador.css';
 
@@ -29,7 +30,7 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', con
 
     return (
         <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}${className ? ` ${className}` : ''}`}>
-            <IonNote className="paginador__conteo">
+            <span className="paginador__conteo">
                 {conteo ?? (unaSola
                     ? `${total} ${etiqueta}`
                     /* Qué se está viendo del total, no solo el número de
@@ -37,31 +38,30 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', con
                        de 3" obliga a multiplicar. */
                     : `${(pagina - 1) * meta.por_pagina + 1} a ` +
                       `${Math.min(pagina * meta.por_pagina, total)} de ${total} ${etiqueta}`)}
-            </IonNote>
+            </span>
 
             {!unaSola && (
                 <div className="paginador__botones">
-                    <IonButton
-                        fill="clear"
-                        size="small"
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={chevronBackOutline}
                         disabled={pagina <= 1}
                         onClick={() => onPagina(pagina - 1)}
                         aria-label="Página anterior"
-                    >
-                        <IonIcon slot="icon-only" icon={chevronBackOutline} />
-                    </IonButton>
-                    <span className="paginador__pagina" aria-live="polite">
-                        {pagina} / {paginas}
+                    />
+                    {/* La página rueda (bits/Counter) al pasar. */}
+                    <span className="paginador__pagina mono" aria-live="polite">
+                        <Counter value={pagina} /> / {paginas}
                     </span>
-                    <IonButton
-                        fill="clear"
-                        size="small"
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={chevronForwardOutline}
                         disabled={pagina >= paginas}
                         onClick={() => onPagina(pagina + 1)}
                         aria-label="Página siguiente"
-                    >
-                        <IonIcon slot="icon-only" icon={chevronForwardOutline} />
-                    </IonButton>
+                    />
                 </div>
             )}
         </div>

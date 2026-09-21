@@ -1,4 +1,8 @@
-import { IonButton, IonIcon, IonProgressBar } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
+import Boton from './bits/Boton';
+import FuseButton from './bits/FuseButton';
+import ProgresoTrabajo from './bits/ProgresoTrabajo';
+import SpotlightCard from './bits/SpotlightCard';
 import { alertCircleOutline, chevronForwardOutline, closeOutline, searchOutline } from 'ionicons/icons';
 import MarcaSimdes from './MarcaSimdes';
 
@@ -20,7 +24,7 @@ export default function AvisoBusqueda({ b, onIrA, onQuitar }) {
     const trabajando = !b.terminadaEn;
     const nuevos = b.nuevos ?? b.diagnostico?.nuevos ?? null;
     return (
-        <article className="aviso aviso--doc">
+        <SpotlightCard as="article" className="aviso aviso--doc">
             <div className="aviso__cabecera">
                 <span className="aviso__ic">
                     <IonIcon icon={b.error ? alertCircleOutline : searchOutline} aria-hidden="true" />
@@ -32,59 +36,54 @@ export default function AvisoBusqueda({ b, onIrA, onQuitar }) {
                 {trabajando && <span className="aviso__nuevo">En curso</span>}
             </div>
             <p className="aviso__titulo">{b.titulo}</p>
-            <p className="aviso__cuerpo">
-                {/* Mientras trabaja: el paso a paso que publica la bitácora
-                    del worker, que incluye "Guardado 7: …" — el recuento de
-                    lo que YA está en la base y no se pierde si esto se
-                    corta. */}
-                {trabajando
-                    ? (b.paso || 'Trabajando…')
-                    : (b.error || ((nuevos
+            {/* Mientras trabaja: el paso a paso que publica la bitácora del
+                worker (bits/ProgresoTrabajo), que incluye "Guardado 7: …" —
+                el recuento de lo que YA está en la base y no se pierde si
+                esto se corta. Sin porcentaje conocido, el aro gira sin cifra. */}
+            {trabajando ? (
+                <ProgresoTrabajo
+                    paso={b.paso}
+                    porOmision="Trabajando"
+                    progreso={typeof b.progreso === 'number' && b.progreso > 0 ? b.progreso : null}
+                    extra={nuevos ? `${nuevos} guardados` : null}
+                />
+            ) : (
+                <p className="aviso__cuerpo">
+                    {b.error || ((nuevos
                         ? `Terminó: ${nuevos} producto${nuevos === 1 ? '' : 's'} nuevo${nuevos === 1 ? '' : 's'} esperando revisión.`
                         : 'Terminó sin encontrar nada nuevo.')
                         // Una consulta por clic: cuál fue y si quedan más.
                         + (typeof b.quedan !== 'number' ? ''
                             : b.quedan > 0
                                 ? ` Consulta ${b.consulta} de ${b.consultas}; toca Buscar para seguir.`
-                                : ` Se hicieron las ${b.consultas} consultas.`)))}
-                {trabajando && nuevos ? (
-                    <span className="aviso__pct">{nuevos} guardados</span>
-                ) : null}
-            </p>
-            {trabajando && (
-                <IonProgressBar
-                    className="aviso__barra"
-                    {...(typeof b.progreso === 'number' && b.progreso > 0
-                        ? { value: b.progreso / 100 }
-                        : { type: 'indeterminate' })}
-                />
+                                : ` Se hicieron las ${b.consultas} consultas.`))}
+                </p>
             )}
             <div className="aviso__acciones">
                 {/* Lo pedido: al terminar, llevar a la sección donde quedó
                     el resultado. Va también mientras trabaja: lo ya guardado
                     se puede ir revisando. */}
-                <IonButton
-                    className="aviso__accion"
-                    size="small"
-                    fill={trabajando ? 'outline' : 'solid'}
+                <Boton
+                    tam="sm"
+                    variante={trabajando ? 'secundario' : 'principal'}
+                    iconoFin={chevronForwardOutline}
                     onClick={() => onIrA(b)}
                 >
-                    <IonIcon slot="start" icon={chevronForwardOutline} />
                     Ver en Candidatos
-                </IonButton>
+                </Boton>
+                {/* Quitar el aviso con mecha (bits/FuseButton): se arma,
+                    da unos segundos para deshacer, y entonces se va. */}
                 {!trabajando && (
-                    <IonButton
-                        className="aviso__accion"
-                        size="small"
-                        fill="clear"
-                        color="medium"
-                        onClick={() => onQuitar(b.clave)}
-                    >
-                        <IonIcon slot="start" icon={closeOutline} />
-                        Quitar
-                    </IonButton>
+                    <FuseButton
+                        size="sm"
+                        icon={closeOutline}
+                        label="Quitar"
+                        doneLabel="Quitado"
+                        aria-label="Quitar este aviso"
+                        onCommit={() => onQuitar(b.clave)}
+                    />
                 )}
             </div>
-        </article>
+        </SpotlightCard>
     );
 }
