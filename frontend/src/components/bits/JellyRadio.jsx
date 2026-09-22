@@ -62,11 +62,17 @@ export default function JellyRadio({
 
     const aplicar = (sel, inmediato) => {
         const quieto = inmediato || !animacionesActivas();
-        const empuje = ((anchos.current[sel] ?? 0) * swell) / 2 + barge;
+        // Lo que la elegida se ensancha, más el empujón de cortesía. Se
+        // reparte SOLO hacia la derecha: la pastilla crece desde su borde
+        // izquierdo (JellyRadio.css) y las de después se apartan; las de
+        // antes se quedan donde están. Antes se repartía a los dos lados y
+        // la fila entera se descolgaba de su línea al elegir cualquiera que
+        // no fuera la primera.
+        const empuje = (anchos.current[sel] ?? 0) * swell + barge;
         for (let i = 0; i < items.length; i++) {
             const mv = mvDe(i);
             const lejos = Math.abs(i - sel);
-            const x = Math.sign(i - sel) * empuje;
+            const x = i > sel ? empuje : 0;
             const s = i === sel ? 1 + swell : 1 - shrink;
             if (quieto) { mv.x.jump(x); mv.sx.jump(s); mv.sy.jump(s); continue; }
             const k = stiffness * (1 - 0.12 * Math.min(lejos, 3));
@@ -87,7 +93,9 @@ export default function JellyRadio({
             anchos.current = chipRefs.current.map((el) => el?.offsetWidth ?? 0);
             const alto = chipRefs.current[0]?.offsetHeight ?? 0;
             const maxAncho = Math.max(0, ...anchos.current);
-            g.style.setProperty('--jr-pad-x', `${Math.ceil((maxAncho * swell * 1.3) / 2 + barge) + 2}px`);
+            // El aire va a la DERECHA (es hacia donde crece la fila); a la
+            // izquierda basta con el mínimo para que el filo no se recorte.
+            g.style.setProperty('--jr-pad-x', `${Math.ceil(maxAncho * swell * 1.3 + barge) + 2}px`);
             g.style.setProperty('--jr-pad-y', `${Math.ceil((alto * swell) / 2) + 2}px`);
             aplicar(aplicado.current, true);
         };

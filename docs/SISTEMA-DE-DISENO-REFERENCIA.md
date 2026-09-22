@@ -1678,12 +1678,22 @@ responde a un gesto).
   `Renglon` no es enlace: el crédito se abre con `window.open`.
 
 - **Gestos en táctil (reglas duras):**
-  - El panel de Preferencias se arrastra **solo desde el borde**
-    (`maxEdgeStart: 44`). Un detector a pantalla completa choca con todo lo
-    que se desliza. Además, un filtro en `pointerdown` (CAPTURA — Ionic arma
-    su gesto ahí, antes de `touchstart`) apaga el arrastre cuando el toque
-    nace sobre algo con gesto propio o con desplazamiento lateral real, y
-    dentro del panel abierto.
+  - El panel de Preferencias se arrastra desde el **cuarto izquierdo** de la
+    pantalla: a pantalla completa chocaba con todo lo que se desliza, y
+    pegado al borde choca con el gesto nativo de "atrás" de iOS. Además, un
+    filtro en `pointerdown` (CAPTURA — Ionic arma su gesto ahí, antes de
+    `touchstart`) apaga el arrastre cuando el toque nace sobre algo con
+    gesto propio o con desplazamiento lateral real, y dentro del panel.
+  - **Desplazar gana a arrastrar** cuando ambos caben en el mismo sitio: en
+    una tira de pestañas que no cabe, el dedo la mueve (no arrastra el
+    indicador) y no se captura el puntero — capturarlo cancela el
+    desplazamiento táctil en Safari. La pestaña activa se trae a la vista
+    sola.
+  - Un menú flotante (`GlideSelect`) **se cierra** cuando su disparador se va
+    de la vista; con un desplazamiento corto solo se recoloca.
+  - Las pastillas (`JellyRadio`) crecen **hacia la derecha** (origen a la
+    izquierda y empuje en un solo sentido): así el borde de la fila queda
+    siempre en la línea del contenido (16 px).
   - Un control que se arrastra lleva `touch-action: none` en su blanco, o el
     navegador se lleva el gesto para desplazar la página.
   - Los selectores (`GlideSelect`) se abren al bajar y se recorren **sin

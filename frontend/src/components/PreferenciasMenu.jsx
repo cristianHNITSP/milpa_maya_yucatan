@@ -68,17 +68,21 @@ import Boton from './bits/Boton';
 // `maxEdgeStart` no tiene un valor "toda la pantalla": es un número de
 // píxeles desde el borde, así que se le pasa uno más grande que cualquier
 // pantalla real para que, en la práctica, cubra el ancho completo.
-// Solo desde el BORDE. Estuvo a 99999 px (toda la pantalla) por pedido de
-// "poder abrirlo deslizando desde cualquier punto", y el precio fue que
-// cualquier arrastre horizontal —cambiar de pestaña, mover una fila de
-// pastillas, un carrusel, el mapa— abría o cerraba el panel (reportado
-// varias veces: "es demasiado sensible y no detecta contextos"). Ionic no
-// sabe qué hay debajo del dedo, así que un detector a pantalla completa
-// choca con TODO lo que se desliza. 44 px es margen de sobra para acertar
-// el borde con el pulgar y deja libre el resto de la pantalla; el gesto
-// nativo de "atrás" de iOS vive en los primeros ~20 px, y el filtro de
-// abajo además lo apaga si ahí empieza algo que se desliza por su cuenta.
-const MAX_EDGE_START_PX = 44;
+// El CUARTO izquierdo de la pantalla, no el borde exacto.
+//
+// Dos extremos que ya se probaron y no valen: a pantalla completa (99999
+// px) cualquier arrastre horizontal —cambiar de pestaña, mover una fila de
+// pastillas, un carrusel, el mapa— abría o cerraba el panel; pegado al
+// borde (44 px) choca con el gesto NATIVO de "atrás" de iOS, que vive justo
+// ahí y gana siempre (reportado: "si está muy al borde, como es iOS, choca
+// con el gesto de ir hacia atrás").
+//
+// Un cuarto del ancho deja empezar el arrastre bien adentro —lejos de la
+// franja de iOS— y a la vez deja los otros tres cuartos libres para lo que
+// se desliza por su cuenta. Lo que caiga dentro de ese cuarto y tenga gesto
+// propio lo sigue protegiendo el filtro de más abajo. Se recalcula al girar
+// el teléfono: es un número en píxeles, no un porcentaje.
+const CUARTO_DE_PANTALLA = () => Math.round((typeof window === 'undefined' ? 1024 : window.innerWidth) / 4);
 
 // English y Maya se enseñan (para que se sepa que están planeados) pero
 // deshabilitados: la app entera solo está traducida al español, elegirlos
@@ -129,6 +133,17 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     // de abajo se apaga por completo mientras cualquiera de los dos esté
     // montado, para no competir con ninguno. Ver utils/mapaAbierto.js.
     const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
+    // Ancho de la franja donde puede empezar el arrastre (ver la constante).
+    const [margenGesto, setMargenGesto] = useState(CUARTO_DE_PANTALLA);
+    useEffect(() => {
+        const medir = () => setMargenGesto(CUARTO_DE_PANTALLA());
+        window.addEventListener('resize', medir);
+        window.addEventListener('orientationchange', medir);
+        return () => {
+            window.removeEventListener('resize', medir);
+            window.removeEventListener('orientationchange', medir);
+        };
+    }, []);
 
     // ── El arrastre no gana a lo que ya se desliza de lado ──────────────────
     // El borde (arriba) ya evita que un arrastre en medio de la pantalla
@@ -262,7 +277,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             // en vez de abrir el menú, reportado tal cual. Con más margen
             // (subido de 100 a 130), el gesto arranca más adentro, lejos de
             // esa franja, y además hace falta acertar menos el borde exacto.
-            maxEdgeStart={MAX_EDGE_START_PX}
+            maxEdgeStart={margenGesto}
         >
             <IonHeader>
                 <IonToolbar>

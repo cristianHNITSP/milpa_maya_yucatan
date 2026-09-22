@@ -166,20 +166,39 @@ export default function GlideSelect({
             if (raizRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
             cerrar(false);
         };
+        // Desplazar la pantalla CIERRA el menú, no lo persigue. Iba
+        // recolocándose, y bastaba con que el disparador se saliera de la
+        // vista para dejar una lista flotando sola en mitad de la pantalla
+        // (reportado con captura). Es lo que hace un `<select>` nativo.
+        // El desplazamiento de la PROPIA lista no cuenta.
         let raf = 0;
         const seguir = (e) => {
             if (menuRef.current?.contains(e.target)) return;
             cancelAnimationFrame(raf);
-            raf = requestAnimationFrame(colocar);
+            raf = requestAnimationFrame(() => {
+                const b = botonRef.current?.getBoundingClientRect();
+                // Fuera de la vista (o casi): se cierra. Si sigue a la vista,
+                // se recoloca — un desplazamiento corto no debería cerrar un
+                // menú que el usuario acaba de abrir.
+                const fuera = !b || b.bottom < 8 || b.top > window.innerHeight - 8;
+                if (fuera) cerrar(true); else colocar();
+            });
         };
         document.addEventListener('pointerdown', fuera, true);
         window.addEventListener('scroll', seguir, true);
         window.addEventListener('resize', seguir);
+        // El contenido de Ionic se desplaza en su propio `.inner-scroll`
+        // (shadow DOM): su `scroll` no llega a `window` ni burbujea hasta
+        // aquí sin la fase de captura de arriba en ALGUNOS navegadores, así
+        // que además se escucha en la caja concreta.
+        const caja = botonRef.current?.closest('ion-content')?.shadowRoot?.querySelector('.inner-scroll');
+        caja?.addEventListener('scroll', seguir, { passive: true });
         return () => {
             cancelAnimationFrame(raf);
             document.removeEventListener('pointerdown', fuera, true);
             window.removeEventListener('scroll', seguir, true);
             window.removeEventListener('resize', seguir);
+            caja?.removeEventListener('scroll', seguir);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fase]);

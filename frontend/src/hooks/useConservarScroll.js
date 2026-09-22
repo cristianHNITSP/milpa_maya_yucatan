@@ -34,9 +34,22 @@ export function useConservarScroll(clave, ref) {
             // guardarlo sería perder justo lo que se quiere conservar.
             if (!restaurando.current) ultima.current = c.scrollTop;
         };
+        // La foto BUENA se toma al TOCAR, no al desplazar. Cuando el toque
+        // cambia el filtro, lo de abajo se remonta, la página mide menos y
+        // el navegador recorta el `scrollTop`; ese recorte llega como un
+        // `scroll` más y se guardaba como si fuera la posición del usuario
+        // —así que se "restauraba" justo al sitio equivocado—. Con la foto
+        // del gesto, lo que se guarda es dónde estaba ANTES de tocar.
+        const alTocar = () => { if (!restaurando.current) { ultima.current = c.scrollTop; } };
         c.addEventListener('scroll', alDesplazar, { passive: true });
+        document.addEventListener('pointerdown', alTocar, { capture: true, passive: true });
+        document.addEventListener('keydown', alTocar, { capture: true, passive: true });
         ultima.current = c.scrollTop;
-        return () => c.removeEventListener('scroll', alDesplazar);
+        return () => {
+            c.removeEventListener('scroll', alDesplazar);
+            document.removeEventListener('pointerdown', alTocar, { capture: true });
+            document.removeEventListener('keydown', alTocar, { capture: true });
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -45,18 +58,38 @@ export function useConservarScroll(clave, ref) {
         if (primera.current) { primera.current = false; return undefined; }
         const destino = ultima.current;
         if (destino <= 0) return undefined;
+        const c = caja();
+        if (!c) return undefined;
         restaurando.current = true;
+
+        // Se INSISTE mientras el contenido crece. Al cambiar de filtro, lo
+        // primero que se pinta es el esqueleto —más corto que la lista— así
+        // que en ese instante el tope de desplazamiento todavía no da para
+        // volver a donde estabas; cuando llega la lista de verdad, ya nadie
+        // lo intentaba y la pantalla se quedaba arriba (reportado: "aún me
+        // sigue moviendo el scroll estos elementos"). El observador reacciona
+        // a cada cambio de alto, y se para en cuanto llega al destino o
+        // pasado el margen de gracia.
+        let listo = false;
         const poner = () => {
-            const c = caja();
-            if (!c) return;
-            // Nunca más allá del final: si lo nuevo es más corto, se queda
-            // donde alcance, igual que haría el navegador.
-            c.scrollTop = Math.min(destino, Math.max(0, c.scrollHeight - c.clientHeight));
+            if (listo) return;
+            const tope = Math.max(0, c.scrollHeight - c.clientHeight);
+            c.scrollTop = Math.min(destino, tope);
+            if (tope >= destino) listo = true;
         };
         poner();
+        const ro = new ResizeObserver(poner);
+        // El alto lo cambia el CONTENIDO, no la caja: se observa lo de dentro.
+        for (const hijo of c.children) ro.observe(hijo);
+        ro.observe(c);
         const r1 = requestAnimationFrame(poner);
-        const r2 = setTimeout(() => { poner(); restaurando.current = false; }, 160);
-        return () => { cancelAnimationFrame(r1); clearTimeout(r2); restaurando.current = false; };
+        const fin = setTimeout(() => { poner(); listo = true; ro.disconnect(); restaurando.current = false; }, 1500);
+        return () => {
+            cancelAnimationFrame(r1);
+            clearTimeout(fin);
+            ro.disconnect();
+            restaurando.current = false;
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [clave]);
 }

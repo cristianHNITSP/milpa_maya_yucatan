@@ -227,6 +227,24 @@ button.chip-mapa:disabled {
     --border-width: 0;
 }
 
+/* La barra de zona/escenario: en LÍNEA con el resto del modal (16 px, el
+   margen de `.seccion`). El aire que el grupo se reserva para hincharse
+   (`--jr-pad-x/y`, bits/JellyRadio) se saca FUERA con margen negativo, así
+   lo que queda a 16 px es el borde de la PASTILLA y no el del hueco; y la
+   barra no recorta, para que el rebote se vea entero. */
+.modal-parcela__barra {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 6px 16px 2px;
+    overflow: visible;
+}
+
+.modal-parcela__barra .jelly-radio {
+    margin: calc(-1 * var(--jr-pad-y, 0px)) calc(-1 * var(--jr-pad-x, 0px));
+    max-width: calc(100% + 2 * var(--jr-pad-x, 0px));
+}
+
 /* El pie con el botón de guardar.
  *
  * Anclado abajo y siempre visible: los botones de cada panel quedaban al
@@ -583,10 +601,4 @@ ion-toolbar:has(.modal-parcela__documento) {
 
 /* Prudente | optimista: dos casillas lado a lado (bits/JellyRadio,
    OpcionRadio). */
-/* Ahora son pastillas (bits/JellyRadio), no dos casillas en rejilla: el
-   grupo trae su propio aire para hincharse, que se saca fuera con margen
-   negativo para que quede a ras, como en el resto de la app. */
-.modal-parcela__escenarios {
-    margin: calc(-1 * var(--jr-pad-y, 0px)) calc(-1 * var(--jr-pad-x, 0px));
-    max-width: calc(100% + 2 * var(--jr-pad-x, 0px));
-}
+

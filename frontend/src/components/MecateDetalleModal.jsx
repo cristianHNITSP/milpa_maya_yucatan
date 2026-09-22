@@ -2186,38 +2186,42 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         </RejillaKpi>
                     ) : calculo.resumen ? (
                         <>
+                        {/* Sin `IonToolbar`: su contenedor interno recorta lo
+                            que sobresale (la pastilla que se hincha) y no
+                            trae el relleno del modal, así que las pastillas
+                            quedaban pegadas al borde y descolgadas de las
+                            secciones (reportado con captura). Aquí van en la
+                            misma línea que todo lo demás, a 16 px.
+                            `barge={0}`: sin el empuje lateral de la gelatina,
+                            que movía la primera pastilla fuera de esa línea. */}
                         <div className="modal-parcela__barra">
                             {tieneVariasZonas && (
-                                <IonToolbar>
-                                    {/* Pastillas (bits/JellyRadio): elegir qué zona mirar. */}
-                                    <JellyRadio
-                                        etiqueta="Zona que se ve"
-                                        value={String(zonaVista)}
-                                        onChange={(v) => calculo.setZonaVista(Number(v))}
-                                        items={calculo.zonas.map((z) => ({ value: String(z.numero), label: `Zona ${z.numero}` }))}
-                                    />
-                                </IonToolbar>
+                                <JellyRadio
+                                    etiqueta="Zona que se ve"
+                                    barge={0}
+                                    value={String(zonaVista)}
+                                    onChange={(v) => calculo.setZonaVista(Number(v))}
+                                    items={calculo.zonas.map((z) => ({ value: String(z.numero), label: `Zona ${z.numero}` }))}
+                                />
                             )}
+                            {/* Las MISMAS pastillas que eligen la zona
+                                (bits/JellyRadio), no dos casillas: es la misma
+                                clase de elección —una de dos, y se ve cuál— y
+                                así los dos controles de esta barra se manejan
+                                igual. Lo que cambia debajo entra por su lado
+                                (`Filtrado`), como en el resto de la app. */}
                             {escenariosDisponibles.length > 1 && (
-                                <IonToolbar>
-                                    {/* Las MISMAS pastillas que eligen la zona
-                                        (bits/JellyRadio), no dos casillas: es la
-                                        misma clase de elección —una de dos, y se
-                                        ve cuál— y así los dos controles de esta
-                                        barra se manejan igual. Lo que cambia
-                                        debajo entra por su lado (`Filtrado`),
-                                        como en el resto de la app. */}
-                                    <JellyRadio
-                                        className="modal-parcela__escenarios"
-                                        etiqueta="Escenario que se ve"
-                                        value={escenarioActual}
-                                        onChange={(v) => setEscenarioVisto(v)}
-                                        items={escenariosDisponibles.map((clave) => ({
-                                            value: clave,
-                                            label: ETIQUETA_ESCENARIO[clave] ?? clave,
-                                        }))}
-                                    />
-                                </IonToolbar>
+                                <JellyRadio
+                                    className="modal-parcela__escenarios"
+                                    etiqueta="Escenario que se ve"
+                                    barge={0}
+                                    value={escenarioActual}
+                                    onChange={(v) => setEscenarioVisto(v)}
+                                    items={escenariosDisponibles.map((clave) => ({
+                                        value: clave,
+                                        label: ETIQUETA_ESCENARIO[clave] ?? clave,
+                                    }))}
+                                />
                             )}
                         </div>
                         <Filtrado

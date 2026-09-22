@@ -39,7 +39,13 @@
     font: inherit;
     cursor: pointer;
     outline: none;
-    transform-origin: 50% 50%;
+    /* La fila crece HACIA LA DERECHA, nunca hacia fuera por la izquierda:
+       la pastilla se ensancha desde su borde izquierdo y las de después se
+       apartan (JellyRadio.jsx). Con el origen al centro, la elegida se
+       salía unos píxeles y las de su izquierda se iban con ella, así que la
+       fila quedaba descolgada de las secciones (reportado con captura en el
+       modal de la parcela; pasaba igual en Catálogo y Auditoría). */
+    transform-origin: 0% 50%;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
 }

@@ -247,17 +247,36 @@ export default function RubberSegment({
 
   const localX = e => e.clientX - (box.current ? box.current.left : 0) - inset;
 
+  // ¿La tira vive dentro de una caja que se desliza y hay de sobra para
+  // desplazar? (`.rubber-segment-desliza`, ver RubberSegment.css).
+  const seDesliza = () => {
+    const caja = trackRef.current?.closest('.rubber-segment-desliza');
+    return Boolean(caja && caja.scrollWidth > caja.clientWidth + 1);
+  };
+
   const handlePointerDown = (e, i) => {
     if (disabled || drag.current || e.button !== 0) return;
     box.current = trackRef.current.getBoundingClientRect();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Algunos navegadores no dejan capturar un puntero que ya se soltó:
-      // el arrastre sigue funcionando sin captura.
+    // ── Con el dedo, DESPLAZAR gana a arrastrar el indicador ──────────────
+    // En una tira que no cabe (Administración tiene seis pestañas), lo que
+    // el dedo quiere es moverla de lado. Capturar el puntero aquí le quita
+    // el gesto al contenedor —en Safari, capturar cancela el desplazamiento
+    // táctil— y la tira se quedaba clavada (reportado: "en iOS a veces no
+    // puedo desplazarlos, no tienen nada de soporte para touch"). Con el
+    // ratón no hay conflicto: no desplaza por arrastre, así que ahí el
+    // indicador se sigue pudiendo llevar.
+    const tactil = e.pointerType !== 'mouse';
+    const soloDesplazar = tactil && seDesliza();
+    if (!soloDesplazar) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Algunos navegadores no dejan capturar un puntero que ya se soltó:
+        // el arrastre sigue funcionando sin captura.
+      }
     }
     const x = localX(e);
-    const onThumb = draggable && x >= edgeL.get() && x <= edgeR.get();
+    const onThumb = !soloDesplazar && draggable && x >= edgeL.get() && x <= edgeR.get();
     drag.current = { id: e.pointerId, x0: x, slot: i, onThumb, live: false, offset: 0, w: 0, hist: [[e.timeStamp, x]] };
     if (onThumb) {
       clearTimeout(handoff.current);
@@ -340,6 +359,24 @@ export default function RubberSegment({
     if (reduce) jumpTo(committed.current);
     else land(committed.current, null, false, false);
   };
+
+  // La pestaña elegida, SIEMPRE a la vista: al entrar y al cambiarla (con el
+  // teclado, tocándola o desde fuera). Sin esto, en el teléfono la activa
+  // podía quedarse fuera de la tira y no había forma de saber dónde estás
+  // (reportado: "no hace auto scroll si voy desplazando").
+  useEffect(() => {
+    const caja = trackRef.current?.closest('.rubber-segment-desliza');
+    const el = itemRefs.current[index];
+    if (!caja || !el || caja.scrollWidth <= caja.clientWidth + 1) return;
+    const c = caja.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.left >= c.left && r.right <= c.right) return;
+    el.scrollIntoView({
+      inline: 'center',
+      block: 'nearest',
+      behavior: animacionesActivas() ? 'smooth' : 'auto',
+    });
+  }, [index]);
 
   const handleKeyDown = e => {
     if (disabled) return;
