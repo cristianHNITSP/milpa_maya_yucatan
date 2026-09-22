@@ -394,6 +394,32 @@ const NuevaParcelaModal = ({
     // ref y no en estado: se lee dentro de una promesa que corre entre dos
     // renders, y un `useState` daría el valor viejo justo ahí.
     const saliendoRef = useRef(false);
+    // Se reinicia SOLO al reabrir para una parcela nueva, no al cerrar.
+    //
+    // Bug real, reproducido con Playwright: "Cancelar" con algo que perder
+    // llama a `salir()`, que pone `saliendoRef.current = true` y luego
+    // `cancelar()` (`limpiar(); onCancelar();`). `limpiar()` ponía la
+    // marca de vuelta a `false` — y lo hacía SÍNCRONO, en la misma pasada,
+    // antes de que `onCancelar()` bajara `isOpen`. Ionic vuelve a consultar
+    // `canDismiss` cuando el PADRE cambia `isOpen` a `false` (no solo en el
+    // arrastre), así que esa segunda consulta encontraba la marca ya
+    // borrada y `hayTrabajo` todavía en `true` (el trazo sigue en
+    // `vertices`, que `limpiar()` no toca) — y abría una SEGUNDA alerta
+    // "¿Descartar esta parcela?" mientras la primera seguía cerrándose.
+    // Esa segunda promesa nunca se resolvía, y con `canDismiss` colgado el
+    // modal quedaba imposible de cerrar por NINGÚN camino (botón, arrastre,
+    // atrás) — reportado tal cual: "no me deja cerrarlo de ninguna forma
+    // […] no pasa nada, está roto".
+    //
+    // La marca solo puede quedar "gastada" (en `true`) mientras ESTE cierre
+    // sigue en curso; en cuanto se reabre para la siguiente parcela hay que
+    // volver a `false`. Un EFECTO y no el bloque de "reabrir" de más abajo:
+    // ese bloque corre EN EL RENDER (para poder llamar `setState` sin un
+    // cuadro de más, ver su comentario), y escribir un ref ahí es lo que la
+    // regla `react-hooks/refs` del proyecto prohíbe — rompe con el
+    // Compilador de React, que puede reintentar un render y dejaría el ref
+    // mutado por una pasada descartada.
+    useEffect(() => { if (isOpen) saliendoRef.current = false; }, [isOpen]);
 
     const area = vertices.length >= 3 ? areaPoligonoM2(vertices) : 0;
     const centro = centroDe(vertices);
@@ -603,7 +629,6 @@ const NuevaParcelaModal = ({
     // Al cerrarse queda listo para la siguiente parcela. Sin esto, la segunda
     // que trazara el usuario aparecía con el nombre de la primera.
     const limpiar = () => {
-        saliendoRef.current = false;
         setPaso(1);
         setNombre('');
         setCeldas({});
