@@ -498,9 +498,37 @@ button.chip-mapa:disabled {
     font-size: 0.75rem;
 }
 
-/* En el pie, la honda más apretada contra sus vecinos. */
+/* En el pie, la honda con SU aire: el aro del pozo (`--sl-svg`, 64 px) es
+   más grande que el botón (40 px) y sobresale 12 px por cada lado; el pie
+   de Ionic recorta lo que se sale y el aro se comía la primera letra del
+   texto (reportado: "se lo come el layout"). El margen reserva justo lo
+   que sobresale, y la fila mide lo que mide el aro. */
+.modal-parcela__documento {
+    min-height: 64px;
+}
+
 .modal-parcela__documento .sling-button {
-    margin: 4px;
+    margin: 12px 12px 12px 8px;
+}
+
+/* ── Y el `ion-toolbar` que lo envuelve, a la MISMA altura ────────────────
+   El recorte no lo hace este `<div>`: `min-height: 64px` de arriba es solo
+   una PETICIÓN. Quien de verdad decide cuánto mide el pie es `ion-toolbar`
+   — su Shadow DOM envuelve lo que le mandamos (`.toolbar-container`,
+   confirmado con `overflow: hidden`) — y su alto sale de su PROPIA
+   `--min-height` (56 px por Ionic, sin tocar). Cuando el `<div>` cabía en
+   esos 56 px de sobra, el toolbar crecía solo para acomodarlo y no se veía
+   nada; en cuanto la fila necesitaba más aire que eso —una ventana más
+   angosta, el botón "Recalcular" empujando— el toolbar se quedaba en sus
+   56 px y `.toolbar-container` recortaba los 8 px de más, comiéndose el
+   filo de arriba del aro. Reportado con captura, TRAS el arreglo de
+   arriba: "se lo sigue comiendo el contenedor... si lo estiro". Confiar en
+   que el toolbar creciera SOLO para acomodar a un hijo era la parte
+   frágil: aquí se le pide la altura de frente, sin esperar a que adivine.
+   `:has()` porque este mismo componente tiene otro `ion-toolbar` (el de
+   "Guardar la propuesta") que no lleva la honda y no necesita el aire. */
+ion-toolbar:has(.modal-parcela__documento) {
+    --min-height: 76px;
 }
 
 /* Prudente | optimista: dos casillas lado a lado (bits/JellyRadio,
