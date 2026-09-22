@@ -32,7 +32,7 @@
 // llevan leyenda con cuenta; sin datos se dice, no se dibuja un eje vacío.
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { IonIcon } from '@ionic/react';
-import { alertCircleOutline, arrowDownOutline, arrowUpOutline, bulbOutline, checkmarkCircleOutline, documentTextOutline, flashOutline, gridOutline, hardwareChipOutline, leafOutline, removeOutline, searchOutline, timeOutline, trendingUpOutline, waterOutline } from 'ionicons/icons';
+import { alertCircleOutline, arrowDownOutline, arrowUpOutline, bulbOutline, checkmarkCircleOutline, chevronForwardOutline, documentTextOutline, flashOutline, gridOutline, hardwareChipOutline, leafOutline, removeOutline, searchOutline, timeOutline, trendingUpOutline, waterOutline } from 'ionicons/icons';
 import { useTheme } from '../../context/ThemeContext';
 import SpotlightCard from '../bits/SpotlightCard';
 import CountUp from '../bits/CountUp';
@@ -40,6 +40,9 @@ import JellyRadio from '../bits/JellyRadio';
 import { GlassIcon } from '../bits/GlassIcons';
 import { Seccion, SeccionTitulo, Rotulo, Renglon } from '../bits/Seccion';
 import { Hueso } from '../LoadingSkeletons';
+import Boton from '../bits/Boton';
+import { leerAccion, TONO_CHIP } from '../../pages/data/auditoria.data';
+import { cuando } from '../../utils/formatoAviso';
 import { colorEstado, colorSerie } from './paleta';
 import { useTooltip } from './useTooltip';
 import { Tooltip } from './Tooltip';
@@ -491,7 +494,7 @@ export function Dispersion({ puntos, regresion, titulo, ejeX, ejeY, total, agreg
         const p = puntos[mejor];
         setCerca(mejor);
         // La burbuja se ancla al PUNTO, no al puntero: se lee dónde está.
-        mostrar({ clientX: caja.left + px(p.x), clientY: caja.top + py(p.y) - 44 }, {
+        mostrar({ clientX: caja.left + px(p.x), clientY: caja.top + py(p.y) - 16 }, {
             valor: `${fmt(p.x, 2)} ha → ${fmt(p.y, 2)} kWp`,
             serie: p.nombre || `Proyecto ${p.id}`,
             detalle: regresion ? `La recta esperaba ${fmt(regresion.pendiente * p.x + regresion.interseccion, 2)} kWp` : undefined,
@@ -560,12 +563,28 @@ export function Dispersion({ puntos, regresion, titulo, ejeX, ejeY, total, agreg
                                 <line x1={M.i} x2={W - M.d} y1={H - M.inf} y2={H - M.inf} className="op-eje" />
                                 <line x1={M.i} x2={M.i} y1={M.s} y2={H - M.inf} className="op-eje" />
                                 {recta && (
-                                    <line
-                                        {...recta}
-                                        pathLength="1"
-                                        className={`op-recta${debil ? ' op-recta--debil' : ''}`}
-                                        stroke={color}
-                                    />
+                                    <>
+                                        {/* Bajo la recta, un velo que se apaga hacia el
+                                            suelo: da cuerpo a la tendencia sin sumar
+                                            tinta (el color sigue viviendo en la marca). */}
+                                        <defs>
+                                            <linearGradient id={`op-velo-${W}`} x1="0" y1="0" x2="0" y2="1">
+                                                <stop offset="0" stopColor={color} stopOpacity="0.16" />
+                                                <stop offset="1" stopColor={color} stopOpacity="0" />
+                                            </linearGradient>
+                                        </defs>
+                                        <polygon
+                                            className="op-recta__velo"
+                                            points={`${recta.x1},${recta.y1} ${recta.x2},${recta.y2} ${recta.x2},${H - M.inf} ${recta.x1},${H - M.inf}`}
+                                            fill={`url(#op-velo-${W})`}
+                                        />
+                                        <line
+                                            {...recta}
+                                            pathLength="1"
+                                            className={`op-recta${debil ? ' op-recta--debil' : ''}`}
+                                            stroke={color}
+                                        />
+                                    </>
                                 )}
                                 {sel && (
                                     <g className="op-guias" aria-hidden="true">
@@ -794,8 +813,59 @@ function CatalogoYPendientes({ catalogo, pendientes, reportes, onIrA }) {
     );
 }
 
+/**
+ * Lo último que pasó: las entradas más recientes de la auditoría (quién hizo
+ * qué y cuándo), con salto a la pestaña completa. Un tablero sin actividad
+ * es una foto; con ella se ve que la plataforma se está usando.
+ */
+function ActividadReciente({ filas, cargando, onVerTodo }) {
+    return (
+        <Seccion className="op-bloque op-actividad">
+            <SeccionTitulo>
+                <Rotulo>Actividad reciente</Rotulo>
+                {onVerTodo && (
+                    <Boton variante="claro" tam="sm" onClick={() => onVerTodo('auditoria')}>
+                        Toda la auditoría
+                        <IonIcon slot="end" icon={chevronForwardOutline} aria-hidden="true" />
+                    </Boton>
+                )}
+            </SeccionTitulo>
+            {cargando ? (
+                <ol className="op-actividad__lista" aria-busy="true">
+                    {[0, 1, 2, 3].map((i) => (
+                        <li key={i} className="op-actividad__fila">
+                            <Hueso ancho={30} alto={30} radio={9} />
+                            <span className="esqueleto__textos"><Hueso ancho="55%" alto={12} /><Hueso ancho="35%" alto={11} /></span>
+                        </li>
+                    ))}
+                </ol>
+            ) : !filas?.length ? (
+                <p className="op-vacio">Sin movimientos registrados todavía.</p>
+            ) : (
+                <ol className="op-actividad__lista">
+                    {filas.map((a, i) => {
+                        const leido = leerAccion(a.accion);
+                        return (
+                            <li key={`${a.created_at}-${i}`} className="op-actividad__fila" style={{ '--i': i }}>
+                                <span className={`op-actividad__glifo ${TONO_CHIP[leido.tono] ? `chip-tint ${TONO_CHIP[leido.tono]}` : ''}`} aria-hidden="true">
+                                    <IonIcon icon={leido.icono} />
+                                </span>
+                                <span className="op-actividad__texto">
+                                    <span className="op-actividad__que">{leido.texto}</span>
+                                    <span className="op-actividad__quien">{a.usuario}{a.tabla_afectada ? ` · ${a.tabla_afectada}` : ''}</span>
+                                </span>
+                                <span className="op-actividad__cuando">{cuando(a.created_at)}</span>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+        </Seccion>
+    );
+}
+
 /** Tablero completo: cabecera, losetas, la lectura y los bloques en su rejilla. */
-export function TableroOperacion({ kpis, tendencias, proyectosPorEstado, porMunicipio, porCultivo, dispersion, generadoEn, pendientes, onIrA }) {
+export function TableroOperacion({ kpis, tendencias, proyectosPorEstado, porMunicipio, porCultivo, dispersion, generadoEn, pendientes, actividad, actividadCargando, onIrA }) {
     const hora = generadoEn ? new Date(generadoEn) : null;
     const lecturas = useMemo(
         () => lecturasDe({ kpis, tendencias, porMunicipio, porCultivo, proyectosPorEstado, dispersion }),
@@ -854,6 +924,9 @@ export function TableroOperacion({ kpis, tendencias, proyectosPorEstado, porMuni
             <div className="op-area op-area--cultivo" style={{ '--i': 9 }}>
                 <Ranking datos={porCultivo} claveEtiqueta="cultivo" titulo="Parcelas por cultivo" resumen={resumenDe(porCultivo, 'cultivo', 'parcelas')} />
             </div>
+            <div className="op-area op-area--actividad" style={{ '--i': 10 }}>
+                <ActividadReciente filas={actividad} cargando={actividadCargando} onVerTodo={onIrA} />
+            </div>
         </div>
     );
 }
@@ -893,6 +966,7 @@ export function EsqueletoOperacion() {
             <BloqueEsqueleto area="municipio" alto={280} titulo={190} />
             <BloqueEsqueleto area="nube" alto={320} titulo={260} />
             <BloqueEsqueleto area="cultivo" alto={320} titulo={170} />
+            <BloqueEsqueleto area="actividad" alto={200} titulo={150} />
         </div>
     );
 }

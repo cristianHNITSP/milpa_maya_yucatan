@@ -67,9 +67,12 @@ export function useAvisosProyectos() {
                 method: 'POST',
                 body: JSON.stringify({ proyecto_ids: ids }),
             });
+            // Se QUEDAN en la lista, marcados como vistos: el panel los enseña
+            // apagados, como los reportes leídos (el servidor también devuelve
+            // los vistos de la última semana).
             setDatos((p) => ({
                 sinVer: Math.max(0, p.sinVer - ids.length),
-                proyectos: p.proyectos.filter((x) => !ids.includes(x.proyecto_id)),
+                proyectos: p.proyectos.map((x) => (ids.includes(x.proyecto_id) ? { ...x, visto: true } : x)),
             }));
             avisarATodos();
         } catch { /* recuperable solo: al volver a entrar se vuelve a pedir */ }

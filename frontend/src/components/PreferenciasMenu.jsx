@@ -120,6 +120,59 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     // de abajo se apaga por completo mientras cualquiera de los dos esté
     // montado, para no competir con ninguno. Ver utils/mapaAbierto.js.
     const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
+
+    // ── El arrastre no gana a lo que ya se desliza de lado ──────────────────
+    // Con el detector a toda la pantalla, CUALQUIER dedo que fuera hacia un
+    // lado abría el menú: deslizar las pestañas, una fila de pastillas, un
+    // carrusel, un mapa (reportado: "es demasiado sensible y no detecta
+    // contextos"). Ionic no mira dónde empezó el toque, así que se mira
+    // aquí, ANTES que él (captura): si el toque nace sobre algo que ya
+    // tiene su propio gesto horizontal —una caja con desplazamiento lateral
+    // real, un control que se arrastra, un lienzo—, el arrastre del menú se
+    // apaga para ESE toque y se vuelve a encender al soltar. El botón de
+    // abrir no se ve afectado.
+    useEffect(() => {
+        if (sinTacto()) return undefined;
+        const PROPIOS = [
+            '.rubber-segment', '.rubber-segment-desliza', '.jelly-radio', '.filtro-pildoras',
+            '.carrusel', '.bits-dock', '.swipe-row', '.slide-commit', '.scrub-field',
+            '.wake-slider', '.sling-button', '.hold-button', '.fuse-button',
+            'input[type="range"]', 'ion-range', 'ion-reorder', 'canvas', '.maplibregl-map',
+            '.op-grafica', '.op-chispa', '.dispersion-caja', '.glide-select__menu',
+            '[data-gesto-propio]',
+        ].join(',');
+        const conDesplazamientoLateral = (el) => {
+            for (let n = el; n && n !== document.body; n = n.parentElement) {
+                if (n.scrollWidth > n.clientWidth + 1) {
+                    const ox = getComputedStyle(n).overflowX;
+                    if (ox === 'auto' || ox === 'scroll') return true;
+                }
+            }
+            return false;
+        };
+        let apagado = false;
+        const alTocar = (e) => {
+            const t = e.target;
+            const bloquear = Boolean(t?.closest?.(PROPIOS)) || conDesplazamientoLateral(t);
+            if (bloquear !== apagado) {
+                apagado = bloquear;
+                menuController.swipeGesture(!bloquear, 'preferencias');
+            }
+        };
+        const alSoltar = () => {
+            if (!apagado) return;
+            apagado = false;
+            menuController.swipeGesture(true, 'preferencias');
+        };
+        document.addEventListener('touchstart', alTocar, { capture: true, passive: true });
+        document.addEventListener('touchend', alSoltar, { capture: true, passive: true });
+        document.addEventListener('touchcancel', alSoltar, { capture: true, passive: true });
+        return () => {
+            document.removeEventListener('touchstart', alTocar, { capture: true });
+            document.removeEventListener('touchend', alSoltar, { capture: true });
+            document.removeEventListener('touchcancel', alSoltar, { capture: true });
+        };
+    }, []);
     useEffect(() => onCambioMapaAbierto(setMapaAbierto), []);
 
     const { esInvitado, perfil } = useAuth();

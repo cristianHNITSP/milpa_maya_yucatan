@@ -257,6 +257,16 @@ const MiParcelaPage = () => {
 
     const [resultadoBusqueda, setResultadoBusqueda] = useState(null); // { parcelas, meta } | null
     const [buscando, setBuscando] = useState(false);
+    // Los resultados de una búsqueda vienen del servidor y NO pasan por el
+    // almacén de parcelas: al borrar o restaurar con el buscador puesto la
+    // lista se quedaba como estaba (reportado). Cada cambio del almacén sube
+    // este contador y la búsqueda se vuelve a pedir; si la página actual se
+    // vació, se retrocede (utils/paginacion.js) en vez de dejar la hoja en
+    // blanco.
+    const [versionBusqueda, setVersionBusqueda] = useState(0);
+    useEffect(() => onCambioParcelasTrazadas((_lista, cargandoLista) => {
+        if (!cargandoLista) setVersionBusqueda((v) => v + 1);
+    }), []);
     useEffect(() => {
         if (!enBusqueda) {
             Promise.resolve().then(() => setResultadoBusqueda(null));
@@ -265,7 +275,15 @@ const MiParcelaPage = () => {
         let vivo = true;
         Promise.resolve().then(() => { if (vivo) setBuscando(true); });
         listarParcelasPaginado({ pagina: paginaBusqueda, porPagina: 3, q: busqueda })
-            .then((r) => { if (vivo) setResultadoBusqueda(r); })
+            .then((r) => {
+                if (!vivo) return;
+                // Página que ya no existe (se borró lo que había): a la última.
+                if (r?.meta && r.parcelas.length === 0 && paginaBusqueda > 1 && r.meta.paginas < paginaBusqueda) {
+                    setPaginaBusqueda(Math.max(1, r.meta.paginas));
+                    return;
+                }
+                setResultadoBusqueda(r);
+            })
             .catch(() => {
                 if (!vivo) return;
                 setResultadoBusqueda({
@@ -274,7 +292,7 @@ const MiParcelaPage = () => {
             })
             .finally(() => { if (vivo) setBuscando(false); });
         return () => { vivo = false; };
-    }, [enBusqueda, busqueda, paginaBusqueda]);
+    }, [enBusqueda, busqueda, paginaBusqueda, versionBusqueda]);
 
     // Rellena con huecos (`null`) hasta el límite del piloto — pero solo sin
     // buscador puesto: mezclar resultados de una búsqueda con "espacio
@@ -309,11 +327,18 @@ const MiParcelaPage = () => {
     // a la cuenta de antes: enseñar la capacidad completa de golpe haría
     // parpadear la lista en cada entrada.
     const parcelasConEspacio = useMemo(() => {
-        const libres = cupo?.restantes ?? Math.max(0, MAX_PROYECTOS_POR_USUARIO - todas.length);
-        // Nunca menos filas que parcelas hay: con 6 calculadas, `restantes`
-        // es 0 y las 6 tarjetas siguen ahí — los huecos se SUMAN a lo que
+        // Las parcelas trazadas y SIN calcular ya tienen apartado su sitio:
+        // cada una gastará uno de los `restantes` al calcularse. Contarlas
+        // otra vez como hueco duplicaba la capacidad — 5 parcelas sin
+        // calcular + 6 cálculos libres salían 11 lugares y 4 páginas de 3,
+        // con un tope de 6 (reportado). El hueco real es lo que sobra
+        // después de ellas; el total queda en el tope del piloto.
+        const sinCalcular = todas.filter((p) => !p.propuesta).length;
+        const restantes = cupo?.restantes ?? Math.max(0, MAX_PROYECTOS_POR_USUARIO - todas.length);
+        const libres = Math.max(0, restantes - sinCalcular);
+        // Nunca menos filas que parcelas hay: los huecos se SUMAN a lo que
         // existe, no lo sustituyen.
-        return [...todas, ...Array(Math.max(0, libres)).fill(null)];
+        return [...todas, ...Array(libres).fill(null)];
     }, [todas, cupo]);
 
     const paginaLocal = usePaginaLocal(parcelasConEspacio, 3);

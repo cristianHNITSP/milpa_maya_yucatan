@@ -34,6 +34,7 @@ import GlideSelect, { Opcion } from './bits/GlideSelect';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
 import Pastilla from './bits/Pastilla';
+import { recargarTrasQuitar } from '../utils/paginacion';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
 // mapeo que _RECURSOS en backend/app/catalogo/routes.py, del lado del
@@ -264,6 +265,12 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]);
 
     useEffect(() => { cargar(pagina); }, [pagina, tipoFiltro, soloPeninsula, soloListos, soloVariasTiendas, desde]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Tras quitar `n` candidatos de esta lista (descartar, aprobar): la
+    // misma página si sigue existiendo, la anterior si esta se vació
+    // (utils/paginacion.js) — nunca una hoja en blanco con el "siguiente"
+    // apagado.
+    const trasQuitar = (n = 1) => recargarTrasQuitar({ meta, quitados: n, pagina, irAPagina: setPagina, recargar: cargar });
     // Lo que el bot va guardando mientras se mira la cola, sin refrescar
     // a mano (reportado: "debo refrescar yo manual").
     useEffect(() => onCandidatosCambiados(() => cargar()), [cargar]);
@@ -327,7 +334,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     const resultado = await descartarVariosCandidatos(ids, nota || '');
                     selCandidatos.limpiar();
                     avisarResultadoMasivo(resultado, 'descartados');
-                    cargar(pagina);
+                    trasQuitar(resultado.ok?.length ?? ids.length);
                     onCambio?.();
                 },
             },
@@ -347,12 +354,10 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     try {
                         await descartarCandidato(candidato.id, nota || '');
                         avisoOk('Candidato descartado.');
-                        // Recarga la MISMA página en vez de recortar la lista
-                        // en memoria: con paginado de verdad (ver `cargar`),
-                        // quitar uno a mano deja `meta.total` desactualizado
-                        // y, si era el último de esta página, una fila de
-                        // menos en vez de traer la que sigue de la próxima.
-                        cargar(pagina);
+                        // Recarga en vez de recortar la lista en memoria: con
+                        // paginado de verdad, quitar uno a mano deja
+                        // `meta.total` viejo y la hoja a medias.
+                        trasQuitar(1);
                         onCambio?.();
                     } catch (err) {
                         avisoError(err, 'No se pudo descartar.');
@@ -576,7 +581,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
         avisoOk(extra ? `Candidato aprobado con ${1 + extra} tiendas.` : 'Candidato aprobado.');
         // Ver el comentario en `confirmarDescarte`: recarga la página en vez
         // de recortar la lista en memoria.
-        cargar(pagina);
+        trasQuitar(1);
         onCambio?.();
     };
 
@@ -720,6 +725,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                         es el botón que despliega el panel de edición — no hace
                         falta un ícono de lápiz aparte para eso. */}
                     <Renglon
+                        className="renglon--pie"
                         lines="full"
                         button
                         detail={false}
@@ -1079,7 +1085,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                                     onCerrar={() => setEnRevision(null)}
                                     onGuardado={() => {
                                         setEnRevision(null);
-                                        cargar(pagina);
+                                        trasQuitar(1);
                                         onCambio?.();
                                     }}
                                 />

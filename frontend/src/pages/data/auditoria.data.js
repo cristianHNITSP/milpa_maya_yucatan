@@ -56,6 +56,11 @@ const EXCEPCIONES = {
     CERRAR_OTRAS_SESIONES: { texto: 'Cerró sus otras sesiones', ambito: 'sesion', tono: 'aviso', icono: phonePortraitOutline },
     REPORTE_SOLICITADO: { texto: 'Pidió un reporte', ambito: 'reportes', tono: 'neutro', icono: documentTextOutline },
     REPORTE_DESCARGADO: { texto: 'Descargó un reporte', ambito: 'reportes', tono: 'neutro', icono: downloadOutline },
+    // Sesiones sin cuenta (auth/routes.py::sesion_invitado / resumir_invitado).
+    // Sin estas entradas salían como código crudo en "Actividad reciente".
+    SESION_INVITADO: { texto: 'Entró sin cuenta', ambito: 'sesion', tono: 'neutro', icono: logInOutline },
+    SESION_INVITADO_RESUME: { texto: 'Volvió a su sesión sin cuenta', ambito: 'sesion', tono: 'neutro', icono: logInOutline },
+    CATALOGO_VERSION_RESTAURAR: { texto: 'Restauró una versión del catálogo', ambito: 'catalogo', tono: 'aviso', icono: refreshOutline },
 };
 
 // Prefijo → ámbito. El orden importa: `CATALOGO_VERSION` cae en catálogo.
@@ -81,6 +86,9 @@ const VERBOS = [
     ['CREAR', { verbo: 'Creó', tono: 'alta', icono: addCircleOutline }],
     ['EDITAR', { verbo: 'Editó', tono: 'aviso', icono: createOutline }],
     ['BAJA', { verbo: 'Eliminó', tono: 'baja', icono: trashOutline }],
+    ['DESCARTAR', { verbo: 'Descartó', tono: 'baja', icono: trashOutline }],
+    ['PURGAR', { verbo: 'Eliminó para siempre', tono: 'grave', icono: trashOutline }],
+    ['ELIMINAR', { verbo: 'Eliminó', tono: 'baja', icono: trashOutline }],
 ];
 
 // Qué cosa. Sale del trozo central del código.
@@ -91,6 +99,14 @@ const COSAS = {
     ENLACE: 'una tienda',
     VERSION: 'una versión del catálogo',
     USUARIO: 'un usuario',
+    CANDIDATO: 'un candidato',
+    CANDIDATO_ENLACE: 'la tienda de un candidato',
+    TUBERIA: 'una tubería',
+    CULTIVO: 'un cultivo',
+    METODO_RIEGO: 'un método de riego',
+    PARAMETRO: 'un parámetro',
+    PARCELA: 'una parcela',
+    PROYECTO: 'un proyecto',
 };
 
 /** Descompone un código de auditoría en algo legible. */
@@ -113,7 +129,7 @@ export function leerAccion(codigo) {
     // El trozo de en medio: CATALOGO_BOMBA_BAJA → BOMBA.
     const medio = clave
         .replace(/^(ADMIN|CATALOGO|PARCELA|PROYECTO|REPORTE)_/, '')
-        .replace(/_(BAJA_PERMANENTE|BAJA|CREAR|EDITAR|RESTAURAR|ALTA|TOGGLE_ACTIVO)$/, '');
+        .replace(/_(BAJA_PERMANENTE|BAJA|CREAR|EDITAR|RESTAURAR|ALTA|TOGGLE_ACTIVO|DESCARTAR|PURGAR|ELIMINAR)$/, '');
     // Respaldo POR ÁMBITO cuando el trozo central no dice de qué se trata.
     // Hace falta porque no todos los códigos ponen la cosa en medio:
     // `ADMIN_ALTA_USUARIO` la lleva al final y `ADMIN_TOGGLE_ACTIVO` no la lleva.

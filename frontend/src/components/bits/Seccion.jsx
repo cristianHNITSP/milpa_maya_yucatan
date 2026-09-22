@@ -18,7 +18,7 @@
  * Un Renglon con `onClick` es un botón entero (y con `detail`, su flecha).
  * `lines="none"` quita la línea de debajo.
  */
-import { Children, isValidElement, useId } from 'react';
+import { Children, Fragment, isValidElement, useId } from 'react';
 import { IonIcon, useIonRouter } from '@ionic/react';
 import { chevronForward } from 'ionicons/icons';
 import './Seccion.css';
@@ -46,12 +46,18 @@ export function Renglon({
     const inicio = [];
     const fin = [];
     const cuerpo = [];
-    Children.forEach(children, (c) => {
+    // Un <>…</> con varias acciones `slot="end"` (Catálogo) se abre y se
+    // reparte hijo por hijo: sin esto el fragmento entero —sin slot— caía al
+    // cuerpo y los botones se apilaban en medio del renglón (reportado:
+    // "catálogo se ve extraño").
+    const repartir = (c) => {
+        if (isValidElement(c) && c.type === Fragment) { Children.forEach(c.props.children, repartir); return; }
         const slot = isValidElement(c) ? c.props.slot : undefined;
         if (slot === 'start') inicio.push(c);
         else if (slot === 'end') fin.push(c);
         else if (c != null && c !== false) cuerpo.push(c);
-    });
+    };
+    Children.forEach(children, repartir);
     const pulsable = Boolean(alTocar || button);
     const clases = [
         'renglon',

@@ -13,7 +13,6 @@ import Boton from './bits/Boton';
 import BellToggle from './bits/BellToggle';
 import Counter from './bits/Counter';
 import LatticeLoader from './bits/LatticeLoader';
-import SwipeRow from './bits/SwipeRow';
 import ListaVacia from './ListaVacia';
 import usePreferenciasGenerales from '../hooks/usePreferenciasGenerales';
 import SpotlightCard from './bits/SpotlightCard';
@@ -31,6 +30,7 @@ import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
 import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { descargarReporte } from '../utils/reportes';
+import { avisoError } from '../utils/avisos';
 import AvisoDocumento from './AvisoDocumento';
 import AvisoBusqueda from './AvisoBusqueda';
 import MarcaSimdes from './MarcaSimdes';
@@ -136,6 +136,12 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
     // leer ahí (regla de hooks: los refs solo se leen en efectos o
     // manejadores, nunca durante el render).
     const [leidoCongelado, setLeidoCongelado] = useState({});
+    // Igual para Parcelas: si contaba como visto AL ABRIR. `marcarVistos` ya
+    // no quita la fila (queda apagada, como un reporte leído); lo que no
+    // debe pasar es que su "Nuevo" se apague con el panel abierto.
+    const [vistoCongelado, setVistoCongelado] = useState({});
+    // Qué tarjeta de parcela está descargando (id del documento).
+    const [descargando, setDescargando] = useState(null);
     // Los Proyectos son distintos: `marcarVistos` los QUITA del arreglo en
     // vivo (no les apaga una bandera), así que aquí lo que hace falta no
     // es congelar un campo sino una caché de la ÚLTIMA fila conocida por
@@ -170,6 +176,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
         // lista de ids es tan simple como leerlo tal cual, sin esperar a
         // nada.
         setIdsProyectos(proyectos.map((p) => p.proyecto_id));
+        setVistoCongelado(Object.fromEntries(proyectos.map((p) => [p.proyecto_id, Boolean(p.visto)])));
         // `cargarLista()` devuelve el arreglo recién traído — no se puede
         // leer `reportes` (el de arriba, useAvisosReportes) justo después
         // del `await`: `setDatos` adentro del hook es asíncrono y este
@@ -294,10 +301,11 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
             // ahora mismo: marcar «todos los del usuario» borraría uno que
             // hubiera entrado después de congelar, sin que nadie lo
             // hubiera llegado a ver.
-            marcarVistos(idsProyectos);
+            // Solo los que eran nuevos: los ya vistos no hace falta tocarlos.
+            marcarVistos(idsProyectos.filter((id) => !vistoCongelado[id]));
         }, 1200);
         return () => clearTimeout(t);
-    }, [isOpen, avisosListos, marcarLeidos, marcarVistos, idsProyectos]);
+    }, [isOpen, avisosListos, marcarLeidos, marcarVistos, idsProyectos, vistoCongelado]);
     const { perfil } = useAuth();
     const primerNombre = perfil?.nombre?.split(' ')[0];
     const [general, setGeneral] = usePreferenciasGenerales();
@@ -485,28 +493,32 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                     onDidDismiss();
                                     router.push('/Parcelas', 'forward');
                                 };
-                                // Deslizar descubre las dos acciones (bits/
-                                // SwipeRow). Sin "deslizar del todo": las dos
-                                // llevan a otro sitio, no quitan el aviso.
+                                // La MISMA tarjeta que la de Reportes
+                                // (AvisoDocumento): a ras de la lista, filo
+                                // luminoso solo si es nueva, apagada si ya se
+                                // vio. Antes iba dentro de un SwipeRow, que le
+                                // ponía un segundo marco, la encogía a su
+                                // contenido (media anchura, descentrada) y se
+                                // quedaba con el toque: "Descargar" no hacía
+                                // nada (reportado con capturas).
+                                const nuevo = !vistoCongelado[p.proyecto_id];
+                                const descargar = async () => {
+                                    setDescargando(doc.id);
+                                    try {
+                                        await descargarReporte(doc.id, doc.titulo || `${p.nombre || 'propuesta'}.pdf`);
+                                    } catch (e) {
+                                        avisoError(e, 'No se pudo descargar el documento.');
+                                    } finally {
+                                        setDescargando(null);
+                                    }
+                                };
                                 return (
-                                    <SwipeRow
-                                        key={p.proyecto_id}
-                                        fullSwipe={false}
-                                        radius={16}
-                                        label={`Aviso de ${p.nombre || 'la parcela'}`}
-                                        actions={[
-                                            ...(listo ? [{ id: 'descargar', label: 'Descargar', icon: downloadOutline, color: 'primary', onSelect: () => descargarReporte(doc.id, doc.titulo) }] : []),
-                                            { id: 'ver', label: 'Ver', icon: leafOutline, color: 'success', onSelect: verParcela },
-                                        ]}
-                                    >
                                     <SpotlightCard
+                                        key={p.proyecto_id}
                                         as="article"
-                                        className="aviso aviso--doc"
+                                        className={`aviso aviso--doc${nuevo ? '' : ' aviso--leido'}`}
                                     >
-                                        {/* Proyecto sin ver: siempre "Nuevo", así
-                                            que el filo luminoso (BorderGlow) lo
-                                            recorre al aparecer. */}
-                                        <BorderGlow encendido />
+                                        <BorderGlow encendido={nuevo} />
                                         <div className="aviso__cabecera">
                                             <span className="aviso__ic">
                                                 <IonIcon icon={leafOutline} aria-hidden="true" />
@@ -514,7 +526,7 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             <span className="aviso__app">
                                                 <MarcaSimdes /><span className="aviso__categoria">Parcelas</span>
                                             </span>
-                                            <span className="aviso__nuevo">Nuevo</span>
+                                            {nuevo && <span className="aviso__nuevo">Nuevo</span>}
                                             {/* El documento, en un glifo (bits/StatusMark). */}
                                             <StatusMark
                                                 size={18}
@@ -532,11 +544,14 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                                 <span className="aviso__num">#{p.parcela_id}</span>
                                             )}
                                         </p>
-                                        <p className="aviso__cuerpo">
-                                            {p.num_paneles != null && `${p.num_paneles} paneles`}
-                                            {p.costo_total_mxn != null
-                                                && ` · $${p.costo_total_mxn.toLocaleString('es-MX', { maximumFractionDigits: 0 })}`}
-                                        </p>
+                                        {(p.potencia_fv_kwp != null || p.costo_total_mxn != null) && (
+                                            <p className="aviso__cuerpo">
+                                                {[
+                                                    p.potencia_fv_kwp != null && `${p.potencia_fv_kwp.toLocaleString('es-MX', { maximumFractionDigits: 2 })} kWp`,
+                                                    p.costo_total_mxn != null && `$${p.costo_total_mxn.toLocaleString('es-MX', { maximumFractionDigits: 0 })}`,
+                                                ].filter(Boolean).join(' · ')}
+                                            </p>
+                                        )}
 
                                         {/* Qué está haciendo, no solo que está
                                             haciendo algo, y por dónde va. */}
@@ -562,14 +577,15 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             </p>
                                         )}
 
-                                        {/* Dos acciones distintas y dos
-                                            botones: bajarse el documento no
-                                            es lo mismo que ir a la parcela, y
-                                            antes las dos eran "tocar la
-                                            tarjeta" según el estado. */}
                                         <div className="aviso__acciones">
                                             {listo && (
-                                                <Boton tam="sm" icono={downloadOutline} onClick={() => descargarReporte(doc.id, doc.titulo)}>
+                                                <Boton
+                                                    tam="sm"
+                                                    icono={downloadOutline}
+                                                    cargando={descargando === doc.id}
+                                                    disabled={descargando === doc.id}
+                                                    onClick={descargar}
+                                                >
                                                     Descargar
                                                 </Boton>
                                             )}
@@ -578,7 +594,6 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                                             </Boton>
                                         </div>
                                     </SpotlightCard>
-                                    </SwipeRow>
                                 );
                             })}
                         </div>

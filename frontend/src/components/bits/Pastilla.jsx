@@ -7,7 +7,11 @@
  */
 import './Pastilla.css';
 
-export default function Pastilla({ color, className = '', onClick, children, ...resto }) {
+// `button`: herencia de IonChip; aquí lo que hace botón a la pastilla es el
+// `onClick`. Se consume para que no llegue al DOM (React avisaba de un
+// atributo no booleano `button="true"`).
+// eslint-disable-next-line no-unused-vars
+export default function Pastilla({ color, className = '', onClick, button, children, ...resto }) {
     const tinte = color && !/\bchip-tint--/.test(className) ? `chip-tint chip-tint--${color === 'medium' ? 'secondary' : color}` : '';
     const clases = ['pastilla', tinte, className].filter(Boolean).join(' ');
     if (onClick) {

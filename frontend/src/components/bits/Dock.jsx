@@ -122,7 +122,7 @@ function ItemDock({ item, puntero, dedo, lupa, vertical, tam, aumento, distancia
  * insignia, separadorAntes, alFinal, destacado }`. `alFinal` (solo en
  * vertical) manda ese item y los siguientes al pie de la barra.
  */
-export default function Dock({ items, vertical = false, etiqueta = 'Navegación principal', tam: tamBase = 50, aumento: aumentoBase = 70, distancia = 200 }) {
+export default function Dock({ items, vertical = false, sinLupa = false, etiqueta = 'Navegación principal', tam: tamBase = 50, aumento: aumentoBase = 70, distancia = 200 }) {
     // En vertical, el tamaño lo da el ALTO disponible: con el teléfono
     // tumbado (375 px de alto) ocho iconos de 50 px no cabían y el último se
     // cortaba (reportado con captura). Se encoge hasta 32 px —cómodo para el
@@ -177,7 +177,13 @@ export default function Dock({ items, vertical = false, etiqueta = 'Navegación 
     const [teclado, setTeclado] = useState(false);
     // Se decide al montar: cambiar las preferencias de movimiento con el Dock
     // montado lo recoge el siguiente montaje (cambio de armazón, recarga).
-    const [lupa] = useState(animacionesActivas);
+    // `sinLupa`: el teléfono tumbado (MainTabs). Ahí el raíl va justo de
+    // alto, la lupa lo desbordaba y sus etiquetas se salían del armazón
+    // (reportado con captura); con el navegador de iOS comiéndose media
+    // pantalla, no hay sitio para que nada crezca. Sin lupa tampoco hay
+    // "mantener pulsado": un toque es un toque.
+    const [animando] = useState(animacionesActivas);
+    const lupa = animando && !sinLupa;
 
     useEffect(() => {
         const abierto = () => setTeclado(true);

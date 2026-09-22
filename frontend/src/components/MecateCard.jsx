@@ -425,8 +425,13 @@ const MecateCard = ({
             },
         });
 
+    // En modo selección la tarjeta ENTERA es la casilla (reportado: "debo
+    // ser muy específico de dónde presionar… lo óptimo sería que pasen a
+    // disable los tres puntos y ver información"): sus acciones se apagan
+    // para que ningún toque abra otra cosa, y cualquier punto de la tarjeta
+    // la marca o desmarca.
     const verMas = (
-        <Boton variante="claro" tam="sm" onClick={() => setDetalleAbierto(true)}>
+        <Boton variante="claro" tam="sm" disabled={seleccionActiva} onClick={() => setDetalleAbierto(true)}>
             Ver más información
         </Boton>
     );
@@ -434,7 +439,12 @@ const MecateCard = ({
     return (
         // SpotlightCard (bits/): la luz que sigue al cursor o al dedo, como
         // capa DENTRO de la tarjeta — el minimapa no se vuelve a montar.
-        <SpotlightCard as="article" className="mc-tarjeta">
+        <SpotlightCard
+            as="article"
+            className={`mc-tarjeta${seleccionActiva ? ' mc-tarjeta--seleccion' : ''}${seleccionActiva && seleccionada ? ' mc-tarjeta--marcada' : ''}`}
+            onClick={seleccionActiva ? () => onAlternarSeleccion?.() : undefined}
+            aria-pressed={seleccionActiva ? Boolean(seleccionada) : undefined}
+        >
             <div
                 className={`mc-miniatura${seleccionActiva ? ' mc-miniatura--seleccion' : ''}`}
                 ref={refMapa}
@@ -443,7 +453,6 @@ const MecateCard = ({
                 // ser exacto en presionar un check... son elementos grandes,
                 // son cartas". La casilla sigue siendo lo que lee un lector
                 // de pantalla y lo que se enfoca con teclado.
-                onClick={seleccionActiva ? () => onAlternarSeleccion?.() : undefined}
             >
                 {/* Esqueleto mientras se dibuja, la imagen con un fundido al
                     llegar, y el hueco quieto si no salió. (Antes un
@@ -535,6 +544,7 @@ const MecateCard = ({
                             variante="claro"
                             tam="sm"
                             icono={mapOutline}
+                            disabled={seleccionActiva}
                             onClick={verEnMapaGrande}
                             aria-label={`Ver ${parcela.nombre} en el mapa grande`}
                         />
@@ -545,6 +555,7 @@ const MecateCard = ({
                         variante="claro"
                         tam="sm"
                         icono={ellipsisVertical}
+                        disabled={seleccionActiva}
                         onClick={abrirOpciones}
                         aria-label={`Más opciones de ${parcela.nombre}`}
                     />

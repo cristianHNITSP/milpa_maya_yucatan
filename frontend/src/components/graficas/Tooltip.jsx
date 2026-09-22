@@ -13,7 +13,7 @@ export function Tooltip({ lectura }) {
     // márgenes negativos calculados en CSS, no desplazándola.
     return (
         <div
-            className={`grafica-tooltip${lectura.filas ? ' grafica-tooltip--multi' : ''}`}
+            className={`grafica-tooltip${lectura.filas ? ' grafica-tooltip--multi' : ''}${lectura.abajo ? ' grafica-tooltip--abajo' : ''}`}
             style={{ left: `${lectura.x}px`, top: `${lectura.y}px` }}
             role="status"
             aria-live="polite"

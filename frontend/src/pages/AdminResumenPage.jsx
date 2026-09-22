@@ -60,6 +60,7 @@ import { RECURSOS_CATALOGO, recursosDe, primerRecursoDe } from './data/catalogoC
 import { retrasoEntrada } from '../utils/entradaEscalonada';
 import PanelDeSegmento from '../components/PanelDeSegmento';
 import Filtrado from '../components/Filtrado';
+import { recargarTrasQuitar } from '../utils/paginacion';
 import CatalogoItemPanel from '../components/CatalogoItemPanel';
 import CandidatosPanel from '../components/CandidatosPanel';
 import { consumirSeccionAdmin, onSeccionAdmin, onCandidatosCambiados } from '../utils/busquedasEnCurso';
@@ -273,6 +274,12 @@ const AdminResumenPage = () => {
     // La lista de usuarios es el estado autoritativo: los conteos se derivan de aquí.
     const [usuarios, setUsuarios] = useState([]);
     const [cargandoUsuarios, setCargandoUsuarios] = useState(true);
+    // Qué combinación (tipo de cuenta | página) es la que está pintada. Al
+    // cambiar de pastilla o de página la LISTA enseña su esqueleto hasta que
+    // llega la nueva, igual que Catálogo y Candidatos (reportado: "los jelly
+    // radio de usuarios y auditoría no disparan su skeleton"). Derivado de
+    // lo pedido contra lo recibido, sin un booleano más que desincronizar.
+    const [claveUsuariosCargada, setClaveUsuariosCargada] = useState(null);
     const [errorAlta, setErrorAlta] = useState(null);
     // Usuario que se está editando (null = editor cerrado). Se guarda el objeto
     // entero, no solo el id: el formulario nace con sus valores actuales
@@ -427,6 +434,7 @@ const AdminResumenPage = () => {
     // las filas eran invitados. 'registrados' de arranque, igual que
     // ahora arranca el propio servidor si no se manda `tipo`.
     const [filtroTipoUsuarios, setFiltroTipoUsuarios] = useState('registrados');
+    const cargandoListaUsuarios = claveUsuariosCargada !== `${filtroTipoUsuarios}|${paginaUsuarios}`;
     // Cultivo y método de riego son PARÁMETROS del cálculo, no equipo: no
     // tienen precio ni tiendas, y sí tienen un interruptor de "activo" que el
     // equipo no tiene. El ciclo de baja ahora lo tienen los cinco. Se
@@ -466,6 +474,19 @@ const AdminResumenPage = () => {
     // Página de auditoría pedida aparte. Arranca con la que ya trajo la vista
     // grande, así que la primera pintada no espera a una segunda petición.
     const [auditoriaPag, setAuditoriaPag] = useState(/** @type {object|null} */(null));
+
+    // Las últimas entradas para "Actividad reciente" del tablero de
+    // Operación: la primera página del ámbito "todo", que es la misma que
+    // abre la pestaña Auditoría — se pide una vez y se comparte.
+    const [actividadReciente, setActividadReciente] = useState(/** @type {object[]|null} */(null));
+    useEffect(() => {
+        if (!visible || segmento !== 'operacion' || !puedeAdministrar || actividadReciente !== null) return undefined;
+        let vivo = true;
+        obtenerAuditoria('todo', 1)
+            .then((r) => { if (vivo) setActividadReciente((r?.auditoria || []).slice(0, 8)); })
+            .catch(() => { if (vivo) setActividadReciente([]); });
+        return () => { vivo = false; };
+    }, [visible, segmento, puedeAdministrar, actividadReciente]);
 
     // Lo que se pinta en Auditoría: la página que se pide al entrar a la
     // pestaña.
@@ -666,8 +687,12 @@ const AdminResumenPage = () => {
                 setUsuarios(lista);
                 setMetaUsuarios(meta ?? null);
                 setConteosUsuarios(conteos ?? CONTEOS_VACIOS);
+                setClaveUsuariosCargada(`${tipo}|${pagina}`);
             }))
-            .catch(() => { setUsuarios([]); setMetaUsuarios(null); setConteosUsuarios(CONTEOS_VACIOS); })
+            .catch(() => {
+                setUsuarios([]); setMetaUsuarios(null); setConteosUsuarios(CONTEOS_VACIOS);
+                setClaveUsuariosCargada(`${tipo}|${pagina}`);
+            })
             .finally(() => startTransition(() => setCargandoUsuarios(false)));
     };
 
@@ -711,7 +736,9 @@ const AdminResumenPage = () => {
     const eliminarUsuario = async (u) => {
         try {
             await apiFetch(`/api/auth/admin/usuarios/${u.id}`, { method: 'DELETE' });
-            setUsuarios((prev) => prev.filter((x) => x.id !== u.id));
+            // Se vuelve a pedir la página (utils/paginacion.js): recortar la
+            // lista en memoria dejaba la hoja a medias y el paginador viejo.
+            recargarTrasQuitar({ meta: metaUsuarios, quitados: 1, pagina: paginaUsuarios, irAPagina: setPaginaUsuarios, recargar: cargarUsuarios });
             avisoOk('Usuario eliminado.');
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
@@ -763,8 +790,8 @@ const AdminResumenPage = () => {
                             method: 'POST',
                             body: JSON.stringify({ ids }),
                         });
-                        setUsuarios((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selUsuarios.limpiar();
+                        recargarTrasQuitar({ meta: metaUsuarios, quitados: resultado.ok.length, pagina: paginaUsuarios, irAPagina: setPaginaUsuarios, recargar: cargarUsuarios });
                         avisarResultadoMasivo(resultado, 'eliminados');
                     },
                 },
@@ -808,13 +835,6 @@ const AdminResumenPage = () => {
     const cargandoCatalogo = listaCatalogo === null;
     const catalogoItems = listaCatalogo?.items ?? [];
     const metaCatalogo = listaCatalogo?.meta ?? null;
-    // Tocar la lista que se ve (quitar una fila al borrarla, etc.).
-    const setCatalogoItems = (fn) => setCatalogoCargado((c) => {
-        const actual = c[claveCatalogo];
-        if (!actual) return c;
-        const items = typeof fn === 'function' ? fn(actual.items) : fn;
-        return { ...c, [claveCatalogo]: { ...actual, items } };
-    });
 
     const cargarCatalogo = (pagina = paginaCatalogo) => {
         const clave = `${recursoActivo}|${verEliminadosCatalogo}|${filtroMaterial}|${pagina}`;
@@ -838,6 +858,21 @@ const AdminResumenPage = () => {
                 setCatalogoCargado((c) => (c[clave] ? c : { ...c, [clave]: { items: [], meta: null } }));
             });
     };
+
+    // Tras quitar filas de la lista que se ve (borrar, restaurar, purgar):
+    // se olvida lo cacheado de esta combinación —cada página quedó corrida—
+    // y se va a la página que toca (utils/paginacion.js). Si es la misma,
+    // se vuelve a pedir; si no, el efecto de `paginaCatalogo` la pide.
+    const catalogoTrasQuitar = (quitados) => {
+        const prefijo = `${recursoActivo}|${verEliminadosCatalogo}|${filtroMaterial}|`;
+        setCatalogoCargado((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith(prefijo) || k === claveCatalogo)));
+        recargarTrasQuitar({
+            meta: metaCatalogo, quitados, pagina: paginaCatalogo,
+            irAPagina: setPaginaCatalogo,
+            recargar: (p) => { cargarCatalogo(p); },
+        });
+    };
+
 
     // ── Botón "Buscar" por categoría ─────────────────────────────────────
     //
@@ -903,7 +938,7 @@ const AdminResumenPage = () => {
     const eliminarCatalogoItem = async (item) => {
         try {
             await eliminarItemCatalogo(recursoActivo, item.id);
-            setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
+            catalogoTrasQuitar(1);
             avisoOk('Eliminado.');
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
@@ -913,7 +948,7 @@ const AdminResumenPage = () => {
     const restaurarCatalogoItem = async (item) => {
         try {
             await restaurarItemCatalogo(recursoActivo, item.id);
-            setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
+            catalogoTrasQuitar(1);
             // Vuelve DESACTIVADO a propósito (parcelas/routes.py::_restaurar):
             // sacarlo de la papelera y volver a ofrecerlo son dos decisiones,
             // y decirlo aquí evita que alguien crea que ya está en el selector.
@@ -928,7 +963,7 @@ const AdminResumenPage = () => {
     const eliminarCatalogoItemPermanente = async (item) => {
         try {
             await eliminarItemCatalogoPermanente(recursoActivo, item.id);
-            setCatalogoItems((prev) => prev.filter((x) => x.id !== item.id));
+            catalogoTrasQuitar(1);
             avisoOk('Eliminado permanentemente.');
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
@@ -955,8 +990,8 @@ const AdminResumenPage = () => {
                     handler: async () => {
                         const ids = [...selCatalogo.seleccion];
                         const resultado = await eliminarVariosCatalogo(recursoActivo, ids);
-                        setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
                         selCatalogo.limpiar();
+                        catalogoTrasQuitar(resultado.ok.length);
                         avisarResultadoMasivo(resultado, 'eliminados');
                     },
                 },
@@ -966,8 +1001,8 @@ const AdminResumenPage = () => {
     const restaurarCatalogoMasivo = async () => {
         const ids = [...selCatalogo.seleccion];
         const resultado = await restaurarVariosCatalogo(recursoActivo, ids);
-        setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
         selCatalogo.limpiar();
+        catalogoTrasQuitar(resultado.ok.length);
         avisarResultadoMasivo(resultado, 'restaurados');
     };
 
@@ -975,8 +1010,8 @@ const AdminResumenPage = () => {
         const ids = [...selCatalogo.seleccion];
         try {
             const resultado = await eliminarVariosCatalogoPermanente(recursoActivo, ids);
-            setCatalogoItems((prev) => prev.filter((x) => !resultado.ok.includes(x.id)));
             selCatalogo.limpiar();
+            catalogoTrasQuitar(resultado.ok.length);
             avisarResultadoMasivo(resultado, 'eliminados permanentemente');
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
@@ -1037,7 +1072,7 @@ const AdminResumenPage = () => {
     // local si el servidor rechaza el cambio (p. ej. auto-desactivarse).
     const toggleActivo = (id) => {
         const usuario = usuarios.find((u) => u.id === id);
-        if (!usuario) return;
+        if (!usuario || usuario.es_invitado) return;
         // Nadie se edita a sí mismo desde aquí, y un técnico no toca cuentas
         // de admin — el backend ya lo exige (400/403); esto solo evita la
         // llamada de antemano cuando ya sabemos que se va a rechazar.
@@ -1253,6 +1288,8 @@ const AdminResumenPage = () => {
                             dispersion={dispersion}
                             generadoEn={panel.generado_en}
                             pendientes={totalCandidatosPendientes}
+                            actividad={actividadReciente}
+                            actividadCargando={actividadReciente === null}
                             onIrA={(seg) => startTransition(() => setSegmento(seg))}
                         />
 </Cargado>)
@@ -1401,6 +1438,7 @@ const AdminResumenPage = () => {
                             />
                         </div>
                         <Filtrado clave={filtroTipoUsuarios} orden={['registrados', 'invitados', 'todos']}>
+                        <Cargado cargando={cargandoListaUsuarios} esqueleto={<SkeletonList title="Usuarios" rows={4} seleccionable chip acciones={2} />}>
                         <Seccion>
                             <SeccionTitulo>
                                 <Rotulo>Usuarios</Rotulo>
@@ -1467,6 +1505,12 @@ const AdminResumenPage = () => {
                             {usuarios.map((u, i) => {
                                 const esUnoMismo = u.id === perfil?.id;
                                 const fueraDeAlcance = !esAdminReal && u.rol === 'admin';
+                                // Un invitado no se edita ni se da de baja (el
+                                // servidor lo rechaza con 403): solo se elimina.
+                                // Sin esto la fila abría el panel de edición y
+                                // dejaba ponerle un rol (reportado).
+                                const filaInvitada = Boolean(u.es_invitado || u.rol === 'invitado');
+                                const editable = !esUnoMismo && !fueraDeAlcance && !filaInvitada;
                                 return (
                                     <Fragment key={u.id}>
                                     <Renglon
@@ -1480,10 +1524,9 @@ const AdminResumenPage = () => {
                                         // admin. Sin `button` la fila ni siquiera
                                         // se ilumina, que es como se ve que ahí no
                                         // hay nada que tocar.
-                                        button={!esUnoMismo && !fueraDeAlcance}
+                                        button={editable}
                                         detail={false}
-                                        onClick={(e) => {
-                                            if (esUnoMismo || fueraDeAlcance) return;
+                                        onClick={editable ? (e) => {
                                             setErrorAlta(null);
                                             // Se lleva a la FILA, no al panel que se
                                             // despliega debajo — la fila ya tiene su
@@ -1493,7 +1536,7 @@ const AdminResumenPage = () => {
                                             const abriendo = !editando.has(u.id);
                                             alternarUsuario(u.id);
                                             if (abriendo) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                        }}
+                                        } : undefined}
                                     >
                                         {!esUnoMismo && !fueraDeAlcance && (
                                             <SpringCheck
@@ -1509,9 +1552,9 @@ const AdminResumenPage = () => {
                                         )}
                                         <Rotulo>
                                             <h3 style={{ fontWeight: 600 }}>
-                                                {u.nombre}{esUnoMismo && <Nota> (tú)</Nota>}
+                                                {u.nombre || (filaInvitada ? 'Sesión sin cuenta' : u.username)}{esUnoMismo && <Nota> (tú)</Nota>}
                                             </h3>
-                                            <Nota>{u.email}</Nota>
+                                            <Nota>{filaInvitada ? `Caduca sola · creada ${new Date(u.created_at).toLocaleDateString('es-MX')}` : u.email}</Nota>
                                             <div style={{ marginTop: 4 }}>
                                                 <Pastilla color={rolColor[u.rol] ?? 'medium'}>
                                                     {ROLES[u.rol]?.label ?? u.rol}
@@ -1538,7 +1581,7 @@ const AdminResumenPage = () => {
                                             antes de correr. El glifo sigue la
                                             plataforma: horizontal en iOS, vertical
                                             en Material. */}
-                                        {!esUnoMismo && !fueraDeAlcance && (
+                                        {editable && (
                                             <Boton variante="claro" tam="sm" slot="end" className="sin-medallon" aria-label={`Acciones de ${u.nombre || u.email}`} onClick={(ev) => { ev.stopPropagation(); abrirAcciones(u); }}>
                                                 <IonIcon
                                                     slot="icon-only"
@@ -1582,6 +1625,7 @@ const AdminResumenPage = () => {
                                 etiqueta="usuarios"
                             />
                         </Seccion>
+                        </Cargado>
                         </Filtrado>
                         {/* FUERA del IonList: ver el comentario largo sobre
                             `position: sticky` en MiParcelasPage.jsx. */}
@@ -1832,7 +1876,7 @@ const AdminResumenPage = () => {
                                 <FilasAnimadas clave={`${recursoActivo}-${verEliminadosCatalogo}-${paginaCatalogo}`}>{catalogoItems.map((item, i) => (
                                     <Fragment key={item.id}>
                                     <FilaAnimada
-                                        className="lq-enter"
+                                        className="lq-enter renglon--pie"
                                         style={retrasoEntrada(i)}
                                         lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
                                         button={!verEliminadosCatalogo}
@@ -1919,7 +1963,7 @@ const AdminResumenPage = () => {
                                         </Rotulo>
                                         {verEliminadosCatalogo ? (
                                             <IonButtons slot="end">
-                                                <Boton variante="claro" icono={refreshOutline} onClick={() => restaurarCatalogoItem(item)}>
+                                                <Boton variante="claro" tam="sm" icono={refreshOutline} onClick={() => restaurarCatalogoItem(item)}>
                                                     
                                                     Restaurar
                                                 </Boton>
@@ -1972,7 +2016,7 @@ const AdminResumenPage = () => {
                                                         {item.candidatos_pendientes} por aprobar
                                                     </Pastilla>
                                                 )}
-                                                <Boton variante="claro" icono={storefrontOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }} aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}>
+                                                <Boton variante="claro" tam="sm" icono={storefrontOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }} aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}>
                                                     
                                                     {/* Con palabra y no solo el número:
                                                         un "1" suelto junto a un icono no
@@ -1992,6 +2036,7 @@ const AdminResumenPage = () => {
                                                 <LqBtn
                                                     slot="end"
                                                     fill="clear"
+                                                    size="small"
                                                     icon={searchOutline}
                                                     loading={busquedaTiendas.buscando(claveTiendas(recursoActivo, item.id))}
                                                     keepLabel
@@ -2142,6 +2187,7 @@ const AdminResumenPage = () => {
                             />
                         </div>
                         <Filtrado clave={ambitoAuditoria} orden={AMBITOS.map((am) => am.clave)}>
+                        <Cargado cargando={cargandoAuditoria} esqueleto={<SkeletonList title="Auditoría reciente" rows={6} icono chip />}>
 
                         <Seccion>
                             <SeccionTitulo>
@@ -2233,6 +2279,7 @@ const AdminResumenPage = () => {
                                 </Boton>
                             </div>
                         )}
+                        </Cargado>
                         </Filtrado>
                         </>
 </Cargado>)

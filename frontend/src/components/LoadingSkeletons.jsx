@@ -100,8 +100,8 @@ export const SkeletonCard = ({ animated = true }) => (
 );
 
 // Una hoja de cifras (la de KpiCard/RejillaKpi), a ras del borde.
-export const SkeletonKpis = ({ count = 4 }) => (
-    <div className="kpi-rejilla" aria-busy="true" aria-label="Cargando cifras">
+export const SkeletonKpis = ({ count = 4, tarjetas = false }) => (
+    <div className={`kpi-rejilla${tarjetas ? ' kpi-rejilla--tarjetas' : ''}`} aria-busy="true" aria-label="Cargando cifras">
         {Array.from({ length: count }).map((_, i) => (
             <div className="kpi-loseta kpi-loseta--esqueleto" key={i}>
                 <Hueso ancho={36} alto={36} radio={11} />
@@ -110,4 +110,48 @@ export const SkeletonKpis = ({ count = 4 }) => (
             </div>
         ))}
     </div>
+);
+
+/**
+ * Esqueleto en el lenguaje de `bits/Lista` (el de Mi Resumen): la cabecera
+ * de la lista (título + cuenta) y filas sueltas con su icono tintado, en vez
+ * de la sección con renglones de Administración. Mismo margen que la lista
+ * de verdad, así que al llegar los datos nada se mueve.
+ */
+export const SkeletonFilas = ({ titulo = 120, filas = 3, anchos = ['58%', '44%', '66%'], icono = true, accion = false }) => (
+    <section aria-busy="true" aria-label="Cargando">
+        <div className="lista-cabecera">
+            <Hueso ancho={titulo} alto={13} />
+            {accion && <Hueso ancho={96} alto={28} radio={14} />}
+        </div>
+        <div className="lista">
+            <div className="lista__filas">
+                {Array.from({ length: filas }).map((_, i) => (
+                    <div key={i} className="fila-caja">
+                        <div className="fila esqueleto__fila">
+                            {icono && <Hueso ancho={38} alto={38} radio={12} />}
+                            <span className="esqueleto__textos">
+                                <Hueso ancho={anchos[i % anchos.length]} alto={14} />
+                                <Hueso ancho="38%" alto={11} />
+                            </span>
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </div>
+    </section>
+);
+
+/** La barra de reparto de "Mis proyectos" (Mi Resumen): barra y leyenda. */
+export const SkeletonReparto = () => (
+    <section aria-busy="true" aria-label="Cargando mis proyectos">
+        <div className="lista-cabecera"><Hueso ancho={130} alto={13} /></div>
+        <div className="mr-reparto">
+            <Hueso alto={12} radio={6} />
+            <span style={{ display: 'flex', gap: 20 }}>
+                <Hueso ancho="30%" alto={12} />
+                <Hueso ancho="30%" alto={12} />
+            </span>
+        </div>
+    </section>
 );

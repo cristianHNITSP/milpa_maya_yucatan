@@ -81,7 +81,19 @@ export default function ClickSpark() {
         const alClic = (e) => {
             if (e.detail === 0) return;
             const el = e.target.closest?.('[data-chispa]');
-            if (el && !el.disabled) lanzar(e.clientX, e.clientY, el);
+            if (!el || el.disabled) return;
+            // Un click sintético (`el.click()`, como el del Dock al soltar
+            // tras mantener pulsado, o Enter/espacio) llega sin
+            // coordenadas: la chispa salía en la esquina de la pantalla
+            // (reportado: "no es preciso en touch"). Sin punto real, el
+            // centro del botón.
+            const sintetico = e.detail === 0 || (e.clientX === 0 && e.clientY === 0);
+            if (sintetico) {
+                const r = el.getBoundingClientRect();
+                lanzar(r.left + r.width / 2, r.top + r.height / 2, el);
+            } else {
+                lanzar(e.clientX, e.clientY, el);
+            }
         };
         document.addEventListener('click', alClic, true);
         window.addEventListener('resize', medir);

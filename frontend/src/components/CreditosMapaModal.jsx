@@ -85,9 +85,14 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
                                 // pulsable, y aquí además se le quita el
                                 // ícono de "abre fuera" — mostrarlo
                                 // prometería un enlace que no existe.
+                                // `Renglon` (kit) no es un enlace: el `href`
+                                // que se le pasaba antes no hacía nada y ningún
+                                // crédito abría su página. Se abre a mano, en
+                                // otra pestaña y sin darle acceso a esta.
                                 <Renglon
                                     key={c.nombre}
-                                    {...(c.url && { href: c.url, target: '_blank', rel: 'noreferrer' })}
+                                    onClick={c.url ? () => window.open(c.url, '_blank', 'noopener,noreferrer') : undefined}
+                                    aria-label={c.url ? `${c.nombre}, abre su página` : undefined}
                                     detail={false}
                                 >
                                     <Rotulo className="ion-text-wrap">

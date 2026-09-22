@@ -1644,6 +1644,39 @@ responde a un gesto).
   contenido (Mi Perfil, cifras del último proyecto) va `tarjetas`, con su
   margen y su filo.
 
+- **Renglón con pie** (`className="renglon--pie"`): en una sección de
+  menos de 40rem (consulta de contenedor sobre `.seccion`) las acciones
+  `slot="end"` pasan a un pie a lo ancho, alineadas al inicio, con la
+  destructiva (mecha / mantener pulsado) a la derecha. Cabecera · contenido ·
+  pie, como una tarjeta. Catálogo y Candidatos lo usan. Un `<>…</>` con
+  varias acciones `slot="end"` se reparte hijo por hijo.
+- **El cuerpo de un renglón** nunca baja del 45 % del ancho (`.renglon__cuerpo`)
+  ni del 60 % el texto: la flecha y un botón siempre caben en la línea.
+- **Listas paginadas en el servidor** (`utils/paginacion.js`): tras quitar
+  filas se vuelve a pedir la página (las de abajo suben) o se retrocede si
+  la actual se vació. Nunca se recorta el arreglo en memoria.
+- **Selección masiva en tarjetas** (Mis Parcelas): la tarjeta entera es la
+  casilla; sus acciones se apagan y dejan pasar el toque; la casilla sobre
+  la foto es una celda del HUD, no un disco negro.
+- **Invitados** (Administración → Usuarios): solo se eliminan. El backend
+  rechaza editarlos y darlos de alta o baja (403); la fila no es pulsable.
+- **Selects en táctil:** `GlideSelect` no discrimina el `click` por
+  `pointerType` (iOS Safari lo reporta como `mouse` tras un toque); recuerda
+  si el gesto ya se atendió al bajar.
+- **Dock:** en el teléfono vertical lleva el «+» tras Mis Parcelas; tumbado
+  (raíl corto) no lo lleva y va sin lupa ni "mantener pulsado". La chispa de
+  un click sintético sale del centro del botón.
+- **Arrastre del menú de Preferencias:** se apaga para el toque que nace
+  sobre algo que ya se desliza de lado (pestañas, pastillas, carrusel,
+  gráfica, lienzo, cualquier caja con desplazamiento horizontal real).
+
+- **Créditos del mapa** (`CREDITOS` en `components/mapBaseLayers.js`): van
+  solo las fuentes que la app SIRVE en producción (lo que solo se usó para
+  validar —INIFAP, NOAA GSOD— queda fuera). Al integrar una fuente nueva,
+  su crédito entra en el mismo cambio; las de licencia CC-BY (WorldCover,
+  ERA5, Open-Meteo, ETH) llevan la atribución que pide su licencia. Un
+  `Renglon` no es enlace: el crédito se abre con `window.open`.
+
 ### 16.5 El tablero de Operación (`components/graficas/Operacion.jsx`)
 
 Un tablero, no una pizarra de tarjetas iguales: rejilla de 12 columnas por
@@ -1655,7 +1688,8 @@ bien / dato), generados de los datos— y **Catálogo y pendientes** con acceso
 a su pestaña; la gráfica grande de altas por mes (serie elegida con
 `JellyRadio`, mes en curso destacado con su cifra); rankings con puesto,
 cuenta, cuota y barra; y la nube superficie/potencia con lectura por
-cercanía (guías a los ejes con su valor). Las gráficas se dibujan **al tamaño
+cercanía (guías a los ejes con su valor); **Actividad reciente** (las últimas
+entradas de la auditoría) al pie. Las gráficas se dibujan **al tamaño
 real del hueco** (ResizeObserver), no con `viewBox` escalado. Todo dato entra
 animado (crecer, trazar, brotar) y se apaga con reducir movimiento. Dataviz:
 magnitud en un tono, identidad solo en los estados, texto en tinta de texto.

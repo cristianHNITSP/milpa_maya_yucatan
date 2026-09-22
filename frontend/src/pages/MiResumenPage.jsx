@@ -30,7 +30,7 @@ import AppLayout from '../components/AppLayout';
 import RequiereCuenta from '../components/ui/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
-import { SkeletonKpis, SkeletonList, Hueso } from '../components/LoadingSkeletons';
+import { SkeletonKpis, SkeletonFilas, SkeletonReparto, Hueso } from '../components/LoadingSkeletons';
 import Cargado from '../components/bits/Cargado';
 import { apiFetch } from '../utils/apiCliente';
 import { vistaDeProyectoRaw } from '../utils/escenarios';
@@ -131,6 +131,11 @@ const MiResumenPage = () => {
     // agricultor se lleva, y de un mismo proyecto puede haber varios (se
     // regenera cuando cambian los precios del catálogo).
     const [documentos, setDocumentos] = useState([]);
+    // La lista de documentos se pide al entrar a Reportes, aparte de
+    // parcelas y proyectos: sin su propia bandera, la pestaña enseñaba
+    // "Todavía no hay documentos" mientras la petición seguía en vuelo
+    // (reportado: "solo lanza un tal cual no hay datos").
+    const [documentosListos, setDocumentosListos] = useState(false);
     const [generando, setGenerando] = useState(null);
     // Si el documento lleva el anexo con las fórmulas y sus valores
     // sustituidos. Apagado por omisión: el agricultor que va a comprar una
@@ -656,11 +661,11 @@ const MiResumenPage = () => {
 
     const cargarDocumentos = useCallback(() => {
         listarReportes()
-            .then((r) => setDocumentos(r.reportes || []))
+            .then((r) => { setDocumentos(r.reportes || []); setDocumentosListos(true); })
             // Silencioso: la lista de documentos es un añadido de la
             // pantalla. Si falla, el resto de Mi Resumen sigue sirviendo, y
             // un aviso rojo aquí sugeriría que se rompió algo importante.
-            .catch(() => setDocumentos([]));
+            .catch(() => { setDocumentos([]); setDocumentosListos(true); });
     }, []);
 
     useEffect(() => {
@@ -1204,9 +1209,19 @@ const MiResumenPage = () => {
             <PanelDeSegmento valor={segmento} orden={ordenSegmentos}>
                 {segmento === 'resumen' && (
                     cargando ? (
+                        // La MISMA silueta que llega: la hoja de cifras, y
+                        // debajo Pendientes y Mis proyectos (la barra de
+                        // reparto) lado a lado en `.mr-bloques`, con su
+                        // margen. Antes era una sección genérica de
+                        // renglones pegada a la hoja (reportado: "el
+                        // skeleton de mis proyectos no tiene margen y ya no
+                        // representa el Mi Resumen actual").
                         <>
                             <SkeletonKpis count={4} />
-                            <SkeletonList title="Mis proyectos" rows={3} />
+                            <div className="mr-bloques">
+                                {puedeAdministrar && <SkeletonFilas titulo={110} filas={3} />}
+                                <SkeletonReparto />
+                            </div>
                         </>
                     ) : (
                         <>
@@ -1317,7 +1332,11 @@ const MiResumenPage = () => {
                             {/* El clima de tu zona, en el mismo Resumen. */}
                             <section className="mr-clima" aria-label="Clima">
                         {cargandoClima ? (
-                            <SkeletonList title="Datos climatológicos" rows={4} />
+                            // La hoja de cifras del clima, como la que llega.
+                            <>
+                                <div className="lista-cabecera"><Hueso ancho={150} alto={13} /></div>
+                                <SkeletonKpis count={4} />
+                            </>
                         ) : clima ? (
                             <>
                                 <CabeceraLista titulo={`Clima${clima.municipio ? ` de ${clima.municipio}` : ''}`} />
@@ -1390,7 +1409,15 @@ const MiResumenPage = () => {
                 {segmento === 'proyectos' && !verEliminadosProyectos && (
                     <div className="mr-proyectos-columnas">
                         <div>
-                            {cargando ? null : ultimoProyecto ? (
+                            {/* Mientras carga, la silueta de lo que llega (la
+                                fila del proyecto y sus cifras en tarjetas), no
+                                un hueco en blanco. */}
+                            {cargando ? (
+                                <>
+                                    <SkeletonFilas titulo={190} filas={1} />
+                                    <SkeletonKpis count={6} tarjetas />
+                                </>
+                            ) : ultimoProyecto ? (
                                 <>
                                     <CabeceraLista titulo="Último proyecto calculado">
                                         <StatusMark
@@ -1459,7 +1486,7 @@ const MiResumenPage = () => {
                             {/* La lista ENTERA de proyectos (vivía en Reportes con
                                 los documentos: un proyecto es el CÁLCULO; un
                                 documento, el ARCHIVO, y de un proyecto hay varios). */}
-                            <Cargado cargando={cargando} esqueleto={<SkeletonList title="Proyectos calculados" rows={3} />}>
+                            <Cargado cargando={cargando} esqueleto={<SkeletonFilas titulo={170} filas={4} accion />}>
 <>
                                     <CabeceraLista titulo="Proyectos calculados" cuenta={proyectos.length || null}>
                                         {paginaProyectos.items.length > 0 && (
@@ -1566,7 +1593,7 @@ const MiResumenPage = () => {
 
                 {segmento === 'proyectos' && verEliminadosProyectos && (
                     cargandoProyectosElim ? (
-                        <SkeletonList title="Proyectos eliminados" rows={2} />
+                        <SkeletonFilas titulo={170} filas={2} />
                     ) : (
                         <>
                             <CabeceraLista titulo="Proyectos eliminados" cuenta={proyectosElim.length}>
@@ -1626,8 +1653,8 @@ const MiResumenPage = () => {
                 {/* Reportes: los proyectos calculados, con trazabilidad de fecha/estado
                     — y su propia vista de "Eliminados" (soft delete). */}
                 {segmento === 'reportes' && (
-                    cargando ? (
-                        <SkeletonList title="Documentos generados" rows={3} />
+                    cargando || !documentosListos ? (
+                        <SkeletonFilas titulo={190} filas={4} accion />
                     ) : (
                         <>
                         {/* Los PDF que el agricultor se lleva, y sólo eso.

@@ -1,6 +1,9 @@
 /* Secciones de renglones (Seccion.jsx). Tokens. La misma loseta que
    bits/Lista (`.fila-caja`): superficie elevada, filo claro, radio 14. */
 .seccion {
+    /* Contenedor de consulta: los renglones con pie (abajo) deciden por el
+       ancho REAL de su sección, no por el de la ventana. */
+    container-type: inline-size;
     margin: 0 16px 16px;
     border-radius: 14px;
     background: var(--surface-raised);
@@ -153,16 +156,22 @@
        letra de ancho (reportado con captura en "Cambiar en el paso 3"). */
     flex-wrap: wrap;
     gap: 8px 12px;
-    /* Pide 12rem: por debajo de eso, lo que tenga al lado (las acciones del
-       final) baja a otra línea en vez de apretarlo. */
-    flex: 1 1 12rem;
-    min-width: 0;
+    /* Nunca más angosto que 12rem o el 45 % del renglón (lo que sea menor):
+       por debajo, lo que tenga al lado —las acciones del final— baja a otra
+       línea en vez de apretarlo. La base es 0 y el mínimo va en `min-width`
+       a propósito: con `flex-basis: 12rem` la flecha (`.renglon__flecha`) o
+       un solo botón se caían a la línea de abajo en cualquier renglón de
+       menos de ~300 px (Preferencias, "Acerca de", reportado con captura);
+       con el 45 % siempre queda sitio para la flecha y para un botón. */
+    flex: 1 1 0;
+    min-width: min(12rem, 45%);
 }
 
 .renglon__texto {
-    /* Nunca más angosto que 12rem: por debajo, pasa a su propia línea. */
-    flex: 1 1 12rem;
-    min-width: 0;
+    /* Nunca más angosto que 12rem o el 60 % del cuerpo: por debajo, lo que
+       lo acompañe pasa a su propia línea (mismo criterio que `.renglon__cuerpo`). */
+    flex: 1 1 0;
+    min-width: min(12rem, 60%);
     font-size: 0.9375rem;
     line-height: 1.35;
     color: var(--text-strong);
@@ -341,4 +350,30 @@
 .fila-animada + .fila-animada > .renglon,
 .fila-animada:not(:last-child) > .renglon {
     border-bottom: 1px solid var(--border-light);
+}
+
+/* ── Renglón con PIE: cabecera · contenido · acciones ──────────────────────
+   Para las filas con varias acciones (Catálogo: tiendas, buscar, eliminar;
+   Candidatos: descartar, aprobar). En una sección ancha las acciones van al
+   final de la fila como siempre; en una angosta (teléfono, o una columna de
+   escritorio) pasan a un PIE a lo ancho, alineadas al inicio y separadas por
+   un filete — como una tarjeta con cabecera, contenido y pie, en vez de
+   botones cayendo a la derecha en dos o tres líneas (reportado: "catálogo se
+   ve muy apachurrado, debe distribuirse como candidatos"). */
+@container (max-width: 40rem) {
+    .renglon--pie .renglon__fin {
+        flex: 1 0 100%;
+        justify-content: flex-start;
+        margin-inline-start: 0;
+        padding-top: 8px;
+        border-top: 1px solid var(--border-light);
+    }
+
+    /* La acción destructiva del pie (mecha o mantener pulsado) va a la
+       derecha, separada de las demás: si no cabe en la línea, se queda sola
+       a la derecha de la siguiente. */
+    .renglon--pie .renglon__fin > .fuse-button,
+    .renglon--pie .renglon__fin > .hold-button {
+        margin-inline-start: auto;
+    }
 }

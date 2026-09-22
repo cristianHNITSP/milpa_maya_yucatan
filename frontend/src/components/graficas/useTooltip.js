@@ -52,7 +52,10 @@ export function useTooltip() {
         const margen = 8;
         const bruto = origen.x - r.left;
         const x = Math.min(Math.max(bruto, ancho / 2 + margen), r.width - ancho / 2 - margen);
-        setLectura({ ...contenido, x, y: origen.y - r.top });
+        // Cerca del borde de arriba no cabe encima del punto (se recortaba,
+        // visto en el teléfono): entonces va DEBAJO (Tooltip.jsx, `abajo`).
+        const y = origen.y - r.top;
+        setLectura({ ...contenido, x, y, abajo: y < 76 });
     }, []);
 
     const ocultar = useCallback(() => setLectura(null), []);

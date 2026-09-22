@@ -67,6 +67,7 @@ export default function GlideSelect({
     const salto = useRef(false);
     const reloj = useRef(0);
     const arrastre = useRef(null);
+    const atendido = useRef(false);
     const id = useId();
 
     // Dónde va el menú: debajo del disparador, o encima si no cabe. El ANCHO
@@ -217,8 +218,13 @@ export default function GlideSelect({
     // sitio. Recorrer con el dedo DESPLAZA la lista (y el navegador cancela el
     // puntero) — antes bastaba con pasar por encima para elegir (reportado:
     // "solo por pasar tantito se activa, no necesito presionarlos").
-    const filaEn = (y) => {
-        const a = arrastre.current;
+    // Recibe el punto de referencia (`a`), no lo relee de `arrastre.current`:
+    // `alSoltar` lo pone en `null` ANTES de calcular la fila (para que un
+    // segundo puntero no reuse el arrastre a medio soltar), y si esta función
+    // volviera a leer la ref ya no encontraría nada — el click con ratón
+    // jamás elegía nada, aunque el menú se abriera bien (reportado: "no me
+    // deja seleccionar nada... falla en touch y mouse").
+    const filaEn = (a, y) => {
         if (!a) return null;
         const i = Math.floor((y - a.arriba - PAD) / PASO);
         return i >= 0 && i < opciones.length ? i : null;
@@ -229,11 +235,12 @@ export default function GlideSelect({
         if (!tactil) {
             try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
         }
-        arrastre.current = {
+        const nuevo = {
             id: e.pointerId, tactil, x: e.clientX, y: e.clientY,
             arriba: e.currentTarget.getBoundingClientRect().top,
         };
-        if (!tactil) setActiva(filaEn(e.clientY));
+        arrastre.current = nuevo;
+        if (!tactil) setActiva(filaEn(nuevo, e.clientY));
     };
     const alMover = (e) => {
         const a = arrastre.current;
@@ -243,7 +250,7 @@ export default function GlideSelect({
             if (Math.hypot(e.clientX - a.x, e.clientY - a.y) > 8) arrastre.current = null;
             return;
         }
-        const i = filaEn(e.clientY);
+        const i = filaEn(a, e.clientY);
         if (i !== activa) setActiva(i);
     };
     const alSoltar = (e) => {
@@ -256,7 +263,7 @@ export default function GlideSelect({
             if (fila && menuRef.current?.contains(fila)) elegir(Number(fila.dataset.indice));
             return;
         }
-        const i = filaEn(e.clientY);
+        const i = filaEn(a, e.clientY);
         if (i !== null) elegir(i);
     };
     const alPasar = (e) => {
@@ -289,13 +296,25 @@ export default function GlideSelect({
                 // Ratón: abre al BAJAR (para poder bajar-recorrer-soltar). Dedo:
                 // al TOCAR (click), o un desplazamiento que empiece encima del
                 // disparador lo abría sin querer.
+                //
+                // El click NO se descarta mirando su `pointerType`: en iOS
+                // Safari el click que sigue a un toque llega con
+                // `pointerType: "mouse"`, así que el toque se ignoraba en
+                // `pointerdown` (por ser táctil) Y en `click` (por decir
+                // ratón) y el select no abría nunca (reportado: "los select
+                // están rotos en touch"). Lo que se recuerda es si ESTE gesto
+                // ya se atendió al bajar; si no, lo atiende el click.
                 onPointerDown={(e) => {
                     if (e.pointerType !== 'mouse' || e.button !== 0 || disabled) return;
                     e.currentTarget.focus({ preventScroll: true });
+                    atendido.current = true;
+                    // Si el click no llega (se soltó fuera), que no se coma el siguiente.
+                    setTimeout(() => { atendido.current = false; }, 300);
                     if (fase === 'abierto') cerrar(false); else abrir(false);
                 }}
                 onClick={(e) => {
-                    if (disabled || e.detail === 0 || e.nativeEvent.pointerType === 'mouse') return;
+                    if (atendido.current) { atendido.current = false; return; }
+                    if (disabled || e.detail === 0) return;
                     if (fase === 'abierto') cerrar(false); else abrir(false);
                 }}
                 onKeyDown={alTeclado}

@@ -58,6 +58,11 @@
 /* Casilla y folio encima de un mapa de cualquier color: fondo oscuro con
    alfa, no `backdrop-filter` (§1.8). Esquinas contrarias para no
    amontonarse. */
+/* La casilla sobre la foto: UNA sola pieza. Sin celda ni disco detrás
+   (reportado dos veces: "un círculo negro atrás del check" y después "dos
+   selects raros" — la celda blanca y la casilla se leían como dos
+   controles apilados). La casilla misma lleva fondo de superficie y un
+   aro claro para leerse sobre el satélite; marcada, su relleno de marca. */
 .mc-miniatura__casilla {
     position: absolute;
     top: 8px;
@@ -65,10 +70,27 @@
     z-index: 3;
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: color-mix(in srgb, black 55%, transparent);
+    padding: 6px;
+}
+
+.mc-miniatura__casilla .spring-check__press {
+    --sc-box: 26px;
+    background: var(--surface-raised);
+    box-shadow: 0 0 0 2px var(--surface-raised), var(--shadow-sm);
+}
+
+.mc-miniatura__casilla .spring-check__ring {
+    opacity: 1;
+}
+
+/* En modo selección la tarjeta entera responde al toque. */
+.mc-tarjeta--seleccion {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.mc-tarjeta--marcada {
+    border-color: var(--ion-color-primary);
 }
 
 .mc-miniatura__folio {
@@ -225,4 +247,12 @@
 
 .ion-palette-high-contrast .mc-tarjeta {
     border-color: var(--border-strong);
+}
+
+/* Los botones apagados de la tarjeta en selección dejan pasar el toque a la
+   tarjeta: tocar donde estaba "Ver más información" marca la parcela, no
+   se pierde en un botón inerte. */
+.mc-tarjeta--seleccion .boton[disabled],
+.mc-tarjeta--seleccion .boton:disabled {
+    pointer-events: none;
 }

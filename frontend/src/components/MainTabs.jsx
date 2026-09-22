@@ -172,11 +172,15 @@ const MainTabs = () => {
             ...(perfil ? [itemDe(perfil)] : []),
         ];
     } else {
-        // Teléfono: solo los destinos, sin el «+» (pedido: "en horizontal
-        // móviles ese botón de más quitarlo"; trazar se hace desde el mapa
-        // con "Marcar parcela"). Mi perfil va a la cabecera cuando el número
+        // Teléfono en vertical: los destinos Y el «+» tras Mis Parcelas. El
+        // «+» solo se quita con el teléfono TUMBADO (arriba, `bajo`: el
+        // raíl no tiene alto para él) — pedido dos veces: "en horizontal
+        // quitarlo" y después "en vertical la cruz desaparece, te dije que
+        // solo en horizontal". Mi perfil va a la cabecera cuando el número
         // es impar (utils/pestanas.js, `perfilEnCabeceraMovil`).
-        itemsDock = (perfilEnCabeceraMovil(puedeAdministrar) ? sinPerfil : tabsVisibles).map(itemDe);
+        const base = (perfilEnCabeceraMovil(puedeAdministrar) ? sinPerfil : tabsVisibles).map(itemDe);
+        const iParcelas = base.findIndex((i) => i.clave === 'Parcelas') + 1;
+        itemsDock = [...base.slice(0, iParcelas), itemNueva, ...base.slice(iParcelas)];
     }
 
     return (
@@ -194,7 +198,7 @@ const MainTabs = () => {
                 lateral (primera columna del armazón, vertical); en el
                 teléfono flota abajo sobre el contenido. `key`: al cambiar
                 de armazón se monta de nuevo en su otra forma. */}
-            <Dock key={ancho ? 'v' : 'h'} items={itemsDock} vertical={ancho} />
+            <Dock key={ancho ? 'v' : 'h'} items={itemsDock} vertical={ancho} sinLupa={ancho && bajo} />
 
             <div className="tabs-shell__main">
                 <IonTabs>

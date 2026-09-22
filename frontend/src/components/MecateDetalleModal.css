@@ -453,10 +453,60 @@ button.chip-mapa:disabled {
    pantalla (reportado con captura). */
 .modal-parcela__acciones {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    /* `minmax(0, 1fr)`: con `1fr` a secas la columna no baja del ancho de
+       su texto y el botón empujaba fuera del pie. */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     width: 100%;
     padding: 4px 0;
+}
+
+/* Por qué "Calcular" está apagado: a lo ancho, bajo los dos botones. */
+.modal-parcela__motivo {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 2px 2px 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--tint-warning-fg, var(--text-secondary));
+}
+
+.modal-parcela__motivo ion-icon {
+    flex: none;
+    margin-top: 2px;
+    font-size: 1rem;
+}
+
+/* El toolbar sin nada dentro (propuesta guardada: solo queda la fila del
+   documento, que va FUERA) no debe dejar una franja vacía. */
+.modal-parcela__pie ion-toolbar:empty {
+    display: none;
+}
+
+/* La fila del documento vive fuera del IonToolbar (que recorta lo que
+   sobresale): lleva aquí el fondo, el relleno y el filo que el toolbar le
+   daba, y deja VISIBLE lo que se sale — la goma y el aro de la honda al
+   arrastrarla. */
+.modal-parcela__pie {
+    overflow: visible;
+}
+
+.modal-parcela__pie > .modal-parcela__documento {
+    position: relative;
+    /* Por ENCIMA del toolbar hermano: `ion-toolbar` trae `z-index: 10` de
+       Ionic, y con 1 la goma y el botón de la honda, al arrastrarlos hacia
+       arriba, pasaban por DETRÁS de "Propuesta guardada" y se veían
+       mochados (reportado con captura). */
+    z-index: 11;
+    padding: 0 16px calc(4px + var(--ion-safe-area-bottom, 0px));
+    background: var(--ion-toolbar-background, var(--surface-raised));
+    overflow: visible;
+}
+
+.modal-parcela__pie > ion-toolbar:empty + .modal-parcela__documento {
+    border-top: 1px solid var(--border-light);
 }
 
 /* Guardada: el botón se queda, en verde y quieto, diciéndolo. */

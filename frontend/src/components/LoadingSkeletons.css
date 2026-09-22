@@ -47,3 +47,10 @@
 .kpi-loseta--esqueleto {
     animation: none;
 }
+
+/* Fila de esqueleto dentro de `.fila-caja` (bits/Lista): ya hereda el
+   relleno de la fila de verdad (`.fila-caja > .fila`); solo el hueco
+   entre icono y textos. */
+.esqueleto__fila {
+    gap: 12px;
+}

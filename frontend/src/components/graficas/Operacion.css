@@ -509,6 +509,10 @@
     opacity: 0.5;
 }
 
+.op-recta__velo {
+    animation: op-aparece 0.8s ease 900ms both;
+}
+
 /* Los tres hechos de la nube: kWp/ha, r², n. */
 .op-hechos {
     display: flex;
@@ -744,4 +748,65 @@
 .op-pendiente .renglon__fin {
     flex: none;
     flex-wrap: nowrap;
+}
+
+/* ── Actividad reciente ────────────────────────────────────────────────── */
+.op-actividad__lista {
+    list-style: none;
+    margin: 0;
+    padding: 4px 8px 12px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    gap: 2px 16px;
+}
+
+.op-actividad__fila {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 8px;
+    border-radius: 10px;
+    animation: op-entra 0.4s cubic-bezier(0.22, 1, 0.36, 1) calc(260ms + var(--i, 0) * 45ms) both;
+}
+
+.op-actividad__glifo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    /* Los tintes de `.chip-tint--*` (theme/info-patterns.css) entran por
+       sus variables; sin tono, la superficie hundida. */
+    background: var(--background, var(--surface-sunken));
+    color: var(--color, var(--text-secondary));
+    font-size: 1.05rem;
+}
+
+.op-actividad__texto {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.op-actividad__que {
+    font-size: 0.875rem;
+    color: var(--text-strong);
+}
+
+.op-actividad__quien {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.op-actividad__cuando {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }

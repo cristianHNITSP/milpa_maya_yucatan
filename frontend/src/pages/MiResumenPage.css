@@ -19,6 +19,10 @@
    alto para no partir en dos una ventana apaisada y baja. */
 .mr-proyectos-columnas,
 .mr-bloques {
+    /* Aire contra la hoja de cifras de arriba (que va a ras del borde):
+       sin esto el estado vacío y los bloques nacían pegados a su línea
+       (reportado: "no hay margen top"). */
+    margin-top: 16px;
     display: grid;
     /* Intrínseca: lado a lado en cuanto caben dos de 26rem, una debajo de
        otra si no. Sin puntos de corte. */

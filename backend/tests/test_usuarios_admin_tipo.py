@@ -80,3 +80,30 @@ def test_los_conteos_respetan_el_filtro_de_tipo(admin, un_invitado):
     con_invitados = admin.get(
         "/api/auth/admin/usuarios?tipo=todos&por_pagina=100").get_json()
     assert con_invitados["conteos"]["total"] > sin_invitados["conteos"]["total"]
+
+
+# ── Un invitado no se edita ni se da de baja: solo se elimina ───────────────
+# Reportado: "deja editar a usuarios invitados… solo eliminarlos". Sin la
+# guarda, una sesión anónima podía convertirse en cuenta con rol de verdad.
+
+def test_invitado_lleva_su_bandera_y_su_rol(admin, un_invitado):
+    resp = admin.get("/api/auth/admin/usuarios?tipo=invitados")
+    fila = next(u for u in resp.get_json()["usuarios"] if u["id"] == un_invitado)
+    assert fila["es_invitado"] is True
+    assert fila["rol"] == "invitado"
+
+
+def test_editar_invitado_se_rechaza(admin, un_invitado):
+    resp = admin.patch(f"/api/auth/admin/usuarios/{un_invitado}", json={"nombre": "Ya no anónimo", "rol": "agricultor"})
+    assert resp.status_code == 403
+    assert "invitado" in resp.get_json()["error"].lower()
+
+
+def test_activar_o_desactivar_invitado_se_rechaza(admin, un_invitado):
+    resp = admin.patch(f"/api/auth/admin/usuarios/{un_invitado}/activo", json={"activo": False})
+    assert resp.status_code == 403
+
+
+def test_eliminar_invitado_sigue_permitido(admin, un_invitado):
+    resp = admin.delete(f"/api/auth/admin/usuarios/{un_invitado}")
+    assert resp.status_code in (200, 204)

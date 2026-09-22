@@ -938,6 +938,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             : f
     ));
 
+    // El motivo, en palabras, de que "Calcular" esté apagado (se pinta en el
+    // pie, bajo el botón). Mismo orden que la condición del `disabled`.
+    const motivoSinCalcular = (() => {
+        if (!puedeDimensionar(parcela)) return 'Falta superficie o ubicación para poder calcular.';
+        if (sinCupo) {
+            return `Llegaste a las ${cupo.limite} parcelas calculadas del piloto. `
+                + 'Elimina el cálculo de otra para hacer sitio; el trazo no se toca.';
+        }
+        if (hayCambiosPendientes) return 'Guarda los ajustes primero: el cálculo usa lo que está guardado.';
+        if (faltantes.length > 0) return `${faltantes[0].que}${faltantes.length > 1 ? ` (y ${faltantes.length - 1} más, arriba)` : ''}.`;
+        return null;
+    })();
+
     const calcular = async () => {
         // Puerta de verdad y no solo un botón apagado: al cálculo se llega
         // desde tres sitios (el botón del pie, "Recalcular" y el atajo
@@ -3133,6 +3146,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 >
                                     {calculando ? 'Calculando…' : 'Calcular'}
                                 </Boton>
+                                {/* POR QUÉ no se puede calcular, junto al botón
+                                    apagado. El aviso de cupo vivía arriba del
+                                    todo en el cuerpo y el botón se apagaba sin
+                                    decir nada (reportado: "no dice qué hace
+                                    falta, solo está disabled"). Uno solo, el
+                                    primero que bloquea, en el orden en que hay
+                                    que resolverlos. */}
+                                {!calculando && motivoSinCalcular && (
+                                    <p className="modal-parcela__motivo" role="status">
+                                        <IonIcon icon={alertCircleOutline} aria-hidden="true" />
+                                        <span>{motivoSinCalcular}</span>
+                                    </p>
+                                )}
                             </div>
                         )}
                         {!hayCambiosPendientes && (hayPrecalculo || guardado) && (
@@ -3182,6 +3208,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             Desactivado sin propuesta guardada, DICIENDO por
                             qué: el documento se arma de lo guardado, no de
                             la simulación que hay en pantalla. */}
+                    </IonToolbar>
+                    {/* FUERA del IonToolbar: su contenedor interno (shadow,
+                        `.toolbar-container`) recorta lo que sobresale, y la
+                        honda se estira y lanza fuera de su caja — al
+                        arrastrarla, la goma y el aro quedaban cortados contra
+                        el borde del pie (reportado varias veces). */}
                         {!esInvitado && (
                             <div className="modal-parcela__documento">
                                 {/* VIGENTE, no solo "guardada". Estaba a
@@ -3214,7 +3246,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 {puedeRecalcular && botonRecalcular}
                             </div>
                         )}
-                    </IonToolbar>
+
                 </IonFooter>
             )}
         </IonModal>

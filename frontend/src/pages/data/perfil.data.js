@@ -51,6 +51,9 @@ export const ROLES = {
     // neutro a propósito: una cuenta sin rol no puede hacer nada en la app, así
     // que es algo que alguien tiene que arreglar, no un estado más.
     sin_rol: { label: 'Sin rol asignado', tono: 'warning', administra: false, asignable: false, rutaInicio: '/map' },
+    // Una sesión sin cuenta (POST /auth/invitado): tiene fila y rol de
+    // verdad, pero nada que editar ni asignar — en el panel solo se elimina.
+    invitado: { label: 'Invitado', tono: 'medium', administra: false, asignable: false, rutaInicio: '/map' },
 };
 
 // Derivados de ROLES — nunca se vuelven a hardcodear como lista aparte.

@@ -213,6 +213,11 @@
 
 /* El VALOR manda; en la leyenda es al revés. Aquí quien mira ya sabe qué
    señaló y lo que busca es el número. */
+/* Sin sitio encima: debajo del punto. */
+.grafica-tooltip--abajo {
+    margin-top: 14px;
+}
+
 .grafica-tooltip__valor {
     font-size: 0.9rem;
     font-weight: 700;

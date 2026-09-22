@@ -17,7 +17,7 @@ Endpoints:
   POST /api/calculos/proyectos/<id>/guardar — persiste resultado en BD
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app import data as _d
 
@@ -1986,7 +1986,21 @@ def proyectos_sin_ver():
                         ProyectoDimensionamiento.deleted_at.is_(None),
                         ProyectoDimensionamiento.visto_en.is_(None))
                 .order_by(ProyectoDimensionamiento.created_at.desc()))
+    # Los no vistos y, detrás, los VISTOS de la última semana: un aviso que
+    # ya se leyó sigue en el panel (apagado, sin "Nuevo"), igual que los
+    # reportes leídos. Antes desaparecía al cerrar y volver a abrir el
+    # panel, y reaparecía "de la nada" al guardar otro (reportado).
+    # El conteo `sin_ver` —el de la campana— sigue siendo solo los nuevos.
+    recientes = (ProyectoDimensionamiento.query
+                 .filter(ProyectoDimensionamiento.usuario_id == identity,
+                         ProyectoDimensionamiento.deleted_at.is_(None),
+                         ProyectoDimensionamiento.visto_en.isnot(None),
+                         ProyectoDimensionamiento.visto_en
+                         >= datetime.now(timezone.utc) - timedelta(days=7))
+                 .order_by(ProyectoDimensionamiento.created_at.desc()))
     proyectos = consulta.limit(20).all()
+    if len(proyectos) < 20:
+        proyectos += recientes.limit(20 - len(proyectos)).all()
 
     from app.reportes.models import Reporte
     ultimos = {}
@@ -2004,6 +2018,7 @@ def proyectos_sin_ver():
         "proyectos": [{
             "proyecto_id": p.id,
             "parcela_id": p.parcela_id,
+            "visto": p.visto_en is not None,
             "nombre": p.nombre_proyecto,
             "creado_en": p.created_at.isoformat(),
             # La potencia, no las piezas: cuántos módulos hacen falta

@@ -32,7 +32,7 @@
 .boton--md { height: 42px; padding: 0 18px; font-size: 0.9375rem; }
 .boton--lg { height: 50px; padding: 0 24px; font-size: 1rem; border-radius: 16px; }
 .boton--icono { padding: 0; aspect-ratio: 1; }
-.boton--bloque { display: flex; width: 100%; }
+.boton--bloque { display: flex; width: 100%; min-width: 0; }
 
 .boton--secundario {
     --boton-fondo: var(--tint-primary);
@@ -86,6 +86,22 @@
     justify-content: center;
     gap: 7px;
     white-space: nowrap;
+    /* Nunca más ancha que el botón: en una celda angosta (el pie del modal
+       de la parcela, dos columnas en un teléfono) el texto se salía por los
+       lados (reportado: "Guardar los ajustes" desbordado). El icono se
+       queda; el texto recorta con puntos suspensivos. */
+    max-width: 100%;
+    min-width: 0;
+}
+
+.boton__cara > .boton__texto {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.boton__cara > ion-icon {
+    flex: none;
 }
 
 .boton__cara ion-icon {

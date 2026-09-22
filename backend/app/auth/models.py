@@ -263,6 +263,11 @@ class Usuario(db.Model):
             "incluir_detalle_calculo": self.incluir_detalle_calculo,
             "rol": rol_info["rol"],
             "nivel": rol_info["nivel"],
+            # Una sesión sin cuenta (POST /auth/invitado). El panel la
+            # enseña como "Invitado" y solo la deja eliminar: no hay datos
+            # que editar ni rol que asignar (reportado: "deja editar a
+            # usuarios invitados… y dice que no tienen rol").
+            "es_invitado": self.es_invitado,
             "activo": self.activo,
             "ultimo_login": self.ultimo_login.isoformat() if self.ultimo_login else None,
             "created_at": self.created_at.isoformat(),

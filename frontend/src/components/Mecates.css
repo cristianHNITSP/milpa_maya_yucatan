@@ -10,11 +10,23 @@
 
 .mecates-grid {
     display: grid;
-    /* Intrínseca: tantas tarjetas por fila como quepan a 20rem — 1 en el
-       teléfono, 2 en tableta, 3 en escritorio, 4 en un monitor ancho — sin
-       puntos de corte. 20rem y no menos: por debajo las cifras de la
-       tarjeta ("8 mecates") se partían en dos líneas. */
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+    /* Intrínseca, con TOPE de 3 por fila: la lista pagina de 3 en 3, y en
+       un monitor ancho `auto-fill` a 20rem abría una 4.ª columna que nunca
+       se llenaba — un hueco muerto a la derecha (reportado con captura). El
+       mínimo de cada columna es el MAYOR entre 20rem y un tercio del ancho
+       (menos los dos huecos): así nunca caben más de 3, las 3 llenan la
+       fila, y en pantallas angostas siguen bajando a 2 y a 1 sin puntos de
+       corte. 20rem y no menos: por debajo las cifras de la tarjeta ("8
+       mecates") se partían en dos líneas. `--mecates-por-fila` deja cambiar
+       el tope donde la lista pagine de otra forma. */
+    --mecates-por-fila: 3;
+    grid-template-columns: repeat(
+        auto-fill,
+        minmax(
+            min(100%, max(20rem, (100% - (var(--mecates-por-fila) - 1) * 16px) / var(--mecates-por-fila))),
+            1fr
+        )
+    );
     gap: 16px;
     padding: 8px 16px 16px;
 }

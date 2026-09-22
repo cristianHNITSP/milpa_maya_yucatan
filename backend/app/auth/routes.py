@@ -1321,6 +1321,14 @@ def editar_usuario_admin(usuario_id: int):
     if nivel_actor < NIVEL_ADMIN and usuario.to_dict().get("rol") == "admin":
         return jsonify({"error": "Solo un administrador puede modificar una cuenta de administrador"}), 403
 
+    # Un invitado no es una cuenta: no tiene nombre, correo ni rol que
+    # editar (se le da el rol `invitado` y caduca solo). Lo único que cabe
+    # con él es eliminarlo. Sin esta guarda el panel lo dejaba "editar" y
+    # ponerle un rol de verdad, con lo que una sesión anónima se convertía
+    # en una cuenta con permisos.
+    if usuario.es_invitado:
+        return jsonify({"error": "Un invitado no se edita; solo se puede eliminar"}), 403
+
     # Se guarda el ANTES completo para la auditoría. Un registro que solo diga
     # "se editó" no sirve para reconstruir qué pasó; lo que hace falta es de
     # qué a qué.
@@ -1624,6 +1632,9 @@ def togglear_activo_admin(usuario_id: int):
     # ahora se bloquea cualquier cambio sobre la propia cuenta.
     if usuario.id == int(get_jwt_identity()):
         return jsonify({"error": "No puedes editar tu propia cuenta desde aquí"}), 400
+
+    if usuario.es_invitado:
+        return jsonify({"error": "Un invitado no se da de alta ni de baja; solo se puede eliminar"}), 403
 
     # Un técnico no puede tocar cuentas de admin — solo dar de baja/alta
     # a técnicos o agricultores.
