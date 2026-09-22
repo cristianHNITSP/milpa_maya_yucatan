@@ -28,8 +28,15 @@ html {
        como el mismo control aunque una la dibuje MapLibre y la otra Ionic.
        2.25rem = 36px: el alto de la barra de lectura de arriba (HUD), así las
        dos familias miden lo mismo; cómodo para el pulgar sin comerse el
-       mapa. */
-    --map-ctrl-size: 2.25rem;
+       mapa.
+
+       Con SUELO en píxeles: el tamaño de texto de Accesibilidad cambia el
+       `font-size` de la raíz, así que al 80 % un `rem` vale 12.8 px y estas
+       celdas se quedaban en 29 px — por debajo de lo que se acierta con el
+       dedo (reportado: "los iconos del hub se ven pequeñísimos al 80"). Con
+       `max()` siguen CRECIENDO si el texto se agranda (que es lo que pide
+       accesibilidad) pero nunca encogen por debajo del blanco táctil. */
+    --map-ctrl-size: max(36px, 2.25rem);
     /* Aire desde el borde inferior del mapa hasta el primer control. */
     --map-ctrl-bottom: 1rem;
     /* Aire LATERAL, desde el borde del lienzo hasta lo que flote encima. Un
@@ -45,10 +52,10 @@ html {
    columna de controles es alta (siete celdas) y a 36 subía hasta la barra de
    lectura (reportado con captura). */
 @media (max-width: 767px) {
-    html { --map-ctrl-size: 2rem; }
+    html { --map-ctrl-size: max(32px, 2rem); }
 }
 @media (max-width: 767px) and (max-height: 740px) {
-    html { --map-ctrl-size: 1.875rem; }
+    html { --map-ctrl-size: max(30px, 1.875rem); }
 }
 
 /* (Aquí vivía la holgura para la barra flotante de iOS. Ya no hace falta:

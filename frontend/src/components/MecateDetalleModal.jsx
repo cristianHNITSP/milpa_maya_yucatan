@@ -89,8 +89,8 @@ import { recargarPrimerosPasos } from '../utils/primerosPasos';
 import IconoCultivo from './IconoCultivo';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
 import Pastilla from './bits/Pastilla';
+import Filtrado from './Filtrado';
 import JellyRadio from './bits/JellyRadio';
-import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
 
 /** Los avisos de método ANTES de dimensionar.
  *
@@ -2200,20 +2200,30 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             )}
                             {escenariosDisponibles.length > 1 && (
                                 <IonToolbar>
-                                    {/* Casillas: prudente u optimista es una opción. */}
-                                    <GrupoRadio
+                                    {/* Las MISMAS pastillas que eligen la zona
+                                        (bits/JellyRadio), no dos casillas: es la
+                                        misma clase de elección —una de dos, y se
+                                        ve cuál— y así los dos controles de esta
+                                        barra se manejan igual. Lo que cambia
+                                        debajo entra por su lado (`Filtrado`),
+                                        como en el resto de la app. */}
+                                    <JellyRadio
                                         className="modal-parcela__escenarios"
-                                        aria-label="Escenario que se ve"
+                                        etiqueta="Escenario que se ve"
                                         value={escenarioActual}
-                                        onIonChange={(e) => setEscenarioVisto(e.detail.value)}
-                                    >
-                                        {escenariosDisponibles.map((clave) => (
-                                            <OpcionRadio key={clave} value={clave}>{ETIQUETA_ESCENARIO[clave] ?? clave}</OpcionRadio>
-                                        ))}
-                                    </GrupoRadio>
+                                        onChange={(v) => setEscenarioVisto(v)}
+                                        items={escenariosDisponibles.map((clave) => ({
+                                            value: clave,
+                                            label: ETIQUETA_ESCENARIO[clave] ?? clave,
+                                        }))}
+                                    />
                                 </IonToolbar>
                             )}
                         </div>
+                        <Filtrado
+                            clave={`${escenarioActual}|${zonaVista}`}
+                            orden={escenariosDisponibles.flatMap((e) => (calculo.zonas.length ? calculo.zonas.map((z) => `${e}|${z.numero}`) : [`${e}|${zonaVista}`]))}
+                        >
                         <Seccion className={calculando ? 'propuesta--actualizando' : undefined}>
                             <SeccionTitulo>
                                 <Rotulo>
@@ -2528,6 +2538,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             </>
                             )}
                         </Seccion>
+                        </Filtrado>
 
                         {p && (
                             <Seccion>

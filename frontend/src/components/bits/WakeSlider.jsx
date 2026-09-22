@@ -282,8 +282,13 @@ export default function WakeSlider({
         />
       </div>
       {derecha ? <span className="wake-slider__extremo" aria-hidden="true">{derecha}</span> : null}
+      {/* Sin `mono`: la cifra de un control pequeño va en la letra de la app,
+          no en la monoespaciada (esa es para las CIFRAS grandes, las de los
+          indicadores). Aquí, al lado de su rótulo, se leía como sacada de
+          otro programa (reportado con captura). Los dígitos siguen alineados
+          con `tabular-nums` (WakeSlider.css). */}
       {showValue ? (
-        <span className="wake-slider__value mono" aria-hidden="true">
+        <span className="wake-slider__value" aria-hidden="true">
           {format(value)}
         </span>
       ) : null}

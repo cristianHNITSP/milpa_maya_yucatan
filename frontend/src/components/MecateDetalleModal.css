@@ -583,10 +583,10 @@ ion-toolbar:has(.modal-parcela__documento) {
 
 /* Prudente | optimista: dos casillas lado a lado (bits/JellyRadio,
    OpcionRadio). */
+/* Ahora son pastillas (bits/JellyRadio), no dos casillas en rejilla: el
+   grupo trae su propio aire para hincharse, que se saca fuera con margen
+   negativo para que quede a ras, como en el resto de la app. */
 .modal-parcela__escenarios {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-    gap: 4px 12px;
-    width: 100%;
-    padding: 4px 8px;
+    margin: calc(-1 * var(--jr-pad-y, 0px)) calc(-1 * var(--jr-pad-x, 0px));
+    max-width: calc(100% + 2 * var(--jr-pad-x, 0px));
 }

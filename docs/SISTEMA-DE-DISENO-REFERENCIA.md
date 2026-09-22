@@ -1677,6 +1677,26 @@ responde a un gesto).
   ERA5, Open-Meteo, ETH) llevan la atribución que pide su licencia. Un
   `Renglon` no es enlace: el crédito se abre con `window.open`.
 
+- **Gestos en táctil (reglas duras):**
+  - El panel de Preferencias se arrastra **solo desde el borde**
+    (`maxEdgeStart: 44`). Un detector a pantalla completa choca con todo lo
+    que se desliza. Además, un filtro en `pointerdown` (CAPTURA — Ionic arma
+    su gesto ahí, antes de `touchstart`) apaga el arrastre cuando el toque
+    nace sobre algo con gesto propio o con desplazamiento lateral real, y
+    dentro del panel abierto.
+  - Un control que se arrastra lleva `touch-action: none` en su blanco, o el
+    navegador se lleva el gesto para desplazar la página.
+  - Los selectores (`GlideSelect`) se abren al bajar y se recorren **sin
+    levantar el dedo** (o el botón del ratón), soltando sobre la opción; un
+    toque corto deja el menú abierto para elegir con un segundo toque.
+- **Tamaños táctiles y escala de texto:** lo que es blanco del dedo no se
+  mide solo en `rem` — la escala de texto encoge la raíz y al 80 % los
+  controles del mapa quedaban en 29 px. Van con suelo: `max(36px, 2.25rem)`.
+- **Cambiar de pestaña o de filtro no salta arriba**
+  (`hooks/useConservarScroll.js`): el remonte recorta el `scrollTop` cuando
+  la página mide menos; se sigue la posición con un oyente pasivo y se
+  restaura en el efecto de layout.
+
 ### 16.5 El tablero de Operación (`components/graficas/Operacion.jsx`)
 
 Un tablero, no una pizarra de tarjetas iguales: rejilla de 12 columnas por

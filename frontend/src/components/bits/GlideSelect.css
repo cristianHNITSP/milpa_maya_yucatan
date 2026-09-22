@@ -59,7 +59,10 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
+    /* El dedo que abre el menú se queda para recorrer la lista sin
+       levantarlo (GlideSelect.jsx): con `manipulation` el navegador se
+       llevaba el arrastre para desplazar la página y el gesto moría. */
+    touch-action: none;
     transition: background-color 0.1s ease, border-color 0.15s ease, scale 0.16s var(--gs-ease);
 }
 

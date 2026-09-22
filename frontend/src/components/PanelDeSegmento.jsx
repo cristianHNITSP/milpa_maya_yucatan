@@ -1,4 +1,6 @@
+import { useRef } from 'react';
 import { useDireccionSegmento } from '../utils/direccionSegmento';
+import { useConservarScroll } from '../hooks/useConservarScroll';
 
 /**
  * El contenido de una pestaña, y SOLO él.
@@ -28,8 +30,12 @@ import { useDireccionSegmento } from '../utils/direccionSegmento';
  */
 const PanelDeSegmento = ({ valor, orden, children }) => {
     const clase = useDireccionSegmento(valor, orden);
+    // Cambiar de pestaña no debe llevarte arriba del todo: ver
+    // hooks/useConservarScroll.js.
+    const ref = useRef(null);
+    useConservarScroll(valor, ref);
     return (
-        <div key={valor} className={`pagina-columnas${clase ? ` ${clase}` : ''}`}>
+        <div ref={ref} key={valor} className={`pagina-columnas${clase ? ` ${clase}` : ''}`}>
             {children}
         </div>
     );

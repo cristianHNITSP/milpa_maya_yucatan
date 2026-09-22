@@ -37,16 +37,26 @@ export default function ClickSpark() {
         const chispas = [];
         let raf = 0;
 
+        // El lienzo se mide por SU PROPIA CAJA, no por `innerWidth/innerHeight`.
+        // En Safari de iOS `100vh` (lo que mide el elemento, ver bits.css) es
+        // el viewport GRANDE —sin las barras del navegador— mientras que
+        // `innerHeight` es el visible, más bajo: el mapa de bits salía más
+        // corto que la caja, el navegador lo estiraba y la chispa aparecía
+        // desplazada hacia abajo respecto del dedo (reportado: "la partícula
+        // sale en otro lugar, solo en touch").
+        let caja = { width: 0, height: 0 };
         const medir = () => {
             const dpr = window.devicePixelRatio || 1;
-            lienzo.width = innerWidth * dpr;
-            lienzo.height = innerHeight * dpr;
+            const r = lienzo.getBoundingClientRect();
+            caja = { width: r.width, height: r.height };
+            lienzo.width = Math.round(r.width * dpr);
+            lienzo.height = Math.round(r.height * dpr);
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
         medir();
 
         const dibujar = (t) => {
-            ctx.clearRect(0, 0, innerWidth, innerHeight);
+            ctx.clearRect(0, 0, caja.width, caja.height);
             for (let i = chispas.length - 1; i >= 0; i--) {
                 const c = chispas[i];
                 const p = (t - c.inicio) / DURA;
@@ -67,6 +77,8 @@ export default function ClickSpark() {
 
         const lanzar = (x, y, el, token = '--ion-color-primary') => {
             if (!animacionesActivas()) return;
+            // Por si acaso: sin caja medida no hay nada que pintar.
+            if (!caja.width || !caja.height) medir();
             const color = colorDeToken(el ?? document.body, token);
             const inicio = performance.now();
             for (let i = 0; i < CUANTAS; i++) {
@@ -96,12 +108,24 @@ export default function ClickSpark() {
             }
         };
         document.addEventListener('click', alClic, true);
+        // Y con un observador: al montar, el lienzo puede medir 0×0 (la
+        // página todavía no se ha enseñado) y entonces no se dibujaría nada.
+        // Así se mide en cuanto tiene caja, y otra vez si cambia.
+        const ro = new ResizeObserver(medir);
+        ro.observe(lienzo);
         window.addEventListener('resize', medir);
+        // Las barras de Safari aparecen y desaparecen sin disparar `resize`:
+        // el viewport visual sí avisa.
+        window.visualViewport?.addEventListener('resize', medir);
+        window.addEventListener('orientationchange', medir);
         return () => {
             registrarChispa(null);
             cancelAnimationFrame(raf);
             document.removeEventListener('click', alClic, true);
+            ro.disconnect();
             window.removeEventListener('resize', medir);
+            window.visualViewport?.removeEventListener('resize', medir);
+            window.removeEventListener('orientationchange', medir);
         };
     }, []);
 

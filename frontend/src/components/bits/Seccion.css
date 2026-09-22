@@ -37,6 +37,12 @@
     align-items: center;
     gap: 8px;
     flex: 1 0 auto;
+    /* SIN el ancho mínimo del texto de un renglón (12rem o el 60 %): un
+       título de sección mide lo que mide su palabra, y ese mínimo obligaba
+       a "Restablecer" a bajarse a otra línea aunque sobrara sitio
+       (reportado con captura: 157 px de mínimo + 103 del botón no cabían en
+       los 262 del panel, cuando el título solo necesita 110). */
+    min-width: 0;
     font: inherit;
     color: inherit;
     white-space: nowrap;

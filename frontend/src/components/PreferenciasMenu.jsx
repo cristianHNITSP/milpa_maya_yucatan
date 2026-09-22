@@ -49,11 +49,10 @@ import './PreferenciasMenu.css';
 import './AvisoUbicacion.css';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
 import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
-import ScrubField from './bits/ScrubField';
+import WakeSlider from './bits/WakeSlider';
 import BellToggle from './bits/BellToggle';
 import usePreferenciasGenerales from '../hooks/usePreferenciasGenerales';
 import Pastilla from './bits/Pastilla';
-import JellyRadio from './bits/JellyRadio';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
 
@@ -69,7 +68,17 @@ import Boton from './bits/Boton';
 // `maxEdgeStart` no tiene un valor "toda la pantalla": es un número de
 // píxeles desde el borde, así que se le pasa uno más grande que cualquier
 // pantalla real para que, en la práctica, cubra el ancho completo.
-const MAX_EDGE_START_PX = 99999;
+// Solo desde el BORDE. Estuvo a 99999 px (toda la pantalla) por pedido de
+// "poder abrirlo deslizando desde cualquier punto", y el precio fue que
+// cualquier arrastre horizontal —cambiar de pestaña, mover una fila de
+// pastillas, un carrusel, el mapa— abría o cerraba el panel (reportado
+// varias veces: "es demasiado sensible y no detecta contextos"). Ionic no
+// sabe qué hay debajo del dedo, así que un detector a pantalla completa
+// choca con TODO lo que se desliza. 44 px es margen de sobra para acertar
+// el borde con el pulgar y deja libre el resto de la pantalla; el gesto
+// nativo de "atrás" de iOS vive en los primeros ~20 px, y el filtro de
+// abajo además lo apaga si ahí empieza algo que se desliza por su cuenta.
+const MAX_EDGE_START_PX = 44;
 
 // English y Maya se enseñan (para que se sepa que están planeados) pero
 // deshabilitados: la app entera solo está traducida al español, elegirlos
@@ -122,15 +131,18 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
 
     // ── El arrastre no gana a lo que ya se desliza de lado ──────────────────
-    // Con el detector a toda la pantalla, CUALQUIER dedo que fuera hacia un
-    // lado abría el menú: deslizar las pestañas, una fila de pastillas, un
-    // carrusel, un mapa (reportado: "es demasiado sensible y no detecta
-    // contextos"). Ionic no mira dónde empezó el toque, así que se mira
-    // aquí, ANTES que él (captura): si el toque nace sobre algo que ya
-    // tiene su propio gesto horizontal —una caja con desplazamiento lateral
-    // real, un control que se arrastra, un lienzo—, el arrastre del menú se
-    // apaga para ESE toque y se vuelve a encender al soltar. El botón de
-    // abrir no se ve afectado.
+    // El borde (arriba) ya evita que un arrastre en medio de la pantalla
+    // abra el panel. Esto cubre lo otro: CERRARLO. El gesto de cerrar vale
+    // desde cualquier punto del panel abierto, así que mover una fila de
+    // pastillas (los temas), una lista que se desliza o un control de
+    // arrastre lo cerraba a media maniobra.
+    //
+    // Se escucha en `pointerdown` y en CAPTURA a propósito: Ionic arma su
+    // gesto en `pointerdown`, que ocurre ANTES que `touchstart` — con
+    // `touchstart` (el primer intento) la orden de apagar llegaba tarde y
+    // el gesto ya estaba en marcha. Si el toque nace sobre algo que se
+    // desliza por su cuenta, se apaga para ESE toque y se reenciende al
+    // soltar. El botón de abrir no se ve afectado.
     useEffect(() => {
         if (sinTacto()) return undefined;
         const PROPIOS = [
@@ -150,10 +162,16 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             }
             return false;
         };
+        // Lo mismo dentro del panel abierto: su propio contenido se
+        // desplaza, y arrastrar ahí no debe cerrarlo por error.
+        const enElPanel = (el) => Boolean(el?.closest?.('ion-menu'));
         let apagado = false;
         const alTocar = (e) => {
+            if (e.pointerType === 'mouse') return;
             const t = e.target;
-            const bloquear = Boolean(t?.closest?.(PROPIOS)) || conDesplazamientoLateral(t);
+            const bloquear = Boolean(t?.closest?.(PROPIOS))
+                || conDesplazamientoLateral(t)
+                || enElPanel(t);
             if (bloquear !== apagado) {
                 apagado = bloquear;
                 menuController.swipeGesture(!bloquear, 'preferencias');
@@ -164,13 +182,13 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             apagado = false;
             menuController.swipeGesture(true, 'preferencias');
         };
-        document.addEventListener('touchstart', alTocar, { capture: true, passive: true });
-        document.addEventListener('touchend', alSoltar, { capture: true, passive: true });
-        document.addEventListener('touchcancel', alSoltar, { capture: true, passive: true });
+        document.addEventListener('pointerdown', alTocar, { capture: true, passive: true });
+        document.addEventListener('pointerup', alSoltar, { capture: true, passive: true });
+        document.addEventListener('pointercancel', alSoltar, { capture: true, passive: true });
         return () => {
-            document.removeEventListener('touchstart', alTocar, { capture: true });
-            document.removeEventListener('touchend', alSoltar, { capture: true });
-            document.removeEventListener('touchcancel', alSoltar, { capture: true });
+            document.removeEventListener('pointerdown', alTocar, { capture: true });
+            document.removeEventListener('pointerup', alSoltar, { capture: true });
+            document.removeEventListener('pointercancel', alSoltar, { capture: true });
         };
     }, []);
     useEffect(() => onCambioMapaAbierto(setMapaAbierto), []);
@@ -350,18 +368,28 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         </GrupoRadio>
 
                         <Renglon lines="none">
-                            {/* Solo iconos: teléfono, sol y luna se leen sin
-                                texto y así el segmento no se aprieta con la
-                                escala de texto grande. La etiqueta sigue
-                                disponible para lectores de pantalla y como
-                                tooltip, y se explica bajo el segmento. */}
-                            <JellyRadio
-                                etiqueta="Tema de la aplicación"
+                            {/* GlideSelect (bits/) y no las pastillas de antes:
+                                tres opciones con icono y nombre no caben en una
+                                fila del panel, así que la fila se DESLIZABA de
+                                lado… y ese arrastre competía con el del propio
+                                panel (reportado: "si intento hacer scroll
+                                horizontal en los temas se cierra el panel").
+                                Un selector no pide sitio: enseña el tema puesto
+                                y abre la lista al tocarlo, con el mismo gesto
+                                de mantener-y-deslizar que el resto de selectores
+                                de la app. */}
+                            <GlideSelect
+                                label="Tema"
+                                labelPlacement="start"
+                                aria-label="Tema de la aplicación"
                                 value={paletaFijaModo ? 'oscuro' : modo}
                                 disabled={paletaFijaModo}
-                                onChange={(v) => setModo(v)}
-                                items={MODOS_TEMA.map(({ valor, label, icono }) => ({ value: valor, label, icon: icono }))}
-                            />
+                                onIonChange={(e) => setModo(e.detail.value)}
+                            >
+                                {MODOS_TEMA.map(({ valor, label }) => (
+                                    <Opcion key={valor} value={valor}>{label}</Opcion>
+                                ))}
+                            </GlideSelect>
                         </Renglon>
 
                     </Seccion>
@@ -524,28 +552,30 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                         </SeccionTitulo>
 
                         <Renglon lines="full">
-                            {/* ScrubField (bits/, de React Bits): se ARRASTRA el
-                                rótulo para subir o bajar por pasos, o se toca la
-                                cifra y se escribe. Cambiar el tamaño ya no mueve
-                                la pantalla: el contexto de accesibilidad corrige
-                                el scroll para que el control se quede bajo el
-                                dedo (AccessibilityContext.jsx). */}
-                            <ScrubField
-                                label="Tamaño de texto"
-                                unidad="%"
+                            <IonIcon slot="start" icon={textOutline} color="medium" aria-hidden="true" />
+                            {/* WakeSlider (bits/, de React Bits): una barra por
+                                paso, se arrastra y la estela sigue al dedo. Antes
+                                era un ScrubField —se arrastraba el RÓTULO y el
+                                foco se quedaba pegado en su campo de texto—:
+                                con el dedo se perdía a media maniobra y no se
+                                sabía si estabas arrastrando o escribiendo
+                                (reportado: "no se siente bien deslizarlo... se
+                                queda autofocuseado, no está nada pulido"). Aquí
+                                el blanco es la barra entera, el valor se ve
+                                siempre y no hay campo de texto que enfocar. Es
+                                el MISMO control que ya gradúa la opacidad de la
+                                capa de datos (AjustesMapaModal), así que no se
+                                estrena un gesto nuevo para esto. Sus toques no
+                                suben al documento, así que el gesto del panel no
+                                se los lleva. */}
+                            <WakeSlider
+                                aria-label="Tamaño de texto"
                                 min={Math.round(ESCALA_MIN * 100)}
                                 max={Math.round(ESCALA_MAX * 100)}
                                 step={Math.round(ESCALA_PASO * 100)}
-                                value={String(Math.round(escalaTexto * 100))}
-                                onIonInput={(e) => setEscalaTexto(Number(e.detail.value) / 100)}
-                                // Por pasos y sin pasarse: sin la goma que
-                                // dejaba ver valores fuera del límite al
-                                // arrastrar, sin precisión fina (decimales) y
-                                // sin la etiqueta "+N" que se salía de la caja.
-                                rubberReach={0}
-                                fineMultiplier={1}
-                                coarseMultiplier={1}
-                                showDelta={false}
+                                value={Math.round(escalaTexto * 100)}
+                                onIonInput={(e) => setEscalaTexto(e.detail.value / 100)}
+                                formatValue={(v) => `${v}%`}
                             />
                         </Renglon>
 

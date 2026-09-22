@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useDireccionSegmento } from '../utils/direccionSegmento';
+import { useConservarScroll } from '../hooks/useConservarScroll';
 
 /**
  * Lo que un filtro cambia, entra POR EL LADO del que viene (theme/segmentos.css,
@@ -20,10 +21,14 @@ export default function Filtrado({ clave, orden = [], children }) {
     const [animar, setAnimar] = useState(false);
     if (!animar && clave !== inicial) setAnimar(true);
     const lado = useDireccionSegmento(clave, orden);
+    // Cambiar de pastilla tampoco lleva arriba del todo (mismo motivo que
+    // las pestañas): hooks/useConservarScroll.js.
+    const ref = useRef(null);
+    useConservarScroll(clave, ref);
     const clase = !animar ? 'filtrado filtrado--quieto'
         : `filtrado ${lado === 'seg-entra-der' ? 'filtrado--der' : lado === 'seg-entra-izq' ? 'filtrado--izq' : ''}`;
     return (
-        <div key={clave} className={clase.trim()}>
+        <div ref={ref} key={clave} className={clase.trim()}>
             {children}
         </div>
     );

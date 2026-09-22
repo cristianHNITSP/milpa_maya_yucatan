@@ -68,6 +68,10 @@ export default function GlideSelect({
     const reloj = useRef(0);
     const arrastre = useRef(null);
     const atendido = useRef(false);
+    // El dedo que abrió el menú desde el disparador y sigue abajo: con él se
+    // recorre la lista sin levantar (ver `onPointerDown` del disparador).
+    const desdeElDisparador = useRef(null);
+    const recienAbierto = useRef(false);
     const id = useId();
 
     // Dónde va el menú: debajo del disparador, o encima si no cabe. El ANCHO
@@ -305,16 +309,68 @@ export default function GlideSelect({
                 // están rotos en touch"). Lo que se recuerda es si ESTE gesto
                 // ya se atendió al bajar; si no, lo atiende el click.
                 onPointerDown={(e) => {
-                    if (e.pointerType !== 'mouse' || e.button !== 0 || disabled) return;
-                    e.currentTarget.focus({ preventScroll: true });
-                    atendido.current = true;
-                    // Si el click no llega (se soltó fuera), que no se coma el siguiente.
-                    setTimeout(() => { atendido.current = false; }, 300);
-                    if (fase === 'abierto') cerrar(false); else abrir(false);
+                    if (disabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
+                    if (e.pointerType === 'mouse') {
+                        e.currentTarget.focus({ preventScroll: true });
+                        atendido.current = true;
+                        // Si el click no llega (se soltó fuera), que no se coma el siguiente.
+                        setTimeout(() => { atendido.current = false; }, 300);
+                        if (fase === 'abierto') { cerrar(false); return; }
+                        abrir(false);
+                        // Con el botón ABAJO se puede recorrer la lista y soltar
+                        // sobre la opción — el gesto del original de React Bits,
+                        // que hasta ahora solo estaba documentado: `alBajar` vive
+                        // en la lista y nunca llegaba a armarse porque el
+                        // `pointerdown` había ocurrido aquí, en el disparador.
+                        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
+                        desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false };
+                        return;
+                    }
+                    // ── Dedo: mantener y deslizar, igual que con el ratón ────
+                    // Antes el dedo SOLO abría al soltar (click) y había que
+                    // dar un segundo toque en la opción; mantener pulsado y
+                    // arrastrar no hacía nada (reportado: "en touch no me
+                    // deja mantener presionado y deslizar como si fuera un
+                    // hover"). Ahora el mismo gesto vale para los dos: se abre
+                    // al bajar y ESTE dedo ya puede recorrer la lista.
+                    // Si se suelta sin moverse, el menú se queda abierto y se
+                    // elige con un segundo toque, como siempre.
+                    if (fase === 'abierto') return;
+                    abrir(false);
+                    recienAbierto.current = true;
+                    setTimeout(() => { recienAbierto.current = false; }, 400);
+                    // Captura: los `pointermove` siguen llegando aquí aunque
+                    // el dedo se vaya sobre el menú (que vive en un portal).
+                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
+                    desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false };
                 }}
+                onPointerMove={(e) => {
+                    const d = desdeElDisparador.current;
+                    if (!d || d.id !== e.pointerId) return;
+                    if (!d.movido && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
+                    d.movido = true;
+                    const fila = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-indice]');
+                    const i = fila && menuRef.current?.contains(fila) ? Number(fila.dataset.indice) : null;
+                    if (i !== activa) setActiva(i);
+                }}
+                onPointerUp={(e) => {
+                    const d = desdeElDisparador.current;
+                    desdeElDisparador.current = null;
+                    if (!d || d.id !== e.pointerId) return;
+                    // Se movió: elige lo que haya debajo del dedo (y si salió
+                    // del menú, no elige nada pero deja el menú abierto).
+                    if (!d.movido) return;
+                    const fila = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-indice]');
+                    if (fila && menuRef.current?.contains(fila)) elegir(Number(fila.dataset.indice));
+                    else setActiva(null);
+                }}
+                onPointerCancel={() => { desdeElDisparador.current = null; }}
                 onClick={(e) => {
                     if (atendido.current) { atendido.current = false; return; }
                     if (disabled || e.detail === 0) return;
+                    // En táctil el menú ya lo abrió `pointerdown`; este click
+                    // es el final de ESE mismo toque y no debe cerrarlo.
+                    if (recienAbierto.current) { recienAbierto.current = false; return; }
                     if (fase === 'abierto') cerrar(false); else abrir(false);
                 }}
                 onKeyDown={alTeclado}
