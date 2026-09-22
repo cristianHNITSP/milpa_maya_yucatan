@@ -394,29 +394,50 @@ const NuevaParcelaModal = ({
     // ref y no en estado: se lee dentro de una promesa que corre entre dos
     // renders, y un `useState` daría el valor viejo justo ahí.
     const saliendoRef = useRef(false);
-    // Se reinicia SOLO al reabrir para una parcela nueva, no al cerrar.
+    // Se pone en `true` SOLO en un sitio: el botón "Descartar" de la propia
+    // alerta (`confirmarSalida`, más abajo) — es el único momento que de
+    // verdad significa "sí, descartar". Y se reinicia a `false` SOLO al
+    // reabrir el modal para una parcela nueva (el efecto de aquí abajo), no
+    // al cerrar.
     //
-    // Bug real, reproducido con Playwright: "Cancelar" con algo que perder
-    // llama a `salir()`, que pone `saliendoRef.current = true` y luego
-    // `cancelar()` (`limpiar(); onCancelar();`). `limpiar()` ponía la
-    // marca de vuelta a `false` — y lo hacía SÍNCRONO, en la misma pasada,
-    // antes de que `onCancelar()` bajara `isOpen`. Ionic vuelve a consultar
-    // `canDismiss` cuando el PADRE cambia `isOpen` a `false` (no solo en el
-    // arrastre), así que esa segunda consulta encontraba la marca ya
-    // borrada y `hayTrabajo` todavía en `true` (el trazo sigue en
-    // `vertices`, que `limpiar()` no toca) — y abría una SEGUNDA alerta
-    // "¿Descartar esta parcela?" mientras la primera seguía cerrándose.
-    // Esa segunda promesa nunca se resolvía, y con `canDismiss` colgado el
-    // modal quedaba imposible de cerrar por NINGÚN camino (botón, arrastre,
-    // atrás) — reportado tal cual: "no me deja cerrarlo de ninguna forma
-    // […] no pasa nada, está roto".
+    // Dos bugs reales, los dos reproducidos con Playwright y los dos por lo
+    // mismo: `canDismiss` (`confirmarSalida`) no se consulta una sola vez
+    // por cierre. Ionic la vuelve a llamar cuando el PADRE cambia `isOpen`
+    // a `false` —que es justo lo que hace "Cancelar" tras aceptar, y
+    // también lo que hace Ionic solo tras un arrastre o un toque en el
+    // fondo que ya resolvió que sí—, así que sin una marca que diga "esta
+    // salida YA se confirmó" la pregunta se repetía.
     //
-    // La marca solo puede quedar "gastada" (en `true`) mientras ESTE cierre
-    // sigue en curso; en cuanto se reabre para la siguiente parcela hay que
-    // volver a `false`. Un EFECTO y no el bloque de "reabrir" de más abajo:
-    // ese bloque corre EN EL RENDER (para poder llamar `setState` sin un
-    // cuadro de más, ver su comentario), y escribir un ref ahí es lo que la
-    // regla `react-hooks/refs` del proyecto prohíbe — rompe con el
+    //   1. La marca se ponía en `salir()` (el botón "Cancelar"), justo
+    //      antes de `cancelar()` (`limpiar(); onCancelar();`). `limpiar()`
+    //      la volvía a `false` — SÍNCRONO, en la misma pasada, antes de que
+    //      `onCancelar()` bajara `isOpen` — así que la segunda consulta de
+    //      Ionic la encontraba ya borrada y abría una SEGUNDA alerta
+    //      mientras la primera seguía cerrándose, cuya promesa nunca se
+    //      resolvía: `canDismiss` colgado, modal imposible de cerrar por
+    //      NINGÚN camino. Reportado tal cual: "no me deja cerrarlo de
+    //      ninguna forma […] no pasa nada, está roto".
+    //   2. Arreglado (1) reinstalando el reinicio SOLO al reabrir, seguía
+    //      pasando en el ARRASTRE del handle y en el TOQUE AL FONDO: esos
+    //      dos caminos llaman a `canDismiss` DIRECTO, sin pasar por
+    //      `salir()`, así que nunca ponían la marca — la segunda consulta
+    //      de Ionic siempre encontraba `false` y volvía a preguntar.
+    //      Reportado con captura: la alerta reaparece "de la nada", ya
+    //      flotando sobre el mapa con el modal cerrado debajo; y esa
+    //      segunda alerta, al no pasar por el botón "Descartar", nunca
+    //      ponía la marca tampoco — "si le doy a seguir aquí en la segunda
+    //      ya no pasa nada" (con `hayTrabajo` en `true` y `onDidDismiss` de
+    //      esa alerta huérfana resolviendo `false`, no había ya ningún
+    //      `canDismiss` pendiente al que devolverle nada).
+    //
+    // La marca en el botón "Descartar" cubre los tres caminos a la vez
+    // (botón, arrastre, fondo) porque los tres pasan por la MISMA
+    // `confirmarSalida`, y ahí es donde de verdad se decide.
+    //
+    // El reinicio sigue siendo un EFECTO y no el bloque de "reabrir" de más
+    // abajo: ese bloque corre EN EL RENDER (para poder llamar `setState`
+    // sin un cuadro de más, ver su comentario), y escribir un ref ahí es lo
+    // que la regla `react-hooks/refs` del proyecto prohíbe — rompe con el
     // Compilador de React, que puede reintentar un render y dejaría el ref
     // mutado por una pasada descartada.
     useEffect(() => { if (isOpen) saliendoRef.current = false; }, [isOpen]);
@@ -943,7 +964,21 @@ const NuevaParcelaModal = ({
             ].join(''),
             buttons: [
                 { text: 'Seguir aquí', role: 'cancel', handler: () => resolver(false) },
-                { text: 'Descartar', role: 'destructive', handler: () => resolver(true) },
+                // La marca se pone AQUÍ, en el único sitio que de verdad
+                // significa "sí, descartar" — no en `salir()` (el botón
+                // "Cancelar" del paso 1). El arrastre del handle y el toque
+                // en el fondo llaman a `canDismiss` (`confirmarSalida`)
+                // DIRECTO, sin pasar por `salir()`, así que marcarla solo
+                // ahí dejaba esos dos caminos sin protección: se dijo que sí
+                // una vez, Ionic reconsultaba `canDismiss` por el cambio de
+                // `isOpen`, la marca seguía en `false` y aparecía una
+                // SEGUNDA alerta "de la nada" — reportado tal cual, con
+                // captura: la alerta reaparece flotando ya sobre el mapa,
+                // con el modal ya cerrado debajo. Y esa segunda, al no
+                // pasar por ningún botón real, dejaba la marca sin poner
+                // para la tercera consulta: "si le doy a seguir aquí en la
+                // segunda ya no pasa nada".
+                { text: 'Descartar', role: 'destructive', handler: () => { saliendoRef.current = true; resolver(true); } },
             ],
             // Si la alerta se cierra por fuera (tecla Escape, toque en el
             // fondo) no se ha dicho que sí: se queda donde estaba.
@@ -953,10 +988,11 @@ const NuevaParcelaModal = ({
 
     // El botón "Cancelar" del paso 1 pasa por la misma pregunta y, si se
     // acepta, cierra la hoja — `dismiss()` dispara `onDidDismiss`, que es
-    // quien limpia y avisa al padre.
+    // quien limpia y avisa al padre. La marca de "ya confirmado" la pone
+    // `confirmarSalida` en cuanto se pulsa "Descartar" (ver ahí el porqué);
+    // aquí solo hace falta esperar la respuesta.
     const salir = async () => {
         if (!(await confirmarSalida())) return;
-        saliendoRef.current = true;
         cancelar();
     };
 
