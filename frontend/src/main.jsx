@@ -77,6 +77,7 @@ import './theme/ios-controls.css'
    No toca la barra inferior de iOS ni el mapa. Ver theme/identidad.css. */
 import './theme/identidad.css'
 
+import { vigilarArrastreLateral } from './utils/arrastreLateral';
 import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
@@ -129,6 +130,12 @@ setupIonicReact({
 // El armazón (raíl o barra inferior) se decide aquí, no con una media query:
 // ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
 vigilarArmazon()
+
+// Deslizar de lado con el dedo en TODA la app (pestañas, pastillas, tablas
+// anchas, la barra del mapa): un solo gestor, no uno por componente. Ver
+// utils/arrastreLateral.js para por qué no basta con el desplazamiento
+// nativo.
+vigilarArrastreLateral()
 
 // Se van las claves que la aplicación dejó de usar. Ver el módulo.
 limpiarClavesRetiradas();

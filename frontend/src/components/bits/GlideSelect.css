@@ -59,10 +59,11 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
-    /* El dedo que abre el menú se queda para recorrer la lista sin
-       levantarlo (GlideSelect.jsx): con `manipulation` el navegador se
-       llevaba el arrastre para desplazar la página y el gesto moría. */
-    touch-action: none;
+    /* `pan-y`, no `none`: desde el disparador se puede seguir desplazando la
+       página en vertical (lo normal si solo ibas de paso), y el arrastre para
+       recorrer la lista lo toma GlideSelect.jsx en cuanto ve que el dedo va a
+       por una opción. Con `none` se perdía el desplazamiento de la página. */
+    touch-action: pan-y;
     transition: background-color 0.1s ease, border-color 0.15s ease, scale 0.16s var(--gs-ease);
 }
 

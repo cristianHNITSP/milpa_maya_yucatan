@@ -236,7 +236,13 @@ button.chip-mapa:disabled {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
-    padding: 6px 16px 2px;
+    /* Con aire abajo: la sección que viene después empieza pegada a las
+       pastillas si la barra no lo pone (`.seccion` no trae margen arriba,
+       a propósito — reportado con el HTML de "Propuesta de
+       dimensionamiento"). Son los 16 px de siempre MÁS los 5 que la fila de
+       pastillas reserva bajo la tinta para el ensanche de la elegida
+       (JellyRadio): así el hueco que se VE es 16, como entre secciones. */
+    padding: 6px 16px calc(16px + 5px);
     overflow: visible;
 }
 

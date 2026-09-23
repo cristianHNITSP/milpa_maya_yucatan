@@ -68,21 +68,17 @@ import Boton from './bits/Boton';
 // `maxEdgeStart` no tiene un valor "toda la pantalla": es un número de
 // píxeles desde el borde, así que se le pasa uno más grande que cualquier
 // pantalla real para que, en la práctica, cubra el ancho completo.
-// El CUARTO izquierdo de la pantalla, no el borde exacto.
+// Desde CUALQUIER punto, como en las apps modernas — pero con criterio.
 //
-// Dos extremos que ya se probaron y no valen: a pantalla completa (99999
-// px) cualquier arrastre horizontal —cambiar de pestaña, mover una fila de
-// pastillas, un carrusel, el mapa— abría o cerraba el panel; pegado al
-// borde (44 px) choca con el gesto NATIVO de "atrás" de iOS, que vive justo
-// ahí y gana siempre (reportado: "si está muy al borde, como es iOS, choca
-// con el gesto de ir hacia atrás").
-//
-// Un cuarto del ancho deja empezar el arrastre bien adentro —lejos de la
-// franja de iOS— y a la vez deja los otros tres cuartos libres para lo que
-// se desliza por su cuenta. Lo que caiga dentro de ese cuarto y tenga gesto
-// propio lo sigue protegiendo el filtro de más abajo. Se recalcula al girar
-// el teléfono: es un número en píxeles, no un porcentaje.
-const CUARTO_DE_PANTALLA = () => Math.round((typeof window === 'undefined' ? 1024 : window.innerWidth) / 4);
+// `maxEdgeStart` no tiene un valor "toda la pantalla": es un número de
+// píxeles desde el borde, así que se le pasa uno mayor que cualquier
+// pantalla. Eso solo, sin más, es lo que hacía que cualquier arrastre
+// horizontal —pestañas, pastillas, carrusel, mapa— abriera o cerrara el
+// panel. Quien decide de verdad es el filtro de abajo (`alTocar`), que mira
+// DÓNDE nació el toque y apaga el gesto cuando ese sitio ya tiene el suyo.
+// Pegarlo al borde tampoco vale: ahí manda el gesto nativo de "atrás" de
+// iOS.
+const MAX_EDGE_START_PX = 99999;
 
 // English y Maya se enseñan (para que se sepa que están planeados) pero
 // deshabilitados: la app entera solo está traducida al español, elegirlos
@@ -133,17 +129,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     // de abajo se apaga por completo mientras cualquiera de los dos esté
     // montado, para no competir con ninguno. Ver utils/mapaAbierto.js.
     const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
-    // Ancho de la franja donde puede empezar el arrastre (ver la constante).
-    const [margenGesto, setMargenGesto] = useState(CUARTO_DE_PANTALLA);
-    useEffect(() => {
-        const medir = () => setMargenGesto(CUARTO_DE_PANTALLA());
-        window.addEventListener('resize', medir);
-        window.addEventListener('orientationchange', medir);
-        return () => {
-            window.removeEventListener('resize', medir);
-            window.removeEventListener('orientationchange', medir);
-        };
-    }, []);
+
 
     // ── El arrastre no gana a lo que ya se desliza de lado ──────────────────
     // El borde (arriba) ya evita que un arrastre en medio de la pantalla
@@ -160,12 +146,19 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     // soltar. El botón de abrir no se ve afectado.
     useEffect(() => {
         if (sinTacto()) return undefined;
+        // Todo lo que YA usa el dedo de lado (o lo arrastra): el panel se
+        // aparta. `[data-gesto-propio]` es la puerta para lo que venga.
         const PROPIOS = [
             '.rubber-segment', '.rubber-segment-desliza', '.jelly-radio', '.filtro-pildoras',
             '.carrusel', '.bits-dock', '.swipe-row', '.slide-commit', '.scrub-field',
             '.wake-slider', '.sling-button', '.hold-button', '.fuse-button',
             'input[type="range"]', 'ion-range', 'ion-reorder', 'canvas', '.maplibregl-map',
-            '.op-grafica', '.op-chispa', '.dispersion-caja', '.glide-select__menu',
+            '.op-grafica', '.op-chispa', '.dispersion-caja', '.op-ranking', '.op-barras',
+            '.glide-select__menu', '.glide-select__disparador', '.mecates-grid',
+            '.lista-parcelas', '.tabla-comparativa', '.enlaces-tabla',
+            // Dentro de una hoja o un diálogo manda su propio gesto (cerrar
+            // deslizando), no el del panel de al lado.
+            'ion-modal', 'ion-popover', 'ion-action-sheet', 'ion-alert',
             '[data-gesto-propio]',
         ].join(',');
         const conDesplazamientoLateral = (el) => {
@@ -277,7 +270,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             // en vez de abrir el menú, reportado tal cual. Con más margen
             // (subido de 100 a 130), el gesto arranca más adentro, lejos de
             // esa franja, y además hace falta acertar menos el borde exacto.
-            maxEdgeStart={margenGesto}
+            maxEdgeStart={MAX_EDGE_START_PX}
         >
             <IonHeader>
                 <IonToolbar>

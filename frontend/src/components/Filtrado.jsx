@@ -24,7 +24,9 @@ export default function Filtrado({ clave, orden = [], children }) {
     // Cambiar de pastilla tampoco lleva arriba del todo (mismo motivo que
     // las pestañas): hooks/useConservarScroll.js.
     const ref = useRef(null);
-    useConservarScroll(clave, ref);
+    // `compartida`: cambiar de filtro no te mueve del sitio (es la misma
+    // lista, filtrada); cambiar de PESTAÑA sí, porque cada una guarda la suya.
+    useConservarScroll(clave, ref, { compartida: true });
     const clase = !animar ? 'filtrado filtrado--quieto'
         : `filtrado ${lado === 'seg-entra-der' ? 'filtrado--der' : lado === 'seg-entra-izq' ? 'filtrado--izq' : ''}`;
     return (

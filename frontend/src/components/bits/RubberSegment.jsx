@@ -116,6 +116,7 @@ export default function RubberSegment({
   const reduce = reduceSistema || !animacionesActivas();
 
   const trackRef = useRef(null);
+  const deslizaRef = useRef(null);
   const itemRefs = useRef([]);
   const slots = useRef([]);
   const box = useRef(null);
@@ -187,7 +188,7 @@ export default function RubberSegment({
       left: el.offsetLeft - (caja.clientWidth - el.offsetWidth) / 2,
       behavior: animacionesActivas() ? 'smooth' : 'auto',
     });
-  }, [hallado, ancho]);
+  }, [hallado, index, ancho]);
 
   useEffect(
     () => () => {
@@ -360,24 +361,6 @@ export default function RubberSegment({
     else land(committed.current, null, false, false);
   };
 
-  // La pestaña elegida, SIEMPRE a la vista: al entrar y al cambiarla (con el
-  // teclado, tocándola o desde fuera). Sin esto, en el teléfono la activa
-  // podía quedarse fuera de la tira y no había forma de saber dónde estás
-  // (reportado: "no hace auto scroll si voy desplazando").
-  useEffect(() => {
-    const caja = trackRef.current?.closest('.rubber-segment-desliza');
-    const el = itemRefs.current[index];
-    if (!caja || !el || caja.scrollWidth <= caja.clientWidth + 1) return;
-    const c = caja.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    if (r.left >= c.left && r.right <= c.right) return;
-    el.scrollIntoView({
-      inline: 'center',
-      block: 'nearest',
-      behavior: animacionesActivas() ? 'smooth' : 'auto',
-    });
-  }, [index]);
-
   const handleKeyDown = e => {
     if (disabled) return;
     const last = list.length - 1;
@@ -456,5 +439,8 @@ export default function RubberSegment({
       </motion.div>
     </div>
   );
-  return ancho ? <div className="rubber-segment-desliza">{pista}</div> : pista;
+  // La caja que desliza lleva su propio arrastre con el dedo: si se deja al
+  // navegador, entre el eje vertical de la página y el horizontal de la
+  // tira gana siempre el vertical (ver hooks/useArrastreHorizontal.js).
+  return ancho ? <div className="rubber-segment-desliza" ref={deslizaRef}>{pista}</div> : pista;
 }

@@ -204,6 +204,64 @@ export default function GlideSelect({
     }, [fase]);
     useEffect(() => () => clearTimeout(reloj.current), []);
 
+    // ── Mantener y deslizar, con el DEDO ────────────────────────────────────
+    // El gesto del escritorio (bajar, recorrer, soltar) llevado al táctil, que
+    // es como se comportan los menús nativos de iOS. Con eventos `touch` y no
+    // de puntero: iOS cancela el puntero en cuanto sospecha que el gesto es un
+    // desplazamiento, y el arrastre se moría a medias.
+    //
+    // Criterio: solo se arma si la lista CABE ENTERA. Si hay que desplazarla,
+    // arrastrar significa moverla —lo que espera cualquiera— y elegir se hace
+    // con un segundo toque. Eso lo decide `desdeElDisparador.tactil`, que se
+    // apaga aquí mismo al abrir si el menú no cabe.
+    useEffect(() => {
+        if (fase !== 'abierto') return undefined;
+        const d = desdeElDisparador.current;
+        if (!d?.tactil) return undefined;
+        // El que se desplaza es el MENÚ (`overflow-y: auto` vive ahí, no en la
+        // lista de dentro): preguntárselo a la lista daba siempre "cabe", el
+        // arrastre seguía armado y su `preventDefault` dejaba las opciones de
+        // abajo fuera de alcance — el "no me deja desplazar la opción".
+        const caja = menuRef.current;
+        if (caja && caja.scrollHeight > caja.clientHeight + 1) {
+            desdeElDisparador.current = null;
+            return undefined;
+        }
+        const filaEnPunto = (x, y) => {
+            const fila = document.elementFromPoint(x, y)?.closest('[data-indice]');
+            return fila && menuRef.current?.contains(fila) ? Number(fila.dataset.indice) : null;
+        };
+        const alMover = (e) => {
+            const g = desdeElDisparador.current;
+            if (!g || e.touches.length !== 1) return;
+            const t = e.touches[0];
+            if (!g.movido && Math.hypot(t.clientX - g.x, t.clientY - g.y) < 8) return;
+            g.movido = true;
+            // El gesto es nuestro: sin esto la página se desplaza debajo y la
+            // lista se va del dedo.
+            if (e.cancelable) e.preventDefault();
+            const i = filaEnPunto(t.clientX, t.clientY);
+            setActiva((prev) => (prev === i ? prev : i));
+        };
+        const alSoltar = (e) => {
+            const g = desdeElDisparador.current;
+            desdeElDisparador.current = null;
+            if (!g?.movido) return;
+            const t = e.changedTouches?.[0];
+            const i = t ? filaEnPunto(t.clientX, t.clientY) : null;
+            if (i !== null) elegir(i); else setActiva(null);
+        };
+        document.addEventListener('touchmove', alMover, { passive: false });
+        document.addEventListener('touchend', alSoltar, { passive: true });
+        document.addEventListener('touchcancel', alSoltar, { passive: true });
+        return () => {
+            document.removeEventListener('touchmove', alMover);
+            document.removeEventListener('touchend', alSoltar);
+            document.removeEventListener('touchcancel', alSoltar);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fase]);
+
     const siguiente = (desde, dir) => {
         const n = opciones.length;
         for (let k = 1; k <= n; k++) {
@@ -358,14 +416,21 @@ export default function GlideSelect({
                     abrir(false);
                     recienAbierto.current = true;
                     setTimeout(() => { recienAbierto.current = false; }, 400);
-                    // Captura: los `pointermove` siguen llegando aquí aunque
-                    // el dedo se vaya sobre el menú (que vive en un portal).
-                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* sin captura */ }
-                    desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false };
+                    // El seguimiento del dedo va con eventos TÁCTILES y no con
+                    // los de puntero: en iOS, en cuanto el navegador cree que
+                    // el gesto es un desplazamiento, cancela el puntero y el
+                    // arrastre se pierde a medias (reportado: "primero trata
+                    // de hacer scroll y no responde casi nunca"). Con
+                    // `touchmove` no pasivo se le quita el gesto en cuanto se
+                    // ve que el dedo va a la lista, y el menú responde igual
+                    // que el "hover" del escritorio. Se arma en
+                    // `seguirConElDedo` (efecto de abajo).
+                    desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false, tactil: true };
                 }}
                 onPointerMove={(e) => {
+                    // Solo el ratón: el dedo va por `seguirConElDedo`.
                     const d = desdeElDisparador.current;
-                    if (!d || d.id !== e.pointerId) return;
+                    if (!d || d.tactil || d.id !== e.pointerId) return;
                     if (!d.movido && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
                     d.movido = true;
                     const fila = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-indice]');
@@ -374,16 +439,16 @@ export default function GlideSelect({
                 }}
                 onPointerUp={(e) => {
                     const d = desdeElDisparador.current;
+                    if (!d || d.tactil || d.id !== e.pointerId) return;
                     desdeElDisparador.current = null;
-                    if (!d || d.id !== e.pointerId) return;
-                    // Se movió: elige lo que haya debajo del dedo (y si salió
-                    // del menú, no elige nada pero deja el menú abierto).
+                    // Se movió: elige lo que haya debajo del puntero (y si
+                    // salió del menú, no elige nada pero lo deja abierto).
                     if (!d.movido) return;
                     const fila = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-indice]');
                     if (fila && menuRef.current?.contains(fila)) elegir(Number(fila.dataset.indice));
                     else setActiva(null);
                 }}
-                onPointerCancel={() => { desdeElDisparador.current = null; }}
+                onPointerCancel={() => { if (!desdeElDisparador.current?.tactil) desdeElDisparador.current = null; }}
                 onClick={(e) => {
                     if (atendido.current) { atendido.current = false; return; }
                     if (disabled || e.detail === 0) return;

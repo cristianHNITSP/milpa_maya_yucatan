@@ -1704,8 +1704,50 @@ responde a un gesto).
   controles del mapa quedaban en 29 px. Van con suelo: `max(36px, 2.25rem)`.
 - **Cambiar de pestaña o de filtro no salta arriba**
   (`hooks/useConservarScroll.js`): el remonte recorta el `scrollTop` cuando
-  la página mide menos; se sigue la posición con un oyente pasivo y se
-  restaura en el efecto de layout.
+  la página mide menos, y al crecer el contenido la posición ya se perdió.
+  Tres reglas, las tres medidas:
+  - La posición se retrata al EMPEZAR el gesto (`pointerdown`, `keydown`),
+    **nunca** en un `scroll`: el recorte del remonte llega como un `scroll`
+    más y guardarlo es guardar justo lo que se quiere evitar (700 se
+    guardaba como 262, el tope de la pestaña nueva).
+  - Un **filtro** comparte posición (`{ compartida: true }`, `Filtrado`):
+    es la misma lista, filtrada, y quien filtra espera quedarse donde está.
+    Una **pestaña** guarda la suya (`PanelDeSegmento`): volver te deja donde
+    la dejaste, y entrar a una que no habías visitado te deja arriba.
+  - Los oyentes se enganchan **cuando la caja existe**: al montar, el
+    `ion-content` aún no tiene su shadow DOM y `caja()` da `null`. Con deps
+    vacías y sin reintento el hook se quedaba mudo toda la vida de la
+    página, y lo que parecía "conservar" era el recorte del navegador.
+
+#### Gestos táctiles, a nivel global
+
+- **Deslizar de lado con el dedo** (`utils/arrastreLateral.js`, instalado una
+  vez desde `main.jsx`): un solo oyente para toda la app, no uno por
+  componente. Al tocar busca la caja que de verdad se desplaza de lado bajo
+  el dedo, bloquea el eje en los primeros 6 px (horizontal si gana por 1.2×)
+  y, si el gesto es suyo, lo toma y deja inercia al soltar; si es vertical,
+  suelta y manda la página. Quedan fuera el mapa, los lienzos, las filas que
+  se deslizan, los controles de arrastre y lo marcado `data-sin-arrastre`.
+- **Nunca se le pelea al navegador.** Si la tira ya se está moviendo sola
+  (el navegador se quedó con el gesto porque `touch-action` se lo permite),
+  el gestor se aparta en el acto: el desplazamiento nativo va en el
+  compositor, con su inercia y su rebote. Dos motores empujando la misma
+  caja es lo que se siente "raro" o al doble de velocidad en iOS.
+- **Mantener y deslizar en un `GlideSelect`** solo se arma si el menú CABE
+  ENTERO. Si hay que desplazarlo, arrastrar significa moverlo —lo que espera
+  cualquiera— y se elige con un segundo toque. Ojo con a quién se le
+  pregunta: el que desplaza es `.glide-select__menu` (ahí vive el
+  `overflow-y`), no la lista de dentro; preguntárselo a la lista daba
+  siempre "cabe" y el `preventDefault` del arrastre dejaba las opciones de
+  abajo fuera de alcance.
+- **El cajón de preferencias se abre desde cualquier sitio**, no solo desde
+  el filo (en iOS el filo choca con el gesto de "atrás" del sistema), pero
+  con criterio: se veta sobre lo que tiene gesto propio —pestañas,
+  pastillas, carruseles, el dock, filas deslizables, deslizadores, lienzos,
+  el mapa, tablas, `ion-modal`/`popover`/`action-sheet`/`alert`,
+  `[data-gesto-propio]`— y sobre cualquier ancestro que se desplace de lado.
+  El veto escucha en `pointerdown` en captura, porque Ionic arma el gesto
+  ahí, antes del `touchstart`.
 
 ### 16.5 El tablero de Operación (`components/graficas/Operacion.jsx`)
 

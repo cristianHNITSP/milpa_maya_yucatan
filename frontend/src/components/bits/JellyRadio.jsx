@@ -47,6 +47,8 @@ export default function JellyRadio({
     const [propVista, setPropVista] = useState(deProp);
     if (propVista !== deProp) { setPropVista(deProp); setAt(deProp); }
     const grupoRef = useRef(null);
+    // (La fila se desliza con el dedo por el gestor global de la app:
+    //  utils/arrastreLateral.js.)
     const chipRefs = useRef([]);
     const anchos = useRef([]);
     const aplicado = useRef(at);
