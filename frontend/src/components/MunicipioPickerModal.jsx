@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
+import { IonModal, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
 import { close, checkmarkOutline, banOutline } from 'ionicons/icons';
 import { normalizar } from '../utils/buscarLugar';
 import { Seccion, Renglon, Rotulo } from './bits/Seccion';
 import Boton from './bits/Boton';
+import Cabecera from './bits/Cabecera';
 
 /**
  * Selector de municipio buscable — reemplaza el `<IonSelect>` plano (lista de
@@ -54,22 +55,19 @@ const MunicipioPickerModal = ({ isOpen, onDidDismiss, municipios, value, onSelec
             initialBreakpoint={0.9}
             handle
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Municipio</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
-                    </IonButtons>
-                </IonToolbar>
-                <IonToolbar>
+            <Cabecera
+                variante="hoja"
+                titulo="Municipio"
+                fin={<Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />}
+                debajo={(
                     <IonSearchbar
                         value={texto}
                         onIonInput={(e) => setTexto(e.detail.value ?? '')}
                         placeholder="Buscar municipio…"
                         debounce={0}
                     />
-                </IonToolbar>
-            </IonHeader>
+                )}
+            />
 
             <IonContent>
                 <Seccion>

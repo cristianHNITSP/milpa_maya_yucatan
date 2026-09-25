@@ -8,6 +8,10 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IonApp, setupIonicReact } from '@ionic/react';
 import '@ionic/react/css/core.css';
+// El `box-sizing: border-box` global de la app (main.jsx): sin él, los
+// renglones de bits/Seccion (ancho 100 % + relleno) desbordaban el menú del
+// filtro de capas y la captura del arnés no se parecía a la app.
+import '@ionic/react/css/structure.css';
 // Los tokens del tema: sin ellos los avisos salen con el negro de
 // fábrica de Sileo y el texto invisible (visto en una captura del arnés).
 import '../../../theme/variables.css';

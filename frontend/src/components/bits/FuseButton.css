@@ -77,11 +77,11 @@
   white-space: nowrap;
   cursor: pointer;
   opacity: 0;
-  filter: blur(2px);
+  transform: translateY(40%);
   visibility: hidden;
   transition:
     opacity var(--fb-fade) ease,
-    filter var(--fb-fade) ease,
+    transform var(--fb-fade) ease,
     visibility 0s linear var(--fb-fade),
     background-color 160ms ease;
 }
@@ -90,7 +90,7 @@
 .fuse-button[data-phase='armed'] .fuse-button__undo,
 .fuse-button[data-phase='settled'] .fuse-button__settled {
   opacity: 1;
-  filter: blur(0);
+  transform: none;
   visibility: visible;
   transition-delay: 0s;
 }

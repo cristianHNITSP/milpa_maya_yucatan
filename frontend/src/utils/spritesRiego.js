@@ -143,6 +143,19 @@ const AGUA = RIEGO_AGUA;
 const SUELO = LADO_BASE;
 const EJE = LADO_BASE / 2;
 
+/** Rectángulo con esquinas redondeadas. `roundRect` no está en todos los
+ *  navegadores que hay que cubrir, así que se dibuja a mano. */
+const redondeado = (ctx, x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fill();
+};
+
 function gota(ctx, t) {
     // ── Un gotero, no una bola ─────────────────────────────────────────
     //
@@ -299,6 +312,9 @@ const RES_VECTOR = 6;
 // `pitch-alignment: viewport`), como una figura plantada en su punto. Las
 // columnas no vuelven porque a ese zoom caben unas pocas en pantalla, no los
 // cientos que las producían.
+// `chorro: false` para el modelo 3D: ahí el agua la dibujan los chorros
+// animados de la escena (equipoModelos3d.js::chorros), y un chorro pintado
+// y quieto en la textura se leería como un tercero que no se mueve.
 function alzadoAspersor(ctx, t) {
     const barrido = Math.sin(t * Math.PI * 2);
     const base = SUELO - 2;      // donde la pieza toca la tierra
@@ -355,6 +371,70 @@ function alzadoAspersor(ctx, t) {
         ctx.fill();
     }
     ctx.globalAlpha = 1;
+}
+
+// ── La cabeza del aspersor para el modelo 3D ───────────────────────────
+//
+// No es el de la capa plana: aquél es un vástago de 3 px con una bolita,
+// pensado para leerse de lejos sobre la foto, y plantado en 3D encima del
+// maíz no se distinguía de una mata ("mejora los aspersores, exagéralos
+// tantito"). Éste es un aspersor de impacto de verdad —vástago, cabezal,
+// boquilla y brazo—, más grueso y con un filo claro alrededor para
+// despegarse del cultivo. El agua no va aquí: la ponen los chorros
+// animados (utils/equipoModelos3d.js::chorros), que salen de su cabezal.
+//
+// Dónde queda el cabezal, en fracción del alto del lienzo contada desde el
+// suelo: los chorros arrancan a esa altura del modelo.
+const Y_CABEZAL = 20;
+export const FRACCION_CABEZAL_ASPERSOR = (LADO_BASE - Y_CABEZAL) / LADO_BASE;
+
+function cabezaAspersor3d(ctx) {
+    const base = SUELO - 2;
+    // Primero el FILO claro de todo el contorno, luego la pieza encima.
+    const figura = (grosorExtra) => {
+        ctx.lineCap = 'round';
+        // Vástago.
+        ctx.lineWidth = 5 + grosorExtra;
+        ctx.beginPath(); ctx.moveTo(EJE, base); ctx.lineTo(EJE, Y_CABEZAL); ctx.stroke();
+        // Boquilla, hacia fuera y arriba.
+        ctx.lineWidth = 3.2 + grosorExtra;
+        ctx.beginPath(); ctx.moveTo(EJE + 5, Y_CABEZAL - 1); ctx.lineTo(EJE + 14, Y_CABEZAL - 6); ctx.stroke();
+        // Brazo de impacto.
+        ctx.lineWidth = 1.8 + grosorExtra;
+        ctx.beginPath(); ctx.moveTo(EJE - 3, Y_CABEZAL - 3); ctx.lineTo(EJE + 11, Y_CABEZAL - 11); ctx.stroke();
+    };
+    ctx.strokeStyle = RIEGO_HALO;
+    ctx.globalAlpha = 0.9;
+    figura(3);
+    ctx.fillStyle = RIEGO_HALO;
+    redondeado(ctx, EJE - 9, Y_CABEZAL - 6, 18, 12, 4);
+    ctx.globalAlpha = 1;
+
+    // Sombra en el suelo.
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = TINTA;
+    ctx.beginPath();
+    ctx.ellipse(EJE, base, 9, 2.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = RIEGO_METAL;
+    figura(0);
+    // Brida donde se atornilla a la tubería.
+    ctx.fillStyle = RIEGO_METAL;
+    ctx.fillRect(EJE - 5.5, base - 3.5, 11, 3.5);
+    // El cabezal: del azul del agua, para que se lea "esto riega" y no
+    // "otra mata".
+    ctx.fillStyle = AGUA;
+    ctx.strokeStyle = TINTA;
+    ctx.lineWidth = 1.2;
+    redondeado(ctx, EJE - 7.5, Y_CABEZAL - 4.5, 15, 9, 3);
+    ctx.stroke();
+    // Remate giratorio.
+    ctx.fillStyle = TINTA;
+    ctx.beginPath();
+    ctx.arc(EJE, Y_CABEZAL - 5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
 }
 
 function lienzoVectorial(ancho, alto, dibujar) {
@@ -597,9 +677,9 @@ const FORMAS = {
     ...Object.fromEntries([1, 2, 3, 4].map((n) => [
         `riego-cara-modulos-${n}`, [anchoCara(n), MODULO_CARA_H, () => dibujoCaraModulos(n)],
     ])),
-    // El aspersor de pie, QUIETO en su primer cuadro, para el modelo 3D.
+    // La cabeza del aspersor para el modelo 3D (ver `cabezaAspersor3d`).
     // El animado sigue siendo el de la capa plana.
-    'riego-aspersor-alzado-quieto': [LADO_BASE, LADO_BASE, () => (ctx) => alzadoAspersor(ctx, 0.15)],
+    'riego-aspersor-alzado-quieto': [LADO_BASE, LADO_BASE, () => cabezaAspersor3d],
 };
 
 const VECTORIALES = Object.fromEntries(Object.entries(FORMAS)
@@ -608,19 +688,6 @@ const VECTORIALES = Object.fromEntries(Object.entries(FORMAS)
 
 const LIENZOS = Object.fromEntries(Object.entries(FORMAS).map(
     ([id, [w, h, dib]]) => [id, () => lienzoVectorial(w, h, dib())]));
-
-/** Rectángulo con esquinas redondeadas. `roundRect` no está en todos los
- *  navegadores que hay que cubrir, así que se dibuja a mano. */
-const redondeado = (ctx, x, y, w, h, r) => {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-    ctx.fill();
-};
 
 const DIBUJOS = {
     'riego-cinta': { pintar: gota, duracionMs: 1400 },

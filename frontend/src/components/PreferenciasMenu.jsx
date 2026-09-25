@@ -1,13 +1,14 @@
-import { useState, useEffect } from 'react';
-import { IonMenu, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon, useIonAlert } from '@ionic/react';
+import { useState, useEffect, useRef } from 'react';
+import { IonMenu, IonContent, IonIcon, useIonAlert, createAnimation } from '@ionic/react';
 import SquishSwitch from './bits/SquishSwitch';
 import { menuController } from '@ionic/core/components';
 import { presentarAviso, AVISO_DESCARTABLE } from '../utils/avisos';
 import {
     language,
     notifications,
-    informationCircle,
+    informationCircleOutline,
     exit,
+    chevronForward,
     contrastOutline,
     textOutline,
     accessibilityOutline,
@@ -15,7 +16,6 @@ import {
     moonOutline,
     phonePortraitOutline,
     refreshOutline,
-    personCircleOutline,
     colorPaletteOutline,
     cloudDownloadOutline,
     cloudOfflineOutline,
@@ -23,10 +23,10 @@ import {
 } from 'ionicons/icons';
 
 import { useTheme } from '../context/ThemeContext';
+import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { usarSoloDescargas, establecerUsarSoloDescargas } from '../hooks/useNetworkStatus';
 import { PALETAS } from '../context/themeOptions';
 import { useAccessibility, ESCALA_MIN, ESCALA_MAX, ESCALA_PASO } from '../context/AccessibilityContext';
-import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 // `sinTacto`: si el gesto de arrastre tiene sentido aquí. NO el `isDesktop`
 // de useBreakpoint(), que es OTRA cosa (ancho de pantalla) — mezclarlas
 // fue justo el error: un portátil táctil ancho y una tableta angosta
@@ -53,6 +53,9 @@ import WakeSlider from './bits/WakeSlider';
 import BellToggle from './bits/BellToggle';
 import usePreferenciasGenerales from '../hooks/usePreferenciasGenerales';
 import Pastilla from './bits/Pastilla';
+import Avatar from './bits/Avatar';
+import Cabecera from './bits/Cabecera';
+import SpotlightCard from './bits/SpotlightCard';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
 
@@ -80,6 +83,33 @@ import Boton from './bits/Boton';
 // iOS.
 const MAX_EDGE_START_PX = 99999;
 
+// ── Cómo entra el panel ────────────────────────────────────────────────────
+// En iPhone, el de X: la pantalla entera (cabecera y Dock incluidos) se
+// EMPUJA con el dedo hacia la derecha, con sus esquinas redondeadas y
+// sombra, y el panel aparece por DEBAJO con un poco de paralaje (entra desde
+// un 30 % más atrás, no desde el filo). Tocar la franja de pantalla que queda
+// a la vista lo cierra.
+//
+// Es una animación de menú registrada en Ionic, no un gesto propio: el gesto
+// de Ionic la conduce 1:1 con el dedo (`progressStep`), la suelta con su
+// inercia y se encarga del foco, del Escape y de la accesibilidad. Solo se
+// define QUÉ se mueve. `translate` aquí es navegación (excepción de §1.4).
+//
+// En Android y en escritorio, el cajón modal de Material 3 (`overlay` de
+// Ionic): por encima de la pantalla, con velo. Es lo nativo en cada una.
+const TIPO_EMPUJE = 'empuje';
+menuController.registerAnimation(TIPO_EMPUJE, (menu) => {
+    const ancho = menu.width;
+    const signo = menu.isEndSide ? -1 : 1;
+    const panel = createAnimation()
+        .addElement(menu.menuInnerEl)
+        .fromTo('transform', `translateX(${-signo * Math.round(ancho * 0.3)}px)`, 'translateX(0px)');
+    const pantalla = createAnimation()
+        .addElement(menu.contentEl)
+        .fromTo('transform', 'translateX(0px)', `translateX(${signo * ancho}px)`);
+    return createAnimation().duration(380).addAnimation([panel, pantalla]);
+});
+
 // English y Maya se enseñan (para que se sepa que están planeados) pero
 // deshabilitados: la app entera solo está traducida al español, elegirlos
 // no cambiaría nada de verdad y sería un selector que miente.
@@ -100,7 +130,7 @@ const MODOS_TEMA = [
  * contraste, escala de texto y negrita sin tener que cerrar Preferencias y
  * recorrer la app. Usa exactamente los mismos tokens que el resto del sistema.
  */
-const PreferenciasMenu = ({ type = 'push' }) => {
+const PreferenciasMenu = () => {
     const { modo, setModo, dark, paleta, setPaleta, paletaFijaModo } = useTheme();
     const {
         escalaTexto, setEscalaTexto,
@@ -109,7 +139,6 @@ const PreferenciasMenu = ({ type = 'push' }) => {
         reducirMovimiento, setReducirMovimiento,
         restablecer, enDefecto, reinicioPendiente,
     } = useAccessibility();
-    const confirmLogout = useLogoutConfirm();
     const [presentAlert] = useIonAlert();
     const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
 
@@ -131,31 +160,50 @@ const PreferenciasMenu = ({ type = 'push' }) => {
     const [mapaAbierto, setMapaAbierto] = useState(mapaEstaAbierto);
 
 
-    // ── El arrastre no gana a lo que ya se desliza de lado ──────────────────
-    // El borde (arriba) ya evita que un arrastre en medio de la pantalla
-    // abra el panel. Esto cubre lo otro: CERRARLO. El gesto de cerrar vale
-    // desde cualquier punto del panel abierto, así que mover una fila de
-    // pastillas (los temas), una lista que se desliza o un control de
-    // arrastre lo cerraba a media maniobra.
+    // ── Quién puede abrir el panel deslizando ──────────────────────────────
+    // La REGLA DE BASE (la de siempre, como en Android e iOS): el gesto cubre
+    // toda la pantalla, solo con tacto, y se APAGA ENTERO mientras haya un
+    // mapa interactivo montado (el grande o el de un modal): ahí el arrastre
+    // horizontal ya es la cámara, el trazo o el pintor de mecates.
     //
-    // Se escucha en `pointerdown` y en CAPTURA a propósito: Ionic arma su
-    // gesto en `pointerdown`, que ocurre ANTES que `touchstart` — con
-    // `touchstart` (el primer intento) la orden de apagar llegaba tarde y
-    // el gesto ya estaba en marcha. Si el toque nace sobre algo que se
-    // desliza por su cuenta, se apaga para ESE toque y se reenciende al
-    // soltar. El botón de abrir no se ve afectado.
+    // Encima, un VETO por toque: si el dedo nace sobre algo que ya usa el
+    // arrastre (pestañas, pastillas, un deslizador, una fila que se desliza,
+    // una tira que se desplaza de lado…), ese toque no abre ni cierra el
+    // panel. El veto solo APAGA; nunca enciende lo que la regla de base tiene
+    // apagado. Antes, al soltar, lo volvía a encender a ciegas, y en el mapa
+    // bastaba un toque para que el panel volviera a abrirse al deslizar
+    // (reportado: "en el mapa grande no puede activarse… y lo volviste
+    // global, rompiendo").
+    //
+    // Se aplica DIRECTO sobre el `ion-menu` (su propiedad `swipeGesture`
+    // desengancha el gesto en el acto): `menuController.swipeGesture` es
+    // asíncrono y podía llegar después de que Ionic ya hubiera armado el
+    // gesto con ESE toque. Y se escucha en `pointerdown` Y `touchstart`, en
+    // captura: Ionic arma su gesto en el `touchstart` del documento (fase de
+    // burbuja), y el orden entre puntero y toque no es el mismo en todos los
+    // navegadores.
+    const menuRef = useRef(null);
+    const baseRef = useRef(false);
+    const base = !sinTacto() && !mapaAbierto;
+    useEffect(() => {
+        baseRef.current = base;
+        if (menuRef.current) menuRef.current.swipeGesture = base;
+    }, [base]);
     useEffect(() => {
         if (sinTacto()) return undefined;
-        // Todo lo que YA usa el dedo de lado (o lo arrastra): el panel se
-        // aparta. `[data-gesto-propio]` es la puerta para lo que venga.
+        // Todo lo que YA usa el dedo de lado (o lo arrastra). `[data-gesto-
+        // propio]` es la puerta para lo que venga.
         const PROPIOS = [
             '.rubber-segment', '.rubber-segment-desliza', '.jelly-radio', '.filtro-pildoras',
             '.carrusel', '.bits-dock', '.swipe-row', '.slide-commit', '.scrub-field',
-            '.wake-slider', '.sling-button', '.hold-button', '.fuse-button',
+            '.wake-slider', '.sling-button', '.hold-button', '.fuse-button', '.squish-switch',
             'input[type="range"]', 'ion-range', 'ion-reorder', 'canvas', '.maplibregl-map',
             '.op-grafica', '.op-chispa', '.dispersion-caja', '.op-ranking', '.op-barras',
-            '.glide-select__menu', '.glide-select__disparador', '.mecates-grid',
-            '.lista-parcelas', '.tabla-comparativa', '.enlaces-tabla',
+            '.glide-select__menu', '.glide-select__disparador',
+            // Una tabla ancha NO va aquí: si de verdad se desplaza de lado la
+            // atrapa `conDesplazamientoLateral`, y si cabe no tiene gesto. Ni
+            // la rejilla de parcelas: vetarla dejaba toda Mis Parcelas sin
+            // poder abrir el panel deslizando.
             // Dentro de una hoja o un diálogo manda su propio gesto (cerrar
             // deslizando), no el del panel de al lado.
             'ion-modal', 'ion-popover', 'ion-action-sheet', 'ion-alert',
@@ -170,38 +218,42 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             }
             return false;
         };
-        // Lo mismo dentro del panel abierto: su propio contenido se
-        // desplaza, y arrastrar ahí no debe cerrarlo por error.
-        const enElPanel = (el) => Boolean(el?.closest?.('ion-menu'));
-        let apagado = false;
+        const poner = (v) => {
+            const m = menuRef.current;
+            if (m && m.swipeGesture !== v) m.swipeGesture = v;
+        };
+        let vetado = false;
         const alTocar = (e) => {
             if (e.pointerType === 'mouse') return;
             const t = e.target;
-            const bloquear = Boolean(t?.closest?.(PROPIOS))
-                || conDesplazamientoLateral(t)
-                || enElPanel(t);
-            if (bloquear !== apagado) {
-                apagado = bloquear;
-                menuController.swipeGesture(!bloquear, 'preferencias');
-            }
+            vetado = Boolean(t?.closest?.(PROPIOS)) || conDesplazamientoLateral(t);
+            poner(baseRef.current && !vetado);
         };
         const alSoltar = () => {
-            if (!apagado) return;
-            apagado = false;
-            menuController.swipeGesture(true, 'preferencias');
+            if (!vetado) return;
+            vetado = false;
+            poner(baseRef.current);
         };
-        document.addEventListener('pointerdown', alTocar, { capture: true, passive: true });
-        document.addEventListener('pointerup', alSoltar, { capture: true, passive: true });
-        document.addEventListener('pointercancel', alSoltar, { capture: true, passive: true });
+        const cap = { capture: true, passive: true };
+        document.addEventListener('pointerdown', alTocar, cap);
+        document.addEventListener('touchstart', alTocar, cap);
+        document.addEventListener('pointerup', alSoltar, cap);
+        document.addEventListener('pointercancel', alSoltar, cap);
+        document.addEventListener('touchend', alSoltar, cap);
+        document.addEventListener('touchcancel', alSoltar, cap);
         return () => {
-            document.removeEventListener('pointerdown', alTocar, { capture: true });
-            document.removeEventListener('pointerup', alSoltar, { capture: true });
-            document.removeEventListener('pointercancel', alSoltar, { capture: true });
+            document.removeEventListener('pointerdown', alTocar, cap);
+            document.removeEventListener('touchstart', alTocar, cap);
+            document.removeEventListener('pointerup', alSoltar, cap);
+            document.removeEventListener('pointercancel', alSoltar, cap);
+            document.removeEventListener('touchend', alSoltar, cap);
+            document.removeEventListener('touchcancel', alSoltar, cap);
         };
     }, []);
     useEffect(() => onCambioMapaAbierto(setMapaAbierto), []);
 
     const { esInvitado, perfil } = useAuth();
+    const confirmLogout = useLogoutConfirm();
     const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
     const mostrarRol = perfil && perfil.rol !== 'agricultor';
 
@@ -227,145 +279,86 @@ const PreferenciasMenu = ({ type = 'push' }) => {
             ],
         });
 
-    const irAPerfil = () => menuController.close('preferencias');
+    const cerrar = () => menuController.close('preferencias');
+    // A Mi perfil por el botón de su pestaña (el mismo camino que el Dock:
+    // con IonTabs es el único fiable, ver MainTabs.jsx).
+    const irAPerfil = () => {
+        cerrar();
+        document.getElementById('tab-button-perfil')?.click();
+    };
 
     return (
-        // SIEMPRE por la izquierda, en las tres presentaciones.
-        //
-        // En escritorio entraba por la derecha (`side="end"`) para no chocar con
-        // el rail lateral, pero eso lo dejaba distinto de móvil y del patrón que
-        // la gente espera de un panel de ajustes — Android abre el drawer desde
-        // la izquierda, y aquí conviene que el gesto y la dirección sean los
-        // mismos en cualquier pantalla. El rail no es un problema: el menú se
-        // superpone.
+        // SIEMPRE por la izquierda, y SIEMPRE empujando la pantalla (pedido:
+        // "no me gusta que el panel esté sobre el contenido"): la animación
+        // `empuje` de arriba, en todas las plataformas.
         <IonMenu
+            ref={menuRef}
             menuId="preferencias"
             contentId="main-content"
-            type={type}
+            type={TIPO_EMPUJE}
             side="start"
-            // Con mouse/trackpad el arrastre no tiene sentido —no hay un
-            // dedo que deslice un "borde de pantalla"— y ahí ya está el
-            // rail lateral propio. La condición correcta es esa, tener o
-            // no tacto (`sinTacto`, Ionic nativo: `isPlatform('desktop')`,
-            // que por dentro es `!matchMedia('(any-pointer:coarse)')`), NO
-            // el ancho de pantalla: un portátil táctil ancho SÍ tiene dedo
-            // con qué arrastrar, y una tableta angosta también — el ancho
-            // no dice nada de eso. Antes se usaba el `isDesktop` de
-            // useBreakpoint() (ancho), y quedaba ARMADO en portátiles
-            // anchos sin pantalla táctil igual: un arrastre horizontal
-            // cualquiera (dentro de un mapa, un carrusel, lo que fuera)
-            // podía abrir el menú sin que el usuario lo buscara.
-            //
-            // Mientras hay un mapa interactivo montado (el grande o el de un
-            // modal, ver utils/mapaAbierto.js) también se apaga: ahí el
-            // arrastre horizontal ya significa otra cosa (mover la cámara,
-            // el trazo, el pintor de mecates) y compite con eso.
-            //
-            // El botón de abrir (menuController.open) sigue funcionando
-            // siempre en los dos casos — esto solo apaga el ARRASTRE.
-            swipeGesture={!sinTacto() && !mapaAbierto}
-            // El borde por defecto de Ionic (`maxEdgeStart`, 50 px) es justo
-            // la franja que en muchos teléfonos reclama el gesto nativo de
-            // "atrás" del sistema — empezar el arrastre AHÍ manda para atrás
-            // en vez de abrir el menú, reportado tal cual. Con más margen
-            // (subido de 100 a 130), el gesto arranca más adentro, lejos de
-            // esa franja, y además hace falta acertar menos el borde exacto.
+            className="cajon"
+            // Con mouse/trackpad el arrastre no tiene sentido; y mientras hay un
+            // mapa interactivo montado tampoco (ver `base` arriba). El botón de
+            // abrir (el avatar de la cabecera, o el raíl) funciona siempre.
+            swipeGesture={base}
+            // Desde CUALQUIER punto de la pantalla, no solo desde el filo (ahí
+            // manda el gesto de "atrás" de iOS). Quién puede y quién no lo
+            // decide el veto de arriba.
             maxEdgeStart={MAX_EDGE_START_PX}
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Preferencias</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" onClick={() => menuController.close('preferencias')}>
-                            Listo
-                        </Boton>
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+            <Cabecera
+                variante="hoja"
+                titulo="Preferencias"
+                fin={<Boton variante="claro" onClick={cerrar}>Listo</Boton>}
+            />
 
             <IonContent className="prefs-content">
                 <div className="lq-stagger">
-                    {/* ── Cuenta ──────────────────────────────────────────── */}
-                    <Seccion>
-                        {/* `detail` y no un IonIcon de chevron a mano: es el
-                            mismo glifo, colocado y coloreado por Ionic según la
-                            piel, y de paso marca la fila como navegable para
-                            lectores de pantalla. */}
-                        <Renglon
-                            button
-                            detail
-                            lines="none"
-                            routerLink="/perfil"
-                            routerDirection="root"
-                            onClick={irAPerfil}
-                        >
-                            {/* El rol va DENTRO de la columna de datos, no en
-                                `slot="end"`: ahí competía con el chevron y
-                                descuadraba la fila. */}
-                            <span className="ident-ic prefs-cuenta__ic" slot="start">
-                                <IonIcon icon={personCircleOutline} />
+                    {/* ── Tu cuenta ───────────────────────────────────────────
+                        Una tarjeta del kit (SpotlightCard: la luz sigue al
+                        cursor o sale donde tocas) con tu cara, tu nombre, tu
+                        correo y tu rol; toda ella lleva a Mi perfil. El
+                        invitado no tiene nombre ni correo: se dice qué le
+                        falta en vez de fingir una cuenta de nadie. */}
+                    <SpotlightCard as="button" type="button" className="seccion prefs-cuenta" onClick={irAPerfil}>
+                        <Avatar perfil={perfil} invitado={esInvitado} tam={52} />
+                        <span className="prefs-cuenta__datos">
+                            <span className="prefs-cuenta__nombre">
+                                {esInvitado ? 'Sin cuenta' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`.trim()}
                             </span>
-                            {/* El invitado no tiene nombre, correo ni rol que
-                                mostrar: la tarjeta explica qué le falta en vez
-                                de fingir una cuenta con datos de nadie. Sigue
-                                llevando a /perfil, que es donde está el bloqueo
-                                con el botón para entrar (ui/RequiereCuenta). */}
-                            <Rotulo className="prefs-cuenta">
-                                <h2 className="prefs-cuenta__nombre">
-                                    {esInvitado ? 'Sin cuenta' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`}
-                                </h2>
-                                <Nota className="prefs-cuenta__correo">
-                                    {esInvitado
-                                        ? 'Entra con tu cuenta para ver tu perfil y tus parcelas'
-                                        : perfil?.email}
-                                </Nota>
-                                {mostrarRol && (
-                                    <Pastilla className={`chip-tint chip-tint--${rol.tono}`}>
-                                        {rol.label}
-                                    </Pastilla>
-                                )}
-                            </Rotulo>
-                        </Renglon>
-                    </Seccion>
+                            <span className="prefs-cuenta__correo">
+                                {esInvitado ? 'Entra con tu cuenta para ver tu perfil y tus parcelas' : perfil?.email}
+                            </span>
+                            {mostrarRol && (
+                                <Pastilla className={`chip-tint chip-tint--${rol.tono} prefs-cuenta__rol`}>{rol.label}</Pastilla>
+                            )}
+                        </span>
+                        <IonIcon icon={chevronForward} className="prefs-cuenta__flecha" aria-hidden="true" />
+                    </SpotlightCard>
 
                     {/* ── Apariencia ──────────────────────────────────────────
-                        La paleta y el modo claro/oscuro eran DOS listas
-                        separadas, "Tema" y "Apariencia", y no tenía sentido:
-                        son la misma decisión —cómo se ve la app— y además la
-                        segunda depende de la primera (la paleta Deep es oscura
-                        nativa y desactiva el modo). Juntas, se leen como lo que
-                        son; separadas, parecían dos ajustes sin relación.
-
-                        La paleta es un grupo de radio (`GrupoRadio` +
-                        `OpcionRadio`, bits/JellyRadio.jsx): "elige uno de
-                        estos". Antes era
-                        una lista de botones con un icono de check pintado a
-                        mano en el elegido: se veía parecido, pero ni anunciaba
-                        el grupo a un lector de pantalla ni respondía a las
-                        flechas del teclado (§1.5). */}
+                        La paleta y el modo claro/oscuro son la misma decisión
+                        —cómo se ve la app— y la segunda depende de la primera
+                        (Deep es oscura nativa y desactiva el modo). */}
                     <Seccion>
                         <SeccionTitulo>
                             <Rotulo>Apariencia</Rotulo>
                         </SeccionTitulo>
-
-                        <GrupoRadio value={paleta} onIonChange={(e) => setPaleta(e.detail.value)}>
-                            {PALETAS.map((p) => (
-                                <Renglon key={p.valor}>
+                        <GrupoRadio value={paleta} onIonChange={(e) => setPaleta(e.detail.value)} aria-label="Paleta">
+                            {PALETAS.map((x) => (
+                                <Renglon key={x.valor}>
                                     <IonIcon
                                         slot="start"
                                         icon={colorPaletteOutline}
-                                        color={paleta === p.valor ? 'primary' : 'medium'}
+                                        color={paleta === x.valor ? 'primary' : 'medium'}
                                         aria-hidden="true"
                                     />
-                                    {/* `justify="space-between"` deja la marca
-                                        pegada al borde derecho, que es donde la
-                                        pone iOS; por defecto se acerca al texto
-                                        y queda flotando a media fila. */}
-                                    <OpcionRadio value={p.valor}>
+                                    <OpcionRadio value={x.valor}>
                                         <Rotulo>
-                                            {p.label}
+                                            {x.label}
                                             <Nota className="prefs-hint">
-                                                {p.valor === 'deep'
+                                                {x.valor === 'deep'
                                                     ? 'Azul profundo, oscuro nativo (Yucatán Milpa).'
                                                     : 'Paleta CICY mate, con modo claro y oscuro.'}
                                             </Nota>
@@ -374,18 +367,11 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 </Renglon>
                             ))}
                         </GrupoRadio>
-
                         <Renglon lines="none">
-                            {/* GlideSelect (bits/) y no las pastillas de antes:
-                                tres opciones con icono y nombre no caben en una
-                                fila del panel, así que la fila se DESLIZABA de
-                                lado… y ese arrastre competía con el del propio
-                                panel (reportado: "si intento hacer scroll
-                                horizontal en los temas se cierra el panel").
-                                Un selector no pide sitio: enseña el tema puesto
-                                y abre la lista al tocarlo, con el mismo gesto
-                                de mantener-y-deslizar que el resto de selectores
-                                de la app. */}
+                            {/* Un selector y no pastillas: tres opciones con
+                                nombre no caben en una fila del panel, y una
+                                fila que se desliza de lado competía con el
+                                gesto del propio panel. */}
                             <GlideSelect
                                 label="Tema"
                                 labelPlacement="start"
@@ -399,14 +385,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 ))}
                             </GlideSelect>
                         </Renglon>
-
                     </Seccion>
-
-                    {/* Nota AL PIE del grupo, fuera de la lista. Estaba dentro,
-                        en un `IonItem` sin nada más, y un renglón de texto
-                        metido en una fila de lista se lee como una opción que
-                        no responde al tocarla. Debajo del grupo es donde iOS
-                        pone las explicaciones, y ahí no finge ser una fila. */}
                     <Nota className="prefs-nota">
                         {paletaFijaModo
                             ? 'El tema SIMDES Deep es oscuro nativo: el modo claro/oscuro no aplica.'
@@ -428,21 +407,15 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 onIonChange={(e) => setGeneral((g) => ({ ...g, idioma: e.detail.value }))}
                             >
                                 {IDIOMAS.map(({ valor, label, disponible = true }) => (
-                                    <Opcion key={valor} value={valor} disabled={!disponible}>
-                                        {label}
-                                    </Opcion>
+                                    <Opcion key={valor} value={valor} disabled={!disponible}>{label}</Opcion>
                                 ))}
                             </GlideSelect>
                         </Renglon>
                         <Renglon lines="none">
                             <IonIcon slot="start" icon={notifications} color="medium" aria-hidden="true" />
-                            {/* BellToggle (bits/, de React Bits): la pastilla
-                                de "avísame" con campana que suena al encenderla. */}
                             <Rotulo>
                                 Notificaciones
-                                <Nota className="prefs-hint">
-                                    Avisos de mantenimiento estimado y nuevas propuestas.
-                                </Nota>
+                                <Nota className="prefs-hint">Avisos de mantenimiento estimado y nuevas propuestas.</Nota>
                             </Rotulo>
                             <BellToggle
                                 slot="end"
@@ -454,36 +427,16 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 onLabel="Activas"
                             />
                         </Renglon>
-
                     </Seccion>
-
-                    {/* Aquí SOLO se decide si quieres avisos. Leerlos es otra
-                        cosa y vive en su propio panel, que se abre desde la
-                        campana de la barra superior y desde el raíl de
-                        escritorio (components/NotificacionesModal.jsx). Estuvo
-                        aquí una muestra del aviso y se reportó que no pintaba
-                        nada en Preferencias — es la misma separación que hace
-                        cualquier sistema entre Ajustes y la bandeja. */}
+                    {/* Aquí solo se decide si quieres avisos; leerlos es la
+                        campana de la cabecera (NotificacionesModal). */}
                     <Nota className="prefs-nota">
                         {general.notif
                             ? 'Los avisos que recibas se leen en la campana de arriba.'
                             : 'Con los avisos apagados no te llegará nada, ni de mantenimiento ni de propuestas nuevas.'}
                     </Nota>
 
-                    {/* ── Mapa y datos ───────────────────────────────────────
-                        Las dos entradas van JUNTAS y bajo una cabecera. Estaban
-                        en dos listas sueltas —una sin título siquiera— y con
-                        otra lista metida en medio, cuando las dos hacen lo
-                        mismo: abrir un modal con ajustes del mapa. Sueltas se
-                        leían como cajones perdidos; agrupadas, como un apartado.
-
-                        Vegetación y capas de datos abren un MODAL propio
-                        (components/AjustesMapaModal.jsx). Se probó como
-                        IonAccordion plegado aquí mismo (empujaba el resto de
-                        Preferencias hacia abajo) y como pantalla con ruta
-                        propia (ver ese archivo: transparencia entre páginas,
-                        arrastre del armazón en escritorio y copias apiladas).
-                        El modal es el mismo gesto que el resto de este panel. */}
+                    {/* ── Mapa y datos ──────────────────────────────────────── */}
                     <Seccion>
                         <SeccionTitulo>
                             <Rotulo>Mapa y datos</Rotulo>
@@ -492,29 +445,21 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             <IonIcon slot="start" icon={layersOutline} color="medium" aria-hidden="true" />
                             <Rotulo>
                                 Ajustes avanzados del mapa
-                                <Nota className="prefs-hint">
-                                    Cómo se ve la vegetación y qué datos se pintan encima.
-                                </Nota>
+                                <Nota className="prefs-hint">Cómo se ve la vegetación y qué datos se pintan encima.</Nota>
                             </Rotulo>
                         </Renglon>
                         <Renglon button detail onClick={() => setDescargasAbierto(true)}>
                             <IonIcon slot="start" icon={cloudDownloadOutline} color="medium" aria-hidden="true" />
                             <Rotulo>
                                 Descargas para trabajar sin internet
-                                <Nota className="prefs-hint">
-                                    Vegetación, Ciudad 3D, negocios y capas de datos de todo el estado.
-                                </Nota>
+                                <Nota className="prefs-hint">Vegetación, Ciudad 3D, negocios y capas de datos de todo el estado.</Nota>
                             </Rotulo>
                         </Renglon>
-                        {/* "Usar solo lo descargado", NO "modo sin conexión" — el punto no
-                            es simular estar desconectado, es forzar a la app a comportarse
-                            como si SOLO existiera lo ya guardado en el dispositivo, aunque
-                            haya red de sobra, para comprobar qué tanto del mapa funciona
-                            offline sin cortar la conexión de verdad (modo avión, devtools).
-                            Ver hooks/useNetworkStatus.js para el porqué del nombre y el
-                            mecanismo. Va AQUÍ, en "Mapa y datos" — no dentro del modal de
-                            descargas, porque no descarga nada, cambia cómo se COMPORTA el
-                            mapa con lo que ya se descargó. */}
+                        {/* "Usar solo lo descargado": obliga a la app a
+                            comportarse como si SOLO existiera lo guardado en el
+                            dispositivo, aunque haya red, para comprobar qué
+                            tanto del mapa funciona sin internet sin cortar la
+                            conexión de verdad (hooks/useNetworkStatus.js). */}
                         <Renglon lines="none">
                             <IonIcon slot="start" icon={cloudOfflineOutline} color="medium" aria-hidden="true" />
                             <SquishSwitch
@@ -526,9 +471,7 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                             >
                                 <Rotulo className="ion-text-wrap">
                                     Usar solo lo descargado
-                                    <Nota className="prefs-hint">
-                                        Para probar el mapa sin internet, sin desconectarte de verdad.
-                                    </Nota>
+                                    <Nota className="prefs-hint">Para probar el mapa sin internet, sin desconectarte de verdad.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>
@@ -536,46 +479,22 @@ const PreferenciasMenu = ({ type = 'push' }) => {
 
                     {/* ── Accesibilidad ───────────────────────────────────── */}
                     <Seccion>
-                        {/* "Restablecer" va AL LADO del título, al final de su
-                            fila, y solo baja a una segunda línea si no cabe.
-
-                            Antes bajaba SIEMPRE, forzado por un separador
-                            invisible de ancho completo. Eso se pidió en su
-                            momento y ahora se pidió al revés, así que el
-                            separador sobra: el reparto por defecto de
-                            `ion-list-header::part(inner)` (theme/
-                            info-patterns.css) ya hace exactamente esto —
-                            `flex-wrap: wrap` con el título en `flex: 1 1 auto`
-                            y su `min-width` intacto, así que cuando el espacio
-                            aprieta el que salta de línea es el botón y nunca
-                            se parte "Accesibilidad". */}
+                        {/* "Restablecer" al lado del título; baja de línea
+                            solo si no cabe. */}
                         <SeccionTitulo>
                             <Rotulo>Accesibilidad</Rotulo>
                             {!enDefecto && (
                                 <Boton variante="claro" tam="sm" icono={refreshOutline} onClick={confirmarRestablecer}>
-                                    
                                     Restablecer
                                 </Boton>
                             )}
                         </SeccionTitulo>
-
                         <Renglon lines="full">
                             <IonIcon slot="start" icon={textOutline} color="medium" aria-hidden="true" />
-                            {/* WakeSlider (bits/, de React Bits): una barra por
-                                paso, se arrastra y la estela sigue al dedo. Antes
-                                era un ScrubField —se arrastraba el RÓTULO y el
-                                foco se quedaba pegado en su campo de texto—:
-                                con el dedo se perdía a media maniobra y no se
-                                sabía si estabas arrastrando o escribiendo
-                                (reportado: "no se siente bien deslizarlo... se
-                                queda autofocuseado, no está nada pulido"). Aquí
-                                el blanco es la barra entera, el valor se ve
-                                siempre y no hay campo de texto que enfocar. Es
-                                el MISMO control que ya gradúa la opacidad de la
-                                capa de datos (AjustesMapaModal), así que no se
-                                estrena un gesto nuevo para esto. Sus toques no
-                                suben al documento, así que el gesto del panel no
-                                se los lleva. */}
+                            {/* WakeSlider: la barra entera es el blanco del
+                                dedo y el valor se ve siempre. Sus toques no
+                                suben al documento: el gesto del panel no se
+                                los lleva. */}
                             <WakeSlider
                                 aria-label="Tamaño de texto"
                                 min={Math.round(ESCALA_MIN * 100)}
@@ -586,76 +505,51 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                                 formatValue={(v) => `${v}%`}
                             />
                         </Renglon>
-
                         <Renglon>
                             <IonIcon slot="start" icon={contrastOutline} color="medium" aria-hidden="true" />
-                            <SquishSwitch
-                                checked={altoContraste}
-                                onIonChange={(e) => setAltoContraste(e.detail.checked)}
-                            >
+                            <SquishSwitch checked={altoContraste} onIonChange={(e) => setAltoContraste(e.detail.checked)}>
                                 <Rotulo>
                                     Alto contraste
-                                    <Nota className="prefs-hint">
-                                        Colores más marcados y sin efectos de cristal.
-                                    </Nota>
+                                    <Nota className="prefs-hint">Colores más marcados y sin efectos de cristal.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>
-
                         <Renglon>
                             <IonIcon slot="start" icon={textOutline} color="medium" aria-hidden="true" />
                             <SquishSwitch checked={negrita} onIonChange={(e) => setNegrita(e.detail.checked)}>
-                                {/* Con pista, como sus dos vecinos. Era el
-                                    único de los tres sin ella y la fila se veía
-                                    a media altura entre las otras dos. */}
                                 <Rotulo>
                                     Texto en negrita
-                                    <Nota className="prefs-hint">
-                                        Engrosa la letra de toda la app sin cambiar su tamaño.
-                                    </Nota>
+                                    <Nota className="prefs-hint">Engrosa la letra de toda la app sin cambiar su tamaño.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>
-
-                        {/* Igual que el `animated` de Ionic (main.jsx): el
-                            valor con el que arrancó la app es el que
-                            gobierna hasta la próxima carga — ni Ionic ni
-                            nuestras animaciones "liquid glass" lo cambian a
-                            mitad de sesión (ver AccessibilityContext.jsx,
-                            `reducirMovimientoAlArrancar`). Alternarlo en
-                            caliente reiniciaba de golpe las animaciones que
-                            ya estaban asentadas en pantalla — el parpadeo
-                            reportado. */}
+                        {/* El valor con el que arrancó la app gobierna hasta la
+                            próxima carga (AccessibilityContext.jsx): alternarlo
+                            en caliente reiniciaba de golpe las animaciones ya
+                            asentadas. */}
                         {reinicioPendiente && (
                             <div className="aviso-ubicacion__banner lq-enter prefs-aviso-reinicio">
                                 <div className="aviso-ubicacion__content">
                                     <p className="aviso-ubicacion__titulo">Hace falta recargar</p>
                                     <p className="aviso-ubicacion__cuerpo">
                                         "Reducir movimiento" se aplica del todo hasta que
-                                        recargues la app — igual que las animaciones propias
+                                        recargues la app, igual que las animaciones propias
                                         de Ionic (ventanas y avisos emergentes).
                                     </p>
                                     <div className="aviso-ubicacion__acciones">
                                         <Boton tam="sm" icono={refreshOutline} onClick={() => window.location.reload()}>
-                                            
                                             Recargar ahora
                                         </Boton>
                                     </div>
                                 </div>
                             </div>
                         )}
-
                         <Renglon lines="none">
                             <IonIcon slot="start" icon={accessibilityOutline} color="medium" aria-hidden="true" />
-                            <SquishSwitch
-                                checked={reducirMovimiento}
-                                onIonChange={(e) => setReducirMovimiento(e.detail.checked)}
-                            >
+                            <SquishSwitch checked={reducirMovimiento} onIonChange={(e) => setReducirMovimiento(e.detail.checked)}>
                                 <Rotulo>
                                     Reducir movimiento
-                                    <Nota className="prefs-hint">
-                                        Quita las animaciones de entrada y las transiciones entre pantallas.
-                                    </Nota>
+                                    <Nota className="prefs-hint">Quita las animaciones de entrada y las transiciones entre pantallas.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>
@@ -664,17 +558,16 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                     {/* ── Información ─────────────────────────────────────── */}
                     <Seccion>
                         <Renglon button detail lines="none" onClick={() => setAcercaAbierto(true)}>
-                            <IonIcon slot="start" icon={informationCircle} color="medium" aria-hidden="true" />
+                            <IonIcon slot="start" icon={informationCircleOutline} color="medium" aria-hidden="true" />
                             <Rotulo>Acerca de <MarcaSimdes /></Rotulo>
                         </Renglon>
                     </Seccion>
 
-                    {/* ── Sesión ──────────────────────────────────────────── */}
+                    {/* ── Sesión ──────────────────────────────────────────────
+                        "Salir" en los dos casos: al invitado, "cerrar sesión"
+                        le sugiere que tenía una cuenta. La diferencia la
+                        explica el aviso de confirmación (utils/useLogoutConfirm). */}
                     <Seccion>
-                        {/* "Salir" en los dos casos: al invitado, "cerrar
-                            sesión" le sugiere que tenía una cuenta. La
-                            diferencia se explica en el aviso de confirmación
-                            (ver utils/useLogoutConfirm). */}
                         <Renglon button detail={false} lines="none" onClick={() => confirmLogout()}>
                             <IonIcon slot="start" icon={exit} color="danger" aria-hidden="true" />
                             <Rotulo color="danger">Salir</Rotulo>
@@ -692,7 +585,6 @@ const PreferenciasMenu = ({ type = 'push' }) => {
                 isOpen={ajustesMapaAbierto}
                 onDidDismiss={() => setAjustesMapaAbierto(false)}
             />
-
             <DescargasRelieveModal isOpen={descargasAbierto} onDidDismiss={() => setDescargasAbierto(false)} />
         </IonMenu>
     );

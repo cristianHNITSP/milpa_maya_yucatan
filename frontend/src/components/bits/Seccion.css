@@ -74,6 +74,13 @@
     border-bottom: 0;
 }
 
+/* Un control alto (la campana de Notificaciones, un botón) que baja a su
+   propia línea bajo el texto: con los 10 px de siempre quedaba pegado al
+   borde de la tarjeta (reportado: "no hay margen bottom"). */
+.renglon:has(> .renglon__fin > .bell-toggle) {
+    padding-bottom: 14px;
+}
+
 /* Renglón tocable: el <button> es una capa transparente que cubre TODA la
    fila por debajo (se pinta primero); el texto no posicionado queda por
    debajo de él (los toques en el texto caen en el botón), y lo interactivo
@@ -254,6 +261,15 @@
 .plegable__cabecera:focus-visible {
     outline: 2px solid var(--id-foco, var(--ion-color-primary));
     outline-offset: -2px;
+}
+
+/* Con un campo en el cuerpo, lo del final (el ojo de la contraseña) se alinea
+   con la CAJA de escribir, no con el renglón entero: centrado en el renglón
+   quedaba a media altura entre el rótulo y la caja (reportado con captura).
+   Se baja al fondo y ocupa el alto mínimo de la caja para centrarse en ella. */
+.renglon:has(> .renglon__cuerpo > .campo) > .renglon__fin {
+    align-self: flex-end;
+    min-height: 40px;
 }
 
 /* Campo de texto (Seccion.jsx, `Campo`). */

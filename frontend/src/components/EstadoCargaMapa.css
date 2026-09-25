@@ -18,7 +18,13 @@
        se montaba encima del botón de información. */
     left: calc(var(--map-ctrl-size) + 1.25rem + env(safe-area-inset-left, 0px));
     bottom: var(--map-ctrl-bottom, 1rem);
-    z-index: 900;
+    /* La capa MÁS BAJA de lo que flota sobre el mapa: justo encima del mapa y
+       debajo de todo lo demás. Estaba en 900, el mismo piso que los paneles
+       que salen sobre el mapa (trazado, leyendas, hojas de la página) y, al
+       ir después en el DOM, les ganaba: en pantallas chicas quedaba ENCIMA
+       de lo que se acababa de abrir (reportado con captura). Es información
+       de fondo: si algo se abre encima, que lo tape. */
+    z-index: 6;
     display: flex;
     align-items: center;
     gap: 0.45rem;

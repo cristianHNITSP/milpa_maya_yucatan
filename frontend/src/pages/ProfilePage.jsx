@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { presentarAviso, avisoOk, avisoError, AVISO_DESCARTABLE } from '../utils/avisos';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
-import { IonAvatar, IonButtons, IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonContent, useIonAlert, useIonActionSheet } from '@ionic/react';
+import Cabecera from '../components/bits/Cabecera';
+import { IonAvatar, IonIcon, IonModal, IonContent, useIonAlert, useIonActionSheet } from '@ionic/react';
 import {
     cameraOutline,
     saveOutline,
@@ -31,7 +32,6 @@ import LqBtn from '../components/ui/LqBtn';
 import { SkeletonList, Hueso } from '../components/LoadingSkeletons';
 import Cargado from '../components/bits/Cargado';
 import { useBreakpoint } from '../hooks/useBreakpoint';
-import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import { validar, requerido, correoValido, telefonoValido, longitudMin, longitudMax, hayCambios } from '../utils/validacion';
 
 // Mismo tope que el backend (PASSWORD_MAX en auth/schemas.py).
@@ -50,6 +50,7 @@ import Pastilla from '../components/bits/Pastilla';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota, Campo } from '../components/bits/Seccion';
 import LatticeLoader from '../components/bits/LatticeLoader';
 import Boton from '../components/bits/Boton';
+import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 
 // Topes de longitud — mismos que PerfilUpdateSchema (auth/schemas.py),
 // espejo de las columnas reales de `Usuario` (auth/models.py). Sin esto el
@@ -249,14 +250,11 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
             breakpoints={esMobile ? [0, 0.75, 0.95] : undefined}
             initialBreakpoint={esMobile ? 0.75 : undefined}
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Cambiar contraseña</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" icono={closeOutline} onClick={cerrar} aria-label="Cerrar" />
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+            <Cabecera
+                variante="hoja"
+                titulo="Cambiar contraseña"
+                fin={<Boton variante="claro" icono={closeOutline} onClick={cerrar} aria-label="Cerrar" />}
+            />
             <IonContent>
                 <div className="lq-stagger">
                     <Seccion>
@@ -290,11 +288,11 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
 
 const ProfilePage = () => {
     const { esInvitado, perfil, actualizarPerfil } = useAuth();
+    const confirmLogout = useLogoutConfirm();
     const { isMobile } = useBreakpoint();
     const [presentAlert] = useIonAlert();
     const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
     const [presentActionSheet] = useIonActionSheet();
-    const confirmLogout = useLogoutConfirm();
 
     // `original` es lo último confirmado por el servidor; `form` lo que edita
     // el usuario. La diferencia entre ambos es lo que hace al formulario sucio.
@@ -346,7 +344,7 @@ const ProfilePage = () => {
             setForm((f) => ({ ...f, municipio: r.municipio }));
             if (r.perfil) actualizarPerfil(r.perfil);
             if (r.punto) recordarPuntoParaElMapa(r.punto);
-            avisoOk(`Estás en ${r.municipio}.`);
+            avisoOk(`Tu municipio es ${r.municipio}.`);
             return;
         }
         // Sin municipio hay dos motivos distintos, y llevan a sitios
@@ -354,6 +352,10 @@ const ProfilePage = () => {
         // Yucatán. En los dos, la salida es la lista de arriba — y se dice,
         // que es lo que faltaba.
         const m = mensajeDeUbicacion(r);
+        if (r.guardado === false) {
+            avisoError(m.texto, undefined, { texto: 'Reintentar', onClick: detectarMunicipio });
+            return;
+        }
         avisoError(
             r.estado === ESTADO_UBIC.CONCEDIDO
                 ? 'Tu ubicación no cae en ningún municipio de Yucatán. Elígelo en la lista.'
@@ -693,8 +695,11 @@ const ProfilePage = () => {
                     <IonAvatar className="perfil-avatar">
                         <AvatarImg
                             alt={`Foto de ${form.nombres}`}
-                            src={foto ?? perfil?.avatar_url ?? 'https://ionicframework.com/docs/img/demos/avatar.svg'}
+                            src={foto ?? perfil?.avatar_url}
                             cargando={cargando}
+                            perfil={perfil}
+                            invitado={esInvitado}
+                            tam="6rem"
                         />
                     </IonAvatar>
                     <Boton tam="sm" icono={cameraOutline} className="perfil-avatar__btn" onClick={abrirOpcionesFoto} disabled={cargando} aria-label="Cambiar foto de perfil" />

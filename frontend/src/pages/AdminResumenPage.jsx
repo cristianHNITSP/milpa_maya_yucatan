@@ -1459,16 +1459,14 @@ const AdminResumenPage = () => {
                                     y las dos formas de cerrar (este botón y "Cancelar"
                                     dentro del panel) pasan por el mismo aviso de
                                     descartar cambios. */}
-                                <Boton variante="claro" tam="sm" icono={mostrarAlta ? closeOutline : personAddOutline} onClick={(e) => {
+                                <Boton variante="claro" tam="sm" icono={mostrarAlta ? closeOutline : personAddOutline} onClick={() => {
                                         if (mostrarAlta) { altaUsuarioPanelRef.current?.cerrar(); return; }
+                                        // Sin llevar la pantalla a ningún sitio: el
+                                        // panel se abre bajo el botón que se acaba
+                                        // de tocar, que ya está a la vista (pedido:
+                                        // "no quiero que hacer una acción me mueva
+                                        // el scroll").
                                         setMostrarAlta(true);
-                                        // Sobre el propio botón, no sobre el panel: es
-                                        // un DOM ya pintado en el momento del clic (un
-                                        // gesto real del usuario), así que no hay
-                                        // temporización que adivinar — nada de efectos
-                                        // ni refs al hijo, que fue justo donde fallaron
-                                        // los intentos anteriores.
-                                        e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                     }}>
                                     
                                     {mostrarAlta ? 'Cerrar' : 'Dar de alta'}
@@ -1526,16 +1524,13 @@ const AdminResumenPage = () => {
                                         // hay nada que tocar.
                                         button={editable}
                                         detail={false}
-                                        onClick={editable ? (e) => {
+                                        // Se despliega en su sitio, SIN llevar la
+                                        // pantalla a la fila (se centraba sola:
+                                        // "no quiero que hacer una acción me mueva
+                                        // el scroll").
+                                        onClick={editable ? () => {
                                             setErrorAlta(null);
-                                            // Se lleva a la FILA, no al panel que se
-                                            // despliega debajo — la fila ya tiene su
-                                            // tamaño final en este mismo clic, así que
-                                            // no depende de que el panel termine de
-                                            // animarse para medir bien.
-                                            const abriendo = !editando.has(u.id);
                                             alternarUsuario(u.id);
-                                            if (abriendo) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                         } : undefined}
                                     >
                                         {!esUnoMismo && !fueraDeAlcance && (
@@ -1766,12 +1761,9 @@ const AdminResumenPage = () => {
                                         // "Cancelar" de adentro del panel (ver
                                         // CatalogoItemPanel.jsx::useImperativeHandle)
                                         // — dos caminos para cerrar, un solo criterio.
-                                        <Boton variante="claro" tam="sm" icono={altaCatalogoAbierta ? closeOutline : addOutline} onClick={(e) => {
+                                        <Boton variante="claro" tam="sm" icono={altaCatalogoAbierta ? closeOutline : addOutline} onClick={() => {
                                                 if (altaCatalogoAbierta) { altaPanelRef.current?.cerrar(); return; }
                                                 setAltaCatalogoAbierta(true);
-                                                // Sobre el botón mismo — ver el mismo
-                                                // comentario en el de Usuarios más arriba.
-                                                e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                             }}>
                                             
                                             {altaCatalogoAbierta ? 'Cerrar' : 'Nuevo'}
@@ -1881,15 +1873,11 @@ const AdminResumenPage = () => {
                                         lines={i === catalogoItems.length - 1 ? 'none' : 'full'}
                                         button={!verEliminadosCatalogo}
                                         detail={false}
-                                        onClick={(e) => {
+                                        // En su sitio, sin mover la pantalla
+                                        // (mismo criterio que en Usuarios).
+                                        onClick={() => {
                                             if (verEliminadosCatalogo) return;
-                                            // Se lleva a la FILA, no al panel que se
-                                            // despliega debajo — mismo motivo que en
-                                            // Usuarios: la fila ya tiene su tamaño
-                                            // final en este clic.
-                                            const abriendo = !itemsCatalogoAbiertos.has(item.id);
                                             alternarItemCatalogo(item.id);
-                                            if (abriendo) e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                         }}
                                     >
                                         <SpringCheck

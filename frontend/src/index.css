@@ -11,6 +11,33 @@
   height: 100%;
 }
 
+/* ── `touch-action`: por qué `body` NO lleva `manipulation` ─────────────────
+   Ionic pone `body { touch-action: manipulation }` (sin zoom por doble
+   toque). En Chrome eso tiene un efecto que no se ve: CUALQUIER toque que
+   nazca dentro de un contenedor con scroll (todo `ion-content`) se despacha
+   NO CANCELABLE. El navegador desplaza sin esperar a la página y todo
+   `preventDefault()` se ignora, aunque el elemento tenga su oyente no pasivo.
+   Por eso ningún gesto dentro de una página le ganaba nunca al scroll —el
+   mantener-y-deslizar de las pestañas, las pastillas y los selectores—:
+   "a veces se activa el scroll horizontal o vertical o no pasa nada".
+
+   Medido con toques reales (CDP), `touchstart.cancelable` sobre un bloque
+   dentro de `ion-content`, con `preventDefault` en `touchmove`:
+     · `manipulation` en body, html, ion-app o el propio ion-content → false,
+       y la página se desplaza igual.
+     · `auto` en ellos → true, y el `preventDefault` detiene el scroll.
+     · `manipulation` DENTRO del contenido (los hijos de ion-content) → true.
+   Así que el `manipulation` baja a los hijos del contenido: se conserva lo
+   que Ionic buscaba (sin zoom por doble toque en iOS) y los gestos propios
+   vuelven a poder decidir. El Dock no lo notaba: vive fuera del contenido. */
+body {
+  touch-action: auto;
+}
+
+ion-content > * {
+  touch-action: manipulation;
+}
+
 /* Oculta la barra de scroll del navegador en el contenido para que se vea
    como el overlay nativo de móvil. IonContent expone su contenedor de
    scroll como ::part(scroll); el scroll sigue funcionando igual. */
@@ -285,41 +312,16 @@ input[type='number'] {
   appearance: textfield;
 }
 
-/* "Mi perfil" en la cabecera del teléfono (AppHeader.jsx): un icono como la
-   campana y el menú; de color de marca estando en Mi perfil. */
-.app-header .boton.header-perfil--activo {
-    --boton-tinta: var(--ion-color-primary);
+/* Los iconos de la barra PRINCIPAL (AppHeader): en color de texto, no de
+   marca — la marca va en lo elegido, no en el cromo. Solo ahí: en una hoja,
+   "Listo" conserva su color de acción y la papelera su tinta de peligro. */
+.app-header .boton--claro:not(.boton--tinta-peligro) {
+  --boton-tinta: var(--text-strong);
 }
 
-/* Los iconos de la barra superior: del tamaño de los de Ionic (24 px). */
-.app-header .boton--claro {
-  --boton-tinta: var(--ion-toolbar-color, var(--text-strong));
-}
-
-.app-header .boton--icono .boton__cara ion-icon {
-  font-size: 1.5rem;
-}
-
-/* ── El cromo de arriba, compacto en el teléfono ─────────────────────────────
-   La barra superior de Material mide 56 px con títulos de 1.25rem: en un
-   teléfono, sumada al saludo y a la barra de segmentos, dejaba poco sitio al
-   contenido (reportado con captura sobre `.toolbar-container`). 48 px es el
-   mínimo cómodo para tocar sus iconos. */
+/* La cabecera ya es compacta por sí misma (bits/Cabecera.css: 52 px, el
+   mínimo cómodo para sus blancos de 44). Aquí queda el segmento. */
 @media (max-width: 767px) {
-  .app-header ion-toolbar {
-    --min-height: 48px;
-    --padding-top: 0;
-    --padding-bottom: 0;
-    --padding-start: 4px;
-    --padding-end: 4px;
-  }
-  .app-header ion-title {
-    padding-inline: 12px;
-    font-size: 1.125rem;
-  }
-  .app-header .boton--icono {
-    height: 44px;
-  }
   ion-toolbar.toolbar-segment {
     --padding-top: 4px;
     --padding-bottom: 4px;

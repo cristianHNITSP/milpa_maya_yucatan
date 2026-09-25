@@ -24,25 +24,8 @@
   --radius-lg: 16px;
   --radius-pill: 999px;
 
-  /* Desenfoque de las entradas liquid glass (§11): el punto de partida del
-     `filter: blur()` que se va a 0 mientras la pieza cuaja. NO es un
-     `backdrop-filter` — ese no se usa en toda la app, ver §1.8.
-
-     Estuvo en 10 px y se reportó que el efecto pesaba demasiado al entrar y
-     salir de una sección. Y pesaba en los dos sentidos:
-
-       · A la vista — 10 px sobre un panel entero deja los primeros fotogramas
-         completamente ilegibles, así que el cambio se lee como un tirón en vez
-         de como algo que se enfoca.
-       · Y de trabajo — un gaussiano es multipaso y se recalcula en cada
-         fotograma de la animación; el coste sube con el radio y con el área.
-
-     6 px conserva el gesto —se sigue viendo enfocar— y quita las dos cosas.
-     Como es un token, baja a la vez en TODAS las entradas: páginas, overlays
-     del mapa, hojas, controles del pintor y la pantalla de acceso.
-
-     En alto contraste pasa a 0 (ver el bloque final). */
-  --fx-blur: 6px;
+  /* (Aquí vivía `--fx-blur`, el desenfoque de las entradas. Se retiró: las
+     entradas suben y aparecen, sin desenfoque, ver theme/liquid-glass.css.) */
 
   /* ── Tipografía ─────────────────────────────────────────────────────────── */
   --ion-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -100,8 +83,18 @@
      tampoco lo va a acercar. Sigue cumpliendo lo que ya pedía el trazo:
      contrasta contra el verde oscuro de selva y el claro de milpa en
      descanso, y además contra el fondo predominantemente verde/café de
-     cualquier foto satelital — que es justo donde el ámbar se perdía. */
-  --map-dibujo: #2c7da0;
+     cualquier foto satelital — que es justo donde el ámbar se perdía.
+
+     ── Y por qué ahora magenta y no el azul ─────────────────────────────
+     El azul acero (`#2c7da0`) chocaba con el azul de la tubería
+     (`RIEGO_AGUA`, `#3D9BD6`): con la conducción corriendo pegada al
+     lindero, contorno y tubo se leían como la misma línea. Reportado:
+     "cambia el color del trazado, choca con el azul de la tubería, es
+     sumamente molesto". El magenta no está en ningún cultivo (frijol es
+     violeta, no rosa), ni en el agua, ni en la vegetación, ni en el
+     terracota del equipo; es el color que los SIG reservan para linderos
+     y selección justo porque casi nunca aparece en una foto del campo. */
+  --map-dibujo: #d0368a;
   /* Tercera base ("Ciudad 3D", ver mapBaseLayers.js): a diferencia de las
      otras dos, ESTA base es el propio mapa (vectorial, sin foto debajo), así
      que su paleta sí es un diseño propio y no solo un tinte sobre una imagen
@@ -683,9 +676,6 @@
    ========================================================================== */
 
 .ion-palette-high-contrast {
-  /* Sin cristal: en alto contraste el blur es ruido. */
-  --fx-blur: 0px;
-
   /* Superficies planas: el contraste lo dan los bordes, no la elevación. */
   --surface-solid: var(--ion-background-color);
   --surface-raised: var(--ion-background-color);

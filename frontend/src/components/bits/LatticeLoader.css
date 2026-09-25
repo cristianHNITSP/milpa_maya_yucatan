@@ -127,16 +127,16 @@
   left: 0;
   white-space: nowrap;
   opacity: 0;
-  filter: blur(2px);
+  transform: translateY(40%);
   transition:
     opacity 200ms ease,
-    filter 200ms ease;
+    transform 200ms ease;
 }
 
 .lattice-loader__text[data-active] {
   position: static;
   opacity: 1;
-  filter: blur(0);
+  transform: none;
 }
 
 .lattice-loader__timer {

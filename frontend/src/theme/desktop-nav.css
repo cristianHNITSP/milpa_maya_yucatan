@@ -118,11 +118,11 @@ html.armazon-ancho .tabs-shell__main {
     min-width: 0;
 }
 
-/* Ocultar el header móvil en escritorio. El título
-   grande colapsable (.app-header-condense) es un patrón de scroll móvil:
-   en escritorio ya está el título grande de .desktop-page-head. */
+/* Ocultar el header móvil en escritorio. El título grande de iOS
+   (.titulo-grande, bits/Cabecera.css) es un patrón de scroll móvil: en
+   escritorio ya está el título grande de .desktop-page-head. */
 html.armazon-ancho .app-header,
-html.armazon-ancho .app-header-condense {
+html.armazon-ancho .titulo-grande {
     display: none;
 }
 

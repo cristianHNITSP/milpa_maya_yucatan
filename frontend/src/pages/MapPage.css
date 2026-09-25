@@ -152,26 +152,22 @@
    los monta y desmonta esta página: no hay ninguna transición nativa a la que
    ceder, así que en iOS simplemente no había NADA.
 
-   De ahí una animación propia, que sí corre en las dos pieles. Es opacidad +
-   escala + un desenfoque corto: el mismo vocabulario que §11 (cero `translate`,
-   escala uniforme), solo que sin depender de una clase que iOS apaga. */
+   De ahí una animación propia, que sí corre en las dos pieles. Sube un poco
+   y aparece, el mismo vocabulario que §11, solo que sin depender de una clase
+   que iOS apaga. */
 @keyframes map-modo-entra {
     0% {
         opacity: 0;
-        transform: scale(0.96);
-        filter: blur(var(--fx-blur, 6px));
+        transform: translateY(8px) scale(0.98);
     }
     60% {
         opacity: 1;
         /* El sobrepaso: la pieza se pasa un pelo y vuelve. Es lo que da la
-           sensación de MATERIA que cuaja en vez de una caja que aparece. Sin
-           esto la entrada se leía plana por mucho blur que llevara. */
+           sensación de MATERIA que cuaja en vez de una caja que aparece.  */
         transform: scale(1.005);
-        filter: blur(0);
     }
     100% {
         transform: scale(1);
-        filter: blur(0);
     }
 }
 
@@ -190,8 +186,7 @@
    receta y no la estaba siguiendo — ahora sí:
 
      · duración `--lq-dur-in` (0.55 s), la del resto de entradas de la app;
-     · desenfoque desde `--fx-blur`, el MISMO token que usa liquid-glass.css
-       —y que vale 0 en alto contraste, así que respetarlo es obligatorio;
+     · una subida corta, sin desenfoque (§11);
      · sobrepaso al 60% y asiento al 100%, que es de donde sale la sensación
        de materia;
      · curva `--lq-in`, la misma de todas las entradas.

@@ -596,7 +596,7 @@ def contexto(parcela: Parcela) -> dict:
             # que el anexo pueda decir de dónde sale la clasificación
             # (Palma-López y Bautista 2019, con mapa de todo el estado).
             "suelo": (
-                f"{parcela.textura_suelo.nombre} — "
+                f"{parcela.textura_suelo.nombre}, en maya "
                 f"{parcela.textura_suelo.nombre_maya} "
                 f"({parcela.textura_suelo.equivalencia_wrb})"
                 if getattr(parcela, "textura_suelo", None)
@@ -749,7 +749,7 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
             "cultivo_dominante": dominante_clave,
             "criterio_riego": parcela.criterio_riego,
             "suelo": (
-                f"{parcela.textura_suelo.nombre} — "
+                f"{parcela.textura_suelo.nombre}, en maya "
                 f"{parcela.textura_suelo.nombre_maya} "
                 f"({parcela.textura_suelo.equivalencia_wrb})"
                 if getattr(parcela, "textura_suelo", None)

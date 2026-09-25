@@ -70,7 +70,7 @@ const AvisoLimiteParcelas = () => {
                 + 'DIMENSIONADAS en el piloto. Trazar terrenos es libre: lo que '
                 + 'ocupa sitio es el cálculo guardado. Los espacios sin tarjeta '
                 + 'de la lista son los que te quedan. Lo que está en la papelera '
-                + 'no ocupa sitio — recupéralo y vuelve a contar.',
+                + 'no ocupa sitio: recupéralo y vuelve a contar.',
             buttons: [{ text: 'Entendido' }],
             // Al cerrarse de cualquier forma (botón, tocar fuera, Esc): antes
             // solo contaba el botón, y cerrarla tocando fuera la volvía a

@@ -108,3 +108,29 @@ def generate_tokens(
             expires_delta=refresh_expires_delta,
         ),
     }
+
+
+def revocar_jti(jti: str, usuario_id: int | None, expira_en) -> bool:
+    """Mete un ``jti`` en la lista de revocación. Idempotente.
+
+    Devuelve True si lo revocó ESTA llamada y False si ya estaba. Con un
+    ``add`` + ``commit`` a secas, dos peticiones simultáneas con el mismo
+    token —dos pestañas que cierran sesión a la vez, o dos 401 que piden
+    renovar a la vez— pasaban las dos la comprobación de la lista y la
+    segunda reventaba con un 500 (``UniqueViolation`` en
+    ``token_blocklist_jti_key``, visto en los registros). Un token viejo
+    reusado DESPUÉS no llega hasta aquí: lo rechaza antes el
+    ``token_in_blocklist_loader``.
+    """
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app import db
+    from app.auth.models import TokenBlocklist
+
+    sentencia = (
+        insert(TokenBlocklist)
+        .values(jti=jti, usuario_id=usuario_id, expira_en=expira_en)
+        .on_conflict_do_nothing(index_elements=["jti"])
+        .returning(TokenBlocklist.id)
+    )
+    return db.session.execute(sentencia).first() is not None

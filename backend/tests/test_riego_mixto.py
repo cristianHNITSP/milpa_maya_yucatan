@@ -623,9 +623,19 @@ def _ids_con_metodo():
     pregunta por lo que de verdad hace falta: que sus mecates lo traigan.
     """
     from app import db as _db
-    from app.parcelas.models import ParcelaCultivo
-    return (_db.session.query(ParcelaCultivo.parcela_id)
+    from app.parcelas.models import Parcela, ParcelaCultivo
+    # Y que NO se encime con otra parcela viva del mismo dueño: esas ya no
+    # se pueden dimensionar (ver gis/traslape.py), y la base de desarrollo
+    # trae parcelas de pruebas viejas trazadas unas encima de otras.
+    base = (_db.session.query(ParcelaCultivo.parcela_id)
+            .join(Parcela, Parcela.id == ParcelaCultivo.parcela_id)
             .filter(ParcelaCultivo.metodo_riego_id.isnot(None)))
+    return base.filter(_db.text(
+        "NOT EXISTS (SELECT 1 FROM parcelas.parcela o"
+        " WHERE o.usuario_id = parcelas.parcela.usuario_id"
+        "   AND o.id <> parcelas.parcela.id AND o.deleted_at IS NULL"
+        "   AND ST_Intersects(o.geom, parcelas.parcela.geom)"
+        "   AND ST_Area(ST_Intersection(ST_MakeValid(o.geom), ST_MakeValid(parcelas.parcela.geom))::geography) > 1.0)"))
 
 
 def _poligono_de(parcela_id):

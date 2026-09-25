@@ -45,7 +45,8 @@ export default function SquishSwitch({ checked = false, onIonChange, disabled = 
     // arrastre; se pone al día cuando cambia `checked` desde fuera.
     const actual = useRef(checked);
     useEffect(() => { actual.current = checked; }, [checked]);
-    const saltarClic = useRef(false);
+    // Hasta cuándo se ignora el clic que sigue a un ARRASTRE (ver `subir`).
+    const sinClicHasta = useRef(0);
     const id = useId();
 
     const x = useMotionValue(checked ? max : min);
@@ -96,14 +97,20 @@ export default function SquishSwitch({ checked = false, onIonChange, disabled = 
         if (!g || g.id !== e.pointerId) return;
         agarre.current = null;
         try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ya suelto */ }
+        // Un TOQUE (sin arrastre) no cambia nada aquí: lo resuelve el clic,
+        // que llega en todos los navegadores. Tras un ARRASTRE el valor ya
+        // quedó puesto, y el clic que a veces le sigue se ignora durante un
+        // rato fijo. Antes el toque cambiaba aquí y el clic se "tragaba" con
+        // una bandera que apagaba un `setTimeout(0)`: en Safari de iOS el clic
+        // del toque llega DESPUÉS de ese temporizador, el interruptor
+        // cambiaba dos veces y parecía que no respondía (reportado: "no deja
+        // presionarlo, está completamente bugueado").
         if (cancelado) avisar(g.alPulsar);
-        else if (!g.movido) avisar(!actual.current);
-        saltarClic.current = true;
-        setTimeout(() => { saltarClic.current = false; }, 0);
+        else if (g.movido) sinClicHasta.current = performance.now() + 400;
         setArrastrando(false);
     };
     const clic = () => {
-        if (saltarClic.current) { saltarClic.current = false; return; }
+        if (performance.now() < sinClicHasta.current) return;
         if (!disabled) avisar(!actual.current);
     };
 

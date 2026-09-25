@@ -62,14 +62,24 @@ const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil', '/admin'];
 // falta— y encima había que acordarse de borrarla a mano en cada cambio.
 //
 // Ahora se mira el dato y ya. "Ahora no" sigue existiendo, pero solo cierra
-// la tarjeta EN ESTA VISITA: al volver a entrar, si el municipio sigue sin
-// ponerse, el aviso vuelve — porque sigue haciendo falta. Y en cuanto se
-// pone, se va solo sin que nadie apunte nada.
+// la tarjeta EN ESTA VISITA: al volver a entrar, si la ubicación sigue sin
+// guardarse, el aviso vuelve — porque sigue haciendo falta. Y en cuanto se
+// guarda, se va solo sin que nadie apunte nada.
+//
+// El dato ya no es el municipio sino el PUNTO de la cuenta
+// (`perfil.ubicacion`): con él el mapa abre donde estás en cualquier aparato.
+// Y un "No, gracias" en la hoja del mapa (PreguntaUbicacion.jsx) sí es para
+// siempre: queda en la cuenta (`ubicacion_decision`) y calla también esto.
+// Pedido así: banner en estas pantallas, hoja en el mapa, y el "no" de la
+// hoja vale para los dos.
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
     const router = useIonRouter();
     const { estado, revisar } = usePermisoUbicacion();
+    // Para que el municipio recién guardado se vea sin recargar: el perfil
+    // está en contexto y otras pantallas lo leen.
+    const { actualizarPerfil, perfil } = useAuth();
     // El "estoy en ello" es de ESTE botón, no del hook.
     //
     // Venía de `usePermisoUbicacion`, y desde que el botón llama a
@@ -129,9 +139,6 @@ const AvisoUbicacion = () => {
     // el permiso ya estaba dado, así que `revisar` no cambiaba nada y el
     // botón de "intentar otra vez" no hacía nada visible.
     const reintentar = pedirUbicacion;
-    // Para que el municipio recién guardado se vea sin recargar: el perfil
-    // está en contexto y otras pantallas lo leen.
-    const { actualizarPerfil, perfil } = useAuth();
     // Cerrado en esta visita. No se guarda: ver la nota de arriba.
     const [oculto, setOculto] = useState(false);
 
@@ -144,16 +151,16 @@ const AvisoUbicacion = () => {
     // la tarjeta deje de estar cerrada: no hay ninguna marca que borrar.
     // Solo en la transición de TENER a NO TENER — al arrancar, `perfil` es
     // nulo un instante y eso no es que nadie haya borrado nada.
-    const teniaMunicipioRef = useRef(null);
+    const teniaPuntoRef = useRef(null);
+    const hayPunto = Boolean(perfil?.ubicacion);
     useEffect(() => {
-        const ahora = perfil?.municipio_id ?? null;
-        const antes = teniaMunicipioRef.current;
-        teniaMunicipioRef.current = ahora;
-        if (antes && !ahora) {
+        const antes = teniaPuntoRef.current;
+        teniaPuntoRef.current = hayPunto;
+        if (antes && !hayPunto) {
             setOculto(false);
             setSaliendo(false);
         }
-    }, [perfil?.municipio_id]);
+    }, [hayPunto]);
 
     const posponer = () => {
         setSaliendo(true);
@@ -171,19 +178,17 @@ const AvisoUbicacion = () => {
     const enRuta = RUTAS_CON_AVISO.includes(pathname.toLowerCase());
     // ── Cuando ya no hay nada que pedir ────────────────────────────────
     //
-    // Esta tarjeta existe para llenar el MUNICIPIO. Si ya está puesto, no
-    // tiene nada que ofrecer, y da igual cómo se puso: detectándolo con la
-    // ubicación, eligiéndolo a mano en Mi perfil o viniendo ya en la cuenta.
-    // Seguía saliendo porque solo miraba el permiso —que puede estar sin
-    // conceder aunque el municipio esté relleno— y quedaba pidiendo un dato
-    // que el usuario ve escrito dos dedos más abajo.
-    const yaHayMunicipio = Boolean(perfil?.municipio_id);
+    // Con el punto guardado en la cuenta no tiene nada que ofrecer (el mapa
+    // lo refresca solo si el permiso está dado, ver MapPage.jsx). Y con el
+    // "No, gracias" de la hoja del mapa, tampoco: esa respuesta es para
+    // siempre y vale aquí.
+    const yaResuelto = hayPunto || perfil?.ubicacion_decision === 'rechazada';
 
     // Y con el permiso dado tampoco hace falta... salvo que no haya llegado a
     // haber posición. Ver `sinSenal`.
     const cumplido = estado === ESTADO.CONCEDIDO && !sinSenal;
 
-    if (!enRuta || estado === null || yaHayMunicipio || cumplido || oculto) {
+    if (!enRuta || estado === null || !perfil || yaResuelto || cumplido || oculto) {
         return null;
     }
 

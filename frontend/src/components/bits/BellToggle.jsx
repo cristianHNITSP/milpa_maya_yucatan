@@ -18,7 +18,11 @@ import './BellToggle.css';
 const SPRING_UI = { type: 'spring', duration: 0.3, bounce: 0 };
 const SEG_EASE = 'cubic-bezier(0.77, 0, 0.175, 1)';
 const WARP = 0.6;
-const SIZES = { sm: [36, 12.5, 14, 15, 8], md: [44, 13.5, 16, 19, 9], lg: [52, 15, 18, 23, 10] };
+// En px de diseño; se pintan en `rem` (abajo) para que sigan la escala de
+// texto de Accesibilidad como el resto de la app. `sm` lleva la letra de
+// `Boton` pequeño (13 px = 0.8125rem), para que no parezca de otro kit.
+const SIZES = { sm: [36, 13, 14, 14, 8], md: [44, 14, 16, 19, 9], lg: [52, 15, 18, 23, 10] };
+const rem = (px) => `${px / 16}rem`;
 const WOBBLE = { amplitude: 0.4, passes: 3, duration: 420 };
 const BELL_BODY = 'M6 16.5V10a6 6 0 0 1 12 0v6.5l1.6 2.3H4.4L6 16.5z';
 
@@ -174,10 +178,10 @@ export default function BellToggle({
         '--bt-clip': clip,
         '--bt-fade': `${crossfadeMs}ms`,
         '--bt-pivot': `${ringPivot}%`,
-        '--bt-h': `${h}px`,
-        '--bt-fs': `${fs}px`,
-        '--bt-icon': `${iconSize}px`,
-        '--bt-px': `${px}px`,
+        '--bt-h': `max(${h}px, ${rem(h)})`,
+        '--bt-fs': rem(fs),
+        '--bt-icon': rem(iconSize),
+        '--bt-px': rem(px),
         '--bt-gap': `${gap}px`
       }}
     >

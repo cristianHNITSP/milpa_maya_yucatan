@@ -260,7 +260,7 @@ const TablaComparativaCandidatos = ({
                         {filas.length === 0 && (
                             <div className="tabla-comparativa__vacio">
                                 <IonIcon icon={listOutline} aria-hidden="true" />
-                                Ninguno de estos candidatos trajo specs para comparar — solo tienda y precio.
+                                Ninguno de estos candidatos trajo specs para comparar. Solo tienda y precio.
                             </div>
                         )}
                     </div>

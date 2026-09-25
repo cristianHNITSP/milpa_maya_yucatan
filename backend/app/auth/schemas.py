@@ -168,6 +168,11 @@ class CambiarPasswordSchema(Schema):
     )
 
 
+class UbicacionSchema(Schema):
+    lat = fields.Float(required=True, validate=validate.Range(min=-90, max=90))
+    lng = fields.Float(required=True, validate=validate.Range(min=-180, max=180))
+
+
 class PerfilUpdateSchema(Schema):
     """PATCH /api/auth/me — todos los campos opcionales, se actualiza solo lo
     que llega. Las longitudes máximas espejan las columnas reales de
@@ -185,6 +190,11 @@ class PerfilUpdateSchema(Schema):
     organizacion = fields.Str(validate=validate.Length(max=200), allow_none=True)
     municipio = fields.Str(validate=validate.Length(max=150), allow_none=True)
     incluir_detalle_calculo = fields.Bool()
+    # Compartir la ubicación: el punto real ({lat, lng}) —el servidor saca de
+    # ahí el municipio y marca la decisión como 'aceptada'— o solo la
+    # decisión ('rechazada': el mapa no vuelve a preguntar).
+    ubicacion = fields.Nested(UbicacionSchema)
+    ubicacion_decision = fields.Str(validate=validate.OneOf(["aceptada", "rechazada"]))
     # Hace falta cuando `username` o `email` cambian — confirmación de
     # identidad para un dato sensible, no para el resto del perfil. Se
     # valida "presente y correcta" a mano en la ruta, no aquí: marshmallow

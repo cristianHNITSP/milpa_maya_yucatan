@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonIcon } from '@ionic/react';
+import Cabecera from './bits/Cabecera';
+import { IonModal, IonContent, IonIcon } from '@ionic/react';
 import SquishSwitch from './bits/SquishSwitch';
 import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline } from 'ionicons/icons';
 import { ESTILOS_DOSEL } from '../utils/doselEstilo';
@@ -73,17 +74,18 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
 
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Ajustes del mapa</IonTitle>
-                    <IonButtons slot="end">
+            <Cabecera
+                variante="hoja"
+                titulo="Ajustes del mapa"
+                fin={(
+                    <>
                         {/* "Listo" y no un botón atrás: esto ya no es una
                             pantalla de navegación, es una hoja que se cierra.
                             Es además la misma palabra que cierra Preferencias. */}
                         <Boton variante="claro" onClick={onDidDismiss}>Listo</Boton>
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+                    </>
+                )}
+            />
 
             <IonContent className="prefs-content">
                 {/* ── Vegetación (mapa) ───────────────────────────────── */}
@@ -93,7 +95,7 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                             Vegetación en el mapa
                             {doselCaido && (
                                 <Nota className="prefs-hint" color="danger">
-                                    No disponible ahora mismo — el servidor no tiene este dato.
+                                    No disponible ahora mismo. El servidor no tiene este dato.
                                 </Nota>
                             )}
                         </Rotulo>

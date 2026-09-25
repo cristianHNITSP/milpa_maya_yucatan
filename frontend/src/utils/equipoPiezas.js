@@ -77,6 +77,9 @@ export function piezasDelTrazado(equipo, emisores) {
             // latitud, 21°). Solo la estructura la usa.
             inclinacion: Number.isFinite(p.inclinacion_grados) ? Number(p.inclinacion_grados) : 21,
             etiqueta: p.etiqueta ?? null,
+            // El rasgo entero, para el globo que la nombra al pasar por
+            // encima (MapView.jsx::nombrar): nombre, etiqueta y `detalle`.
+            props: p,
         });
     }
 
@@ -99,6 +102,7 @@ export function piezasDelTrazado(equipo, emisores) {
             // no se ve; se monta sobre el dosel, como en el campo).
             cultivo: p.cultivo ?? null,
             etiqueta: p.etiqueta ?? null,
+            props: p,
         });
     }
     return piezas;

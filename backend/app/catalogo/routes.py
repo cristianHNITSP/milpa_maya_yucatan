@@ -2124,7 +2124,7 @@ def aprobar_candidato(candidato_id: int):
     elif modo == "actualizar_ficha":
         producto_id = data.get("producto_id") or candidato.producto_relacionado_id
         if not producto_id:
-            return jsonify({"error": "Falta producto_id — este candidato no sugiere ninguno"}), 400
+            return jsonify({"error": "Falta el producto: este candidato no sugiere ninguno"}), 400
         producto = db.session.get(Modelo, producto_id)
         if not producto or producto.deleted_at is not None:
             return jsonify({"error": "Producto no encontrado"}), 404
@@ -2292,7 +2292,7 @@ def comparar_y_aprobar_candidatos():
         candidato.estado = "descartado"
         candidato.revisado_por = actor_id
         candidato.revisado_en = datetime.now(timezone.utc)
-        candidato.nota_revision = "Revisado en comparación — no se agregó como tienda."
+        candidato.nota_revision = "Revisado en comparación. No se agregó como tienda."
 
     db.session.commit()
     return jsonify({"producto": producto.to_dict()}), 200

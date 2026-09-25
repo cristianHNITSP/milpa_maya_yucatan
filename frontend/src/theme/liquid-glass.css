@@ -1,35 +1,39 @@
 /* =============================================================================
-   SIMDES · Animaciones Liquid Glass
+   SIMDES · Animaciones de entrada
    -----------------------------------------------------------------------------
-   Contrato: docs/LIQUID_GLASS_ANIMATIONS-REFERENCIA.md
+   Contrato: docs/SISTEMA-DE-DISENO-REFERENCIA.md §11.
 
-   El feel: vidrio que se asienta / líquido que cuaja.
-     1. Enfoque blur -> 0 (token --fx-blur; vale 0 en alto contraste).
-     2. El movimiento va SOLO en scale + blur + opacidad.
-     3. CERO translate. Prohibido mover el contenedor —ni lo de dentro (texto,
-        chips, tags, iconos)— con translateX/Y/Z. Ni siquiera "monótono".
-        Para "crecer desde un borde" se usa `transform-origin` en ese borde +
-        scale; el borde queda clavado y nada se desliza.
-     4. La opacidad acompaña, no protagoniza.
+   El feel: lo que llega SUBE un poco y aparece, como `AnimatedContent` y
+   `SplitText` de React Bits. Sin desenfoque: sobre algo QUIETO (un texto,
+   una tarjeta, una sección) el desenfoque se leía como pantalla borrosa, no
+   como movimiento, y molestaba en cada entrada (pedido del usuario: "quita el
+   desenfoque, prefiero otra animación de movimiento"). El desenfoque queda
+   SOLO para lo que de verdad se desplaza (un globo que entra deslizándose
+   desde un lado), donde da sensación de velocidad.
 
-   (Nota: `rotate` del spinner NO es translate y sí se permite: es la propia
-   señal de carga.)
+     1. Subida corta (8–12 px) + opacidad + una escala casi imperceptible.
+     2. La opacidad acompaña, no protagoniza.
+     3. Nada de `filter` en las entradas: además de verse borroso, promovía
+        cada elemento a su propia capa rasterizada.
+
+   (`rotate` del spinner sigue permitido: es la propia señal de carga.)
 
    Todo respeta prefers-reduced-motion y la clase .ax-reduce-motion que aplica
    AccessibilityContext (ver el bloque final).
 
    En iOS, dentro de menús/diálogos nativos (ion-menu, ion-modal) estas clases
-   se NEUTRALIZAN: esos overlays usan la animación nativa de iOS, no liquid
-   glass (ver theme/ios-overlays.css y §14.5 del sistema de diseño). En Material
-   se mantienen.
+   se NEUTRALIZAN: esos overlays usan la animación nativa de iOS (ver
+   theme/ios-overlays.css y §14.5 del sistema de diseño).
    ========================================================================== */
 
 /* Curvas del sistema. Entrada larga ease-out; salida corta y directa. */
 :root {
   --lq-in: cubic-bezier(0.22, 0.61, 0.36, 1);
   --lq-out: cubic-bezier(0.4, 0, 1, 1);
-  --lq-dur-in: 0.55s;
+  --lq-dur-in: 0.5s;
   --lq-dur-out: 0.3s;
+  /* Cuánto sube lo que entra. */
+  --lq-subida: 10px;
 }
 
 /* ── lq-enter · entrada de un bloque/card ────────────────────────────────── */
@@ -38,144 +42,91 @@
 }
 
 @keyframes lq-enter {
-  0% {
+  from {
     opacity: 0;
-    transform: scale(0.97); /* solo escala: nada se desplaza */
-    filter: blur(var(--fx-blur, 6px));
+    transform: translateY(var(--lq-subida)) scale(0.99);
   }
-  60% {
+  to {
     opacity: 1;
-    transform: scale(1.006); /* respira */
-    filter: blur(0);
-  }
-  100% {
-    transform: scale(1); /* asienta */
-    filter: blur(0);
+    transform: none;
   }
 }
 
 /* ── lq-stagger · los hijos entran escalonados ───────────────────────────────
    Hasta 12 hijos; a partir de ahí entran con el último retardo (no se acumula
-   un retardo absurdo en listas largas).
-
-   El desenfoque va UNA sola vez, en el CONTENEDOR — no uno por hijo. Antes
-   cada `.lq-stagger > *` corría su propio `lq-enter`, que incluye
-   `filter: blur()`, y `filter` obliga al navegador a promover ese elemento a
-   su propia capa compuesta y rasterizarla aparte. Con una lista larga
-   (Preferencias, Notificaciones: 15-20 filas) eso son 15-20 capas grandes
-   desenfocándose EN PARALELO durante la entrada — se sentía pesado, y se
-   reportó así. El desenfoque de todo el bloque como una sola capa cuesta lo
-   mismo que desenfocar UN elemento; los hijos solo escalan y aparecen
-   (opacity + transform, que el compositor mueve sin volver a pintar nada),
-   que es barato incluso escalonado fila por fila. */
-.lq-stagger {
-  animation: lq-stagger-blur var(--lq-dur-in) var(--lq-in) both;
-}
-
-@keyframes lq-stagger-blur {
-  from {
-    filter: blur(var(--fx-blur, 6px));
-  }
-  to {
-    filter: blur(0);
-  }
-}
-
+   un retardo absurdo en listas largas). Solo opacidad y `transform`: el
+   compositor los mueve sin volver a pintar nada, barato incluso fila a fila. */
 .lq-stagger > * {
   animation: lq-stagger-item var(--lq-dur-in) var(--lq-in) both;
 }
 
 @keyframes lq-stagger-item {
-  0% {
+  from {
     opacity: 0;
-    transform: scale(0.97); /* solo escala: nada se desplaza */
+    transform: translateY(var(--lq-subida));
   }
-  60% {
+  to {
     opacity: 1;
-    transform: scale(1.006); /* respira */
-  }
-  100% {
-    transform: scale(1); /* asienta */
+    transform: none;
   }
 }
 
 .lq-stagger > *:nth-child(1)  { animation-delay: 0ms; }
-.lq-stagger > *:nth-child(2)  { animation-delay: 45ms; }
-.lq-stagger > *:nth-child(3)  { animation-delay: 90ms; }
-.lq-stagger > *:nth-child(4)  { animation-delay: 135ms; }
-.lq-stagger > *:nth-child(5)  { animation-delay: 180ms; }
-.lq-stagger > *:nth-child(6)  { animation-delay: 225ms; }
-.lq-stagger > *:nth-child(7)  { animation-delay: 270ms; }
-.lq-stagger > *:nth-child(8)  { animation-delay: 315ms; }
-.lq-stagger > *:nth-child(9)  { animation-delay: 360ms; }
-.lq-stagger > *:nth-child(10) { animation-delay: 405ms; }
-.lq-stagger > *:nth-child(n + 11) { animation-delay: 450ms; }
+.lq-stagger > *:nth-child(2)  { animation-delay: 40ms; }
+.lq-stagger > *:nth-child(3)  { animation-delay: 80ms; }
+.lq-stagger > *:nth-child(4)  { animation-delay: 120ms; }
+.lq-stagger > *:nth-child(5)  { animation-delay: 160ms; }
+.lq-stagger > *:nth-child(6)  { animation-delay: 200ms; }
+.lq-stagger > *:nth-child(7)  { animation-delay: 240ms; }
+.lq-stagger > *:nth-child(8)  { animation-delay: 280ms; }
+.lq-stagger > *:nth-child(9)  { animation-delay: 320ms; }
+.lq-stagger > *:nth-child(10) { animation-delay: 360ms; }
+.lq-stagger > *:nth-child(n + 11) { animation-delay: 400ms; }
 
 /* ── lq-pop · overlay anclado arriba (popover, dropdown) ─────────────────────
-   Crece desde el borde superior con SOLO escala uniforme (nada de translate ni
-   scaleY, que distorsiona el texto). El transform-origin clava ese borde. */
+   Baja un poco desde su borde superior mientras aparece. */
 .lq-pop {
   transform-origin: top center;
   animation: lq-pop var(--lq-dur-in) var(--lq-in) both;
 }
 
 @keyframes lq-pop {
-  0% {
+  from {
     opacity: 0;
-    transform: scale(0.96);
-    filter: blur(var(--fx-blur, 6px));
+    transform: translateY(-6px) scale(0.98);
   }
-  60% {
+  to {
     opacity: 1;
-    transform: scale(1.005);
-    filter: blur(0);
-  }
-  100% {
-    transform: scale(1);
-    filter: blur(0);
+    transform: none;
   }
 }
 
 /* ── lq-sheet · panel anclado abajo (barra de guardado, etc.) ────────────────
-   Crece desde el borde inferior con escala uniforme. SIN translate: el panel
-   NO se desliza desde fuera de la pantalla, se asienta en su sitio enfocándose.
-   El transform-origin deja el borde inferior clavado. */
+   Sube desde su borde inferior mientras aparece. */
 .lq-sheet {
   transform-origin: bottom center;
   animation: lq-sheet-in var(--lq-dur-in) var(--lq-in) both;
 }
 
 @keyframes lq-sheet-in {
-  0% {
+  from {
     opacity: 0;
-    transform: scale(0.96);
-    filter: blur(var(--fx-blur, 6px));
+    transform: translateY(calc(var(--lq-subida) * 1.4));
   }
-  60% {
+  to {
     opacity: 1;
-    transform: scale(1.005); /* respira */
-    filter: blur(0);
-  }
-  100% {
-    transform: scale(1); /* asienta */
-    filter: blur(0);
+    transform: none;
   }
 }
 
 /* ── lq-fade · cross-fade entre estados (skeleton -> contenido) ──────────── */
 .lq-fade {
-  animation: lq-fade 0.35s var(--lq-in) both;
+  animation: lq-fade 0.3s var(--lq-in) both;
 }
 
 @keyframes lq-fade {
-  from {
-    opacity: 0;
-    filter: blur(calc(var(--fx-blur, 6px) * 0.4));
-  }
-  to {
-    opacity: 1;
-    filter: blur(0);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ── Superficie de cristal ───────────────────────────────────────────────────

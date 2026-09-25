@@ -56,7 +56,7 @@ const PasoRiegoCultivos = ({
         );
     }
 
-    const nombreDe = (id) => metodos.find((m) => m.id === id)?.nombre ?? '—';
+    const nombreDe = (id) => metodos.find((m) => m.id === id)?.nombre ?? 'Sin método';
 
     // Qué método le CONVIENE a cada cultivo, del catálogo. Solo para
     // avisar; no decide nada y calla cuando no se sabe.

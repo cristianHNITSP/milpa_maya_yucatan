@@ -19,7 +19,9 @@ def test_detecta_diagonal_y_la_rehace_en_escuadra(app):
             "   AND p.punto_equipo IS NOT NULL"
             "   AND EXISTS (SELECT 1 FROM parcelas.parcela_celda c"
             "               WHERE c.parcela_id = p.id AND c.cultivo_id IS NOT NULL)"
-            " LIMIT 1")).scalar()
+            # Con orden: sin él la parcela elegida cambiaba con el estado
+            # de la base, y el test pasaba o no según cuál le tocara.
+            " ORDER BY p.id LIMIT 1")).scalar()
         if pid is None:
             return
         p = db.session.get(Parcela, pid)

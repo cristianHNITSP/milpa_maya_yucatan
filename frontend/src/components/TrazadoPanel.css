@@ -57,8 +57,10 @@
 .trazado-panel__medida {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 0 4px;
+    gap: 12px;
+    /* Aire antes del filete que la separa de las acciones: la línea de ayuda
+       quedaba pegada a él (reportado). */
+    padding: 2px 4px 10px;
 }
 
 .trazado-panel__textos {
@@ -75,18 +77,22 @@
     color: var(--text-strong);
 }
 
-/* Mientras aún no hay superficie que medir, el texto es una INSTRUCCIÓN, no un
-   dato: se baja de tamaño y de peso para que no se lea como una cifra. */
+/* Mientras aún no hay superficie que medir, el texto es una INSTRUCCIÓN, no
+   un dato: el tamaño y el peso de un título de fila (`.renglon__texto h2`),
+   no los de una cifra. Estaba en gris secundario y 0.9375rem, y junto a los
+   botones de abajo se leía como de otra app (reportado). */
 .trazado-panel__cifra--guia {
-    font-size: 0.9375rem;
+    font-size: 1rem;
     font-weight: 600;
-    color: var(--text-secondary);
+    line-height: 1.3;
+    color: var(--text-strong);
 }
 
+/* La ayuda, como las notas del resto de la app (`.renglon__texto p`). */
 .trazado-panel__ayuda {
-    font-size: 0.75rem;
-    line-height: 1.3;
-    color: var(--text-muted);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
 }
 
 .trazado-panel__area {
@@ -233,4 +239,20 @@
         width: auto;
         max-width: none;
     }
+}
+
+/* La sugerencia de empezar sobre tu terreno (una línea, descartable). */
+.trazado-panel__sugerencia {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 8px;
+    padding: 2px;
+    border-radius: var(--radius-md, 12px);
+    background: var(--tint-primary);
+}
+
+.trazado-panel__sugerencia-accion {
+    flex: 1 1 auto;
+    justify-content: flex-start;
 }

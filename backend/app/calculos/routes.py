@@ -633,6 +633,24 @@ def _tope_de_proyectos(usuario_id, parcela_id):
     }), 409
 
 
+def _bloqueo_para_dimensionar(parcela):
+    """`None` si se puede dimensionar esta parcela; si no, el 409 listo.
+
+    El tope del piloto y, además, que no se encime con otra parcela del
+    mismo agricultor (gis/traslape.py): una parcela trazada antes de que
+    existiera esa regla podía seguir encimada, y dimensionarla contaría dos
+    veces el agua del terreno común.
+    """
+    tope = _tope_de_proyectos(parcela.usuario_id, parcela.id)
+    if tope is not None:
+        return tope
+    from app.gis.traslape import mensaje_traslape, traslape_de_parcela
+    encimada = traslape_de_parcela(parcela)
+    if encimada:
+        return jsonify(mensaje_traslape(encimada, "dimensionar esta parcela")), 409
+    return None
+
+
 @calculos_bp.get("/dimensionar")
 @jwt_required()
 @check_maintenance
@@ -730,7 +748,7 @@ def dimensionar():
             # El tope se mira AQUÍ y no solo al guardar: enterarse del
             # límite después de haber visto la propuesta es lo peor de las
             # dos opciones.
-            tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
+            tope = _bloqueo_para_dimensionar(parcela)
             if tope is not None:
                 return tope
             de_parcela = contexto_parcela(parcela)
@@ -1122,7 +1140,7 @@ def calcular_parcela(parcela_id: int):
         parcela, error = _parcela_propia(parcela_id)
         if error:
             return error
-        tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
+        tope = _bloqueo_para_dimensionar(parcela)
         if tope is not None:
             return tope
         lat, lng = _centroide(parcela)
@@ -1564,7 +1582,7 @@ def guardar_proyecto():
     # que se guarda pudo entrar otro proyecto desde otro dispositivo. La
     # comprobación de `dimensionar` es para no hacer trabajar en balde; esta
     # es la que de verdad sostiene el límite.
-    tope = _tope_de_proyectos(parcela.usuario_id, parcela_id)
+    tope = _bloqueo_para_dimensionar(parcela)
     if tope is not None:
         return tope
 

@@ -30,6 +30,7 @@
  * El Dock solo PINTA y avisa del toque; navegar lo decide MainTabs.
  */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useMotionValue, useMotionValueEvent, useSpring, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { animacionesActivas } from '../../utils/movimiento';
@@ -99,21 +100,75 @@ function ItemDock({ item, puntero, dedo, lupa, vertical, tam, aumento, distancia
                     {item.insignia > 99 ? '99+' : <Counter value={item.insignia} />}
                 </span>
             )}
-            <AnimatePresence>
-                {ver && (
-                    <motion.span
-                        className="bits-dock__etiqueta"
-                        aria-hidden="true"
-                        initial={eje.initial}
-                        animate={eje.animate}
-                        exit={eje.initial}
-                        transition={{ duration: lupa ? 0.2 : 0 }}
-                    >
-                        {item.etiqueta}
-                    </motion.span>
-                )}
-            </AnimatePresence>
+            {vertical ? (
+                // En el raíl, la etiqueta sale en su PROPIA capa: el raíl
+                // compacto (teléfono tumbado, `bits-dock--desborda`) se
+                // desplaza con `overflow-y: auto`, que recorta también de
+                // lado, y la etiqueta hija del icono quedaba cortada en su
+                // borde (reportado con captura: solo asomaba la flecha).
+                <EtiquetaFlotante ver={ver} ancla={ref} eje={eje} lupa={lupa}>{item.etiqueta}</EtiquetaFlotante>
+            ) : (
+                <AnimatePresence>
+                    {ver && (
+                        <motion.span
+                            className="bits-dock__etiqueta"
+                            aria-hidden="true"
+                            initial={eje.initial}
+                            animate={eje.animate}
+                            exit={eje.initial}
+                            transition={{ duration: lupa ? 0.2 : 0 }}
+                        >
+                            {item.etiqueta}
+                        </motion.span>
+                    )}
+                </AnimatePresence>
+            )}
         </motion.button>
+    );
+}
+
+/**
+ * La etiqueta del raíl, fuera de él: en `ion-app` (encima del contenido,
+ * debajo de los modales de Ionic), fija junto al icono y siguiéndolo cuadro a
+ * cuadro mientras se ve, porque el icono crece con la lupa y el panel de
+ * Preferencias puede estar empujando la pantalla.
+ */
+function EtiquetaFlotante({ ver, ancla, eje, lupa, children }) {
+    const ref = useRef(null);
+    useEffect(() => {
+        if (!ver) return undefined;
+        let raf = 0;
+        const seguir = () => {
+            const a = ancla.current?.getBoundingClientRect();
+            const el = ref.current;
+            if (a && el) {
+                el.style.left = `${a.right}px`;
+                el.style.top = `${a.top + a.height / 2}px`;
+            }
+            raf = requestAnimationFrame(seguir);
+        };
+        seguir();
+        return () => cancelAnimationFrame(raf);
+    }, [ver, ancla]);
+    const capa = typeof document !== 'undefined' ? (document.querySelector('ion-app') ?? document.body) : null;
+    if (!capa) return null;
+    return createPortal(
+        <AnimatePresence>
+            {ver && (
+                <motion.span
+                    ref={ref}
+                    className="bits-dock__etiqueta bits-dock__etiqueta--flotante"
+                    aria-hidden="true"
+                    initial={eje.initial}
+                    animate={eje.animate}
+                    exit={eje.initial}
+                    transition={{ duration: lupa ? 0.2 : 0 }}
+                >
+                    {children}
+                </motion.span>
+            )}
+        </AnimatePresence>,
+        capa,
     );
 }
 

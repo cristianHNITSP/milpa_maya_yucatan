@@ -27,9 +27,9 @@ from flask_jwt_extended import (
 )
 
 from app import db
-from app.auth.models import Rol, Sesion, TokenBlocklist, Usuario, UsuarioRol
+from app.auth.models import Rol, Sesion, Usuario, UsuarioRol
 from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, CambiarPasswordSchema, LoginSchema, PerfilUpdateSchema, RegisterSchema
-from app.auth.utils import generate_tokens, hash_password, verify_password
+from app.auth.utils import generate_tokens, hash_password, revocar_jti, verify_password
 from app.common.audit import log_accion
 from app.common.eventos import DESTINO_TODOS, publicar
 from app.auth.geoip import ubicacion_de_ip
@@ -486,11 +486,10 @@ def refresh():
     jti_previo = payload_previo.get("jti")
     exp_previo = payload_previo.get("exp")
     if jti_previo and exp_previo:
-        db.session.add(TokenBlocklist(
-            jti=jti_previo,
-            usuario_id=usuario.id,
-            expira_en=datetime.fromtimestamp(int(exp_previo), tz=timezone.utc),
-        ))
+        # Idempotente: dos renovaciones simultáneas con el mismo refresh (dos
+        # 401 a la vez) son del mismo usuario; la segunda no debe reventar
+        # ni echarlo. Ver `revocar_jti`.
+        revocar_jti(jti_previo, usuario.id, datetime.fromtimestamp(int(exp_previo), tz=timezone.utc))
 
     if sesion and not sesion.revocada:
         sesion.refresh_token_hash = _hash_token(tokens["refresh_token"])
@@ -551,7 +550,8 @@ def logout():
             usuario_id = int(sub) if sub is not None else None
         except (TypeError, ValueError):
             usuario_id = None
-        db.session.add(TokenBlocklist(jti=jti, usuario_id=usuario_id, expira_en=expira_en))
+        # Idempotente: cerrar sesión dos veces a la vez no es un error.
+        revocar_jti(jti, usuario_id, expira_en)
 
         sid = payload.get("sid")
         if sid:
@@ -694,6 +694,25 @@ def actualizar_perfil():
         usuario.telefono = (data["telefono"] or "").strip() or None
     if "organizacion" in data:
         usuario.organizacion = (data["organizacion"] or "").strip() or None
+    # ── La ubicación real ────────────────────────────────────────────────
+    # Se guarda el punto y, de él, el municipio, en UNA petición: antes el
+    # cliente pedía el municipio a /gis/municipio-en y luego lo mandaba por
+    # nombre, y el punto no se guardaba en ningún sitio.
+    if data.get("ubicacion"):
+        from app.gis.routes import municipio_de_wkt
+
+        lat = float(data["ubicacion"]["lat"])
+        lng = float(data["ubicacion"]["lng"])
+        wkt = f"POINT({lng} {lat})"
+        usuario.ubicacion = f"SRID=4326;{wkt}"
+        usuario.ubicacion_decision = "aceptada"
+        usuario.ubicacion_actualizada_en = datetime.now(timezone.utc)
+        municipio = municipio_de_wkt(wkt)
+        if municipio is not None and "municipio" not in data:
+            usuario.municipio_id = municipio.id
+    elif data.get("ubicacion_decision"):
+        usuario.ubicacion_decision = data["ubicacion_decision"]
+
     if "municipio" in data:
         nombre_municipio = (data["municipio"] or "").strip()
         if nombre_municipio:

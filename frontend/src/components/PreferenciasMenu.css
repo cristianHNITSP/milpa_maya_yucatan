@@ -43,8 +43,10 @@
 /* Preferencias — solo lo que Ionic no cubre: la vista previa del tema y el
    ritmo tipográfico de las notas. Todo con tokens (variables.css). */
 
-ion-menu {
-    --width: min(360px, 84vw);
+/* El ancho: deja a la vista una franja de la pantalla empujada, que es la
+   que se toca para cerrar. */
+ion-menu.cajon {
+    --width: min(84vw, 360px);
 }
 
 ion-menu::part(container) {
@@ -146,60 +148,6 @@ ion-menu ion-item:active::part(native) {
     margin: 0 0 0.5rem;
 }
 
-/* ── Fila de cuenta ──────────────────────────────────────────────────────────
-   Estructura: [avatar] [columna de datos: nombre / correo / rol] [chevron].
-   El chevron lo centra solo el slot="end" del IonItem; aquí solo se define la
-   columna de datos y la alineación del avatar. */
-.prefs-cuenta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.15rem;
-    /* min-width: 0 es lo que permite que el correo largo trunque en vez de
-       empujar al chevron fuera de la fila. */
-    min-width: 0;
-    margin-top: 0.6rem;
-    margin-bottom: 0.6rem;
-}
-
-.prefs-cuenta__nombre {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-    line-height: 1.3;
-    color: var(--text-strong);
-}
-
-/* El correo puede ser largo: una sola línea con ellipsis (§3, nada de partirlo
-   con separadores). `max-width: 100%` para que el ellipsis se active dentro de
-   la columna flex. */
-.prefs-cuenta__correo {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 0.8rem;
-    line-height: 1.3;
-}
-
-/* El chip de rol vive en la tercera fila: se le quita el alto por defecto de
-   pastilla (pensada para chips sueltos) para que no infle la fila. */
-.prefs-cuenta .pastilla {
-    height: auto;
-    min-height: 0;
-    margin: 0.25rem 0 0;
-    padding: 0.15rem 0.55rem;
-    font-size: 0.75rem;
-}
-
-/* El avatar acompaña a la primera fila (el nombre), no al centro del bloque:
-   con tres filas, centrarlo lo dejaba flotando frente al correo. */
-.prefs-cuenta__ic {
-    align-self: flex-start;
-    margin-top: 0.55rem;
-}
-
 /* ── Vista previa en vivo del tema ───────────────────────────────────────── */
 
 /* ── Pie de versión ──────────────────────────────────────────────────────── */
@@ -242,4 +190,99 @@ ion-menu ion-item:active::part(native) {
     font-weight: 400;
     color: var(--text-subtle);
     line-height: 1;
+}
+
+
+
+/* ══ Panel de Preferencias (PreferenciasMenu.jsx) ════════════════════════════ */
+
+/* ── La pantalla que se empuja ───────────────────────────────────────────────
+   Mientras el panel está a la vista, la pantalla empujada lleva las esquinas
+   redondeadas y una sombra que la separa del panel. Ionic pone
+   `menu-content-open` al empezar el gesto y lo quita al terminar de cerrar;
+   `menu-content-empuje` lo pone por el tipo. Radio fijo, no animado: así la
+   esquina la recorta el compositor y no se repinta a cada cuadro del dedo. */
+.menu-content-empuje.menu-content-open {
+    border-radius: 28px 0 0 28px;
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+    /* Opaca: la cabecera (bits/Cabecera) es transparente en reposo para
+       fundirse con la página, y sin fondo aquí se veía el panel de DEBAJO
+       a través de ella. */
+    background: var(--ion-background-color);
+}
+
+/* El panel va DEBAJO de la pantalla que se empuja (en el `push` de Ionic va
+   encima y, con el paralaje, la taparía a medias). */
+ion-menu.cajon {
+    z-index: 0;
+}
+
+ion-menu.cajon::part(container) {
+    border-inline-end: 0;
+}
+
+/* ── Tu cuenta: una SpotlightCard con forma de sección ──────────────────── */
+.prefs-cuenta {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    /* `.seccion` pone el margen lateral; un <button> no se estira solo. */
+    width: calc(100% - 32px);
+    margin-top: 12px;
+    padding: 14px 12px 14px 16px;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease;
+}
+
+.prefs-cuenta:active {
+    background: var(--tint-primary);
+}
+
+.prefs-cuenta:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+.prefs-cuenta__datos {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.prefs-cuenta__nombre {
+    font-family: var(--heading, inherit);
+    font-size: 1.0625rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--text-strong);
+}
+
+/* El correo puede ser largo: una sola línea con puntos suspensivos. */
+.prefs-cuenta__correo {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+}
+
+.prefs-cuenta__rol {
+    margin-top: 6px;
+}
+
+.prefs-cuenta__flecha {
+    flex: none;
+    font-size: 1.1rem;
+    color: var(--text-muted);
 }

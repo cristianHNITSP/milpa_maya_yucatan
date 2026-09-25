@@ -213,7 +213,7 @@ html.md ion-tab-bar.mobile-tab-bar ion-tab-button.tab-selected ion-label {
  * cuadro. Clase puesta en MainTabs.jsx; en iOS estas clases ya se anulan
  * enteras desde ios-overlays.css, así que esto solo corre en Android. */
 .mobile-tab-bar.lq-stagger {
-    --fx-blur: 0;
+    animation: none;
 }
 
 /* ── 6. Botones y FAB ────────────────────────────────────────────────────────
@@ -247,30 +247,21 @@ html.md ion-fab-button {
 }
 
 /* ── 7. Barra superior (MD3 Top App Bar) ─────────────────────────────────────
-   Sin borde inferior; la separación la da la elevación. El título va a la
-   izquierda, que es lo que el modo `md` de Ionic ya hace por defecto. */
+   Sin borde inferior; la separación la da la elevación, y solo cuando hay
+   contenido desplazado por debajo (bits/Cabecera.css). El título va a la
+   izquierda. Esto queda para los toolbars de Ionic que no son cabecera
+   (los de segmento y los pies). */
 html.md ion-header ion-toolbar {
     --border-width: 0;
 }
 
-html.md ion-header {
+html.md ion-header:not(.cabecera) {
     box-shadow: var(--shadow-xs);
 }
 
 /* Ionic pinta una sombra propia en el header de MD; la nuestra ya la sustituye
    y sumar las dos oscurece de más. */
 html.md ion-header.header-md::after {
-    display: none;
-}
-
-/* El título grande colapsable (IonHeader collapse="condense", ver
-   AppLayout.jsx) es 100% nativo de iOS: el propio código de Ionic corta la
-   animación si el modo no es "ios" (`checkCollapsibleHeader` en el paquete
-   @ionic/core). En Material eso deja el header simplemente ahí, sin colapsar
-   — un título grande estático y duplicado encima del título chico del
-   AppHeader. Se oculta entero: no hay nada que "arreglar", Ionic no ofrece
-   una versión Material de este patrón. */
-html.md ion-header[collapse="condense"] {
     display: none;
 }
 
@@ -389,7 +380,7 @@ html.md .vertice-rotulo {
    propia superficie con el color de estado. */
 html.md .vertice-rotulo--primero,
 html.md .vertice-rotulo--ultimo {
-    background: color-mix(in srgb, var(--map-dibujo, #2c7da0) 20%, var(--surface-solid));
+    background: color-mix(in srgb, var(--map-dibujo, #d0368a) 20%, var(--surface-solid));
     box-shadow: var(--shadow-sm);
 }
 

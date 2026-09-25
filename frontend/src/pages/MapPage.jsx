@@ -8,7 +8,7 @@ import {
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
-import { presentarAviso, AVISO_DESCARTABLE, avisoInfo } from '../utils/avisos';
+import { presentarAviso, AVISO_DESCARTABLE, avisoInfo, avisoOk, avisoError } from '../utils/avisos';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import { elevacionEnPunto } from '../utils/relieveHybrid';
 import { precargarMunicipios } from '../utils/buscarLugar';
@@ -31,6 +31,7 @@ import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
+import { parcelaEncimada } from '../utils/traslapeParcelas';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { colorDeCultivoId } from '../utils/cultivos';
 import { crearZona, actualizarZona, eliminarZona, reasignarZonas } from '../utils/zonas';
@@ -49,8 +50,11 @@ import { alturaDoselEn } from '../utils/dosel';
 import { lugarCercano } from '../utils/lugarCercano';
 import { useAuth } from '../context/AuthContext';
 import {
-    consumirPuntoParaElMapa, ubicacionSiYaHayPermiso,
+    consumirPuntoParaElMapa, ubicacionSiYaHayPermiso, guardarUbicacion, metrosEntre, NO_SE_GUARDO,
+    ubicarYGuardarMunicipio, mensajeDeUbicacion,
 } from '../utils/ubicarUsuario';
+import { ESTADO as ESTADO_PERMISO, consultarPermiso } from '../utils/permisoUbicacion';
+import PreguntaUbicacion from '../components/PreguntaUbicacion';
 import { DIMENSIONES_RASTER, obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension, establecerOpacidad as establecerRasterOpacidad } from '../utils/rasterCapaEstilo';
 import { muestraGrilla } from '../utils/rasterCapaColor';
@@ -111,7 +115,59 @@ const MapPage = () => {
     // pantalla que no puede abrir. Se sigue el mismo criterio que con
     // Administración — no se carga lo que no se puede usar, en vez de
     // enseñarlo y bloquearlo después.
-    const { esInvitado, invitadoPuedeDimensionar, perfil } = useAuth();
+    const { esInvitado, invitadoPuedeDimensionar, perfil, actualizarPerfil } = useAuth();
+    // Dónde está de verdad, si lo compartió ([lng, lat], en su cuenta): el
+    // mapa abre ahí en cualquiera de sus aparatos, antes que en el centro de
+    // su municipio.
+    const ubicacionGuardada = Array.isArray(perfil?.ubicacion) && perfil.ubicacion.length === 2
+        ? perfil.ubicacion : null;
+
+    // ── Mantener la ubicación de la cuenta al día, sin preguntar ──────────
+    // Solo si ya la compartió o nunca dijo que no (un "No, gracias" se
+    // respeta aunque el navegador tenga el permiso dado), y solo si se movió
+    // de verdad (>300 m): no es seguimiento, es "dónde abrir el mapa".
+    const perfilRef = useRef(perfil);
+    useEffect(() => { perfilRef.current = perfil; }, [perfil]);
+    // Guardar sin interrumpir, pero sin callar: reportado "no se cargó y no
+    // me dijo nada". Si el municipio cambia se dice en un aviso discreto; si
+    // falla, UNA vez por visita, con "Reintentar" (o se ignora y ya: la
+    // próxima vez que se abra el mapa se vuelve a intentar solo).
+    const falloAvisadoRef = useRef(false);
+    const guardarEnSilencio = useCallback(function guardar(punto) {
+        const antes = perfilRef.current?.municipio ?? null;
+        guardarUbicacion(punto).then((u) => {
+            if (u) {
+                actualizarPerfil(u);
+                if (u.municipio && u.municipio !== antes) avisoInfo(`Tu municipio es ${u.municipio}.`);
+                return;
+            }
+            if (falloAvisadoRef.current) return;
+            falloAvisadoRef.current = true;
+            avisoError(NO_SE_GUARDO, undefined, { texto: 'Reintentar', onClick: () => guardar(punto) });
+        });
+    }, [actualizarPerfil]);
+    const quizaGuardarUbicacion = useCallback((punto) => {
+        const p = perfilRef.current;
+        if (!p || p.ubicacion_decision === 'rechazada' || !punto) return;
+        if (Array.isArray(p.ubicacion) && metrosEntre(p.ubicacion, punto) < 300) return;
+        guardarEnSilencio(punto);
+    }, [guardarEnSilencio]);
+    const perfilId = perfil?.id;
+    useEffect(() => {
+        if (!perfilId) return undefined;
+        let vivo = true;
+        ubicacionSiYaHayPermiso().then((punto) => { if (vivo) quizaGuardarUbicacion(punto); });
+        return () => { vivo = false; };
+    }, [perfilId, quizaGuardarUbicacion]);
+    // El botón de ubicación del mapa: tocarlo ES consentir, así que cuenta
+    // aunque antes hubiera dicho que no.
+    const alGeolocalizar = useCallback((punto) => {
+        const p = perfilRef.current;
+        if (!p) return;
+        if (p.ubicacion_decision === 'rechazada' || !Array.isArray(p.ubicacion) || metrosEntre(p.ubicacion, punto) >= 300) {
+            guardarEnSilencio(punto);
+        }
+    }, [guardarEnSilencio]);
     // El centro del municipio del perfil, si lo hay. Lo manda el backend en
     // `municipio_centro` ([lng, lat] del centroide): el nombre por sí solo no
     // sirve para mover una cámara.
@@ -313,6 +369,47 @@ const MapPage = () => {
     // toque pone una esquina; los chips de coordenadas se ocultan para que no
     // haya dos lecturas compitiendo por la misma pantalla.
     const [modoDibujo, setModoDibujo] = useState(false);
+
+    // ── Sugerir la ubicación al MARCAR una parcela ────────────────────────
+    // La otra puerta a compartir la ubicación, además de la pregunta única
+    // (PreguntaUbicacion): el momento en que de verdad sirve. Vas a marcar
+    // tu parcela y el mapa no sabe dónde estás → una línea en el panel,
+    // "Empieza sobre tu terreno", un toque. Nunca bloquea, una vez por sesión
+    // si la descartas, y aunque antes hubieras dicho "No, gracias": aquí es
+    // un atajo que pides tú, no una pregunta. No sale si ya hay ubicación
+    // guardada ni si el permiso está bloqueado (no serviría de nada).
+    const CLAVE_SIN_SUGERENCIA = 'simdes:sin-sugerencia-ubicacion';
+    const [sugerir, setSugerir] = useState(false);
+    const [ubicandoTrazo, setUbicandoTrazo] = useState(false);
+    const tieneUbicacion = Array.isArray(perfil?.ubicacion);
+    useEffect(() => {
+        if (!modoDibujo || tieneUbicacion) return undefined;
+        let vivo = true;
+        let descartada = false;
+        try { descartada = sessionStorage.getItem(CLAVE_SIN_SUGERENCIA) === '1'; } catch { /* sin almacenamiento */ }
+        if (descartada) return undefined;
+        consultarPermiso().then((e) => {
+            if (vivo) setSugerir(e === ESTADO_PERMISO.PREGUNTAR || e === ESTADO_PERMISO.CONCEDIDO);
+        });
+        return () => { vivo = false; };
+    }, [modoDibujo, tieneUbicacion]);
+    const descartarSugerencia = () => {
+        setSugerir(false);
+        try { sessionStorage.setItem(CLAVE_SIN_SUGERENCIA, '1'); } catch { /* sin almacenamiento */ }
+    };
+    const usarUbicacionEnTrazo = async () => {
+        setUbicandoTrazo(true);
+        let r;
+        try { r = await ubicarYGuardarMunicipio(); } finally { setUbicandoTrazo(false); }
+        const m = mensajeDeUbicacion(r);
+        (m.ok ? avisoOk : avisoError)(m.texto);
+        if (r.perfil) actualizarPerfil(r.perfil);
+        if (r.punto) mapaRef.current?.flyTo({ center: r.punto, zoom: 18, duration: 900 });
+        if (r.estado !== ESTADO_PERMISO.SIN_SENAL) setSugerir(false);
+    };
+    const sugerenciaUbicacion = sugerir && modoDibujo && !tieneUbicacion
+        ? { onUsar: usarUbicacionEnTrazo, onDescartar: descartarSugerencia, trabajando: ubicandoTrazo }
+        : null;
     const [vertices, setVertices] = useState([]);
     const [dibujoCerrado, setDibujoCerrado] = useState(false);
     // Mover el trazo YA cerrado, entero, sin cambiar su forma — independiente
@@ -512,9 +609,17 @@ const MapPage = () => {
         [misParcelasLista, idParcelaVista, modoDibujo],
     );
     // Los contornos de TODAS, siempre (la que se mira va aparte, entera).
+    //
+    // TAMBIÉN trazando: se ocultaban en modo dibujo, y así se podía marcar
+    // una parcela nueva encima de otra sin verla. Reportado: "al trazar,
+    // asegúrate de que las parcelas se vean entre ellas". Trazando se omite
+    // solo la que se está editando (su contorno es el trazo mismo).
+    const idEnEdicion = parcelaEnEdicion?.id != null
+        ? Number(String(parcelaEnEdicion.id).replace(/^PRC-/, ''))
+        : null;
     const contornosGeo = useMemo(
-        () => (modoDibujo ? null : contornosDeParcelas(misParcelasLista, idParcelaVista)),
-        [misParcelasLista, idParcelaVista, modoDibujo],
+        () => contornosDeParcelas(misParcelasLista, modoDibujo ? idEnEdicion : idParcelaVista),
+        [misParcelasLista, idParcelaVista, modoDibujo, idEnEdicion],
     );
 
     // ── La parcela a la vista se elige SOLA desde la cámara ─────────────
@@ -659,6 +764,14 @@ const MapPage = () => {
     // cruzado: los dos significan "esto no se puede cerrar así".
     const trazadoEnorme = vertices.length >= 3
         && mecatesDe(areaPoligonoM2(vertices)) > MAX_MECATES_PARCELA;
+    // Encima de otra parcela ya trazada: no se puede cerrar ni guardar. El
+    // backend lo rechaza igual (gis/traslape.py, 409); esto lo dice en vivo,
+    // en rojo, mientras se marcan las esquinas.
+    const trazadoEncimado = useMemo(
+        () => (modoDibujo && vertices.length >= 3
+            ? parcelaEncimada(vertices, misParcelasLista, idEnEdicion) : null),
+        [modoDibujo, vertices, misParcelasLista, idEnEdicion],
+    );
 
     // "Nueva parcela" desde Mis Parcelas deja una bandera (ver
     // utils/parcelasGuardadas.js) y navega aquí.
@@ -1342,7 +1455,7 @@ const MapPage = () => {
             // devuelve justo dónde se está pintando el vértice.
             // Tampoco se cierra tocando el primer vértice si el área se pasó
             // del tope: si no, ese camino se saltaba la validación del panel.
-            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido) {
+            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido && !trazadoEncimado) {
                 const primero = map.project(vertices[0]);
                 const aqui = map.project([lng, lat]);
                 const dx = primero.x - aqui.x;
@@ -2337,14 +2450,14 @@ const MapPage = () => {
                 //      vista, que si no se quedaba con el encuadre viejo y
                 //      la ubicación recién dada no servía de nada;
                 center={puntoPendiente ?? vistaGuardada?.center
-                    ?? centroDelPerfil ?? YUCATAN_CENTER}
+                    ?? ubicacionGuardada ?? centroDelPerfil ?? YUCATAN_CENTER}
                 // El zoom va con lo que se está mirando: tu punto exacto
                 // pide ver el terreno (16), y un municipio entero pide
                 // verlo entero (12) — con 11 se quedaba en una escala que
                 // no era ni una cosa ni la otra.
                 zoom={vistaGuardada && !puntoPendiente
                     ? vistaGuardada.zoom
-                    : (puntoPendiente ? 16 : (centroDelPerfil ? 12 : 8))}
+                    : (puntoPendiente ? 16 : ubicacionGuardada ? 15 : (centroDelPerfil ? 12 : 8))}
                 minZoom={7}
                 pitch={vistaGuardada?.pitch ?? 55}
                 bearing={vistaGuardada?.bearing ?? -18}
@@ -2372,6 +2485,7 @@ const MapPage = () => {
                 baseLayer={baseLayer}
                 onBaseLayerChange={setBaseLayer}
                 onAbrirCapas={abrirCapasDatos}
+                onGeolocalizado={alGeolocalizar}
                 onAbrirBuscador={() => setBuscadorAbierto(true)}
                 ocultarControlesExtra={limpiarEnDibujo}
                 enDibujo={modoDibujo}
@@ -2407,8 +2521,8 @@ const MapPage = () => {
                 // no se está trazando: saltar a mitad de un trazo lo tiraría.
                 onIrAMisParcelas={!modoDibujo && misParcelasLista.length > 0 ? irAMisParcelas : null}
                 onParcelaTocada={verParcelaEnMapa}
-                dibujoInvalido={trazadoInvalido || trazadoEnorme}
-                dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme}
+                dibujoInvalido={trazadoInvalido || trazadoEnorme || Boolean(trazadoEncimado)}
+                dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme && !trazadoEncimado}
                 onReady={handleReady}
                 onClick={handleClick}
                 style={{ position: 'absolute', inset: 0 }}
@@ -2558,8 +2672,10 @@ const MapPage = () => {
             {modoDibujo && (
                 <TrazadoPanel
                     vertices={vertices}
+                    sugerenciaUbicacion={sugerenciaUbicacion}
                     cerrado={dibujoCerrado}
                     invalido={trazadoInvalido}
+                    encimaDe={trazadoEncimado?.nombre ?? null}
                     onDeshacer={deshacerTrazo}
                     onRehacer={rehacerTrazo}
                     puedeDeshacer={pilaDeshacerTrazo.length > 0}
@@ -2736,6 +2852,14 @@ const MapPage = () => {
             />
 
             {aviso && <AvisoModal isOpen onDidDismiss={() => setAviso(null)} {...AVISOS[aviso]} />}
+
+            {/* (la sugerencia de ubicación del trazado vive en TrazadoPanel) */}
+            {/* La pregunta de la ubicación: aquí, una vez, y sin volver si
+                dice que no (components/PreguntaUbicacion.jsx). */}
+            <PreguntaUbicacion
+                mapaListo={Boolean(mapaListo)}
+                onPunto={(p) => mapaListo?.flyTo({ center: p, zoom: 16, duration: 900 })}
+            />
         </AppLayout>
     );
 };

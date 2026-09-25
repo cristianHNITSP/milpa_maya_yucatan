@@ -74,15 +74,15 @@
   grid-area: 1 / 1;
   width: max-content;
   opacity: 0;
-  filter: blur(var(--tl-blur));
+  transform: translateY(40%);
   transition:
     opacity var(--tl-settle) var(--tl-ease-out),
-    filter var(--tl-settle) var(--tl-ease-out);
+    transform var(--tl-settle) var(--tl-ease-out);
 }
 
 .thought-line__text[data-active] {
   opacity: 1;
-  filter: blur(0);
+  transform: none;
 }
 
 .thought-line__text--done[data-active] {

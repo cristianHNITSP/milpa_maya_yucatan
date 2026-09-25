@@ -1,4 +1,4 @@
-import { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useIonViewDidEnter } from '@ionic/react';
 import maplibregl from 'maplibre-gl';
@@ -82,6 +82,11 @@ import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../u
 import { resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS } from '../utils/capacidadDispositivo';
 import LatticeLoader from './bits/LatticeLoader';
 import Boton from './bits/Boton';
+import FiltroCapasMenu from './FiltroCapasMenu';
+import {
+    CAPAS_DE_GRUPO, gruposDisponibles, visiblesRiego3D, visiblesTrazado3D, celdasVisibles,
+} from '../utils/filtroCapas';
+import { cultivoPorId } from '../utils/cultivos';
 
 // Antes de crear cualquier mapa: el pool de MapLibre se dimensiona una vez
 // (ver WORKERS_MAPLIBRE en utils/capacidadDispositivo.js).
@@ -171,7 +176,7 @@ const mapColors = () => ({
     // dibuja SOBRE la foto satelital y sobre el tinte verde del dosel, y tiene
     // que leerse encima de los dos. El ámbar es el único de la paleta que
     // contrasta con el verde oscuro de selva y con el claro de milpa.
-    dibujo: token('--map-dibujo', '#2c7da0'),
+    dibujo: token('--map-dibujo', '#d0368a'),
     dibujoInvalido: token('--ion-color-danger', '#c5271d'),
     // Chinchetas de MIS parcelas en el mapa grande (utils/iconoParcela.js).
     // El estado va en el color, y el color sale de los tokens semánticos que
@@ -1673,6 +1678,41 @@ class ParcelasControl {
     onRemove() { this._container?.remove(); }
 }
 
+const SVG_FILTRO =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"></path></svg>';
+
+// El filtro de capas de la parcela ("solo tubería", "solo frijol"): una celda
+// más de la columna, igual que "Capas de datos". El menú lo pinta React
+// (components/FiltroCapasMenu.jsx) anclado a este botón; aquí solo se avisa
+// del toque con el evento, que es lo que `IonPopover` necesita para anclarse.
+class FiltroCapasControl {
+    constructor(alPulsar) { this._alPulsar = alPulsar; }
+    onAdd() {
+        this._container = document.createElement('div');
+        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group filtro-capas-ctrl';
+        this._btn = document.createElement('button');
+        this._btn.type = 'button';
+        this._btn.innerHTML = SVG_FILTRO;
+        this._btn.title = 'Qué ver de la parcela';
+        this._btn.setAttribute('aria-label', 'Filtrar lo que se ve de la parcela');
+        this._btn.setAttribute('aria-haspopup', 'true');
+        this._btn.addEventListener('click', (e) => { e.stopPropagation(); this._alPulsar?.(e); });
+        this._container.appendChild(this._btn);
+        this.marcar(false);
+        return this._container;
+    }
+    establecer(alPulsar) { this._alPulsar = alPulsar; }
+    /** Color de acento mientras haya algo oculto, como el resto de la columna:
+     *  un mapa al que le faltan cosas tiene que decir por qué. */
+    marcar(activo) {
+        if (!this._btn) return;
+        const c = mapColors();
+        this._btn.style.color = activo ? c.ctrlActive : c.ctrlInactive;
+        this._btn.setAttribute('aria-pressed', String(Boolean(activo)));
+    }
+    onRemove() { this._container?.remove(); }
+}
+
 const SVG_SEARCH =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>';
 
@@ -1940,6 +1980,15 @@ const NOMBRE_PIEZA = {
 // Reportado con captura. Nombrarlos no arreglaba nada — el problema no es
 // cómo se llaman, es que no pintan nada en una lista de equipo.
 const RASGOS_ROTULO = new Set(['tuberia_total', 'tuberia_ramal', 'cultivo']);
+
+// Qué pieza gana cuando el cursor cae sobre varias a la vez (ver `piezaBajo`):
+// la más grande primero. Lo que no está aquí (tubería, cables, cintas) va al
+// final.
+const PRIORIDAD_PIEZA = {
+    bomba: 0, controlador: 0, estructura: 0, panel: 0,
+    aspersor: 1,
+    gotero: 2,
+};
 
 // ── Los iconos del riego, cuando un árbol se les pone delante ────────────
 //
@@ -2314,6 +2363,9 @@ const MapView = ({
     // consumidor con un overlay de Ionic (ver pages/MapPage.jsx): aquí solo
     // vive el botón, que es una celda de la columna de controles.
     onAbrirCapas,
+    // [lng, lat] cada vez que el botón de ubicación del mapa encuentra al
+    // usuario (MapPage la guarda en su cuenta: tocar ese botón es consentir).
+    onGeolocalizado,
     // Igual patrón: botón aquí, panel (IonModal) en pages/MapPage.jsx.
     onAbrirBuscador,
     // Modo "marcar parcela" (ver pages/MapPage.jsx): mientras está activo se
@@ -2532,6 +2584,8 @@ const MapView = ({
     onBaseLayerChangeRef.current = onBaseLayerChange;
     const onAbrirCapasRef = useRef(onAbrirCapas);
     onAbrirCapasRef.current = onAbrirCapas;
+    const onGeolocalizadoRef = useRef(onGeolocalizado);
+    onGeolocalizadoRef.current = onGeolocalizado;
     const onAbrirBuscadorRef = useRef(onAbrirBuscador);
     onAbrirBuscadorRef.current = onAbrirBuscador;
     const baseLayerRef = useRef(baseLayer);
@@ -2560,6 +2614,29 @@ const MapView = ({
     // detalle de parcela que no se re-renderizaba se quedaba sin contorno,
     // malla ni vértices.
     const [mapaMontado, setMapaMontado] = useState(0);
+
+    // ── El filtro de capas de la parcela ───────────────────────────────
+    //
+    // `ocultos` = { clave: true } de utils/filtroCapas.js; {} = todo a la
+    // vista. Mientras se TRAZA no se aplica: esconder los linderos a media
+    // edición dejaría al usuario dibujando a ciegas.
+    const [ocultos, setOcultos] = useState({});
+    // El mecate trae el ID del cultivo (lo guardado) o su NOMBRE (el pintor
+    // trabaja con nombres, ver utils/cultivos.js); los dos se nombran igual.
+    const nombreDeCultivo = (id) => cultivoPorId(id)?.nombre ?? (typeof id === 'string' ? id : undefined);
+    const [eventoFiltro, setEventoFiltro] = useState(null);
+    const ocultosEfectivos = enDibujo ? null : ocultos;
+    const gruposFiltro = useMemo(() => gruposDisponibles({
+        celdas: celdasPintadas,
+        rejilla,
+        trazado: trazadoRiego,
+        hayLinderos: Boolean((dibujoCerrado && dibujo?.length >= 3) || contornosParcelas?.features?.length),
+        nombreCultivo: nombreDeCultivo,
+    }), [celdasPintadas, rejilla, trazadoRiego, dibujo, dibujoCerrado, contornosParcelas]);
+    const celdasFiltradas = useMemo(
+        () => celdasVisibles(celdasPintadas, ocultosEfectivos),
+        [celdasPintadas, ocultosEfectivos],
+    );
     useEffect(() => onCambioEstiloDosel(setEstiloDosel), []);
     const estiloDoselRef = useRef(estiloDosel);
     estiloDoselRef.current = estiloDosel;
@@ -2762,6 +2839,13 @@ const MapView = ({
             minZoom,
             maxZoom,
             pitch,
+            // Hasta 85° (MapLibre deja 60 por omisión): pedido, "inclinar la
+            // cámara casi a nivel de suelo, que se deforme en el horizonte".
+            // El cielo y la niebla de `aplicarCalidad` cierran el horizonte, y
+            // los árboles eligen sus teselas por lo que ocupan en PANTALLA
+            // (quadtree de utils/arbolesDatos.js), así que mirar lejos no
+            // multiplica el trabajo.
+            maxPitch: 85,
             bearing,
             maxBounds,
             interactive,
@@ -3042,6 +3126,10 @@ const MapView = ({
                 showAccuracyCircle: true,
             });
             map.addControl(geolocalizar, 'bottom-right');
+            geolocalizar.on('geolocate', (e) => {
+                const c = e?.coords;
+                if (c) onGeolocalizadoRef.current?.([c.longitude, c.latitude]);
+            });
             // ── Deshabilitado DE ENTRADA si la ubicación está denegada ──
             //
             // Reportado: "sale accesible, lo presiono y se deshabilita
@@ -4582,7 +4670,7 @@ const MapView = ({
                 // Con relieve (capa 3D del trazo) el relleno lo pinta esa capa
                 // en el mismo cuadro que el contorno: en esta fuente GeoJSON
                 // llegaba varios cuadros tarde al mover el trazo.
-                map.setPaintProperty('dibujo-relleno', 'fill-opacity', dibujoCerrado && !terrain ? 0.22 : 0);
+                map.setPaintProperty('dibujo-relleno', 'fill-opacity', dibujoCerrado && !terrain ? 0.14 : 0);
             }
             // Las esquinas se APAGAN con opacidad, no se dejan de crear: el
             // resto del efecto (y varios de más abajo) dan por hecho que las
@@ -4667,7 +4755,7 @@ const MapView = ({
                 const listo = capaTrazadoRef.current?.actualizar({
                     vertices: dibujo,
                     cerrado: dibujoCerrado,
-                    color: Number.isNaN(colorHex) ? 0x2c7da0 : colorHex,
+                    color: Number.isNaN(colorHex) ? 0xd0368a : colorHex,
                     // La rejilla YA calculada por quien nos usa, subdivisiones
                     // incluidas. Si no viene, la capa la calcula sola con la
                     // malla base (ver trazadoCapa3d.js).
@@ -4675,7 +4763,9 @@ const MapView = ({
                     angulo: anguloRejilla,
                     enGesto: arrastrandoTrazo,
                     mostrarRejillaEnGesto,
-                    relleno: dibujoCerrado ? 0.22 : 0,
+                    // 0.14 y no 0.22: con el magenta del lindero, más velo
+                    // teñía de rosa los cultivos de dentro.
+                    relleno: dibujoCerrado ? 0.14 : 0,
                     cerrable,
                     mostrarVertices: !dibujoSoloArea,
                 });
@@ -5055,7 +5145,7 @@ const MapView = ({
             if (map.getSource('celdas')) map.removeSource('celdas');
         };
 
-        if (!celdasPintadas || celdasPintadas.length === 0) {
+        if (!celdasFiltradas || celdasFiltradas.length === 0) {
             quitar();
             return;
         }
@@ -5067,10 +5157,10 @@ const MapView = ({
             if (!capaCultivosRef.current || !map.getLayer('cultivos-3d')) {
                 capaCultivosRef.current = crearCapaCultivos(map);
             }
-            capaCultivosRef.current.actualizar(celdasPintadas);
+            capaCultivosRef.current.actualizar(celdasFiltradas);
             const datos = {
                 type: 'FeatureCollection',
-                features: celdasPintadas.map((c) => ({
+                features: celdasFiltradas.map((c) => ({
                     type: 'Feature',
                     properties: { color: c.color, sinUsar: Boolean(c.sinUsar) },
                     geometry: { type: 'Polygon', coordinates: [[...c.esquinas, c.esquinas[0]]] },
@@ -5122,7 +5212,7 @@ const MapView = ({
         };
 
         cuandoEstiloUsable(map, pintar);
-    }, [celdasPintadas]);
+    }, [celdasFiltradas]);
 
 
     // ── El trazado del riego: dónde va cada cinta, cada aspersor y el
@@ -5842,10 +5932,40 @@ const MapView = ({
         // no hay "pasar por encima", así que el toque sirve de pregunta. Se
         // usa `click` en vez de `touchstart` para no disparar el globo
         // mientras se arrastra el mapa.
-        const CAPAS_PIEZA = ['riego-equipo', 'riego-emisores',
+        // ── Precisión: se pregunta a LO QUE SE VE, con una sola escucha ──
+        //
+        // Reportado: "al pasar el mouse o tocar, a veces salen y a veces no".
+        // Tres causas, las tres de esta misma función:
+        //
+        //   1. Con relieve las piezas las dibuja `riego-3d` y los iconos
+        //      planos quedan a opacidad 0, en el SUELO y a su tamaño de
+        //      icono — el modelo sube desde ahí, crece hasta su mínimo en
+        //      píxeles y el aspersor asoma sobre el dosel. Se pasaba el
+        //      ratón por encima de lo que se veía y la capa invisible
+        //      estaba en otro sitio. Ahora primero se pregunta a la capa 3D
+        //      (`piezaEn`, la caja proyectada de cada modelo).
+        //   2. Un icono tapado por colisión no está "colocado" y no
+        //      responde a `queryRenderedFeatures`.
+        //   3. Había un `mouseenter`/`mouseleave` POR CAPA: pasar de una
+        //      pieza a otra de otra capa disparaba el `mouseleave` de la
+        //      primera DESPUÉS del `mouseenter` de la segunda y cerraba el
+        //      globo recién abierto. Y las escuchas se enganchaban solo a
+        //      las capas que ya existían en ese momento.
+        //
+        // Una sola escucha en el mapa, con un margen en píxeles (más ancho
+        // al tocar: un dedo no es un puntero), y el globo anclado a la
+        // PIEZA y no al cursor, para que no baile.
+        // `riego-emisores-alzado` es la cabeza DE PIE desde z19, dibujada
+        // por encima de su punto (ancla abajo): sin ella, pasar por la
+        // cabeza que se ve no encontraba nada.
+        const CAPAS_PIEZA = ['riego-equipo', 'riego-emisores', 'riego-emisores-alzado',
                              'riego-emisores-lejos', 'riego-gotas',
                              'riego-gotas-lejos', 'riego-tuberia',
                              'riego-cableado'];
+        // Con relieve, de las capas planas solo valen las que coinciden con
+        // lo que se ve: las conducciones (van a ras de suelo en los dos
+        // sitios) y los goteros (puntos en el suelo).
+        const CAPAS_PLANAS_EN_3D = ['riego-gotas', 'riego-gotas-lejos', 'riego-tuberia', 'riego-cableado'];
         const globo = new maplibregl.Popup({
             closeButton: false,
             closeOnClick: false,
@@ -5861,30 +5981,51 @@ const MapView = ({
             maxWidth: '260px',
         });
 
-        const escapado = (s) => s.replace(/[&<>"']/g, (c) => (
+        const escapado = (s) => String(s).replace(/[&<>"']/g, (c) => (
             { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
         ));
 
-        const nombrar = (e) => {
-            const f = e.features?.[0];
-            if (!f) return;
-            const tipo = f.properties?.tipo;
+        // Lo que se sabe de un emisor sin `detalle` del backend: el aspersor
+        // dice hasta dónde moja y de dónde sale ese número; la cinta, cada
+        // cuánto va un gotero. Son los datos que el agricultor verifica en
+        // el terreno.
+        const detalleEmisor = (p) => {
+            const r = [];
+            if (p.tipo === 'aspersor') {
+                const radio = Number(p.radio_mojado_m);
+                if (radio > 0) {
+                    r.push(`Moja ${radio.toFixed(1)} m alrededor`
+                        + (p.origen_radio === 'catalogo' ? ' (del catálogo)' : ' (estimado del marco)'));
+                }
+                if (Number(p.marco_m) > 0) r.push(`Uno cada ${Number(p.marco_m).toFixed(1)} m`);
+            }
+            if (p.tipo === 'cinta' && Number(p.separacion_goteros_m) > 0) {
+                r.push(`Un gotero cada ${Math.round(Number(p.separacion_goteros_m) * 100)} cm`
+                    + (p.origen_separacion_goteros === 'medida' ? ' (medido)'
+                        : p.origen_separacion_goteros === 'preset' ? ' (elegido al trazar)' : ''));
+            }
+            if (p.cultivo) r.push(`Riega ${p.cultivo}`);
+            if (Number.isFinite(Number(p.sector)) && p.sector != null) r.push(`Turno ${Number(p.sector) + 1}`);
+            return r;
+        };
+
+        let abierto = null; // clave del rasgo cuyo globo está abierto
+        const mostrar = (props, lngLat) => {
+            const tipo = props?.tipo;
             const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
-            if (!nombre) return;
+            if (!nombre) return false;
             // El modelo concreto cuando lo hay: en dos renglones, por
             // TIPOGRAFÍA (nombre en negrita, etiqueta más clara debajo) y
             // no separados por "·" — el punto medio es el último recurso
-            // del sistema de diseño (§3.1), y aquí sobra: el peso y el
-            // tamaño ya distinguen cuál es cuál sin ningún carácter de por
-            // medio. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md.
-            const etiqueta = f.properties?.etiqueta;
+            // del sistema de diseño (§3.1). Ver
+            // docs/SISTEMA-DE-DISENO-REFERENCIA.md.
+            const etiqueta = props.etiqueta;
             // Los NÚMEROS del cálculo que le tocan a esta pieza (kWp y
             // energía del arreglo, caudal y carga de la bomba…), en
-            // renglones. Los pone el backend (`por_zona.detallar_equipo`):
-            // pasar por encima de una estructura decía "Estructura de
-            // montaje (2 paneles)" y nada de lo que da. Reportado tal cual.
-            const detalle = typeof f.properties?.detalle === 'string'
-                ? f.properties.detalle.split('\n').filter(Boolean) : [];
+            // renglones. Los pone el backend (`por_zona.detallar_equipo`);
+            // los emisores los completan aquí (`detalleEmisor`).
+            const detalle = typeof props.detalle === 'string'
+                ? props.detalle.split('\n').filter(Boolean) : detalleEmisor(props);
             const renglones = detalle
                 .map((r) => `<span class="globo-pieza__dato">${escapado(r)}</span>`).join('');
             const html = (etiqueta && etiqueta !== nombre
@@ -5892,34 +6033,125 @@ const MapView = ({
                   + `<span class="globo-pieza__etiqueta">${escapado(etiqueta)}</span>`
                 : (renglones ? `<strong class="globo-pieza__nombre">${escapado(nombre)}</strong>` : escapado(nombre)))
                 + renglones;
-            globo.setLngLat(e.lngLat).setHTML(html).addTo(map);
+            const clave = `${tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${etiqueta ?? ''}`;
+            if (clave !== abierto) {
+                globo.setLngLat(lngLat).setHTML(html).addTo(map);
+                abierto = clave;
+            }
             map.getCanvas().style.cursor = 'pointer';
+            return true;
         };
         const soltar = () => {
+            if (abierto === null) return;
             globo.remove();
+            abierto = null;
             map.getCanvas().style.cursor = '';
         };
 
-        const conCapas = () => {
-            for (const capa of CAPAS_PIEZA) {
-                if (!map.getLayer(capa)) continue;
-                map.on('mouseenter', capa, nombrar);
-                map.on('mousemove', capa, nombrar);
-                map.on('mouseleave', capa, soltar);
-                map.on('click', capa, nombrar);
+        // Lo que hay bajo un punto de la pantalla: primero lo 3D (lo que se
+        // ve), luego las capas planas con un margen de `holgura` px.
+        const piezaBajo = (punto, holgura) => {
+            if (terrain) {
+                const p3d = capaRiegoRef.current?.piezaEn?.(punto, holgura / 2);
+                if (p3d?.props) return { props: p3d.props, lngLat: p3d.lngLat };
             }
+            const capas = (terrain ? CAPAS_PLANAS_EN_3D : CAPAS_PIEZA).filter((id) => map.getLayer(id));
+            if (!capas.length) return null;
+            const hallados = map.queryRenderedFeatures(
+                [[punto.x - holgura, punto.y - holgura], [punto.x + holgura, punto.y + holgura]],
+                { layers: capas },
+            );
+            if (!hallados.length) return null;
+            // El que se SEÑALA, no el primero de la lista. `queryRenderedFeatures`
+            // ordena por capa, y con un gotero a 5 px y un aspersor bajo el
+            // cursor salía el gotero (medido en el arnés: aspersores
+            // nombrados como "gotero"). Primero la pieza más grande (equipo,
+            // luego aspersor, luego gotero, luego conducciones) y, entre
+            // iguales, la más cercana al cursor.
+            const distancia = (g) => {
+                if (g.geometry?.type !== 'Point') return 0;
+                const q = map.project(g.geometry.coordinates);
+                return Math.hypot(q.x - punto.x, q.y - punto.y);
+            };
+            let f = null;
+            let mejor = Infinity;
+            for (const g of hallados) {
+                const orden = PRIORIDAD_PIEZA[g.properties?.tipo] ?? 3;
+                const d = orden * 1000 + distancia(g);
+                if (d < mejor) { mejor = d; f = g; }
+            }
+            // Anclado a la pieza si es un punto; a lo tocado si es una línea.
+            const lngLat = f.geometry?.type === 'Point' ? f.geometry.coordinates : null;
+            return { props: f.properties ?? {}, lngLat };
         };
-        const sinCapas = () => {
-            for (const capa of CAPAS_PIEZA) {
-                map.off('mouseenter', capa, nombrar);
-                map.off('mousemove', capa, nombrar);
-                map.off('mouseleave', capa, soltar);
-                map.off('click', capa, nombrar);
-            }
+
+        // Una pregunta cada `MS_GLOBO` como mucho, y siempre la del ÚLTIMO
+        // movimiento: `mousemove` llega más rápido de lo que hace falta y
+        // cada pregunta proyecta decenas de cajas.
+        //
+        // Con temporizador y NO con `requestAnimationFrame`: con el cuadro
+        // atado al repintado, un mapa pesado (árboles 3D, una GPU vieja)
+        // tardaba cientos de ms por cuadro y el globo iba detrás del cursor
+        // —enseñaba la pieza de ANTES o ninguna—, que es el "a veces sale y
+        // a veces no". Medido en el arnés con SwiftShader: 6 de 16 aspersores
+        // sin globo o con el del gotero anterior.
+        const MS_GLOBO = 40;
+        let pendiente = null;
+        let reloj = null;
+        let ultima = 0;
+        const atender = () => {
+            reloj = null;
+            ultima = performance.now();
+            const ev = pendiente;
+            pendiente = null;
+            if (!ev || !mapaVivo(map)) return;
+            const hallada = piezaBajo(ev.point, 6);
+            if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [ev.lngLat.lng, ev.lngLat.lat])) soltar();
+        };
+        const alMover = (e) => {
+            pendiente = e;
+            if (reloj !== null) return;
+            reloj = setTimeout(atender, Math.max(0, MS_GLOBO - (performance.now() - ultima)));
+        };
+        const alTocar = (e) => {
+            // Al tocar, margen de dedo; y tocar donde no hay nada lo cierra.
+            const hallada = piezaBajo(e.point, 14);
+            if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat])) soltar();
+        };
+        // Moverse o girar la cámara con el globo abierto lo dejaba colgado
+        // en su sitio mientras la pieza se iba; con el ratón se reabre solo
+        // al volver a pasar por encima. `movestart` y no solo `dragstart`:
+        // una rueda, un botón de zoom o un encuadre por programa también
+        // cambian lo que hay bajo el cursor (visto en el arnés: el globo de
+        // un gotero seguía abierto tras inclinar la cámara a 85°).
+        const alArrastrar = () => soltar();
+        // Salir del lienzo cancela también la pregunta en cola: si no, el
+        // temporizador reabría el globo con el cursor ya fuera del mapa.
+        const alSalir = () => {
+            clearTimeout(reloj);
+            reloj = null;
+            pendiente = null;
             soltar();
         };
 
-        cuandoEstiloUsable(map, () => { pintar(); conCapas(); });
+        const conCapas = () => {
+            map.on('mousemove', alMover);
+            map.on('mouseout', alSalir);
+            map.on('click', alTocar);
+            map.on('movestart', alArrastrar);
+        };
+        const sinCapas = () => {
+            clearTimeout(reloj);
+            reloj = null;
+            map.off('mousemove', alMover);
+            map.off('mouseout', alSalir);
+            map.off('click', alTocar);
+            map.off('movestart', alArrastrar);
+            soltar();
+        };
+
+        conCapas();
+        cuandoEstiloUsable(map, () => { pintar(); });
 
         // ── Que la animación NO se pare ────────────────────────────────
         //
@@ -6237,6 +6469,45 @@ const MapView = ({
         cuandoEstiloUsable(map, pintar);
         return quitar;
     }, [contornosParcelas, mapaMontado]);
+
+    // ── El botón del filtro de capas, en la columna de capas ──────────────
+    //
+    // Solo cuando hay algo que filtrar (dos filas o más), en un mapa que se
+    // puede tocar y fuera del trazado. Con el lienzo prestado al asistente
+    // tampoco: ahí el recuadro es chico y enseña un solo paso.
+    const filtroCtrlRef = useRef(null);
+    const hayFiltro = interactive && !enDibujo && !portalDestino && gruposFiltro.length > 1;
+    // Si el botón se va con el menú abierto (empezar a trazar), el menú se
+    // cierra con él: si no, reaparecería abierto al volver el botón.
+    const [hayFiltroAntes, setHayFiltroAntes] = useState(hayFiltro);
+    if (hayFiltroAntes !== hayFiltro) {
+        setHayFiltroAntes(hayFiltro);
+        if (!hayFiltro) setEventoFiltro(null);
+    }
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !mapaVivo(map)) return;
+        const ctrl = filtroCtrlRef.current;
+        // `hasControl`: el ref sobrevive a un mapa nuevo tras perder el
+        // contexto WebGL (ver la mudanza de controles de arriba).
+        const puesto = ctrl && map.hasControl?.(ctrl);
+        if (!hayFiltro) {
+            if (puesto) map.removeControl(ctrl);
+            filtroCtrlRef.current = null;
+            return;
+        }
+        if (puesto) return;
+        const nuevo = new FiltroCapasControl((e) => setEventoFiltro(e));
+        map.addControl(nuevo, esquinaDeCapas());
+        filtroCtrlRef.current = nuevo;
+        // `esquinaDeCapas` lee refs; ver la mudanza de controles.
+    }, [hayFiltro, mapaMontado]);
+    useEffect(() => () => {
+        const map = mapRef.current;
+        const ctrl = filtroCtrlRef.current;
+        if (ctrl && mapaVivo(map) && map.hasControl?.(ctrl)) map.removeControl(ctrl);
+    }, []);
+
 
 
     // ── Los iconos del riego que un árbol tapa, atenuados ───────────────
@@ -7041,6 +7312,81 @@ const MapView = ({
         };
     }, [portalDestino]);
 
+    // ── Y el filtro aplicado a lo que ya está pintado ─────────────────────
+    //
+    // Por visibilidad y no quitando capas: apagar y encender es inmediato y
+    // no rehace fuentes. Los mecates por cultivo van aparte, filtrando los
+    // datos (`celdasFiltradas`), porque comparten capa todos los cultivos.
+    //
+    // Va DESPUÉS de todos los efectos que crean capas y marcadores (corren
+    // en orden de declaración), para filtrar lo que acaban de poner. Y se
+    // reaplica en cada `styledata`: las capas del riego y del trazado se
+    // crean perezosas (y otra vez tras perder el contexto WebGL), y una capa
+    // recién creada nace visible.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+        const ocu = ocultosEfectivos ?? {};
+        // Los cultivos apagados, sacados de las filas (que guardan el id tal
+        // cual venga) y no de la clave, que es texto.
+        const cultivosFuera = gruposFiltro
+            .filter((g) => 'cultivoId' in g && ocu[g.clave])
+            .map((g) => g.cultivoId);
+        const nombresFuera = new Set(cultivosFuera.map(nombreDeCultivo).filter(Boolean));
+        const aplicar = () => {
+            if (!mapaVivo(map)) return;
+            for (const [grupo, ids] of Object.entries(CAPAS_DE_GRUPO)) {
+                const vis = ocu[grupo] ? 'none' : 'visible';
+                for (const id of ids) {
+                    if (map.getLayer(id) && (map.getLayoutProperty(id, 'visibility') ?? 'visible') !== vis) {
+                        map.setLayoutProperty(id, 'visibility', vis);
+                    }
+                }
+            }
+            capaRiegoRef.current?.setVisibles?.(visiblesRiego3D(ocu));
+            capaTrazadoRef.current?.setVisibles?.(visiblesTrazado3D(ocu));
+            if (map.getLayer('etiquetas-celdas-icono')) {
+                map.setFilter('etiquetas-celdas-icono', cultivosFuera.length
+                    ? ['!', ['in', ['coalesce', ['get', 'cultivoId'], -1], ['literal', cultivosFuera.map((id) => id ?? -1)]]]
+                    : null);
+            }
+            // Los rótulos de medida y de esquina del lindero son marcadores
+            // HTML que se rehacen al mover la cámara: se esconden por CSS
+            // (MapView.css, `.mapa-sin-linderos`) y no uno a uno, o volverían
+            // a salir con el siguiente movimiento.
+            map.getContainer().classList.toggle('mapa-sin-linderos', Boolean(ocu.linderos));
+            // Las insignias con nombre son marcadores HTML: se esconden por
+            // su nombre, que es lo que el backend manda (`etiqueta`).
+            for (const m of insigniasCultivoRef.current) {
+                const nombre = m.getElement().lastChild?.textContent;
+                m.getElement().style.display = nombresFuera.has(nombre) ? 'none' : '';
+            }
+            // La capa 3D del riego no pasa por el estilo: hay que pedirle
+            // el cuadro. Sin esto el cambio se veía al mover la cámara.
+            map.triggerRepaint();
+        };
+        cuandoEstiloUsable(map, aplicar);
+        // Solo las capas (no el repintado) en cada `styledata`: el repintado
+        // de `aplicar` dispararía otro cuadro por cada evento del estilo.
+        const reaplicar = () => {
+            if (!mapaVivo(map)) return;
+            for (const [grupo, ids] of Object.entries(CAPAS_DE_GRUPO)) {
+                if (!ocu[grupo]) continue;
+                for (const id of ids) {
+                    if (map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none') {
+                        map.setLayoutProperty(id, 'visibility', 'none');
+                    }
+                }
+            }
+            capaRiegoRef.current?.setVisibles?.(visiblesRiego3D(ocu));
+            capaTrazadoRef.current?.setVisibles?.(visiblesTrazado3D(ocu));
+        };
+        map.on('styledata', reaplicar);
+        filtroCtrlRef.current?.marcar(Object.keys(ocu).length > 0);
+        return () => map.off('styledata', reaplicar);
+        // Además del filtro, todo lo que hace nacer capas nuevas que filtrar.
+    }, [ocultosEfectivos, gruposFiltro, trazadoRiego, celdasFiltradas, etiquetasCeldas, rejilla, dibujo, terrain, contornosParcelas, mapaMontado, hayFiltro]);
+
     // El overlay de pantalla (LluviaOverlay.jsx, tsParticles) es un hijo
     // ABSOLUTO dentro del mismo recuadro que el mapa — por eso `style` (que
     // trae `position: absolute` de todos los consumidores actuales, ver el
@@ -7109,6 +7455,15 @@ const MapView = ({
     return (
         <div ref={outerRef} style={style}>
             {createPortal(<>{lienzo}{avisoLienzo}</>, anclaRef.current)}
+            {hayFiltro && (
+                <FiltroCapasMenu
+                    evento={eventoFiltro}
+                    grupos={gruposFiltro}
+                    ocultos={ocultos}
+                    onCambiar={setOcultos}
+                    onCerrar={() => setEventoFiltro(null)}
+                />
+            )}
             {/* Descartada — LLUVIA_HABILITADA en utils/lluviaEstilo.js. Con la
                 bandera explícita aquí, ni siquiera queda la duda de si
                 `lluviaActiva` pudiera colarse en `true` por algún resquicio

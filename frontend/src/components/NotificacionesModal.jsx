@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
     IonModal,
-    IonHeader,
-    IonToolbar,
-    IonTitle,
-    IonButtons,
     IonContent,
     IonIcon,
     useIonRouter,
 } from '@ionic/react';
 import Boton from './bits/Boton';
+import Cabecera from './bits/Cabecera';
 import BellToggle from './bits/BellToggle';
 import Counter from './bits/Counter';
 import LatticeLoader from './bits/LatticeLoader';
@@ -42,7 +39,7 @@ const TOPE_PANEL = 4;
 import { useAuth } from '../context/AuthContext';
 import { saludoPorHora } from '../utils/saludo';
 import './NotificacionesModal.css';
-import BlurText from './bits/BlurText';
+import SplitText from './bits/SplitText';
 import ProgresoTrabajo from './bits/ProgresoTrabajo';
 import StatusMark from './bits/StatusMark';
 
@@ -370,10 +367,11 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
             expandToScroll={false}
             handle
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Avisos</IonTitle>
-                    <IonButtons slot="end">
+            <Cabecera
+                variante="hoja"
+                titulo="Avisos"
+                fin={(
+                    <>
                         {/* Icon-only: junto a "Listo" no hay sitio para la
                             etiqueta completa en una hoja de este ancho. */}
                         <RefreshButton
@@ -384,13 +382,13 @@ const NotificacionesModal = ({ isOpen, onDidDismiss }) => {
                         <Boton variante="claro" onClick={onDidDismiss}>
                             Listo
                         </Boton>
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+                    </>
+                )}
+            />
 
             <IonContent className="avisos__contenido">
                 {primerNombre && (
-                    <BlurText as="p" className="avisos__saludo" text={`${saludoPorHora()}, ${primerNombre}`} />
+                    <SplitText as="p" className="avisos__saludo" text={`${saludoPorHora()}, ${primerNombre}`} />
                 )}
 
                 {/* Cuántos hay (bits/Counter, la cifra rueda al cambiar) y si

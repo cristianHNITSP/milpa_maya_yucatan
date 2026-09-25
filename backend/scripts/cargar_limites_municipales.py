@@ -17,53 +17,66 @@ Uso (dentro del contenedor, para tener la conexión a la BD):
 """
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import text  # noqa: E402
 
-from app import create_app, db  # noqa: E402
-
 GEOJSON = Path(__file__).parent / "recursos" / "municipios_yucatan.geojson"
 
 
+def _norm(nombre: str) -> str:
+    sin_acentos = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode()
+    return " ".join(sin_acentos.lower().split())
+
+
+def alinear_con_inegi(sesion) -> int:
+    """Pone a cada fila de `gis.municipio` la clave INEGI y el polígono de SU
+    nombre, según el Marco Geoestadístico. Devuelve cuántas filas tocó.
+
+    Se empareja por NOMBRE (sin acentos ni mayúsculas) y no por clave: la
+    lista del seed traía 28 claves cruzadas (Mérida con la de Mocochá, Muna con
+    la de Muxupip…, dos listas ordenadas con distinto criterio para los
+    acentos), y cargar por clave dejaba el polígono de Mérida en la fila
+    "Mocochá". Nombre, centroide y clima van juntos por fila; lo que se alinea
+    con ellos es la clave y el polígono. Ver la migración c5f2d8e1a930.
+    """
+    features = json.loads(GEOJSON.read_text())["features"]
+    filas = {_norm(n): i for i, n in sesion.execute(text("SELECT id, nomgeo FROM gis.municipio"))}
+    faltan = [f["properties"]["NOMGEO"] for f in features if _norm(f["properties"]["NOMGEO"]) not in filas]
+    if faltan:
+        raise RuntimeError(f"Municipios de INEGI sin fila por nombre: {faltan}")
+    # La clave es única: primero se aparta, luego se pone la buena.
+    sesion.execute(text("UPDATE gis.municipio SET cvegeo = 'tmp' || id"))
+    for f in features:
+        p = f["properties"]
+        # ST_Multi: el GeoJSON trae Polygon o MultiPolygon según el municipio
+        # (los de la costa con islotes) y la columna es MULTIPOLYGON.
+        sesion.execute(
+            text("""
+                UPDATE gis.municipio
+                   SET cvegeo = :cvegeo, cve_mun = :cve_mun,
+                       geom = ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(:geom), 4326))
+                 WHERE id = :id
+            """),
+            {"cvegeo": p["CVEGEO"], "cve_mun": int(p["CVE_MUN"]),
+             "geom": json.dumps(f["geometry"]), "id": filas[_norm(p["NOMGEO"])]},
+        )
+    return len(features)
+
+
 def main():
-    datos = json.loads(GEOJSON.read_text())
+    from app import create_app, db
+
     app = create_app()
     with app.app_context():
-        actualizados = sin_pareja = 0
-        for f in datos["features"]:
-            cvegeo = f["properties"]["CVEGEO"]
-            geom_json = json.dumps(f["geometry"])
-            # ST_Multi: el GeoJSON trae Polygon o MultiPolygon según el
-            # municipio (algunos de la costa tienen islotes, la mayoría no),
-            # y la columna es MULTIPOLYGON — sin esto, el primer municipio
-            # con Polygon simple habría reventado la carga a la mitad.
-            res = db.session.execute(
-                text("""
-                    UPDATE gis.municipio
-                       SET geom = ST_Multi(ST_SetSRID(
-                               ST_GeomFromGeoJSON(:geom_json), 4326))
-                     WHERE cvegeo = :cvegeo
-                """),
-                {"geom_json": geom_json, "cvegeo": cvegeo},
-            )
-            if res.rowcount:
-                actualizados += res.rowcount
-            else:
-                sin_pareja += 1
-                print(f"  sin fila en gis.municipio para CVEGEO {cvegeo} "
-                      f"({f['properties'].get('NOMGEO')})", file=sys.stderr)
+        n = alinear_con_inegi(db.session)
         db.session.commit()
-
-        total = db.session.execute(
-            text("SELECT COUNT(*) FROM gis.municipio")).scalar()
         con_geom = db.session.execute(
-            text("SELECT COUNT(*) FROM gis.municipio WHERE geom IS NOT NULL")
-        ).scalar()
-        print(f"Actualizados: {actualizados} / {total} municipios "
-              f"({con_geom} con geometría ahora). Sin pareja: {sin_pareja}.")
+            text("SELECT COUNT(*) FROM gis.municipio WHERE geom IS NOT NULL")).scalar()
+        print(f"Alineados con INEGI: {n} municipios ({con_geom} con polígono).")
 
 
 if __name__ == "__main__":

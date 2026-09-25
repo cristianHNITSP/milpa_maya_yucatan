@@ -556,14 +556,13 @@ html.ios .pintor__control--soltar {
    un nombre nuevo REINICIA la animación siempre. `both` deja fijado el
    fotograma final, así que el botón se queda como acabó.
 
-   La receta es la de §11 —opacidad + escala + desenfoque desde `--fx-blur`, con
-   sobrepaso al 60%—, entrando en `--lq-dur-in` y saliendo en `--lq-dur-out`:
+   La receta es la de §11 (opacidad y escala con sobrepaso al 60%, sin
+   desenfoque), entrando en `--lq-dur-in` y saliendo en `--lq-dur-out`:
    entrar es una invitación, salir es quitarse de en medio. */
 @keyframes pintor-ctrl-entra {
     0% {
         opacity: 0;
         transform: scale(0.88);
-        filter: blur(var(--fx-blur, 6px));
     }
 
     60% {
@@ -571,13 +570,11 @@ html.ios .pintor__control--soltar {
         /* El sobrepaso: se pasa un pelo y vuelve. Es de donde sale la sensación
            de materia que cuaja en vez de una caja que aparece. */
         transform: scale(1.04);
-        filter: blur(0);
     }
 
     100% {
         opacity: 1;
         transform: scale(1);
-        filter: blur(0);
     }
 }
 
@@ -585,13 +582,11 @@ html.ios .pintor__control--soltar {
     0% {
         opacity: 1;
         transform: scale(1);
-        filter: blur(0);
     }
 
     100% {
         opacity: 0;
         transform: scale(0.88);
-        filter: blur(var(--fx-blur, 6px));
     }
 }
 

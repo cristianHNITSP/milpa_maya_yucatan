@@ -447,7 +447,7 @@ def diagnostico_sin_bomba(bombas: list[dict], contexto: dict) -> dict:
                    f"Hay bombas que dan la carga y el caudal "
                    f"({', '.join(f'{c["marca"]} {c["modelo"]}' for c in por_fv[:3])}) pero ninguna admite "
                    f"un arreglo tan grande: la mayor llega a {mayor:.1f} kWp. Hace falta una bomba de más "
-                   f"potencia en el catálogo — o reducir la demanda (menos superficie por pozo, otro método de riego).")
+                   f"potencia en el catálogo, o reducir la demanda (menos superficie por pozo, otro método de riego).")
     elif dominante == "carga_alcanza":
         mensaje = (f"Ninguna bomba del catálogo levanta {carga:.1f} m de carga con {caudal:.2f} m³/h: las que dan "
                    f"el caudal se quedan cortas de carga. Hace falta una bomba de más carga, o bajar la presión "

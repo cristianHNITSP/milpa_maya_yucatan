@@ -174,24 +174,24 @@ export const CAMPOS_TUBERIA = [
     // sin caudal, sin alcance y sin presión — o sea, inservible para el
     // dimensionador sin que nada lo dijera.
     {
-        clave: 'caudal_lph', label: 'Caudal (L/h) — emisores',
+        clave: 'caudal_lph', label: 'Caudal de emisores (L/h)',
         tipo: 'numero',
         ayuda: 'Aspersor: litros por hora de UN aspersor a su presión de operación. Cinta: litros por hora por METRO de cinta.',
     },
     {
-        clave: 'alcance_m', label: 'Alcance del chorro (m) — aspersores',
+        clave: 'alcance_m', label: 'Alcance del chorro de aspersores (m)',
         tipo: 'numero',
         ayuda: 'Radio mojado a la presión de operación, de la ficha. Es lo que se dibuja en el mapa. Cinta de goteo: 0.',
     },
     {
-        clave: 'presion_operacion_m', label: 'Presión de operación (m.c.a.) — emisores',
+        clave: 'presion_operacion_m', label: 'Presión de operación de emisores (m.c.a.)',
         tipo: 'numero',
         ayuda: 'OBLIGATORIA para un gotero o aspersor activo: es la presión que fija la bomba. De la ficha: '
             + 'con un rango (30–90 psi) el mínimo; con "nominal", esa. 1 psi = 0.7031 m; 1 bar = 10.2 m. '
             + 'Sin ella el producto no se propone.',
     },
     {
-        clave: 'traslape', label: 'Traslape (0–1) — aspersores',
+        clave: 'traslape', label: 'Traslape de aspersores (de 0 a 1)',
         tipo: 'numero',
         ayuda: 'Fracción del diámetro mojado que se usa como separación entre aspersores. Sin valor, manda el parámetro del escenario.',
     },
@@ -231,7 +231,7 @@ const CAMPOS_CULTIVO = [
     { clave: 'kc_medio', label: 'Kc medio (el que usa el dimensionamiento)', tipo: 'numero' },
     {
         clave: 'kc_inicial', label: 'Kc inicial (arranque del ciclo)', tipo: 'numero',
-        ayuda: 'Solo se usa si las 4 etapas de abajo están completas Y la parcela tiene fecha de siembra — si falta una, el motor cae al Kc medio de arriba sin avisar.',
+        ayuda: 'Solo se usa si las 4 etapas de abajo están completas Y la parcela tiene fecha de siembra. Si falta una, el motor cae al Kc medio de arriba sin avisar.',
     },
     {
         clave: 'kc_final', label: 'Kc final (maduración)', tipo: 'numero',
@@ -250,15 +250,15 @@ const CAMPOS_CULTIVO = [
     },
     {
         clave: 'dias_desarrollo', label: 'Etapa de desarrollo (días)', tipo: 'numero',
-        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+        ayuda: 'Parte del mismo grupo de 4: ver Etapa inicial.',
     },
     {
         clave: 'dias_media', label: 'Etapa media (días)', tipo: 'numero',
-        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+        ayuda: 'Parte del mismo grupo de 4: ver Etapa inicial.',
     },
     {
         clave: 'dias_final', label: 'Etapa final (días)', tipo: 'numero',
-        ayuda: 'Parte del mismo grupo de 4 — ver Etapa inicial.',
+        ayuda: 'Parte del mismo grupo de 4: ver Etapa inicial.',
     },
     { clave: 'descripcion', label: 'Descripción', tipo: 'texto' },
     { clave: 'activo', label: 'Se ofrece al trazar una parcela', tipo: 'toggle' },

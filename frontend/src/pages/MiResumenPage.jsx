@@ -53,7 +53,7 @@ import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { ROLES } from './data/perfil.data';
 import { estadoProyectoColor } from './data/mecates.data';
 import './MiResumenPage.css';
-import BlurText from '../components/bits/BlurText';
+import SplitText from '../components/bits/SplitText';
 import FuseButton from '../components/bits/FuseButton';
 import StatusMark from '../components/bits/StatusMark';
 import Lista, { Fila, CabeceraLista } from '../components/bits/Lista';
@@ -1145,11 +1145,11 @@ const MiResumenPage = () => {
                 muerto a la derecha, y encima desalineado con la barra de
                 debajo, que sí llegaba al borde. */}
             {/* El saludo, a ras del borde como la hoja de datos de abajo:
-                foto, "Hola, …" que entra palabra por palabra (BlurText),
+                foto, "Hola, …" que entra palabra por palabra (SplitText),
                 su municipio y el rol. */}
             <section className="mr-saludo lq-enter col-completa" aria-label="Tu cuenta">
                 <span className="mr-saludo__foto">
-                    <AvatarImg alt="" src={perfil?.avatar_url ?? 'https://ionicframework.com/docs/img/demos/avatar.svg'} cargando={cargando} />
+                    <AvatarImg alt="" src={perfil?.avatar_url} cargando={cargando} perfil={perfil} invitado={esInvitado} tam={52} />
                 </span>
                 <div className="mr-saludo__texto">
                     {cargando ? (
@@ -1159,7 +1159,7 @@ const MiResumenPage = () => {
                         </span>
                     ) : (
                         <>
-                            <h2 className="mr-saludo__hola"><BlurText text={`Hola, ${(perfil?.nombre || 'agricultor').split(' ')[0]}`} /></h2>
+                            <h2 className="mr-saludo__hola"><SplitText text={`Hola, ${(perfil?.nombre || 'agricultor').split(' ')[0]}`} /></h2>
                             <span className="mr-saludo__lugar">{perfil?.municipio ?? 'Sin municipio registrado'}</span>
                         </>
                     )}

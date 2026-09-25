@@ -6,11 +6,12 @@ saber "¿en qué municipio cae este punto?" era el centroide más cercano
 (`ST_DWithin` + `<->`), y eso falla justo donde más importa: cerca de una
 frontera, o cuando el propio `centroide` guardado no es de fiar.
 
-Y no lo era. Se descubrió al escribir este test: 28 de los 106 municipios
-tienen un `centroide` que cae FUERA de su propio polígono — el de Mérida,
-la capital, está a 27.5 km de su propio territorio (el peor caso del
-estado llega a 147 km). Con un punto real dentro de Mérida, el algoritmo
-viejo devolvía Muxupip, un municipio vecino que nada tiene que ver.
+Al escribir este test se vio que 28 de los 106 centroides caían FUERA de
+"su" polígono (el de Mérida, a 27.5 km). Se atribuyó al centroide, pero el
+fallo real era otro: esas 28 filas tenían la clave INEGI —y con ella el
+polígono— de OTRO municipio (el polígono de Mérida en la fila "Mocochá").
+Corregido en la migración c5f2d8e1a930; ver las pruebas del final, que usan
+coordenadas reales y no la geometría de la propia base.
 """
 import pytest
 from sqlalchemy import text
@@ -95,3 +96,38 @@ def test_un_punto_fuera_de_todo_poligono_cae_al_respaldo_por_centroide(app):
         # la costa—, solo que el respaldo siga devolviendo ALGO cercano en
         # vez de quedarse sin nada por no caer dentro de ningún polígono.
         assert municipio is not None
+
+
+# ── Con coordenadas REALES, no con la geometría de la propia base ──────────
+# La prueba de arriba toma el punto del polígono que la base llama "Mérida",
+# así que no podía ver el fallo de verdad: 28 filas tenían la clave INEGI
+# (y con ella el polígono) de OTRO municipio. El polígono etiquetado "Mérida"
+# era el de Muxupip, y el centro de Mérida caía "en Mocochá". Ver la
+# migración c5f2d8e1a930. Estas coordenadas no salen de la base.
+@pytest.mark.parametrize("nombre,lng,lat", [
+    ("Mérida", -89.6243, 20.9674),     # Plaza Grande
+    ("Mocochá", -89.4527, 21.1045),    # el pueblo
+    ("Muna", -89.7133, 20.4855),
+    ("Muxupip", -89.3294, 21.0431),
+    ("Progreso", -89.6634, 21.2817),
+])
+def test_coordenadas_reales_caen_en_su_municipio(app, nombre, lng, lat):
+    from app.gis.routes import municipio_de_wkt
+
+    with app.app_context():
+        m = municipio_de_wkt(f"POINT({lng} {lat})")
+        assert m is not None and m.nomgeo == nombre
+
+
+def test_cada_centroide_cae_en_su_propio_poligono(app):
+    """Nombre, centroide (y el clima, que se cargó desde él) y polígono son
+    del MISMO municipio en cada fila: ningún centroide a más de 1.5 km de su
+    polígono (las cabeceras pegadas a un borde quedan a unos cientos de m)."""
+    with app.app_context():
+        lejos = db.session.execute(text("""
+            SELECT nomgeo, round(ST_Distance(geom::geography, centroide::geography))
+              FROM gis.municipio
+             WHERE geom IS NOT NULL AND centroide IS NOT NULL
+               AND ST_Distance(geom::geography, centroide::geography) > 1500
+        """)).fetchall()
+        assert lejos == []

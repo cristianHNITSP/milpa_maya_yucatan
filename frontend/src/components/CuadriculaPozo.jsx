@@ -1799,8 +1799,8 @@ const CuadriculaPozo = ({
                                         {tuberiaM != null ? (
                                             <>
                                                 De aquí al trazo hay unos <strong>{tuberiaM} m</strong> de
-                                                tubería, midiendo en escuadra —recto y giro en la
-                                                esquina— que es como se abre una zanja. Cuanta más
+                                                tubería, midiendo en escuadra (recto y giro en la
+                                                esquina), que es como se abre una zanja. Cuanta más
                                                 tubería, más presión pierde el agua en el camino, y
                                                 eso puede pedir una bomba de más potencia.
                                             </>
@@ -1818,8 +1818,8 @@ const CuadriculaPozo = ({
                                             El recuadro punteado es el sitio que hay que dejar
                                             libre para el equipo: unos <strong>{RECINTO_FONDO_M} × {RECINTO_ANCHO_M} m</strong>,
                                             contando la holgura para poder rodearlo al montarlo.
-                                            Los paneles no se plantan sobre mecates sembrados —
-                                            les harían sombra—, así que si el pozo cae sobre
+                                            Los paneles no se plantan sobre mecates sembrados
+                                            porque les harían sombra, así que si el pozo cae sobre
                                             siembra el equipo se corre a la tierra libre más
                                             cercana.
                                         </Nota>

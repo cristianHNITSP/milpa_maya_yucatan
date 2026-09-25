@@ -100,29 +100,29 @@
     box-shadow: none;
 }
 
-/* ── BlurText ─────────────────────────────────────────────────────────────
-   Cada palabra entra de desenfocada y transparente a nítida. Sin
-   desplazamiento (§1.4). */
-.bits-borroso__palabra {
+/* ── SplitText: palabras que suben ────────────────────────────────────────────
+   Cada palabra SUBE desde un poco más abajo y aparece, una tras otra (el
+   `SplitText` de React Bits). Antes entraba desenfocada: sobre un texto
+   quieto se leía borroso, no como movimiento. */
+.bits-palabras__palabra {
     display: inline-block;
-    animation: bits-borroso-entra 0.7s ease-out both;
+    animation: bits-palabras-entra 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
-@keyframes bits-borroso-entra {
-    0% { filter: blur(10px); opacity: 0; }
-    50% { filter: blur(4px); opacity: 0.5; }
-    100% { filter: blur(0); opacity: 1; }
+@keyframes bits-palabras-entra {
+    from { opacity: 0; transform: translateY(0.45em); }
+    to { opacity: 1; transform: none; }
 }
 
 /* Reducir movimiento (sistema o el interruptor de la app) y gama baja:
    quietos. */
-.ax-reduce-motion .bits-borroso__palabra,
-.bits-gama-baja .bits-borroso__palabra {
+.ax-reduce-motion .bits-palabras__palabra,
+.bits-gama-baja .bits-palabras__palabra {
     animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .bits-borroso__palabra {
+    .bits-palabras__palabra {
         animation: none;
     }
 }

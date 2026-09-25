@@ -77,7 +77,7 @@ import './theme/ios-controls.css'
    No toca la barra inferior de iOS ni el mapa. Ver theme/identidad.css. */
 import './theme/identidad.css'
 
-import { vigilarArrastreLateral } from './utils/arrastreLateral';
+import { vigilarAnclaScroll } from './utils/anclaScroll';
 import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
@@ -131,11 +131,10 @@ setupIonicReact({
 // ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
 vigilarArmazon()
 
-// Deslizar de lado con el dedo en TODA la app (pestañas, pastillas, tablas
-// anchas, la barra del mapa): un solo gestor, no uno por componente. Ver
-// utils/arrastreLateral.js para por qué no basta con el desplazamiento
-// nativo.
-vigilarArrastreLateral()
+// El scroll no se mueve solo en ningún contenedor: si el contenido encoge
+// por debajo de donde estás mirando, se compensa antes de pintar. Ver
+// utils/anclaScroll.js.
+vigilarAnclaScroll()
 
 // Se van las claves que la aplicación dejó de usar. Ver el módulo.
 limpiarClavesRetiradas();

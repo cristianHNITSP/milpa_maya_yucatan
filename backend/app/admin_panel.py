@@ -237,7 +237,8 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
         from flask_jwt_extended import unset_jwt_cookies
         from flask import make_response
 
-        from app.auth.models import Sesion, TokenBlocklist
+        from app.auth.models import Sesion
+        from app.auth.utils import revocar_jti
         from app.common.audit import log_accion
 
         claims = _claims_desde_cookie(0) or {}
@@ -247,10 +248,7 @@ class SimdesAdminIndexView(_AccesoMixin, AdminIndexView):
                 usuario_id = int(sub) if sub is not None else None
             except (TypeError, ValueError):
                 usuario_id = None
-            db.session.add(TokenBlocklist(
-                jti=jti, usuario_id=usuario_id,
-                expira_en=datetime.fromtimestamp(int(exp), tz=timezone.utc),
-            ))
+            revocar_jti(jti, usuario_id, datetime.fromtimestamp(int(exp), tz=timezone.utc))
             sid = claims.get("sid")
             if sid:
                 sesion = db.session.get(Sesion, sid)

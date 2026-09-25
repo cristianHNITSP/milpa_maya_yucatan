@@ -1,0 +1,124 @@
+/* El aviso de "desliza para actualizar" (bits/Actualizar.jsx). Tokens. */
+.actualizar {
+    position: absolute;
+    top: 10px;
+    inset-inline: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    margin-inline: auto;
+    padding: 6px 14px 6px 6px;
+    border-radius: var(--radius-pill, 999px);
+    background: var(--surface-solid);
+    border: 1px solid var(--id-filo, var(--border-light));
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: actualizar-entra 0.22s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes actualizar-entra {
+    from { opacity: 0; scale: 0.94; transform: translateY(-6px); }
+}
+
+/* Pasado el umbral: un saltito para que se note sin mirar el texto. */
+.actualizar[data-estado='listo'] {
+    color: var(--text-strong);
+    animation: actualizar-salto 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes actualizar-salto {
+    from { scale: 0.94; }
+}
+
+.actualizar__aro {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+}
+
+.actualizar__aro svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    rotate: -90deg;
+}
+
+.actualizar__aro circle {
+    fill: none;
+    stroke-width: 2.25;
+    stroke-linecap: round;
+}
+
+.actualizar__pista {
+    stroke: color-mix(in srgb, var(--ion-color-primary) 18%, transparent);
+}
+
+.actualizar__lleno {
+    stroke: var(--ion-color-primary);
+    stroke-dasharray: 1;
+}
+
+.actualizar__aro ion-icon {
+    position: relative;
+    font-size: 0.95rem;
+}
+
+.actualizar__flecha {
+    transition: rotate 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.actualizar[data-estado='listo'] .actualizar__flecha {
+    rotate: 180deg;
+}
+
+/* Cargando: el aro abierto gira (la propia señal de estado, como el spinner). */
+.actualizar[data-estado='cargando'] .actualizar__lleno {
+    stroke-dasharray: 0.3 0.7;
+    stroke-dashoffset: 0 !important;
+}
+
+.actualizar[data-estado='cargando'] .actualizar__aro svg {
+    animation: actualizar-giro 0.8s linear infinite;
+}
+
+@keyframes actualizar-giro {
+    to { rotate: 270deg; }
+}
+
+.actualizar[data-estado='hecho'] {
+    color: var(--text-strong);
+}
+
+.actualizar[data-estado='hecho'] .actualizar__aro {
+    background: var(--tint-success);
+    color: var(--tint-success-fg);
+}
+
+.actualizar[data-estado='hecho'] .actualizar__lleno {
+    stroke: var(--ion-color-success);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .actualizar,
+    .actualizar[data-estado='listo'] { animation: none; }
+    .actualizar[data-estado='cargando'] .actualizar__aro svg { animation-duration: 2.4s; }
+}
+
+body.ax-reduce-motion .actualizar,
+body.ax-reduce-motion .actualizar[data-estado='listo'] {
+    animation: none;
+}

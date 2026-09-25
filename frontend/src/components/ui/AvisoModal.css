@@ -8,25 +8,31 @@
 
    Reusa el patrón `.empty` (§9) agrandado; el color sale de los tokens.
 
+   `.aviso-hoja` y no `.aviso`: `.aviso` es la TARJETA de Notificaciones
+   (NotificacionesModal.css, con fondo y radio propios), y con el mismo nombre
+   el contenido de esta hoja se pintaba como una tarjeta redondeada flotando
+   dentro de la hoja (reportado: "esquinas inferiores redondeadas que no
+   deberían tener").
+
    Por qué en CSS y no inline: los estilos inline ganan a cualquier regla de
    modo, así que dejaban la pantalla idéntica en las dos plataformas — el "un
    solo diseño estirado" que §14 prohíbe.
    ========================================================================== */
 
-.aviso {
+.aviso-hoja {
     /* El padding inferior lleva la safe area del gesture bar: el CTA es lo
        último de la hoja y sin esto queda debajo en teléfonos con navegación por
        gestos. Mismo patrón que PreferenciasMenu.css y ProfilePage.css. */
     padding: 1.5rem 1.5rem calc(1.5rem + var(--ion-safe-area-bottom, 0px));
 }
 
-.aviso .empty__ic {
+.aviso-hoja .empty__ic {
     width: 4.5rem;
     height: 4.5rem;
     font-size: 2.5rem;
 }
 
-.aviso .empty__sub {
+.aviso-hoja .empty__sub {
     max-width: 32ch;
 }
 
@@ -34,7 +40,7 @@
    encoge a su contenido en vez de ocupar el ancho. Se estira con el propio
    flex — NO con width: 100%, que además pelearía con los márgenes que Ionic
    da a los botones block. */
-.aviso__cta {
+.aviso-hoja__cta {
     align-self: stretch;
     margin-top: 1rem;
 }
@@ -42,11 +48,11 @@
 /* Diálogo MD3: headline más grande y de peso normal, supporting text de 14sp.
    El radio de píldora del CTA ya lo pone `html.md ion-button` en material.css,
    así que aquí no se repite. */
-html.md .aviso .empty__title {
+html.md .aviso-hoja .empty__title {
     font-size: 1.5rem;
     font-weight: 400;
 }
 
-html.md .aviso .empty__sub {
+html.md .aviso-hoja .empty__sub {
     font-size: 0.875rem;
 }

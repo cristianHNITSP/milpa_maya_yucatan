@@ -19,6 +19,7 @@ import { createContext, forwardRef, useContext, useEffect, useLayoutEffect, useM
 import { animate, motion, motionValue, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { animacionesActivas } from '../../utils/movimiento';
+import { cajaQueDesliza, useMantenerYDeslizar } from '../../hooks/useMantenerYDeslizar';
 import './JellyRadio.css';
 
 const resorte = (k, m, rebote) => ({ type: 'spring', stiffness: k, damping: 2 * Math.sqrt(k * m) * (1 - rebote), mass: m });
@@ -47,8 +48,6 @@ export default function JellyRadio({
     const [propVista, setPropVista] = useState(deProp);
     if (propVista !== deProp) { setPropVista(deProp); setAt(deProp); }
     const grupoRef = useRef(null);
-    // (La fila se desliza con el dedo por el gestor global de la app:
-    //  utils/arrastreLateral.js.)
     const chipRefs = useRef([]);
     const anchos = useRef([]);
     const aplicado = useRef(at);
@@ -130,6 +129,42 @@ export default function JellyRadio({
         for (let t = 0; t < n; t++) { j = (j + dir + n) % n; if (!items[j].disabled) return j; }
         return i;
     };
+    // ── El dedo: mantener y deslizar (el gesto del Dock) ─────────────────
+    // Quieto un instante, la gelatina sigue al dedo de pastilla en pastilla
+    // como VISTA PREVIA; se elige al soltar. Elegir en cada paso haría que un
+    // filtro cargara datos por cada pastilla que el dedo cruza. Si la fila no
+    // cabe, arrastrar sin esperar la desplaza (nativo) y en el filo corre sola.
+    const vista = useRef(null);
+    const previa = (i) => {
+        if (i === null || i === vista.current) return;
+        vista.current = i;
+        aplicar(i);
+    };
+    useMantenerYDeslizar(grupoRef, {
+        activo: () => !disabled,
+        indiceEn: (x, y) => {
+            const c = document.elementFromPoint(x, y)?.closest('.jelly-radio__chip');
+            const i = c ? chipRefs.current.indexOf(c) : -1;
+            return i >= 0 && !items[i]?.disabled ? i : null;
+        },
+        armarDeLado: (dx, dy) => !cajaQueDesliza(grupoRef.current, 'x') && Math.abs(dx) > Math.abs(dy) * 1.2,
+        caja: () => {
+            const el = cajaQueDesliza(grupoRef.current, 'x');
+            return el ? { el, eje: 'x' } : null;
+        },
+        alArmar: previa,
+        alPasar: previa,
+        alSoltar: (i) => {
+            vista.current = null;
+            if (i !== null && i !== at) elegir(i);
+            else aplicar(at);
+        },
+        alCancelar: () => {
+            vista.current = null;
+            aplicar(at);
+        },
+    });
+
     const alTeclado = (e, i) => {
         let sig = null;
         if (e.key === 'ArrowRight' || e.key === 'ArrowDown') sig = paso(i, 1);

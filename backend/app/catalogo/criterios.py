@@ -107,8 +107,8 @@ def evaluar(
         d.cumple.append("1-yucatan: tiene punto de venta en la península")
     elif envia_a_yucatan is True:
         d.dudoso.append(
-            "1-yucatan: solo envío a Yucatán, sin distribuidor local — "
-            "confirmar tiempo de entrega y quién da servicio si falla"
+            "1-yucatan: solo envío a Yucatán, sin distribuidor local. "
+            "Hay que confirmar tiempo de entrega y quién da servicio si falla"
         )
     elif envia_a_yucatan is False:
         d.falla.append("1-yucatan: no se consigue ni se envía a la península")
@@ -139,8 +139,8 @@ def evaluar(
         d.cumple.append(f"3-recurrencia: {anios_en_mercado} años en el mercado")
     else:
         d.dudoso.append(
-            f"3-recurrencia: solo {anios_en_mercado} años en el mercado — "
-            f"aún no se sabe si habrá refacciones"
+            f"3-recurrencia: solo {anios_en_mercado} años en el mercado. "
+            f"Aún no se sabe si habrá refacciones"
         )
 
     # ── 4. Bien valorado ────────────────────────────────────────────────
@@ -150,15 +150,15 @@ def evaluar(
         d.cumple.append(f"4-valoracion: {recomendaciones} recomendación(es) de uso real")
     else:
         d.dudoso.append(
-            "4-valoracion: sin experiencia de uso documentada — "
-            "no descalifica, pero conviene no proponerlo como primera opción"
+            "4-valoracion: sin experiencia de uso documentada. "
+            "No descalifica, pero conviene no proponerlo como primera opción"
         )
 
     # ── 5. Surtido ──────────────────────────────────────────────────────
     if riesgo_stock is True:
         d.falla.append(
-            "5-surtido: marcado sin existencias de forma recurrente — "
-            "proponerlo es proponer una espera, no un equipo"
+            "5-surtido: marcado sin existencias de forma recurrente. "
+            "Proponerlo es proponer una espera, no un equipo"
         )
     elif riesgo_stock is False:
         d.cumple.append("5-surtido: en existencia en las últimas revisiones")
@@ -171,12 +171,12 @@ def evaluar(
         d.cumple.append("6-caminos: se consigue presencial y en línea")
     elif caminos == {"presencial"}:
         d.dudoso.append(
-            "6-caminos: solo en tienda física — sirve a quien puede ir, "
+            "6-caminos: solo en tienda física. Sirve a quien puede ir, "
             "no a quien está lejos de la plaza"
         )
     elif caminos == {"en_linea"}:
         d.dudoso.append(
-            "6-caminos: solo en línea — sin mostrador donde reclamar si "
+            "6-caminos: solo en línea. Sin mostrador donde reclamar si "
             "llega mal o si falla en garantía"
         )
     else:

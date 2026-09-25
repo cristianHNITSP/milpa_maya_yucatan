@@ -87,33 +87,9 @@ html.ios.ion-palette-high-contrast ion-select-popover {
   --ion-color-danger: initial;
 }
 
-/* ── Barra de navegación (ion-header) nativa en iOS ──────────────────────────
-   El invariante de variables.css pone --ion-toolbar-background: surface-solid,
-   y el tema Deep lo pone navy. En iOS eso NO es nativo: la navbar de iOS es la
-   superficie del sistema (gris muy claro / gris oscuro), no un color de marca.
-   Se restauran los valores por defecto de iOS de Ionic (la propia cadena de
-   fallback del :host: color-step-50 / -150), que son theme-aware pero nativos,
-   así que también borran el navy de Deep en iOS. Solo el header: el toolbar de
-   segmentos (contenido) mantiene su superficie. */
-html.ios ion-header ion-toolbar {
-  --background: var(--ion-color-step-50);
-  --color: var(--ion-text-color);
-  --border-color: var(--ion-color-step-150);
-}
-
-/* Los botones de la barra (buscar, opciones, atrás) en AZUL iOS del sistema, no
-   en el color de la app. El título se queda en color de etiqueta (--color de
-   arriba); solo los bar-button items llevan el tint azul, como en iOS nativo. */
-html.ios ion-header ion-toolbar ion-buttons ion-button {
-  --color: #007aff;
-}
-html.ios.ion-palette-dark ion-header ion-toolbar ion-buttons ion-button {
-  --color: #0a84ff;
-}
-/* Alto contraste manda: vuelve al color de acción de la paleta de Ionic. */
-html.ios.ion-palette-high-contrast ion-header ion-toolbar ion-buttons ion-button {
-  --color: var(--ion-color-primary);
-}
+/* ── Barra de navegación en iOS ─────────────────────────────────────────────
+   Es bits/Cabecera (título al centro, filete al desplazar, fondo casi opaco
+   de la superficie): ya no hay `ion-toolbar` en las cabeceras que teñir. */
 
 /* ── Sin liquid glass en iOS (toda la app) ───────────────────────────────────
    iOS es NATIVO: nada de la animación liquid glass (enfoque blur + escala) que

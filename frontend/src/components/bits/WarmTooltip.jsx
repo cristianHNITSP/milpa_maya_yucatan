@@ -578,7 +578,10 @@ export default function WarmTooltip({
   arrow = true,
   popDuration = 160,
   popScale = 0.94,
-  popBlur = 4,
+  // Sin desenfoque al APARECER: ya sube y escala, y sobre un texto quieto
+  // el desenfoque se leía borroso. El del cambio entre globos (que sí se
+  // desliza de lado) se queda: ahí es sensación de movimiento.
+  popBlur = 0,
   showFuse = false,
   longPress = 500,
   forzar,

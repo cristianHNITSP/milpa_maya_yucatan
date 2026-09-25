@@ -371,8 +371,8 @@ def _construir_celdas(parcela_id: int, celdas_payload: dict,
         return None, (jsonify({
             "error": "Ninguna celda traía `esquinas`: el reparto no se puede "
                      "guardar así. Cada celda va como "
-                     "{clave: {cultivo_id, esquinas: [[lng, lat], ...]}} — "
-                     "si vienes de GET /api/gis/parcelas, pide `?esquinas=1`.",
+                     "{clave: {cultivo_id, esquinas: [[lng, lat], ...]}}. "
+                     "Si vienes de GET /api/gis/parcelas, pide `?esquinas=1`.",
         }), 400)
     return filas, None
 
@@ -918,6 +918,12 @@ def crear_parcela():
     geom_wkt = geom_shapely.wkt
     centroide_wkt = geom_shapely.centroid.wkt
 
+    # Sin encimarse con otra parcela del mismo agricultor (ver gis/traslape.py).
+    from app.gis.traslape import mensaje_traslape, traslape_con_otras
+    encimada = traslape_con_otras(identity, geom_wkt)
+    if encimada:
+        return jsonify(mensaje_traslape(encimada)), 409
+
     # El frontend manda el municipio como NOMBRE (geocodificación inversa
     # del centro del trazado, ver utils/lugarCercano.js), no como id — se
     # resuelve aquí contra gis.municipio. Sin match (nombre raro, o el
@@ -1246,6 +1252,12 @@ def actualizar_parcela(parcela_id: int):
 
         from shapely.geometry import shape as _shape
         forma = _shape(nueva_geom)
+        # El trazo nuevo tampoco puede encimarse con otra parcela (ver
+        # gis/traslape.py) — contra las del DUEÑO, aunque edite un admin.
+        from app.gis.traslape import mensaje_traslape, traslape_con_otras
+        encimada = traslape_con_otras(parcela.usuario_id, forma.wkt, excluir_id=parcela.id)
+        if encimada:
+            return jsonify(mensaje_traslape(encimada)), 409
         parcela.geom = f"SRID=4326;{forma.wkt}"
         parcela.centroide = f"SRID=4326;{forma.centroid.wkt}"
         area_ha = calcular_area_ha(nueva_geom)
@@ -1975,6 +1987,12 @@ def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
         raise ErrorFila("Sin permisos para restaurar esta parcela", 403)
     if parcela.deleted_at is None:
         raise ErrorFila("Esta parcela no está eliminada", 400)
+    # Mientras estuvo en la papelera pudo trazarse otra encima: restaurarla
+    # sería meter por la puerta de atrás lo que el alta impide.
+    from app.gis.traslape import mensaje_traslape, traslape_de_parcela
+    encimada = traslape_de_parcela(parcela)
+    if encimada:
+        raise ErrorFila(mensaje_traslape(encimada, "restaurarla")["error"], 409)
 
     parcela.deleted_at = None
     log_accion(

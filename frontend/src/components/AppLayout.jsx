@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { IonContent, IonPage, IonRefresher, IonRefresherContent, IonHeader, IonToolbar, IonTitle, IonIcon, IonProgressBar } from '@ionic/react';
-import { refreshOutline } from 'ionicons/icons';
+import { IonContent, IonPage, IonRefresher, IonProgressBar } from '@ionic/react';
+import Actualizar from './bits/Actualizar';
 import PanelDeBusqueda from './PanelDeBusqueda';
-import AppHeader from './AppHeader';
 import AvisoUbicacion from './AvisoUbicacion';
+import AppHeader from './AppHeader';
 import AvisoMantenimientoProximo from './AvisoMantenimientoProximo';
 import LimiteDeError from './LimiteDeError';
 import RefreshButton from './ui/RefreshButton';
@@ -64,12 +64,49 @@ const PAUSA_REARME_MS = 500;
  * Devuelve el estado del gesto para poder pintar un aviso — a diferencia del
  * `IonRefresherContent` táctil, aquí no hay ningún indicador nativo del que
  * colgarse. */
+const MOSTRAR_HECHO_MS = 900;
+
+/** El mismo aviso para el DEDO: el `IonRefresher` hace el gesto (y sus
+ * eventos dicen cuánto se ha tirado); el aviso es bits/Actualizar. Ionic no
+ * avisa cuando se suelta sin llegar al umbral, así que al levantar el dedo,
+ * si no arrancó la recarga, se apaga. */
+function useTirarParaActualizar(onRefresh) {
+    const [aviso, setAviso] = useState({ estado: 'inactivo', progreso: 0 });
+    const alEmpezar = () => {
+        setAviso({ estado: 'tirando', progreso: 0 });
+        document.addEventListener('touchend', () => {
+            setTimeout(() => setAviso((a) => (a.estado === 'tirando' || a.estado === 'listo' ? { estado: 'inactivo', progreso: 0 } : a)), 80);
+        }, { once: true, passive: true });
+    };
+    const alTirar = async (e) => {
+        const p = await e.target.getProgress?.();
+        if (typeof p !== 'number') return;
+        setAviso((a) => (a.estado === 'cargando' || a.estado === 'hecho' ? a : { estado: p >= 1 ? 'listo' : 'tirando', progreso: p }));
+    };
+    const alRecargar = (e) => {
+        setAviso({ estado: 'cargando', progreso: 1 });
+        const fin = e.detail.complete.bind(e.detail);
+        onRefresh({
+            ...e,
+            detail: {
+                ...e.detail,
+                complete: () => {
+                    fin();
+                    setAviso({ estado: 'hecho', progreso: 1 });
+                    setTimeout(() => setAviso((a) => (a.estado === 'hecho' ? { estado: 'inactivo', progreso: 0 } : a)), MOSTRAR_HECHO_MS);
+                },
+            },
+        });
+    };
+    return { aviso, alEmpezar, alTirar, alRecargar };
+}
+
 function useRuedaParaActualizar(hostRef, onRefresh) {
     const alDisparoRef = useRef(onRefresh);
     useEffect(() => { alDisparoRef.current = onRefresh; }, [onRefresh]);
     const activo = Boolean(onRefresh);
 
-    // 'inactivo' | 'tirando' | 'cargando'
+    // 'inactivo' | 'tirando' | 'cargando' | 'hecho'
     const [estado, setEstado] = useState('inactivo');
     const [progreso, setProgreso] = useState(0); // 0..1, solo mientras 'tirando'
 
@@ -89,7 +126,7 @@ function useRuedaParaActualizar(hostRef, onRefresh) {
         const soltar = () => {
             acumulado = 0;
             disparado = false;
-            setEstado((e) => (e === 'cargando' ? e : 'inactivo'));
+            setEstado((e) => (e === 'cargando' || e === 'hecho' ? e : 'inactivo'));
             setProgreso(0);
         };
 
@@ -123,7 +160,12 @@ function useRuedaParaActualizar(hostRef, onRefresh) {
                     setProgreso(1);
                     Promise.resolve(
                         alDisparoRef.current({
-                            detail: { complete: () => setEstado((e) => (e === 'cargando' ? 'inactivo' : e)) },
+                            detail: {
+                                complete: () => {
+                                    setEstado((e) => (e === 'cargando' ? 'hecho' : e));
+                                    setTimeout(() => setEstado((e) => (e === 'hecho' ? 'inactivo' : e)), MOSTRAR_HECHO_MS);
+                                },
+                            },
                         }),
                     ).catch(() => setEstado('inactivo'));
                 }
@@ -167,11 +209,8 @@ function useRuedaParaActualizar(hostRef, onRefresh) {
 // del AppHeader al hacer scroll — el "Collapsible Large Title" nativo de iOS
 // (UINavigationController). Por defecto sigue a `pageHead`: si una página no
 // quiere encabezado grande en escritorio (p. ej. el mapa, pageHead={false}),
-// tampoco lo quiere en móvil. Es 100% nativo de Ionic (IonHeader
-// collapse="condense" + IonTitle size="large"): Ionic mismo detecta que no
-// está en modo iOS y no hace nada — por eso se oculta aparte en Android
-// (theme/material.css) para no dejarlo como un título grande duplicado y
-// estático. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md.
+// tampoco lo quiere en móvil. Solo en la piel iOS (bits/Cabecera.css): en
+// Material el título va en la barra. Ver docs/SISTEMA-DE-DISENO-REFERENCIA.md.
 const AppLayout = ({
     title,
     children,
@@ -208,6 +247,12 @@ const AppLayout = ({
         if (contentRef) contentRef.current = el;
     };
     const { estado: estadoRueda, progreso: progresoRueda } = useRuedaParaActualizar(internoRef, onRefresh);
+    const tirar = useTirarParaActualizar(onRefresh);
+    // Un solo aviso para los dos gestos: el del dedo si está en curso, si no
+    // el de la rueda.
+    const aviso = tirar.aviso.estado !== 'inactivo'
+        ? tirar.aviso
+        : { estado: estadoRueda === 'tirando' && progresoRueda >= 1 ? 'listo' : estadoRueda, progreso: progresoRueda };
 
     return (
     <IonPage>
@@ -228,38 +273,27 @@ const AppLayout = ({
             // (desktop-nav.css); sin scroll (el mapa) va entero por debajo.
             className={scrollY === false ? undefined : 'contenido-bajo-dock'}
         >
-            {/* Pull-to-refresh nativo: debe ir como primer hijo de IonContent.
-                `disabled` con mouse/trackpad (puntero fino) — ver el porqué
-                largo junto a `usaMousePrimario` arriba. En táctil sigue tal
-                cual. */}
+            {/* Pull-to-refresh: el GESTO es el de Ionic (debe ir como primer
+                hijo de IonContent), el AVISO es propio (bits/Actualizar, debajo).
+                Sin `IonRefresherContent`: con él Ionic pinta su spinner, y el
+                aviso del kit ya dice cuánto falta, cuándo soltar y cuándo
+                terminó. Sin él, Ionic hace el tirón "físico" (la página baja
+                con el dedo) y deja el hueco para el aviso. `disabled` con
+                mouse/trackpad — ver `usaMousePrimario` arriba; ahí manda la
+                rueda. */}
             {onRefresh && (
-                <IonRefresher slot="fixed" onIonRefresh={onRefresh} disabled={usaMousePrimario()}>
-                    <IonRefresherContent
-                        pullingText="Desliza para actualizar"
-                        refreshingSpinner="crescent"
-                        refreshingText="Actualizando..."
-                    />
-                </IonRefresher>
+                <IonRefresher
+                    slot="fixed"
+                    disabled={usaMousePrimario()}
+                    onIonStart={tirar.alEmpezar}
+                    onIonPull={tirar.alTirar}
+                    onIonRefresh={tirar.alRecargar}
+                />
             )}
 
-            {/* Aviso del gesto de RUEDA (mouse/trackpad) — el `IonRefresher`
-                de arriba ya trae su propio indicador nativo, pero va
-                `disabled` justo para este caso (ver `usaMousePrimario`), así
-                que sin esto el gesto de rueda no avisaba nada: reportado
-                tal cual: "no sale el spinner como sale en mobile". `slot=
-                "fixed"` lo posiciona igual que el refresher/FAB, flotando
-                sobre el contenido sin desplazarse con el scroll. */}
-            {onRefresh && estadoRueda !== 'inactivo' && (
-                <div slot="fixed" className="rueda-actualizar-aviso" data-cargando={estadoRueda === 'cargando'}>
-                    <IonIcon
-                        icon={refreshOutline}
-                        className={estadoRueda === 'cargando' ? 'lq-spin' : undefined}
-                        style={estadoRueda === 'tirando' ? { transform: `rotate(${progresoRueda * 180}deg)` } : undefined}
-                        aria-hidden="true"
-                    />
-                    <span>{estadoRueda === 'cargando' ? 'Actualizando...' : 'Sigue para actualizar'}</span>
-                </div>
-            )}
+            {/* El aviso, para el dedo y para la rueda. `slot="fixed"`: flota
+                sobre el contenido sin desplazarse con él. */}
+            {onRefresh && <Actualizar slot="fixed" estado={aviso.estado} progreso={aviso.progreso} />}
 
             {/* Aviso de mantenimiento próximo: mismo motivo que el de
                 ubicación (justo abajo) para vivir aquí y no a nivel de
@@ -281,37 +315,23 @@ const AppLayout = ({
                 mapa (ver AvisoMantenimientoProximo.css). */}
             <AvisoMantenimientoProximo flotante={!scrollY} />
 
-            {/* Aviso de ubicación: DENTRO de IonContent y arriba del todo, no
-                a nivel de app. Antes vivía fuera de cualquier layout (fixed en
-                App.jsx) y el `position: sticky` no tenía de qué colgar — el
-                scroll real ocurre dentro del shadow DOM de `ion-content`, no
-                en el documento, así que la tarjeta se quedaba clavada en el
-                viewport en vez de pegarse al borde superior del contenido al
-                bajar. Aquí sí es parte del flujo de la página: se decide sola
-                en qué rutas aparece (ver su `RUTAS_CON_AVISO`), y al vivir
-                dentro del contenido hereda igual que el resto de la pantalla
-                la escala de texto y el alto contraste de Preferencias. */}
+            {/* El banner de ubicación, en las pantallas donde cambia algo
+                (ver su `RUTAS_CON_AVISO`). Vive DENTRO del contenido para que
+                su `position: sticky` tenga de qué colgar y herede la escala de
+                texto y el alto contraste. En el mapa grande la pregunta es la
+                hoja de components/PreguntaUbicacion.jsx. */}
             <AvisoUbicacion />
 
-            {/* Título grande (móvil, oculto en escritorio y en Android — ver
-                arriba). Debe vivir DENTRO de IonContent para que Ionic lo
-                encuentre y anime el colapso.
-                --background: var(--ion-background-color) — el título grande
-                NO es una card (§2 del sistema de diseño: el fondo por defecto
-                es --ion-background-color y las cards, en --surface-solid,
-                quedan RAISED encima). Sin esto, el toolbar cae al token de
-                fondo de toolbar por defecto de Ionic, que no coincide con el
-                fondo de página: se veía como una franja aparte pegada al
-                contenido en vez de fundirse con él (patrón nativo de iOS: el
-                título grande vive sobre el fondo de la página, no en una
-                barra de color distinto). */}
-            {largeTitle && (
-                <IonHeader collapse="condense" className="app-header-condense">
-                    <IonToolbar style={{ '--background': 'var(--ion-background-color)' }}>
-                        <IonTitle size="large">{title}</IonTitle>
-                    </IonToolbar>
-                </IonHeader>
-            )}
+            {/* Título grande de la piel iOS (el "Large Title" de
+                UINavigationController): vive en el contenido y, al pasar por
+                debajo de la cabecera, el título chico de ésta aparece
+                (bits/Cabecera). Antes era el `IonHeader collapse="condense"`
+                de Ionic, que exige su `IonToolbar` + `IonTitle` en las dos
+                cabeceras; la cabecera ya no los usa. Oculto en Material y en
+                escritorio (Cabecera.css, desktop-nav.css): allí el título va
+                en la barra y en el encabezado de página. `aria-hidden`: el
+                título que se anuncia es el de la cabecera, no dos veces. */}
+            {largeTitle && <h1 className="titulo-grande" aria-hidden="true">{title}</h1>}
 
             {/* Encabezado de página para escritorio: título grande + búsqueda.
                 Oculto en móvil (.desktop-page-head en CSS). */}

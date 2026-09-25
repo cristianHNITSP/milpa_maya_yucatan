@@ -230,12 +230,10 @@
     overflow: hidden;
     min-height: 0;
     opacity: 1;
-    filter: blur(0);
     transform: scale(1);
     transform-origin: top center;
     transition:
         opacity var(--lq-dur-out, 0.32s) ease,
-        filter var(--lq-dur-out, 0.32s) ease,
         transform var(--lq-dur-out, 0.32s) ease;
 }
 
@@ -248,7 +246,6 @@
 
 .aviso-ubicacion--saliendo > * {
     opacity: 0;
-    filter: blur(4px);
     transform: scale(0.97);
 }
 

@@ -25,10 +25,8 @@
 }
 
 /* ── El cambio de pantalla, en vocabulario liquid glass ──────────────────────
-   El formulario que entra no se limita a aparecer: cuaja. Opacidad + escala +
-   desenfoque, la receta de §11, con el mismo `--fx-blur` que usa
-   liquid-glass.css (y que vale 0 en alto contraste, así que respetarlo no es
-   opcional) y la misma duración `--lq-dur-in`.
+   El formulario que entra no se limita a aparecer: sube un poco y aparece,
+   la receta de §11, con la misma duración `--lq-dur-in`.
 
    Va con `transition` y no con `animation`, a diferencia del resto de entradas
    de la app, por un motivo concreto de esta pantalla: los dos formularios
@@ -47,12 +45,10 @@
        solo `opacity: 0` seguiría capturando clics encima del que sí se ve. */
     opacity: 0;
     visibility: hidden;
-    transform: scale(0.97);
-    filter: blur(var(--fx-blur, 6px));
+    transform: translateY(10px) scale(0.99);
     transition:
         opacity var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
         transform var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
-        filter var(--lq-dur-out, 0.3s) var(--lq-out, cubic-bezier(0.4, 0, 1, 1)),
         visibility 0s linear var(--lq-dur-out, 0.3s);
 }
 
@@ -61,13 +57,11 @@
     opacity: 1;
     visibility: visible;
     transform: scale(1);
-    filter: blur(0);
     transition:
         opacity var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)),
         /* Curva con sobrepaso SOLO en la escala: la pieza se pasa un pelo y
            vuelve. En la opacidad no, que parpadearía. */
         transform var(--lq-dur-in, 0.55s) cubic-bezier(0.34, 1.4, 0.64, 1),
-        filter var(--lq-dur-in, 0.55s) var(--lq-in, cubic-bezier(0.22, 0.61, 0.36, 1)),
         visibility 0s;
 }
 
@@ -174,19 +168,16 @@
     @keyframes acceso-marca-cuaja {
         0% {
             opacity: 0;
-            transform: scale(0.94);
-            filter: blur(var(--fx-blur, 6px));
+            transform: translateY(10px);
         }
 
         60% {
             opacity: 1;
             transform: scale(1.008);
-            filter: blur(0);
         }
 
         100% {
             transform: scale(1);
-            filter: blur(0);
         }
     }
 

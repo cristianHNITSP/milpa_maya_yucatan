@@ -193,3 +193,32 @@ body.ax-reduce-motion [data-sileo-viewport] *::after {
     animation-duration: 0s !important;
     transition-duration: 0s !important;
 }
+
+/* ── El título que cambia dentro de la píldora, sin desenfoque ───────────────
+   Sileo cambia el título ("Guardando" → "Guardado") enfocando uno y
+   desenfocando el otro 6 px. Es texto quieto que se reemplaza: como en el
+   resto de la app, rueda (el nuevo sube, el viejo se va hacia arriba) en vez
+   de verse borroso (§11). Animaciones propias con otro nombre: redefinir las
+   suyas dependería del orden en que se cargan las hojas. */
+[data-sileo-viewport] [data-sileo-header-inner][data-layer="current"] {
+    animation-name: simdes-sileo-titulo-entra;
+}
+
+[data-sileo-viewport] [data-sileo-header-inner][data-exiting="true"] {
+    animation-name: simdes-sileo-titulo-sale;
+}
+
+[data-sileo-viewport] [data-sileo-header-inner][data-layer="current"]:not(:only-child),
+[data-sileo-viewport] [data-sileo-header-inner][data-exiting="true"] {
+    will-change: opacity, transform;
+}
+
+@keyframes simdes-sileo-titulo-entra {
+    from { opacity: 0; transform: translateY(40%); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes simdes-sileo-titulo-sale {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(-40%); }
+}

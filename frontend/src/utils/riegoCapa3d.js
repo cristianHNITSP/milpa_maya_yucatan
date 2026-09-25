@@ -22,7 +22,7 @@ import { perfEvento } from './perfLog';
 import { vectoresDeCamara } from './arbolesImpostores';
 import { ESTILOS_RIEGO, HALO_RIEGO, lineasDeRiego } from './riegoLineas';
 import { piezasDelTrazado } from './equipoPiezas';
-import { modeloDePieza, discoMojado, goteros, vastago, soltarModelo, ajustarAlZoom, soltarTexturasEquipo } from './equipoModelos3d';
+import { modeloDePieza, discoMojado, goteros, chorros, barridoMojado, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
 import { perfilDeCultivo } from './cultivosSurcos';
 
@@ -117,6 +117,82 @@ export class CapaRiego3D {
         this._dcha = new THREE.Vector3();
         this._arriba = new THREE.Vector3();
         this._ojo = new THREE.Vector3();
+        // Qué grupos se ven (el filtro del hub, ver MapView.jsx). Ausente =
+        // visible: el filtro solo APAGA lo que se le pide.
+        this._visibles = {};
+        this._cuadro = 0;
+    }
+
+    /** `{ tuberia, cable, cinta, equipo, aspersores, goteros }` en `false`
+     *  para ocultar ese grupo. */
+    setVisibles(visibles) {
+        this._visibles = visibles ?? {};
+        this.map?.triggerRepaint();
+    }
+
+    _grupoDe(obj) {
+        const t = obj.userData?.tipo;
+        if (t === 'aspersor' || t === 'disco' || t === 'chorro' || t === 'barrido') return 'aspersores';
+        if (t === 'gotero') return 'goteros';
+        return 'equipo';
+    }
+
+    /**
+     * La pieza 3D que hay bajo un punto de la PANTALLA (px CSS), o null.
+     *
+     * El globo que nombra cada pieza preguntaba a las capas planas de
+     * MapLibre (`queryRenderedFeatures`), que con relieve están a opacidad 0
+     * y NO coinciden con lo que se ve: el modelo sube desde su punto en el
+     * suelo, crece hasta su mínimo en píxeles y el aspersor asoma sobre el
+     * dosel; el icono plano, invisible, se queda en el suelo y encima puede
+     * no estar colocado (colisión de símbolos). De ahí "a veces sale y a
+     * veces no". Aquí se pregunta a LO QUE SE DIBUJA: la caja de cada modelo
+     * proyectada con la misma cámara del último cuadro. Gana la más cercana.
+     */
+    piezaEn(punto, holguraPx = 4) {
+        if (!this._piezas3d?.length || !this.camera || !this.map) return null;
+        const lienzo = this.map.getCanvas();
+        const w = lienzo.clientWidth || 1;
+        const h = lienzo.clientHeight || 1;
+        const pm = this.camera.projectionMatrix;
+        const caja = new THREE.Box3();
+        const v = new THREE.Vector4();
+        let mejor = null;
+        for (const obj of this._piezas3d) {
+            const props = obj.userData?.props;
+            if (!props || !obj.visible) continue;
+            obj.updateMatrixWorld(true);
+            caja.setFromObject(obj);
+            if (caja.isEmpty()) continue;
+            let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity; let wMin = Infinity;
+            let delante = true;
+            for (let i = 0; i < 8; i++) {
+                v.set(i & 1 ? caja.max.x : caja.min.x, i & 2 ? caja.max.y : caja.min.y,
+                      i & 4 ? caja.max.z : caja.min.z, 1).applyMatrix4(pm);
+                if (v.w <= 0) { delante = false; break; }
+                const sx = ((v.x / v.w + 1) / 2) * w;
+                const sy = ((1 - v.y / v.w) / 2) * h;
+                x0 = Math.min(x0, sx); x1 = Math.max(x1, sx);
+                y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+                wMin = Math.min(wMin, v.w);
+            }
+            if (!delante) continue;
+            if (punto.x < x0 - holguraPx || punto.x > x1 + holguraPx
+                || punto.y < y0 - holguraPx || punto.y > y1 + holguraPx) continue;
+            // Gana la pieza a cuyo CENTRO se apunta, medido en su propio
+            // tamaño, y no la más cercana a la cámara: los carteles de la
+            // bomba y el controlador se solapan en pantalla con sus bordes
+            // transparentes, y apuntando a la bomba salía "Controlador"
+            // (medido en el arnés). A igualdad, la de delante.
+            const cx = (x0 + x1) / 2;
+            const cy = (y0 + y1) / 2;
+            const medio = Math.max(8, Math.hypot(x1 - x0, y1 - y0) / 2);
+            const d = Math.hypot(punto.x - cx, punto.y - cy) / medio;
+            if (!mejor || d < mejor.d - 0.05 || (Math.abs(d - mejor.d) <= 0.05 && wMin < mejor.w)) {
+                mejor = { d, w: wMin, props, lngLat: obj.userData.lngLat };
+            }
+        }
+        return mejor ? { props: mejor.props, lngLat: mejor.lngLat } : null;
     }
 
     onAdd(map, gl) {
@@ -138,6 +214,8 @@ export class CapaRiego3D {
         const canvas = this.map?.getCanvas();
         canvas?.removeEventListener('webglcontextlost', this._onLost);
         canvas?.removeEventListener('webglcontextrestored', this._onRestored);
+        clearTimeout(this._cuadro);
+        this._cuadro = 0;
         this._soltar();
         this.renderer?.dispose();
     }
@@ -175,6 +253,8 @@ export class CapaRiego3D {
             soltarModelo(g);
         }
         this._piezas3d = [];
+        this._chorros = null;
+        this._cabezal = null;
     }
 
     _material(color, ancho, opacidad, guion, rayosX) {
@@ -259,6 +339,7 @@ export class CapaRiego3D {
      */
     _construirPiezas(datos, local) {
         this._piezas3d = [];
+        this._cabezal = null;
         const piezas = piezasDelTrazado(datos?.equipo, datos?.emisores);
         // Hacia dónde mira el arreglo: su FRENTE (el borde bajo, por donde
         // salen los cables) apunta al pozo, que es la dirección en la que
@@ -266,6 +347,7 @@ export class CapaRiego3D {
         // el terreno: al rodearlo se ve el canto y la espalda.
         const bomba = piezas.find((p) => p.tipo === 'bomba');
         const bombaXZ = bomba ? local(bomba.lngLat) : null;
+        const aspersores = [];
         for (const pieza of piezas) {
             const [x, z] = local(pieza.lngLat);
             // ── El aspersor va SOBRE el cultivo, no dentro ──────────────
@@ -273,14 +355,15 @@ export class CapaRiego3D {
             // Reportado: "dimensioné con aspersores y simplemente no salen
             // en el mapa". Salían — a 0.85 m del suelo, dentro de un maíz
             // de 2.2 m dibujado en 3D, con su disco de riego a ras de
-            // tierra bajo las matas. Como en el campo: el aspersor se monta
-            // en un vástago que asoma por encima del dosel, y lo que moja
-            // cae sobre el dosel. La altura sale del perfil del cultivo que
-            // riega (cultivosSurcos.js, el mismo que dibuja las matas).
+            // tierra bajo las matas. Como en el campo: la cabeza asoma por
+            // encima del dosel (su dibujo ya trae el vástago; el tubo 3D que
+            // lo sostenía se quitó por inútil), y lo que moja cae sobre el
+            // dosel. La altura sale del perfil del cultivo que riega
+            // (cultivosSurcos.js, el mismo que dibuja las matas).
             const altoCultivo = pieza.tipo === 'aspersor'
                 ? (perfilDeCultivo(pieza.cultivo || '').alto || 0) : 0;
             // Las matas varían hasta +14 % sobre el perfil (cultivosSurcos):
-            // el vástago pasa a la más alta, y medio metro más.
+            // la cabeza pasa a la más alta, con medio metro de aire.
             const yBase = pieza.tipo === 'aspersor' ? altoCultivo * 1.15 + 0.5 : 0;
             // Lo que moja, PRIMERO: va tumbado y sin escribir profundidad,
             // así que tiene que dibujarse antes que la pieza.
@@ -291,15 +374,25 @@ export class CapaRiego3D {
                 disco.frustumCulled = false;
                 this.scene.add(disco);
                 this._piezas3d.push(disco);
-            }
-            if (yBase > 0) {
-                const tubo = vastago(yBase);
-                tubo.position.set(x, tubo.position.y, z);
-                tubo.frustumCulled = false;
-                this.scene.add(tubo);
-                this._piezas3d.push(tubo);
+                // La franja que se está mojando ahora, girando con el chorro.
+                const fase = (aspersores.length * 2.399963) % (Math.PI * 2);
+                const barrido = barridoMojado(pieza.radio, fase);
+                barrido.position.set(x, altoCultivo + 0.07, z);
+                barrido.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
+                this.scene.add(barrido);
+                this._piezas3d.push(barrido);
             }
             const modelo = modeloDePieza(pieza);
+            // El agua sale del CABEZAL del modelo (su altura la sabe el
+            // modelo, ver equipoModelos3d.js::modeloDePieza), no de un número
+            // fijo que dejaba el chorro saliendo del vástago.
+            if (pieza.tipo === 'aspersor' && pieza.radio) {
+                aspersores.push({
+                    x, z, radio: pieza.radio, ySuelo: altoCultivo + 0.1,
+                    yCabeza: yBase + (modelo?.userData.altoCabezalM ?? 0.35),
+                });
+                if (modelo) this._cabezal = modelo;
+            }
             if (!modelo) continue;
             modelo.position.set(x, yBase, z);
             if (modelo.userData.fijo && bombaXZ) {
@@ -307,8 +400,20 @@ export class CapaRiego3D {
                 modelo.rotation.y = Math.atan2(bombaXZ[0] - x, bombaXZ[1] - z);
             }
             modelo.frustumCulled = false;
+            // Para el globo: qué es (el rasgo del backend) y dónde está.
+            modelo.userData.props = pieza.props ?? { tipo: pieza.tipo, etiqueta: pieza.etiqueta };
+            modelo.userData.lngLat = pieza.lngLat;
             this.scene.add(modelo);
             this._piezas3d.push(modelo);
+        }
+        const agua = chorros(aspersores);
+        if (agua) {
+            agua.renderOrder = 50;
+            this.scene.add(agua);
+            this._piezas3d.push(agua);
+            this._chorros = agua;
+        } else {
+            this._chorros = null;
         }
         // Los goteros de las cintas, como geometría — un símbolo de MapLibre
         // no prueba profundidad y salía encima de los árboles que lo tapan.
@@ -347,8 +452,11 @@ export class CapaRiego3D {
         // Mismo crecimiento con el zoom que tenían las capas `line`
         // (interpolación 14 → 19) y las cintas solo desde z18.
         const escalaZoom = Math.max(0.4, Math.min(1, 0.4 + ((zoom - 14) / 5) * 0.6));
+        const vis = this._visibles;
+        const claveVisible = { cinta: 'cinta', tuberia: 'tuberia', tuberiaSupuesta: 'tuberia', cable: 'cable' };
         for (const m of this._mallas) {
-            m.visible = m.userData.clave !== 'cinta' || zoom >= 18;
+            m.visible = (m.userData.clave !== 'cinta' || zoom >= 18)
+                && vis[claveVisible[m.userData.clave]] !== false;
             m.material.uniforms.uViewport.value.set(vw / 2, vh / 2);
             m.material.uniforms.uAncho.value = (m.userData.anchoCss * escalaZoom * razon) / 2;
         }
@@ -373,6 +481,38 @@ export class CapaRiego3D {
             // móviles", reportado.
             const mPorPx = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
             ajustarAlZoom(this._piezas3d, this._ojo, mPorPx, this._dcha, this._arriba);
+        }
+        // Qué grupos de piezas se ven (filtro del hub).
+        for (const obj of this._piezas3d ?? []) obj.visible = vis[this._grupoDe(obj)] !== false;
+
+        // ── El agua, en movimiento ──────────────────────────────────────
+        //
+        // Con `prefers-reduced-motion` o la pestaña oculta el reloj se queda
+        // quieto (los chorros se ven, no se mueven). Si no, la escena pide su
+        // siguiente cuadro a 24 por segundo MIENTRAS haya chorros a la vista:
+        // lejos no se distinguen las gotas y no se gasta nada.
+        if (this._chorros) {
+            const quieto = document.hidden
+                || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            const t = quieto ? 0.6 : performance.now() / 1000;
+            const u = this._chorros.material.uniforms;
+            u.uTiempo.value = t;
+            u.uPx.value = Math.max(3, Math.min(7, (zoom - 14) * 1.2)) * razon;
+            // Todos los aspersores crecen igual (mismo ancho y mismo mínimo en
+            // píxeles), así que basta con mirar uno.
+            const c = this._cabezal;
+            u.uAlza.value = c ? (c.userData.altoCabezalM ?? 0) * (c.scale.y - 1) : 0;
+            for (const obj of this._piezas3d) {
+                if (obj.userData.tipo !== 'barrido') continue;
+                // Mismo ángulo que las gotas que están cayendo AHORA (salieron
+                // hace un vuelo): ver `VERT_CHORRO`. El sector, en el plano
+                // XZ tumbado, avanza al revés que el ángulo del shader.
+                obj.rotation.y = -((t - VUELO_S) * GIRO_RAD_S + obj.userData.fase);
+            }
+            const aLaVista = this._chorros.visible && zoom >= 16;
+            if (!quieto && aLaVista && !this._cuadro) {
+                this._cuadro = setTimeout(() => { this._cuadro = 0; this.map?.triggerRepaint(); }, 1000 / 24);
+            }
         }
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);

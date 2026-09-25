@@ -4,9 +4,7 @@ import { useEscenario } from '../context/EscenarioContext.jsx';
 import { pedirRegistro } from '../utils/accesoInicial';
 import { useAuth } from '../context/AuthContext';
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '../utils/escenarios';
-import {
-    IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonFooter, useIonAlert,
-} from '@ionic/react';
+import { IonModal, IonToolbar, IonIcon, IonContent, IonFooter, useIonAlert } from '@ionic/react';
 import {
     close,
     chevronDown,
@@ -44,6 +42,7 @@ import LimiteDeError from './LimiteDeError';
 import QueEsEsto from './QueEsEsto';
 import KpiCard, { RejillaKpi } from './KpiCard';
 import Boton from './bits/Boton';
+import Cabecera from './bits/Cabecera';
 import LatticeLoader from './bits/LatticeLoader';
 import SlingButton from './bits/SlingButton';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
@@ -490,10 +489,12 @@ function EquiposPorZonas({ resumen, escenario, abierto }) {
                             <Renglon lines="none">
                                 <Rotulo className="ion-text-wrap">
                                     <Nota>
-                                        {linea
+                                        {linea && (linea.bomba_caudal_min_m3h == null || linea.bomba_carga_min_m == null || linea.potencia_fv_kwp == null)
+                                            ? `El cálculo de la Zona ${numero} está incompleto. Vuelve a calcular para ver la bomba, los paneles y el controlador que pide.`
+                                            : linea
                                             ? `Para la Zona ${numero} se requiere una bomba que dé al menos `
-                                              + `${linea.bomba_caudal_min_m3h ?? '—'} m³/h a ${linea.bomba_carga_min_m ?? '—'} m, `
-                                              + `paneles por ${linea.potencia_fv_kwp ?? '—'} kWp y su controlador`
+                                              + `${linea.bomba_caudal_min_m3h} m³/h a ${linea.bomba_carga_min_m} m, `
+                                              + `paneles por ${linea.potencia_fv_kwp} kWp y su controlador`
                                               + (linea.costo_total_mxn != null
                                                   ? `. Estimado de la zona: $${Math.round(linea.costo_total_mxn).toLocaleString('es-MX')} MXN.`
                                                   : '.')
@@ -519,8 +520,8 @@ function EquiposPorZonas({ resumen, escenario, abierto }) {
                     <SeccionTitulo><Rotulo>En total</Rotulo></SeccionTitulo>
                     <Renglon lines="none">
                         <Rotulo className="ion-text-wrap">
-                            {`${compra.totales.bombas} bombas y ${compra.totales.controladores} controladores, `
-                             + `${compra.totales.potencia_fv_kwp ?? '—'} kWp de paneles`}
+                            {`${compra.totales.bombas} bombas y ${compra.totales.controladores} controladores`
+                             + (compra.totales.potencia_fv_kwp != null ? `, ${compra.totales.potencia_fv_kwp} kWp de paneles` : '')}
                             <Nota>
                                 {compra.totales.costo_total_mxn != null
                                     ? ` · unos $${Math.round(compra.totales.costo_total_mxn).toLocaleString('es-MX')} MXN`
@@ -1537,13 +1538,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // abrirse rápido".
             keepContentsMounted
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>
+            <Cabecera
+                variante="hoja"
+                titulo={(
+                    <>
                         {parcela.nombre}
                         <span className="modal-parcela__numero">#{numeroCorto}</span>
-                    </IonTitle>
-                    <IonButtons slot="end">
+                    </>
+                )}
+                fin={(
+                    <>
                         {onEditar && (
                             <Boton variante="claro" icono={createOutline} onClick={onEditar} aria-label="Editar la parcela" />
                         )}
@@ -1555,9 +1559,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             aria-label="Eliminar parcela"
                         />
                         <Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+                    </>
+                )}
+            />
 
             <IonContent>
                 {/* Ubicación (mapa estático) */}
@@ -2772,16 +2776,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     <IonModal isOpen={verReferencias}
                               className="modal-referencias"
                               onDidDismiss={() => setVerReferencias(false)}>
-                        <IonHeader>
-                            <IonToolbar>
-                                <IonTitle>Equipos que cumplen</IonTitle>
-                                <IonButtons slot="end">
-                                    <Boton variante="claro" onClick={() => setVerReferencias(false)}>
-                                        Listo
-                                    </Boton>
-                                </IonButtons>
-                            </IonToolbar>
-                        </IonHeader>
+                        <Cabecera
+                            variante="hoja"
+                            titulo="Equipos que cumplen"
+                            fin={<Boton variante="claro" onClick={() => setVerReferencias(false)}>Listo</Boton>}
+                        />
                         <IonContent>
                         {tieneVariasZonas ? (
                             <EquiposPorZonas

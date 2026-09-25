@@ -602,8 +602,12 @@ def seed():
     municipio_map: dict[str, int] = {}   # cvegeo → id
     nombre_map: dict[str, int] = {}      # nomgeo → id (para lookup de pozos)
     mun_created = 0
+    # La CLAVE de esta lista es solo la llave con la que casan los CSV de
+    # clima de este mismo archivo (irradiación, evaporación): 28 van cruzadas
+    # respecto a INEGI (ver scripts/cargar_limites_municipales.py). Por eso la
+    # fila existente se busca por NOMBRE, y al final se alinea la clave real.
     for cvegeo, cve_ent, cve_mun, nomgeo, cx, cy in MUNICIPIOS:
-        existing = Municipio.query.filter_by(cvegeo=cvegeo).first()
+        existing = Municipio.query.filter_by(nomgeo=nomgeo).first()
         if not existing:
             kwargs: dict = dict(estado_id=estado.id, cvegeo=cvegeo, cve_ent=cve_ent,
                                 cve_mun=cve_mun, nomgeo=nomgeo)
@@ -964,6 +968,17 @@ def seed():
             db.session.add(ur)
             usuarios_created += 1
     print(f"[13] Usuarios: {usuarios_created} creados, {len(USUARIOS)-usuarios_created} ya existían")
+
+    # ── 14. Clave INEGI y polígono de cada municipio, por su NOMBRE ─
+    # Al final: los datos de clima de arriba ya casaron con la clave interna
+    # de la lista. Ver scripts/cargar_limites_municipales.py.
+    import importlib.util
+    from pathlib import Path
+    ruta = Path(__file__).resolve().parent / "scripts" / "cargar_limites_municipales.py"
+    especificacion = importlib.util.spec_from_file_location("cargar_limites_municipales", ruta)
+    limites = importlib.util.module_from_spec(especificacion)
+    especificacion.loader.exec_module(limites)
+    print(f"[14] Municipios alineados con INEGI: {limites.alinear_con_inegi(db.session)}")
 
     db.session.commit()
     print("═" * 55)

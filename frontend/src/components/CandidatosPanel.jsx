@@ -196,7 +196,9 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     useEffect(() => {
         if (!enRevision) return;
         const menosMovimiento = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-        revisionRef.current?.scrollIntoView({ behavior: menosMovimiento ? 'auto' : 'smooth', block: 'start' });
+        // `nearest`: solo se mueve si el panel quedó FUERA de la vista, y lo
+        // justo para que asome; si ya se ve, la pantalla no se toca.
+        revisionRef.current?.scrollIntoView({ behavior: menosMovimiento ? 'auto' : 'smooth', block: 'nearest' });
     }, [enRevision]);
     // id (del producto real) → producto, SOLO para los candidatos de la
     // página actual que sugieren una actualización. No es un veredicto —

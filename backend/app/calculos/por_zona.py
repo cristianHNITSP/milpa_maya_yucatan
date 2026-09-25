@@ -345,11 +345,17 @@ def materiales_de(resultado: dict) -> dict:
         "marco_min_m": _f(asp.get("marco_min_m"), 1),
         "marco_max_m": _f(asp.get("marco_max_m"), 1),
         "alcance_m": _f(asp.get("alcance_m"), 1),
+        # Cuántos aspersores del catálogo cumplen: el alcance es la MEDIANA
+        # de ellos, y el documento lo dice para que no se lea como el de uno.
+        "aspersores_compatibles": len(asp.get("cumplen") or []) or None,
         "traslape": _f(asp.get("traslape"), 2),
         "cinta_m": _f(got.get("metros_necesarios"), 0),
         "cinta_rollos": got.get("rollos"),
         "separacion_cintas_m": _f(got.get("separacion_cintas_m"), 2),
         "separacion_goteros_m": _f(got.get("separacion_goteros_m"), 2),
+        # De dónde sale esa separación ('medida', 'preset'): el documento la
+        # dice, porque no vale lo mismo una elegida que una medida en campo.
+        "origen_separacion_goteros": got.get("origen_separacion_goteros"),
         "goteros": got.get("goteros"),
         "caudal_cinta_lph_m": _f(got.get("caudal_cinta_lph_m"), 2),
         "turnos": dist.get("sectores"),

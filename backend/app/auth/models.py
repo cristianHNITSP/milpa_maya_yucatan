@@ -143,6 +143,11 @@ class Usuario(db.Model):
         db.Integer, db.ForeignKey("gis.municipio.id"), nullable=True
     )
     ubicacion = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
+    # La decisión sobre compartir la ubicación ('aceptada'/'rechazada'; NULL =
+    # aún no se le preguntó) y cuándo se guardó el punto. Ver la migración
+    # b3e7a1c9d052.
+    ubicacion_decision = db.Column(db.String(16), nullable=True)
+    ubicacion_actualizada_en = db.Column(db.DateTime(timezone=True), nullable=True)
     avatar_url = db.Column(db.String(500), nullable=True)
 
     # ── Dimensionar sin cuenta ──────────────────────────────────────────
@@ -201,6 +206,15 @@ class Usuario(db.Model):
     roles = db.relationship("UsuarioRol", foreign_keys="UsuarioRol.usuario_id", back_populates="usuario")
     sesiones = db.relationship("Sesion", back_populates="usuario")
 
+    def _ubicacion_lnglat(self):
+        """[lng, lat] de `ubicacion`, o `None`."""
+        if self.ubicacion is None:
+            return None
+        from geoalchemy2.shape import to_shape
+
+        punto = to_shape(self.ubicacion)
+        return [round(punto.x, 6), round(punto.y, 6)]
+
     def _municipio_centro(self):
         """[lng, lat] del municipio del perfil, o `None`.
 
@@ -257,6 +271,13 @@ class Usuario(db.Model):
             # Yucatán entero aunque el usuario tuviera su municipio puesto,
             # y había que buscar el terreno entre 106.
             "municipio_centro": self._municipio_centro(),
+            # Dónde está la persona de verdad ([lng, lat]), si la compartió:
+            # el mapa abre ahí en cualquiera de sus dispositivos.
+            "ubicacion": self._ubicacion_lnglat(),
+            "ubicacion_decision": self.ubicacion_decision,
+            "ubicacion_actualizada_en": (
+                self.ubicacion_actualizada_en.isoformat() if self.ubicacion_actualizada_en else None
+            ),
             "avatar_url": self.avatar_url,
             "idioma": self.idioma,
             "zona_horaria": self.zona_horaria,

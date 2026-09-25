@@ -81,8 +81,16 @@ export default function ClickSpark() {
             if (!caja.width || !caja.height) medir();
             const color = colorDeToken(el ?? document.body, token);
             const inicio = performance.now();
+            // `x, y` son de la VENTANA; el lienzo no siempre empieza en su
+            // esquina: vive dentro de la pantalla, y con el panel de
+            // Preferencias abierto esa pantalla está empujada a la derecha.
+            // Sin esto la chispa salía corrida exactamente el ancho del panel
+            // (reportado: "se abre a una distancia que no tiene nada que ver
+            // con donde presioné"). Se mide en cada chispa: el empuje cambia
+            // sin que el lienzo cambie de tamaño.
+            const o = lienzo.getBoundingClientRect();
             for (let i = 0; i < CUANTAS; i++) {
-                chispas.push({ x, y, angulo: (2 * Math.PI * i) / CUANTAS, inicio, color });
+                chispas.push({ x: x - o.left, y: y - o.top, angulo: (2 * Math.PI * i) / CUANTAS, inicio, color });
             }
             if (!raf) raf = requestAnimationFrame(dibujar);
         };

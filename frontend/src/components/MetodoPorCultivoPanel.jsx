@@ -240,8 +240,8 @@ const MetodoPorCultivoPanel = forwardRef(({
                             método de riego.
                         </p>
                         <Nota>
-                            Para regar cada cultivo distinto —por ejemplo el maíz
-                            por aspersión y la calabaza por goteo— primero hay
+                            Para regar cada cultivo distinto, por ejemplo el maíz
+                            por aspersión y la calabaza por goteo, primero hay
                             que repartir los mecates: edita la parcela y pinta
                             qué se siembra en cada uno.
                         </Nota>

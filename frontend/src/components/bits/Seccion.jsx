@@ -132,14 +132,18 @@ export function Campo({ label, value, onIonInput, onIonChange, readOnly, classNa
     // (`aria-invalid`) y pinta el filo en peligro (Seccion.css). Sustituye a
     // las clases `ion-invalid ion-touched` de IonInput, que sobre un <input>
     // nativo no hacían nada.
-    // Solo con `onIonInput` el campo es controlado; con solo `onIonChange`
-    // (o sin nada) va suelto con su valor inicial, que es como se comporta
-    // IonInput — controlado sin `onChange` no dejaría escribir.
+    // Con `onIonInput` el campo es controlado; con solo `onIonChange` (o sin
+    // nada) va suelto con su valor inicial, que es como se comporta IonInput
+    // — controlado sin `onChange` no dejaría escribir. De SOLO LECTURA
+    // siempre controlado: nadie escribe en él, así que su valor solo puede
+    // venir de fuera, y suelto se quedaba en el del primer render (reportado:
+    // Mi perfil detectó "Progreso", lo guardó, y el campo seguía en "Sin
+    // municipio").
     const Etiqueta = multilinea ? 'textarea' : 'input';
     const control = (
         <Etiqueta
             className={`campo__entrada${multilinea ? ' campo__entrada--multilinea' : ''}`}
-            {...(onIonInput ? { value: value ?? '' } : { defaultValue: value ?? '' })}
+            {...(onIonInput || readOnly ? { value: value ?? '' } : { defaultValue: value ?? '' })}
             readOnly={readOnly}
             aria-invalid={error ? 'true' : undefined}
             rows={multilinea ? 3 : undefined}

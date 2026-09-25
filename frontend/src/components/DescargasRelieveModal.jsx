@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { presentarAviso, avisoOk, AVISO_DESCARTABLE } from '../utils/avisos';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent } from '@ionic/react';
+import Cabecera from './bits/Cabecera';
+import { IonModal, IonIcon, IonContent } from '@ionic/react';
 import {
     close,
     cloudDownloadOutline,
@@ -218,14 +219,11 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
 
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Descargas sin conexión</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+            <Cabecera
+                variante="hoja"
+                titulo="Descargas sin conexión"
+                fin={<Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />}
+            />
 
             <IonContent>
                 {espacio && (
@@ -249,13 +247,16 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                     ronda 150 MB. */}
                 <Seccion>
                     <SeccionTitulo>
-                        <Rotulo>El estado completo</Rotulo>
+                        <Rotulo>Mapas de todo el estado</Rotulo>
                     </SeccionTitulo>
                     {[
-                        { capa: 'dosel', icono: leafOutline, titulo: 'Vegetación (dosel y uso de suelo) — todo el estado' },
-                        { capa: 'ciudad3d', icono: businessOutline, titulo: 'Ciudad 3D — edificios, calles y agua' },
-                        { capa: 'negocios', icono: storefrontOutline, titulo: 'Negocios (DENUE de INEGI) — todo el estado' },
-                    ].map(({ capa, icono, titulo }, i, arr) => {
+                        // Nombre corto y qué trae, en dos líneas: el nombre dice
+                        // qué es y el detalle, qué incluye (§3.1: nada de "título —
+                        // alcance").
+                        { capa: 'dosel', icono: leafOutline, titulo: 'Vegetación', detalle: 'Dosel y uso de suelo' },
+                        { capa: 'ciudad3d', icono: businessOutline, titulo: 'Ciudad 3D', detalle: 'Edificios, calles y agua' },
+                        { capa: 'negocios', icono: storefrontOutline, titulo: 'Negocios', detalle: 'Directorio de negocios (DENUE, INEGI)' },
+                    ].map(({ capa, icono, titulo, detalle }, i, arr) => {
                         const info = estado[capa];
                         const descargando = info.progreso !== null;
                         // Pausada: hay progreso guardado de un intento anterior que se
@@ -271,6 +272,7 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                                 <IonIcon slot="start" icon={icono} color={pausada ? 'warning' : 'medium'} aria-hidden="true" />
                                 <Rotulo className="ion-text-wrap">
                                     {titulo}
+                                    <Nota className="ion-text-wrap" style={{ display: 'block' }}>{detalle}</Nota>
                                     {descargando ? (
                                         <StatusMark
                                             className="descarga-progreso"
@@ -286,9 +288,9 @@ const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
                                                     ? `Hay una versión nueva (${formatoMB(info.local)} guardado). Bórralo y vuelve a descargarlo, o actualízalo desde Avisos.`
                                                     : `Disponible sin conexión (${formatoMB(info.local)})`
                                                 : pausada
-                                                    ? `Pausada — ${Math.round(fraccionPausada * 100)}% (${formatoMB(info.pendiente.bytesRecibidos)} de ${formatoMB(info.pendiente.total)}). Toca para reanudar.`
+                                                    ? `Pausada en ${Math.round(fraccionPausada * 100)} % (${formatoMB(info.pendiente.bytesRecibidos)} de ${formatoMB(info.pendiente.total)}). Toca para reanudar.`
                                                     : info.remoto
-                                                        ? `${formatoMB(info.remoto)} — se descarga una vez, se actualiza cuando tú lo pidas`
+                                                        ? `${formatoMB(info.remoto)}. Se descarga una vez y se actualiza cuando tú lo pidas.`
                                                         : 'Calculando tamaño...'}
                                         </Nota>
                                     )}

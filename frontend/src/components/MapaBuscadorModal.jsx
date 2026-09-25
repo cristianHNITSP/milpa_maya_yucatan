@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
+import { IonModal, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
 import { close, locationOutline, businessOutline, starOutline, timeOutline, trashOutline } from 'ionicons/icons';
 import { buscarLugar } from '../utils/buscarLugar';
 import { obtenerRecientes, agregarReciente, borrarRecientes } from '../utils/busquedasRecientes';
 import LatticeLoader from './bits/LatticeLoader';
 import { Seccion, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
+import Cabecera from './bits/Cabecera';
 
 // Cuánto se espera tras la última tecla antes de disparar la búsqueda. Un
 // municipio se resuelve local e instantáneo (utils/buscarLugar.js), pero la
@@ -119,20 +120,17 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
 
     return (
         <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Buscar lugar</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" icono={close} onClick={onDidDismiss} />
-                    </IonButtons>
-                </IonToolbar>
-                <IonToolbar>
-                    {/* `debounce={0}` a propósito: ya se hace debounce A MANO
-                        más abajo (DEBOUNCE_MS), porque hace falta cancelar la
-                        petición de Nominatim en vuelo con AbortController, no
-                        solo retrasar el setState — el debounce nativo de
-                        IonSearchbar (ver DescargasRelieveModal, que sí lo usa
-                        tal cual) solo sirve cuando filtrar es síncrono/local. */}
+            <Cabecera
+                variante="hoja"
+                titulo="Buscar lugar"
+                fin={<Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />}
+                debajo={(
+                    /* `debounce={0}` a propósito: ya se hace debounce A MANO
+                       más abajo (DEBOUNCE_MS), porque hace falta cancelar la
+                       petición de Nominatim en vuelo con AbortController, no
+                       solo retrasar el setState — el debounce nativo de
+                       IonSearchbar (ver DescargasRelieveModal, que sí lo usa
+                       tal cual) solo sirve cuando filtrar es síncrono/local. */
                     <IonSearchbar
                         ref={searchbarRef}
                         value={texto}
@@ -140,8 +138,8 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                         placeholder="Municipio, pueblo, comisaría o coordenadas..."
                         debounce={0}
                     />
-                </IonToolbar>
-            </IonHeader>
+                )}
+            />
 
             <IonContent>
                 {/* Recientes: solo con el campo vacío — en cuanto hay texto,

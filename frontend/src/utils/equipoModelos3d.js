@@ -40,7 +40,7 @@
 // Por debajo de ese mínimo la pieza crece hasta él — de forma continua,
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
-import { lienzoDeSprite } from './spritesRiego';
+import { lienzoDeSprite, FRACCION_CABEZAL_ASPERSOR } from './spritesRiego';
 import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
 /**
@@ -58,7 +58,9 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // medía 10 y no se distinguía del maíz. Reportado: "los aspersores no salen".
 // Bomba y controlador subieron de 64/60 a 84/80: "siguen un poco pequeños"
 // (reportado con captura de iPhone, tras el primer aumento).
-const MIN_PX = { estructura: 40, bomba: 84, controlador: 80, aspersor: 52, gotero: 6 };
+// El aspersor, de 52 a 64 con su dibujo propio de cabezal (spritesRiego.js::
+// cabezaAspersor3d): "exagéralos tantito".
+const MIN_PX = { estructura: 40, bomba: 84, controlador: 80, aspersor: 64, gotero: 6 };
 
 /** Los colores del sprite de la estructura (`dibujoArreglo`), para que la
  *  placa 3D sea la misma pieza y no una parecida. */
@@ -194,21 +196,135 @@ export function modeloDePieza(pieza) {
         default: return null;
     }
     if (m) m.userData.tipo = pieza.tipo;
+    // A qué altura del modelo (sin escalar) queda el cabezal: de ahí salen
+    // los chorros. El cartel es cuadrado, así que su alto es su ancho.
+    if (m && pieza.tipo === 'aspersor') m.userData.altoCabezalM = m.userData.anchoM * FRACCION_CABEZAL_ASPERSOR;
     return m;
 }
 
-/** El vástago que sube el aspersor por encima del cultivo: un tubo de
- *  hierro de `alto` metros, con la base en el suelo. Sin él, un aspersor
- *  montado sobre maíz de 2.2 m parecería flotar. */
-export function vastago(alto) {
-    if (!(alto > 0)) return null;
-    const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, alto, 6),
-        new THREE.MeshBasicMaterial({ color: '#4E585C', toneMapped: false }),
-    );
-    m.position.y = alto / 2;
-    m.userData.tipo = 'vastago';
-    return m;
+// (El vástago 3D se quitó: el dibujo del aspersor ya trae el suyo, y un
+// tubo gris de dos metros bajo cada cabeza "no hacía nada" — reportado con
+// captura. La cabeza asoma sobre el dosel, que es lo que se ve en el campo.)
+
+// ── El agua de los aspersores, animada en la GPU ─────────────────────────
+//
+// Pedido: "ponerle animación de cómo riegan, exagéralos tantito". Cada
+// aspersor lanza dos chorros opuestos que GIRAN (un aspersor de impacto va
+// dando la vuelta) y cuyas gotas vuelan en parábola desde la cabeza hasta el
+// borde de lo que moja — su radio es el `radio_mojado_m` del cálculo, así que
+// el chorro enseña hasta dónde llega el agua de verdad.
+//
+// Todo el movimiento se calcula en el shader con un solo uniforme de tiempo:
+// ni matrices por gota ni subir datos cada cuadro. Mil gotas cuestan lo mismo
+// que una.
+const GOTAS_POR_CHORRO = 26;
+export const VUELO_S = 1.15;            // lo que tarda una gota en caer
+export const GIRO_RAD_S = (Math.PI * 2) / 6;   // una vuelta cada 6 s (exagerado)
+
+const VERT_CHORRO = /* glsl */ `
+uniform float uTiempo;
+uniform float uPx;
+// Lo que sube el cabezal cuando el modelo crece hasta su mínimo en píxeles
+// (ver \`ajustarAlZoom\`): sin esto el agua salía del vástago, no de arriba.
+uniform float uAlza;
+attribute vec3 aCentro;     // x, altura de la cabeza, z
+attribute vec4 aDatos;      // radio, altura donde cae, fase del aspersor, s0
+attribute float aChorro;    // 0 | 1: los dos chorros opuestos
+varying float vAlfa;
+void main() {
+    float R = aDatos.x;
+    float s = fract(uTiempo / ${VUELO_S.toFixed(3)} + aDatos.w);
+    // La dirección es la que tenía la cabeza cuando la gota SALIÓ: así el
+    // chorro deja una estela curva, como uno de verdad que va girando.
+    float salida = uTiempo - s * ${VUELO_S.toFixed(3)};
+    float ang = salida * ${GIRO_RAD_S.toFixed(5)} + aDatos.z + aChorro * 3.14159265;
+    float H = max(0.9, R * 0.3);
+    float y = mix(aCentro.y + uAlza, aDatos.y, s * s) + 4.0 * H * s * (1.0 - s);
+    vec3 p = vec3(aCentro.x + cos(ang) * R * s, y, aCentro.z + sin(ang) * R * s);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    gl_PointSize = uPx * (1.15 - 0.45 * s);
+    vAlfa = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.82, 1.0, s));
+}`;
+
+const FRAG_CHORRO = /* glsl */ `
+uniform vec3 uColor;
+varying float vAlfa;
+void main() {
+    vec2 d = gl_PointCoord - 0.5;
+    float r2 = dot(d, d);
+    if (r2 > 0.25) discard;
+    // Centro más claro: una gota, no un confeti plano.
+    vec3 c = mix(vec3(1.0), uColor, smoothstep(0.0, 0.2, r2));
+    gl_FragColor = vec4(c, vAlfa * 0.95);
+}`;
+
+/**
+ * Los chorros de todos los aspersores en UNA malla de puntos.
+ * @param {Array<{x:number, z:number, yCabeza:number, ySuelo:number, radio:number}>} lista
+ */
+export function chorros(lista) {
+    const validos = lista.filter((a) => a.radio > 0);
+    if (!validos.length) return null;
+    const n = validos.length * 2 * GOTAS_POR_CHORRO;
+    const centro = new Float32Array(n * 3);
+    const datos = new Float32Array(n * 4);
+    const chorro = new Float32Array(n);
+    let i = 0;
+    validos.forEach((a, k) => {
+        // Cada aspersor arranca en un ángulo distinto: todos a la vez en la
+        // misma dirección se leería como un ventilador, no como un campo.
+        const fase = (k * 2.399963) % (Math.PI * 2);
+        for (let j = 0; j < 2; j++) {
+            for (let g = 0; g < GOTAS_POR_CHORRO; g++) {
+                centro.set([a.x, a.yCabeza, a.z], i * 3);
+                datos.set([a.radio, a.ySuelo, fase, g / GOTAS_POR_CHORRO], i * 4);
+                chorro[i] = j;
+                i++;
+            }
+        }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(centro, 3));
+    geo.setAttribute('aCentro', new THREE.BufferAttribute(centro, 3));
+    geo.setAttribute('aDatos', new THREE.BufferAttribute(datos, 4));
+    geo.setAttribute('aChorro', new THREE.BufferAttribute(chorro, 1));
+    const mat = new THREE.ShaderMaterial({
+        vertexShader: VERT_CHORRO,
+        fragmentShader: FRAG_CHORRO,
+        uniforms: {
+            uTiempo: { value: 0 },
+            uPx: { value: 5 },
+            uAlza: { value: 0 },
+            uColor: { value: new THREE.Color(RIEGO_MOJADO) },
+        },
+        transparent: true,
+        depthWrite: false,
+    });
+    const puntos = new THREE.Points(geo, mat);
+    puntos.frustumCulled = false;
+    puntos.userData.tipo = 'chorro';
+    return puntos;
+}
+
+/**
+ * La franja que el chorro está mojando AHORA: dos sectores opuestos sobre el
+ * disco, que giran con los chorros. Es lo que hace que se lea "riega así,
+ * dando la vuelta" desde lejos, donde las gotas ya no se distinguen.
+ */
+export function barridoMojado(radio, fase) {
+    const g = new THREE.Group();
+    const ancho = 0.5;
+    for (const k of [0, 1]) {
+        const m = new THREE.Mesh(
+            new THREE.CircleGeometry(radio, 24, k * Math.PI - ancho / 2, ancho),
+            new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+        );
+        m.rotation.x = -Math.PI / 2;
+        g.add(m);
+    }
+    g.userData.tipo = 'barrido';
+    g.userData.fase = fase;
+    return g;
 }
 
 /**

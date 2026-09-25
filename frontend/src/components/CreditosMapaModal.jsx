@@ -1,4 +1,5 @@
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonText } from '@ionic/react';
+import Cabecera from './bits/Cabecera';
+import { IonModal, IonIcon, IonContent, IonText } from '@ionic/react';
 import { close, openOutline } from 'ionicons/icons';
 import { CREDITOS } from './mapBaseLayers';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -44,14 +45,11 @@ const CreditosMapaModal = ({ isOpen, onDidDismiss, baseLayer }) => {
             // nunca pide más que el 92%/88% del espacio real disponible.
             style={!isMobile ? { '--width': 'min(30rem, 92vw)', '--height': 'min(38rem, 88vh)' } : undefined}
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonTitle>Créditos</IonTitle>
-                    <IonButtons slot="end">
-                        <Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />
-                    </IonButtons>
-                </IonToolbar>
-            </IonHeader>
+            <Cabecera
+                variante="hoja"
+                titulo="Créditos"
+                fin={<Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />}
+            />
 
             <IonContent>
                 <div className="ion-padding-horizontal ion-padding-top">

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Hueso } from './LoadingSkeletons';
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
+import { IonModal, IonToolbar, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
 import Boton from './bits/Boton';
+import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
 import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
@@ -1088,9 +1089,10 @@ const NuevaParcelaModal = ({
             handle
             canDismiss={hayTrabajo ? confirmarSalida : true}
         >
-            <IonHeader>
-                <IonToolbar>
-                    <IonButtons slot="start">
+            <Cabecera
+                variante="hoja"
+                inicio={(
+                    <>
                         {/* En el primer paso se abandona el alta; en los demás
                             se retrocede. Un único botón que cambia de papel,
                             que es como se comporta la esquina izquierda de una
@@ -1106,15 +1108,17 @@ const NuevaParcelaModal = ({
                         {paso === 1
                             ? <Boton variante="claro" onClick={salir}>Cancelar</Boton>
                             : <Boton variante="claro" icono={chevronBack} onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</Boton>}
-                    </IonButtons>
-                    <IonTitle>
+                    </>
+                )}
+                titulo={(
+                    <>
                         {PASOS[paso - 1].titulo}
                         {PASOS[paso - 1].opcional && (
                             <span className="nueva-parcela__opcional"> (opcional)</span>
                         )}
-                    </IonTitle>
-
-                    {/* ── Dónde vive la acción principal, por piel (§14) ──────
+                    </>
+                )}
+                /* ── Dónde vive la acción principal, por piel (§14) ──────
                         En iOS, la acción de una hoja modal va en la BARRA DE
                         NAVEGACIÓN, arriba a la derecha, en negrita y azul del
                         sistema: es lo que hacen Contactos al crear un contacto
@@ -1124,15 +1128,13 @@ const NuevaParcelaModal = ({
 
                         En Material se queda abajo, a ancho completo, que es su
                         convención. Los tokens son los mismos; lo que cambia es
-                        la forma. */}
-                    {esModoIOS() && (
-                        <IonButtons slot="end">
-                            <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir} onClick={avanzar} data-chispa>
-                                {esUltimo && guardando ? 'Guardando…' : textoAccion}
-                            </Boton>
-                        </IonButtons>
-                    )}
-                </IonToolbar>
+                        la forma. */
+                fin={esModoIOS() && (
+                    <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir} onClick={avanzar} data-chispa>
+                        {esUltimo && guardando ? 'Guardando…' : textoAccion}
+                    </Boton>
+                )}
+            >
                 {/* Progreso: los pasos de React Bits (bits/Stepper), decidido
                     con el usuario en lugar del IonProgressBar. Dice cuántos
                     hay, cuál toca y cuáles están hechos, y un paso hecho se
@@ -1144,7 +1146,7 @@ const NuevaParcelaModal = ({
                     etiqueta="Pasos del alta de la parcela"
                     onIrA={(n) => { setSentido('atras'); setPaso(n); }}
                 />
-            </IonHeader>
+            </Cabecera>
 
             <IonContent>
                 {/* Cada paso se MONTA solo al llegar a él. No es un `display:

@@ -251,7 +251,15 @@
     border-top-color: var(--text-strong);
 }
 
-.bits-dock--vertical .bits-dock__etiqueta::after {
+/* La del raíl vive fuera de él (Dock.jsx, EtiquetaFlotante): fija junto al
+   icono, sobre el contenido y bajo los modales. */
+.bits-dock__etiqueta--flotante {
+    position: fixed;
+    z-index: 950;
+}
+
+.bits-dock--vertical .bits-dock__etiqueta::after,
+.bits-dock__etiqueta--flotante::after {
     right: 100%;
     top: 50%;
     margin-top: -5px;

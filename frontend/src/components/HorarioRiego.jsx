@@ -376,10 +376,10 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                     <div key={m.mes} role="row"
                          className={`horario__fila${m.mes === mes.mes ? ' horario__fila--actual' : ''}`}>
                         <span role="cell">{Mayus(m.nombre)}</span>
-                        <span role="cell" className="mono">{m.sin_riego ? '—' : (m.arranque ?? m.salida_sol)}</span>
+                        <span role="cell" className="mono">{m.sin_riego ? 'Sin riego' : (m.arranque ?? m.salida_sol)}</span>
                         <span role="cell" className="mono">{m.sin_riego ? 'No se riega' : (m.apagado ?? 'Al ponerse el sol')}</span>
-                        <span role="cell" className="mono">{m.sin_riego ? '—' : `${num(m.demanda_m3_dia)} m³`}</span>
-                        <span role="cell" className="mono">{m.sin_riego ? '—' : `${num(m.no_regar_si_llueve_mm)} mm`}</span>
+                        <span role="cell" className="mono">{m.sin_riego ? '0 m³' : `${num(m.demanda_m3_dia)} m³`}</span>
+                        <span role="cell" className="mono">{m.sin_riego ? 'No aplica' : `${num(m.no_regar_si_llueve_mm)} mm`}</span>
                     </div>
                 ))}
             </div>

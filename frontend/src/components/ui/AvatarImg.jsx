@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Hueso } from '../LoadingSkeletons';
+import Avatar from '../bits/Avatar';
 
 /**
  * `<img>` de avatar con skeleton real: no se oculta solo porque `cargando`
@@ -11,12 +12,23 @@ import { Hueso } from '../LoadingSkeletons';
  * para que empiece a bajar cuanto antes: si para cuando `cargando` termina la
  * imagen ya cargó, no hay ni un parpadeo de skeleton de más.
  *
- * @param {string} src
+ * Sin foto, o si la foto no carga, el avatar de INICIALES de la app
+ * (bits/Avatar, el mismo de la cabecera y el panel). Antes el respaldo era
+ * una imagen EXTERNA (el avatar de demostración de Ionic): cuando esa
+ * petición fallaba o la bloqueaba la política de seguridad, el navegador
+ * enseñaba el texto alternativo dentro del círculo ("Foto de …", reportado
+ * con captura).
+ *
+ * @param {string} [src]
  * @param {string} alt
  * @param {boolean} cargando  estado de carga externo (de la página/sección)
+ * @param {object} [perfil]   para las iniciales del respaldo
+ * @param {boolean} [invitado]
+ * @param {string|number} [tam]  tamaño del respaldo (el del contenedor)
  */
-const AvatarImg = ({ src, alt, cargando = false }) => {
+const AvatarImg = ({ src, alt, cargando = false, perfil, invitado = false, tam = '100%' }) => {
     const [cargada, setCargada] = useState(false);
+    const [fallo, setFallo] = useState(false);
     // Si `src` cambia (p. ej. el usuario sube una foto nueva) hay que volver a
     // esperar el onLoad de ESA imagen, no reusar que la anterior ya cargó.
     // Ajuste de estado durante el render (no en un efecto), patrón que React
@@ -25,6 +37,10 @@ const AvatarImg = ({ src, alt, cargando = false }) => {
     if (src !== srcPrevio) {
         setSrcPrevio(src);
         setCargada(false);
+        setFallo(false);
+    }
+    if (!src || fallo) {
+        return cargando ? <Hueso alto="100%" radio="50%" /> : <Avatar perfil={perfil} invitado={invitado} tam={tam} />;
     }
     const listo = !cargando && cargada;
 
@@ -36,9 +52,8 @@ const AvatarImg = ({ src, alt, cargando = false }) => {
                 src={src}
                 style={{ display: listo ? 'block' : 'none' }}
                 onLoad={() => setCargada(true)}
-                // Si falla la descarga no se atasca en skeleton para siempre:
-                // se libera igual (el <img> roto ya es la señal de error).
-                onError={() => setCargada(true)}
+                // Si falla, las iniciales: nunca un <img> roto con su texto.
+                onError={() => setFallo(true)}
             />
         </>
     );

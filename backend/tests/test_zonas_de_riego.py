@@ -22,15 +22,19 @@ from app.parcelas.models import Parcela, ParcelaCelda, ParcelaZona
 LNG, LAT, D = -89.41, 20.31, 0.0002
 
 
-def _cuadro(i):
-    """Mecate `i`-ésimo de una fila, en el eje X."""
-    return [[LNG + i * D, LAT], [LNG + (i + 1) * D, LAT],
-            [LNG + (i + 1) * D, LAT + D], [LNG + i * D, LAT + D]]
+def _cuadro(i, fila=0):
+    """Mecate `i`-ésimo de una fila, en el eje X. `fila` la sube en Y: dos
+    parcelas del mismo usuario no pueden encimarse (gis/traslape.py), así que
+    una prueba que necesita varias las pone en filas distintas."""
+    y = LAT + fila * 3 * D
+    return [[LNG + i * D, y], [LNG + (i + 1) * D, y],
+            [LNG + (i + 1) * D, y + D], [LNG + i * D, y + D]]
 
 
-def _anillo(n):
-    return [[LNG, LAT], [LNG + n * D, LAT], [LNG + n * D, LAT + D],
-            [LNG, LAT + D], [LNG, LAT]]
+def _anillo(n, fila=0):
+    y = LAT + fila * 3 * D
+    return [[LNG, y], [LNG + n * D, y], [LNG + n * D, y + D],
+            [LNG, y + D], [LNG, y]]
 
 
 @pytest.fixture
@@ -73,14 +77,14 @@ def cliente(app):
         db.session.commit()
 
 
-def _crear_parcela_en_fila(c, H, n_mecates, punto_equipo=None):
+def _crear_parcela_en_fila(c, H, n_mecates, punto_equipo=None, fila=0):
     """`n_mecates` sembrados en fila (cultivo_id=1) — bastantes para que
     haya de sobra que repartir entre dos pozos en extremos opuestos."""
-    celdas = {f"{i},0": {"cultivo_id": 1, "esquinas": _cuadro(i)}
+    celdas = {f"{i},0": {"cultivo_id": 1, "esquinas": _cuadro(i, fila)}
               for i in range(n_mecates)}
     body = {
         "nombre": "prueba-zonas", "cultivo_id": 1,
-        "geometry": {"type": "Polygon", "coordinates": [_anillo(n_mecates)]},
+        "geometry": {"type": "Polygon", "coordinates": [_anillo(n_mecates, fila)]},
         "celdas": celdas,
         # El método de riego es del CULTIVO, no de la parcela — ver
         # `_aplicar_overrides_cultivo` en gis/routes.py. 1 = Goteo.

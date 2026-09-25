@@ -1,4 +1,5 @@
-import { IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonIcon, IonContent, IonText, IonAvatar } from '@ionic/react';
+import Cabecera from './bits/Cabecera';
+import { IonModal, IonIcon, IonContent, IonText, IonAvatar } from '@ionic/react';
 import {
     close,
     leafOutline,
@@ -25,14 +26,11 @@ const APP = {
 
 const AcercaDeModal = ({ isOpen, onDidDismiss }) => (
     <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
-        <IonHeader>
-            <IonToolbar>
-                <IonTitle>Acerca de</IonTitle>
-                <IonButtons slot="end">
-                    <Boton variante="claro" icono={close} onClick={onDidDismiss} />
-                </IonButtons>
-            </IonToolbar>
-        </IonHeader>
+        <Cabecera
+            variante="hoja"
+            titulo="Acerca de"
+            fin={<Boton variante="claro" icono={close} onClick={onDidDismiss} aria-label="Cerrar" />}
+        />
 
         <IonContent>
             {/* Identidad de la app */}

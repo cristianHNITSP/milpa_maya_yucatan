@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { IonIcon, IonModal, IonHeader, IonToolbar, IonTitle, IonButtons, IonContent } from '@ionic/react';
+import Cabecera from './bits/Cabecera';
+import { IonIcon, IonModal, IonContent } from '@ionic/react';
 import Boton from './bits/Boton';
 import './QueEsEsto.css';
 import { helpCircleOutline, close } from 'ionicons/icons';
@@ -56,14 +57,11 @@ const QueEsEsto = ({ clave, tamano = 'small' }) => {
                 breakpoints={[0, 0.5, 0.9]}
                 initialBreakpoint={0.5}
             >
-                <IonHeader>
-                    <IonToolbar>
-                        <IonTitle>{info.titulo}</IonTitle>
-                        <IonButtons slot="end">
-                            <Boton variante="claro" icono={close} onClick={() => setAbierto(false)} aria-label="Cerrar" />
-                        </IonButtons>
-                    </IonToolbar>
-                </IonHeader>
+                <Cabecera
+                    variante="hoja"
+                    titulo={info.titulo}
+                    fin={<Boton variante="claro" icono={close} onClick={() => setAbierto(false)} aria-label="Cerrar" />}
+                />
                 <IonContent className="ion-padding">
                     <Rotulo className="ion-text-wrap">
                         <p style={{ fontSize: '1.02rem' }}>{info.quees}</p>

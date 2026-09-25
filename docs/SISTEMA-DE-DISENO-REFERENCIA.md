@@ -1136,32 +1136,33 @@ salieron de construirlo:
 
 ---
 
-## 11. Animaciones Liquid Glass (contrato resumido)
+## 11. Animaciones de entrada (contrato resumido)
 
-> Documento completo: `LIQUID_GLASS_ANIMATIONS-REFERENCIA.md`. Resumen operativo.
->
-> **⚠️ Override:** aquel documento permitía `translate` "monótono" en las
-> entradas. **Esta guía lo revoca: CERO `translate` en toda la app**, también en
-> liquid glass. Donde la referencia diga "translate", léase "scale desde el
-> borde anclado". Manda esta sección.
+> **Cambio decidido con el usuario (2026-09-24):** fuera el desenfoque de las
+> entradas. Sobre algo QUIETO (un texto, una tarjeta, una sección, una
+> etiqueta que se intercambia) el `blur → 0` se leía como pantalla borrosa, no
+> como movimiento, y molestaba en cada entrada ("quita el desenfoque,
+> prefiero otra animación de movimiento de React Bits"). Esta sección revoca
+> el "cero translate" de las entradas y el token `--fx-blur` (retirado).
 
-**El feel:** vidrio que se asienta / líquido que cuaja.
-1. **Enfoque `blur → 0`** en la entrada (desde `filter: blur(8–12px)`), con token
-   `--fx-blur` (vale `0` en alto contraste → obligatorio respetarlo).
-2. **El movimiento va SOLO en `scale` + `blur` + opacidad. CERO `translate`.**
-   Ni monótono, ni "solo un poquito", ni en el contenedor ni en lo de dentro
-   (texto, chips, tags, iconos). Prohibido `translateX/Y/Z`.
-3. **Escala uniforme, no `scaleY`.** `scaleY`/`scaleX` distorsionan el texto y
-   los chips mientras corre la animación; se usa `scale()` uniforme.
-4. **Anclaje sagrado:** para que algo "crezca desde un borde" (sheet abajo,
-   popover arriba) se pone `transform-origin` en ese borde + `scale`; el borde
-   queda **clavado** y **nada se desliza**. Un panel anclado abajo se enfoca en
-   su sitio, no entra deslizándose desde fuera de pantalla.
-5. **Curvas:** entrada larga ease-out (0.45–0.6 s,
-   `cubic-bezier(0.22, 0.61, 0.36, 1)`); salida corta y directa (0.25–0.3 s).
-6. **Opacidad acompaña** (fade 0→1), no protagoniza.
-7. **`rotate` del spinner** es la excepción: no es `translate` y es la señal de
-   carga, así que se conserva.
+**El feel:** lo que llega SUBE un poco y aparece, como `AnimatedContent` y
+`SplitText` de React Bits.
+1. **Subida corta** (`--lq-subida`, 10 px) + opacidad + una escala casi
+   imperceptible (0.99). Hojas y barras ancladas abajo suben un poco más;
+   lo anclado arriba (popover) baja 6 px.
+2. **Cero desenfoque en lo que está quieto.** Tampoco en los intercambios de
+   etiqueta (botones de mecha, mantener, deslizar, la campana, el selector, el
+   título de los avisos de Sileo): ahí la etiqueta RUEDA (la nueva sube desde
+   abajo, la vieja se va hacia arriba).
+3. **El desenfoque solo en lo que de verdad se desplaza**, donde da sensación
+   de velocidad: el globo `WarmTooltip` cuando pasa de un botón a otro
+   deslizándose de lado. Su aparición ya no lleva desenfoque.
+4. **Texto palabra por palabra:** `bits/SplitText` (antes `BlurText`): cada
+   palabra sube 0.45 em y aparece, escalonada.
+5. **Curvas:** entrada ease-out (0.5 s, `cubic-bezier(0.22, 0.61, 0.36, 1)`);
+   salida corta y directa (0.3 s).
+6. **Opacidad acompaña**, no protagoniza. `rotate` del spinner, permitido.
+7. Con "Reducir movimiento" o gama baja, nada se mueve.
 
 > **Solo Material.** El liquid glass es identidad de la piel Material. En
 > iOS lo apaga entero `theme/ios-overlays.css` (§14.5): el contenido usa la
@@ -1702,52 +1703,158 @@ responde a un gesto).
 - **Tamaños táctiles y escala de texto:** lo que es blanco del dedo no se
   mide solo en `rem` — la escala de texto encoge la raíz y al 80 % los
   controles del mapa quedaban en 29 px. Van con suelo: `max(36px, 2.25rem)`.
-- **Cambiar de pestaña o de filtro no salta arriba**
-  (`hooks/useConservarScroll.js`): el remonte recorta el `scrollTop` cuando
-  la página mide menos, y al crecer el contenido la posición ya se perdió.
-  Tres reglas, las tres medidas:
-  - La posición se retrata al EMPEZAR el gesto (`pointerdown`, `keydown`),
-    **nunca** en un `scroll`: el recorte del remonte llega como un `scroll`
-    más y guardarlo es guardar justo lo que se quiere evitar (700 se
-    guardaba como 262, el tope de la pestaña nueva).
-  - Un **filtro** comparte posición (`{ compartida: true }`, `Filtrado`):
-    es la misma lista, filtrada, y quien filtra espera quedarse donde está.
-    Una **pestaña** guarda la suya (`PanelDeSegmento`): volver te deja donde
-    la dejaste, y entrar a una que no habías visitado te deja arriba.
-  - Los oyentes se enganchan **cuando la caja existe**: al montar, el
-    `ion-content` aún no tiene su shadow DOM y `caja()` da `null`. Con deps
-    vacías y sin reintento el hook se quedaba mudo toda la vida de la
-    página, y lo que parecía "conservar" era el recorte del navegador.
+- **El scroll no se mueve solo, en ningún contenedor** (`utils/anclaScroll.js`,
+  instalado una vez desde `main.jsx`; sustituye al `useConservarScroll` por
+  componente, que dejaba fuera lo que encogía fuera de su bloque). Un ancla
+  por cada `ion-content` (páginas, hojas, panel): cuando el contenido encoge
+  por debajo de donde estás mirando —cambiar de pestaña o de pastilla, una
+  lista que se vacía al recargar, un panel que se cierra—, añade al final un
+  ESPACIADOR que mide justo lo que falta y devuelve la posición, en el
+  `ResizeObserver` (tras el layout, antes de pintar). Si el encogimiento vino
+  de un layout forzado desde código, el aviso de `scroll` llega primero: se
+  reconoce porque la posición y el TOPE bajan a la vez (tú al subir no
+  cambias el tope) y se compensa ahí. El espaciador solo crece cuando el
+  contenido encoge; al desplazarte solo encoge. Medido cuadro a cuadro: 0
+  cuadros movidos en 4 cambios de pestaña y 3 de pastilla.
+  **Nada de `scrollIntoView({block:'center'})` al pulsar algo**: la pantalla
+  se centraba sola al abrir filas de Usuarios y Catálogo. Si algo que se abre
+  puede quedar fuera de vista, `block: 'nearest'` (solo lo justo, y nada si
+  ya se ve).
 
 #### Gestos táctiles, a nivel global
 
-- **Deslizar de lado con el dedo** (`utils/arrastreLateral.js`, instalado una
-  vez desde `main.jsx`): un solo oyente para toda la app, no uno por
-  componente. Al tocar busca la caja que de verdad se desplaza de lado bajo
-  el dedo, bloquea el eje en los primeros 6 px (horizontal si gana por 1.2×)
-  y, si el gesto es suyo, lo toma y deja inercia al soltar; si es vertical,
-  suelta y manda la página. Quedan fuera el mapa, los lienzos, las filas que
-  se deslizan, los controles de arrastre y lo marcado `data-sin-arrastre`.
-- **Nunca se le pelea al navegador.** Si la tira ya se está moviendo sola
-  (el navegador se quedó con el gesto porque `touch-action` se lo permite),
-  el gestor se aparta en el acto: el desplazamiento nativo va en el
-  compositor, con su inercia y su rebote. Dos motores empujando la misma
-  caja es lo que se siente "raro" o al doble de velocidad en iOS.
-- **Mantener y deslizar en un `GlideSelect`** solo se arma si el menú CABE
-  ENTERO. Si hay que desplazarlo, arrastrar significa moverlo —lo que espera
-  cualquiera— y se elige con un segundo toque. Ojo con a quién se le
-  pregunta: el que desplaza es `.glide-select__menu` (ahí vive el
-  `overflow-y`), no la lista de dentro; preguntárselo a la lista daba
-  siempre "cabe" y el `preventDefault` del arrastre dejaba las opciones de
-  abajo fuera de alcance.
-- **El cajón de preferencias se abre desde cualquier sitio**, no solo desde
-  el filo (en iOS el filo choca con el gesto de "atrás" del sistema), pero
-  con criterio: se veta sobre lo que tiene gesto propio —pestañas,
-  pastillas, carruseles, el dock, filas deslizables, deslizadores, lienzos,
-  el mapa, tablas, `ion-modal`/`popover`/`action-sheet`/`alert`,
-  `[data-gesto-propio]`— y sobre cualquier ancestro que se desplace de lado.
-  El veto escucha en `pointerdown` en captura, porque Ionic arma el gesto
-  ahí, antes del `touchstart`.
+- **La causa raíz de "gana el scroll": `body { touch-action: manipulation }`
+  de Ionic.** En Chrome, con `manipulation` en cualquier nodo EN o POR ENCIMA
+  del contenedor que desplaza (`body`, `html`, `ion-app`, el propio
+  `ion-content`), todo toque que nace dentro de una página llega **no
+  cancelable**: el navegador desplaza sin esperar y cualquier
+  `preventDefault()` se ignora, tenga el control el oyente que tenga.
+  Medido con toques reales (CDP): `touchstart.cancelable` = false y la página
+  se desplaza 120–160 px pese al `preventDefault`. Con `body: auto` → true y
+  0 px. `index.css` lo deja en `auto` y baja el `manipulation` a los hijos de
+  `ion-content` (dentro del contenido no rompe nada y conserva el "sin zoom
+  por doble toque"). **No vuelvas a poner `manipulation` en body, html,
+  ion-app ni ion-content.**
+- **Mantener y deslizar = el gesto del Dock** (`hooks/useMantenerYDeslizar.js`),
+  en `RubberSegment`, `JellyRadio` y `GlideSelect`. Toque corto: el clic de
+  siempre. Dedo QUIETO 220 ms: el control se enciende y sigue al dedo; al
+  soltar se elige lo que quedó debajo (y se cancela el clic sintético). Si el
+  dedo se mueve antes, es un desplazamiento y se cede entero al navegador
+  (nativo, con su inercia); excepción: un control que no tiene nada que
+  desplazar en ese eje arma al acto al arrastrar de lado (`armarDeLado`). Con
+  el dedo pegado al filo de una caja que desplaza, la caja corre sola.
+  Dos reglas para cualquier gesto nuevo:
+  1. El `touchmove` **no pasivo** se engancha AL MONTAR, en el propio
+     elemento. Añadido después de que el dedo bajó (en un efecto al abrirse
+     algo) llega tarde: el navegador ya decidió que era un desplazamiento.
+     Y nunca en `document`: haría que TODO desplazamiento esperase al hilo
+     principal.
+  2. Eventos `touch`, no de puntero: iOS cancela el puntero (`pointercancel`)
+     en cuanto sospecha un desplazamiento.
+- **Las tiras que no caben se desplazan en NATIVO.** Hubo un gestor global
+  (`utils/arrastreLateral.js`) que movía `scrollLeft` a mano: se retiró. Su
+  `touchmove` bloqueante en `document` frenaba todo el scroll de la app, y
+  lo que intentaba arreglar era en realidad lo de `manipulation` de arriba.
+- **`RubberSegment`**: el ratón conserva su arrastre del indicador; el dedo va
+  por el gesto de arriba (el indicador se "levanta" con más tinte de marca y
+  sigue al dedo; al soltar se asienta en la ranura más cercana).
+- **`JellyRadio`**: la gelatina PREVISUALIZA la pastilla bajo el dedo y se
+  elige al soltar: elegir en cada paso haría que un filtro cargara datos por
+  cada pastilla que el dedo cruza.
+- **`GlideSelect`**: ya no abre al BAJAR el dedo (un desplazamiento que
+  empezaba encima del campo lo abría). Toque = abrir; mantener = abrir y
+  recorrer sin levantar; con la lista larga, el filo la hace correr. Ojo: el
+  que desplaza es `.glide-select__menu`, no `.glide-select__lista`.
+- **El panel de Preferencias**: regla de BASE (la de Android e iOS) = el
+  gesto cubre toda la pantalla, solo con tacto, y se apaga ENTERO mientras
+  hay un mapa interactivo montado (`utils/mapaAbierto.js`). Encima, un VETO
+  por toque sobre lo que ya usa el arrastre (pestañas, pastillas,
+  deslizadores, filas deslizables, el Dock, lienzos, gráficas con lectura,
+  hojas y diálogos, `[data-gesto-propio]` y cualquier ancestro que se
+  desplace de lado). El veto **solo apaga**: nunca enciende lo que la base
+  tiene apagado (así se rompió el mapa: al soltar lo rearmaba a ciegas). Se
+  aplica síncrono sobre el `ion-menu` (`menuController.swipeGesture` es
+  asíncrono) y en `pointerdown` + `touchstart` en captura. Nada de vetar
+  contenedores enteros (`.mecates-grid` dejó toda Mis Parcelas sin gesto).
+
+#### Textos, hojas y avatar
+
+- **§3.1 en TODO lo que se ve**, también lo que llega del backend (mensajes de
+  la API, criterios del catálogo, la memoria de cálculo y el PDF). Auditado
+  con un analizador de sintaxis (Babel en el frontend, `ast` en Python) que
+  saca solo textos visibles y cadenas, no comentarios: 23 textos del frontend
+  y 12 del backend corregidos. El "sin dato" es texto real (`Sin dato`,
+  `Sin riego`, `No aplica`), nunca `—`.
+- **Hojas que suben desde abajo:** solo las esquinas de ARRIBA redondeadas
+  (`--border-radius: 20px 20px 0 0`); abajo van pegadas al borde.
+- **`.aviso` es la tarjeta de Notificaciones.** El contenido de la hoja de
+  aviso es `.aviso-hoja`: con el mismo nombre se pintaba como una tarjeta
+  redondeada flotando dentro de la hoja.
+- **Avatar:** nunca una imagen externa de respaldo. Sin foto, o si la foto no
+  carga, las iniciales de `bits/Avatar` (`ui/AvatarImg` lo resuelve solo).
+- **Medidas en `rem`** en los controles con texto (la campana `BellToggle`):
+  en `px` no seguían la escala de texto de Accesibilidad.
+
+#### Ubicación
+
+- La pregunta vive en el **mapa grande**, una vez (`PreguntaUbicacion`). Solo
+  si nunca se decidió y el permiso está por preguntar; con el permiso ya dado
+  se guarda en silencio; bloqueado, no se pregunta. "No, gracias" se guarda
+  en la cuenta (`usuario.ubicacion_decision = 'rechazada'`) y no vuelve en
+  ningún dispositivo.
+- Se guarda el **punto real** (`usuario.ubicacion`) y de él el municipio, en
+  una sola petición (`PATCH /api/auth/me` con `{ubicacion: {lat, lng}}`). El
+  mapa abre ahí en cualquier dispositivo. Se refresca solo si te moviste más
+  de 300 m; el botón de ubicación del mapa también la guarda (tocarlo es
+  consentir).
+- La otra puerta, contextual: al **marcar una parcela** sin ubicación, una
+  línea en el panel de trazado ("Empezar en mi ubicación"), una vez por
+  sesión y descartable.
+- El **banner** de siempre (`AvisoUbicacion`), arriba del contenido de Mis
+  parcelas, Mi resumen, Mi perfil y Administración. Sale mientras la cuenta
+  no tenga punto; su "Ahora no" cierra solo esta visita. El "No, gracias" de
+  la hoja del mapa lo calla también (decidido con el usuario: banner y hoja,
+  y el "no" firme es el de la hoja).
+
+#### Cabecera y panel (§16, decidido con el usuario)
+
+- **`bits/Cabecera`** sustituye a `IonToolbar`/`IonTitle`/`IonButtons` en
+  TODAS las cabeceras (páginas y hojas); de Ionic queda `IonHeader`.
+  `inicio` / `titulo` / `fin` / `debajo` (buscador) / `cargando` (línea fina
+  propia) / `variante` ("pagina" h1, "hoja" h2). En reposo se funde con el
+  fondo; al desplazar el contenido aparece la separación: elevación en
+  Material, filete y fondo casi opaco (alfa, no `blur`) en iOS. En la piel
+  iOS, título al centro y "Large Title" (`.titulo-grande` en el contenido).
+- **La barra principal lleva tu avatar a la izquierda** (`bits/Avatar`:
+  foto, iniciales o silueta de invitado) que abre el panel, como en X.
+  Sustituye al menú "…" y al icono de Mi perfil. Sus iconos van en tinta de
+  texto; en las hojas, "Listo" conserva su color de acción y la papelera su
+  tinta de peligro.
+- **El panel** (PreferenciasMenu): SIEMPRE empuja la pantalla, en todas las
+  plataformas (pedido: "no me gusta que el panel esté sobre el contenido") —
+  animación de menú registrada en Ionic (`menuController.registerAnimation
+  ('empuje')`): la pantalla se desplaza 1:1 con el dedo con esquinas de 28 px
+  y sombra, y el panel aparece por debajo con paralaje; la franja que queda a
+  la vista lo cierra al tocarla. La pantalla empujada lleva fondo opaco (la
+  cabecera es transparente en reposo). Con NUESTRO lenguaje, no el de X:
+  cabecera "Preferencias · Listo", tu cuenta en una `SpotlightCard` (avatar,
+  nombre, correo, rol; lleva a Mi perfil) y las secciones de siempre con su
+  título en versalitas. "Salir" es la fila de peligro con su confirmación
+  (`useLogoutConfirm`), no un FuseButton.
+- **La chispa del Dock** (`ClickSpark`) se dibuja en coordenadas del LIENZO,
+  no de la ventana: el lienzo vive en la pantalla que el panel empuja, y con
+  el panel abierto salía corrida su ancho.
+- **Etiquetas del raíl** en su propia capa (portal en `ion-app`, `z-index`
+  950: sobre el contenido, bajo los modales), siguiendo al icono cuadro a
+  cuadro: en el raíl compacto (`--desborda`, con `overflow-y: auto`) la
+  etiqueta hija del icono quedaba recortada.
+- **Tirar para actualizar** (`bits/Actualizar`): el mismo aviso para el dedo
+  (el gesto es el `IonRefresher`, sin `IonRefresherContent`) y para la rueda.
+  Aro que se llena, flecha abajo que da media vuelta al pasar el umbral,
+  aro girando al cargar y "Actualizado" con palomita al terminar.
+- **Lo que informa sobre el mapa va en la capa más baja** (`.carga-mapa`,
+  `z-index: 6`): en 900 empataba con los paneles del mapa y, al ir después en
+  el DOM, les ganaba.
 
 ### 16.5 El tablero de Operación (`components/graficas/Operacion.jsx`)
 

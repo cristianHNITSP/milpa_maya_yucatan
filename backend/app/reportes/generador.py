@@ -1438,7 +1438,12 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
     if mat.get("aspersores"):
         rango = (f" (de {_num(mat.get('marco_min_m'), 1)} a {_num(mat.get('marco_max_m'), 1, ' m')} "
                  "según el aspersor)" if mat.get("marco_min_m") and mat.get("marco_max_m") else "")
-        alcance = (f"; cada uno moja {_num(mat.get('alcance_m'), 1, ' m')} alrededor"
+        # El alcance es la MEDIANA de los aspersores del catálogo que
+        # cumplen, no el de uno: con varios, se dice.
+        n_asp = mat.get("aspersores_compatibles") or 0
+        de_donde = (f" (la mediana de los {int(n_asp)} aspersores del catálogo que cumplen)"
+                    if n_asp > 1 else " (el del aspersor del catálogo que cumple)" if n_asp == 1 else "")
+        alcance = (f"; cada uno moja {_num(mat.get('alcance_m'), 1, ' m')} alrededor{de_donde}"
                    if mat.get("alcance_m") else "")
         encimado = (f" y se enciman un {_num((mat.get('traslape') or 0) * 100, 0, ' %')}"
                     if mat.get("traslape") else "")
@@ -1447,8 +1452,13 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
                       f"{encimado}, para que no queden secos"])
     if mat.get("cinta_m"):
         rollos = f" ({int(mat['cinta_rollos'])} rollos)" if mat.get("cinta_rollos") else ""
-        goteros = (f", con un gotero cada {_num((mat.get('separacion_goteros_m') or 0) * 100, 0, ' cm')} "
-                   f"(unos {_num(mat.get('goteros'), 0)} goteros)" if mat.get("goteros") else "")
+        # De dónde sale la separación de goteros: la que se eligió al
+        # trazar o la medida en campo. Sin decirlo, "cada 50 cm" se leía
+        # como un dato del catálogo de la cinta.
+        origen_got = {"preset": ", la que elegiste al trazar",
+                      "medida": ", la que mediste en campo"}.get(mat.get("origen_separacion_goteros"), "")
+        goteros = (f", con un gotero cada {_num((mat.get('separacion_goteros_m') or 0) * 100, 0, ' cm')}"
+                   f"{origen_got} (unos {_num(mat.get('goteros'), 0)} goteros)" if mat.get("goteros") else "")
         caudal = (f"; da {_num(mat.get('caudal_cinta_lph_m'), 2, ' L/h')} por metro"
                   if mat.get("caudal_cinta_lph_m") else "")
         filas.append(["Cinta de goteo", f"{_num(mat['cinta_m'], 0, ' m')}{rollos}",

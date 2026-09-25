@@ -1054,6 +1054,14 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # como el polígono no va alineado con la rejilla, eso era una diagonal.
     # Si ninguno sirve, como siempre.
     en_l = _arranque_en_l((lng0, lat0), grafo.keys(), a_grados, (ux, uy), m_lng, m_lat, cruza)
+    if en_l is None and dentro:
+        # Con el pozo DENTRO de lo sembrado toda salida "cruza siembra", así
+        # que la regla no se puede cumplir y se caía a la recta al nodo más
+        # cercano: una diagonal (parcela 30 de desarrollo, acometida de 6.9 m
+        # a 10° de la rejilla). Se tiende igual en L. El gemelo JS
+        # (`arranqueEnL`) ya la daba: su cruce solo mira aristas.
+        en_l = _arranque_en_l((lng0, lat0), grafo.keys(), a_grados, (ux, uy), m_lng, m_lat,
+                              lambda _p, _q: False)
     if en_l is not None:
         raiz, esquina = en_l
         cabecera = [[lng0, lat0]] + ([esquina] if esquina else [])

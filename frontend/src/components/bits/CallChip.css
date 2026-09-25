@@ -90,25 +90,21 @@
   place-items: center;
   opacity: 0;
   transform: translateY(70%);
-  filter: blur(3px);
 }
 
 .call-chip__glyph[data-state='in'] {
   opacity: 1;
   transform: none;
-  filter: blur(0);
   transition:
     opacity 240ms var(--cc-ease-out),
-    transform 240ms var(--cc-ease-out),
-    filter 240ms var(--cc-ease-out);
+    transform 240ms var(--cc-ease-out);
 }
 
 .call-chip__glyph[data-state='out'] {
   transform: translateY(-70%);
   transition:
     opacity 160ms var(--cc-ease-out),
-    transform 160ms var(--cc-ease-out),
-    filter 160ms var(--cc-ease-out);
+    transform 160ms var(--cc-ease-out);
 }
 
 .call-chip[data-status='done'] .call-chip__glyph[data-state='in'] {

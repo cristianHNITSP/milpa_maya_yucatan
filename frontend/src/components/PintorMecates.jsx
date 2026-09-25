@@ -1811,7 +1811,7 @@ const PintorMecates = ({
                             className="pintor__control pintor__control--capa"
                             aria-pressed={camaraBloqueada}
                             aria-label={camaraBloqueada
-                                ? 'Cámara bloqueada mientras pintas — toca para poder arrastrar el mapa'
+                                ? 'Cámara bloqueada mientras pintas. Toca para poder arrastrar el mapa'
                                 : 'Bloquear la cámara mientras pintas'}
                             onClick={() => setCamaraBloqueada((b) => !b)}
                         >
@@ -2020,7 +2020,7 @@ const PintorMecates = ({
                 que no está en pantalla sería peor que decir menos. */}
             {hayBordeSinUsar && (bordeSinUsarSevero && !soloLectura ? (
                 <p className="pintor__nota pintor__nota--alerta">
-                    El trazo deja ~{Math.round(areaSinMecate)} m² sin cubrir —
+                    El trazo deja ~{Math.round(areaSinMecate)} m² sin cubrir,
                     más de la cuarta parte de la parcela. Esta rejilla no le
                     sienta bien a esta forma: toca <strong>Ajustar rejilla</strong>{' '}
                     (la brújula, arriba) y luego el ajuste automático (↻) para

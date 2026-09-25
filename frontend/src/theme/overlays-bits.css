@@ -20,9 +20,12 @@ html ion-modal {
     --backdrop-opacity: 0.32;
 }
 
-/* Hoja (teléfono): solo las esquinas de arriba se redondean. */
+/* Hoja (sube desde abajo): solo las esquinas de ARRIBA se redondean. Las de
+   abajo van pegadas al borde de la pantalla; con `20px` a secas se
+   redondeaban las cuatro y abajo quedaban dos muescas (reportado: "no
+   deberían tener redondeo, solo el panel principal"). */
 html ion-modal.modal-sheet {
-    --border-radius: 20px;
+    --border-radius: 20px 20px 0 0;
 }
 
 /* A pantalla completa (teléfono sin hoja): sin radio, ocupa el borde. */
@@ -32,21 +35,10 @@ html ion-modal.modal-sheet {
     }
 }
 
-/* La cabecera y el pie de un modal: sin sombra de Material, con un filete
-   de separación; el título con el peso de los títulos del kit. */
-html ion-modal ion-header ion-toolbar {
-    --background: var(--surface-raised);
-    --border-width: 0 0 1px;
-    --border-color: var(--border-light);
-}
-
-html ion-modal ion-header::after,
+/* El pie de un modal: sin sombra de Material, con un filete de separación.
+   (La cabecera es bits/Cabecera: su filete aparece al desplazar.) */
 html ion-modal ion-footer::before {
     display: none;
-}
-
-html ion-modal ion-header {
-    box-shadow: none;
 }
 
 html ion-modal ion-footer ion-toolbar {
@@ -59,13 +51,6 @@ html ion-modal ion-footer ion-toolbar {
 
 html ion-modal ion-footer {
     box-shadow: none;
-}
-
-html ion-modal ion-toolbar ion-title {
-    font-size: 1.0625rem;
-    font-weight: 700;
-    color: var(--text-strong);
-    letter-spacing: 0;
 }
 
 /* ── Alertas ─────────────────────────────────────────────────────────────── */

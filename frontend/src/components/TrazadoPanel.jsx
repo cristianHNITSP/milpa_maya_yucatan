@@ -5,7 +5,7 @@ import StatusMark from './bits/StatusMark';
 import WarmTooltip from './bits/WarmTooltip';
 import {
     arrowUndoOutline, arrowRedoOutline, checkmarkCircleOutline, closeOutline, compassOutline, gridOutline,
-    moveOutline, shuffleOutline, syncOutline,
+    locateOutline, moveOutline, shuffleOutline, syncOutline,
 } from 'ionicons/icons';
 import {
     areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
@@ -50,7 +50,7 @@ function AccionIcono({ icono, etiqueta, onClick, activo = false, disabled = fals
 }
 
 const TrazadoPanel = ({
-    vertices, cerrado, invalido, onDeshacer, onCerrar, onCancelar, onTopeCambia,
+    vertices, cerrado, invalido, encimaDe = null, onDeshacer, onCerrar, onCancelar, onTopeCambia,
     // Deshacer/Rehacer del trazado — pila de verdad en MapPage.jsx, así que
     // la visibilidad depende de si hay algo en cada pila, no de
     // `vertices.length`: cubre también deshacer hasta vacío (Deshacer
@@ -77,6 +77,9 @@ const TrazadoPanel = ({
     // `presetElegido` es el objeto {mecates, cols, filas} armado, o `null`
     // — el toque que lo coloca lo maneja MapPage.jsx sobre el mapa.
     presetElegido = null, onElegirPreset,
+    // La sugerencia de ubicación (MapPage decide cuándo): empezar a marcar la
+    // parcela sobre tu terreno, de un toque. `null` = no se enseña.
+    sugerenciaUbicacion = null,
 }) => {
     const [presentActionSheet] = useIonActionSheet();
     const area = vertices.length >= 3 && !invalido ? areaPoligonoM2(vertices) : 0;
@@ -84,7 +87,9 @@ const TrazadoPanel = ({
     // igual que el contorno cruzado: se avisa y NO se deja cerrar, en vez de
     // aceptar una superficie que después rompe el dimensionamiento.
     const demasiadoGrande = mecatesDe(area) > MAX_MECATES_PARCELA;
-    const puedeCerrar = vertices.length >= 3 && !invalido && !demasiadoGrande;
+    // `encimaDe`: el nombre de la parcela ya trazada que este trazo pisa
+    // (utils/traslapeParcelas.js). Tampoco se cierra así.
+    const puedeCerrar = vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe;
 
     // ── Un modo de edición armado BLOQUEA "Dimensionar" ─────────────────
     //
@@ -124,6 +129,7 @@ const TrazadoPanel = ({
     // falló en vez de como que aún no has marcado nada.
     let titulo;
     if (invalido) titulo = 'El contorno se cruza';
+    else if (encimaDe) titulo = 'Pisa otra parcela';
     else if (demasiadoGrande) titulo = 'Área demasiado grande';
     // Con un tamaño elegido, el toque coloca la parcela entera de una — ya
     // no se trata de ir marcando esquinas.
@@ -191,6 +197,7 @@ const TrazadoPanel = ({
     // cambia de alto según el estado.
     let ayuda;
     if (invalido) ayuda = 'Los lados no pueden cruzarse';
+    else if (encimaDe) ayuda = `Se encima con «${encimaDe}»: solo pueden tocarse por la orilla`;
     else if (demasiadoGrande) ayuda = `Máximo ${MAX_MECATES_PARCELA.toLocaleString('es-MX')} mecates`;
     else if (vertices.length === 0 && presetElegido) {
         ayuda = `${presetElegido.mecates} mecate${presetElegido.mecates === 1 ? '' : 's'} (${presetElegido.cols}×${presetElegido.filas})`;
@@ -226,7 +233,7 @@ const TrazadoPanel = ({
                     aparecía en el error. */}
                 <StatusMark
                     size={22}
-                    status={invalido || demasiadoGrande ? 'failed'
+                    status={invalido || demasiadoGrande || encimaDe ? 'failed'
                         : vertices.length >= 3 ? 'done'
                             : vertices.length > 0 ? 'running' : 'pending'}
                     progress={vertices.length > 0 && vertices.length < 3 ? vertices.length / 3 : undefined}
@@ -235,7 +242,7 @@ const TrazadoPanel = ({
                 <span className="trazado-panel__textos">
                     <span
                         key={titulo}
-                        className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande ? '' : ' trazado-panel__cifra--guia'}`}
+                        className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe ? '' : ' trazado-panel__cifra--guia'}`}
                         aria-live="polite"
                     >
                         {titulo}
@@ -250,6 +257,28 @@ const TrazadoPanel = ({
                     </span>
                 </span>
             </div>
+
+            {/* ── Empezar sobre tu terreno ──────────────────────────────────
+                El momento en que la ubicación sirve de verdad: vas a marcar
+                tu parcela y el mapa no sabe dónde estás. Una línea, un toque,
+                descartable, y solo antes de la primera esquina: no es una
+                pregunta que bloquee, es un atajo (ver MapPage.jsx). */}
+            {sugerenciaUbicacion && vertices.length === 0 && !cerrado && (
+                <div className="trazado-panel__sugerencia">
+                    <Boton
+                        variante="claro"
+                        tam="sm"
+                        icono={locateOutline}
+                        className="trazado-panel__sugerencia-accion"
+                        cargando={sugerenciaUbicacion.trabajando}
+                        disabled={sugerenciaUbicacion.trabajando}
+                        onClick={sugerenciaUbicacion.onUsar}
+                    >
+                        Empezar en mi ubicación
+                    </Boton>
+                    <Boton variante="claro" tam="sm" icono={closeOutline} aria-label="Ahora no" onClick={sugerenciaUbicacion.onDescartar} />
+                </div>
+            )}
 
             <div className="trazado-panel__acciones">
                 {/* "Salir" y no "Cancelar": la palabra del resto de la app

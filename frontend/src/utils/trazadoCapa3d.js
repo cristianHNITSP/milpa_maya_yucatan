@@ -251,6 +251,12 @@ export class CapaTrazado3D {
         // _onMoveStart/_onMoveEnd) piden ocultar la rejilla. Se consulta en
         // render(), no se recalcula ahí — ver `actualizar()`.
         this._ocultarRejilla = false;
+        // Qué partes apaga el filtro de capas de la parcela (MapView.jsx):
+        // `{ linderos, rejilla }`, `false` = oculto. Con relieve la malla de
+        // mecates vive AQUÍ (retícula por shader + tubos), no en la capa
+        // plana `rejilla-mecates`, así que apagar la capa entera se llevaba
+        // el lindero y la malla juntos.
+        this._visibles = {};
         // `mostrarRejillaEnGesto` (ver actualizar()) deja la rejilla VISIBLE
         // durante Mover/Rotar en vez de ocultarla — pedido explícito porque
         // antes "ni siquiera puedo verla" mientras arrastraba. Pero volver a
@@ -357,7 +363,7 @@ export class CapaTrazado3D {
             // solo el color del primer fotograma, antes de que llegue el
             // primer `actualizar()` con el de verdad; que coincida evita
             // un parpadeo del ámbar viejo al ámbar-ya-no-ámbar nuevo.
-            color: 0x2c7da0,
+            color: 0xd0368a,
             depthTest: false,
             depthWrite: false,
         });
@@ -408,7 +414,7 @@ export class CapaTrazado3D {
         // Relleno: CON prueba de profundidad (un árbol o un surco delante lo
         // tapan), sin escribirla.
         this._materialRelleno = new THREE.MeshBasicMaterial({
-            color: 0x2c7da0, transparent: true, opacity: 0.22,
+            color: 0xd0368a, transparent: true, opacity: 0.22,
             depthTest: true, depthWrite: false, side: THREE.DoubleSide,
         });
         // Cuadrícula y vértices: marcas de interfaz, siempre visibles.
@@ -426,7 +432,7 @@ export class CapaTrazado3D {
             fragmentShader: FRAG_VERTICES,
             uniforms: {
                 uEsc: { value: 1 }, uReloj: { value: 0 }, uResalteCierre: { value: 0 },
-                uColor: { value: new THREE.Color(0x2c7da0) }, uCentro: { value: new THREE.Color(0xfbfcf9) },
+                uColor: { value: new THREE.Color(0xd0368a) }, uCentro: { value: new THREE.Color(0xfbfcf9) },
             },
             transparent: true, depthTest: false, depthWrite: false,
         });
@@ -945,8 +951,18 @@ export class CapaTrazado3D {
         return malla;
     }
 
+    /** Ver `_visibles` en el constructor. */
+    setVisibles(visibles) {
+        this._visibles = visibles ?? {};
+        this.map?.triggerRepaint();
+    }
+
     render(gl, options) {
         if (!this.renderer || !this._origen || !(this._malla || this._vertices || this._relleno || this._cuadricula)) return;
+        const lindero = this._visibles.linderos !== false;
+        const malla = this._visibles.rejilla !== false;
+        for (const obj of [this._malla, this._relleno, this._vertices]) if (obj) obj.visible = lindero;
+        if (this._cuadricula) this._cuadricula.visible = malla;
         const razon = this.map.getPixelRatio?.() ?? 1;
         this._materialCuadricula.uniforms.uAnchoPx.value = GROSOR_CUADRICULA_PX * razon;
         this._materialVertices.uniforms.uEsc.value = razon;
@@ -966,7 +982,7 @@ export class CapaTrazado3D {
         // arriba, para el porqué y cómo revertirlo—; arrastrar el trazo sí
         // sigue haciéndolo.
         if (this._mallaRejilla) {
-            this._mallaRejilla.visible = !this._ocultarRejilla
+            this._mallaRejilla.visible = malla && !this._ocultarRejilla
                 && !(OCULTAR_REJILLA_EN_MOVIMIENTO_CAMARA && this._enMovimiento);
         }
         const mpp = metrosPorPixel(this.map.getZoom(), this._latRef);

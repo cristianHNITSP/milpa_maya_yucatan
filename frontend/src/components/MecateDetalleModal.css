@@ -220,9 +220,9 @@ button.chip-mapa:disabled {
     width: 100%;
 }
 
-/* El encabezado no proyecta la línea de sombra sobre el mapa: sobre una foto
- * aérea se ve como una banda gris y no como una separación. */
-.modal-parcela ion-header::after,
+/* El pie no proyecta línea sobre el mapa: sobre una foto aérea se ve como
+ * una banda gris y no como una separación. (La cabecera, bits/Cabecera, no
+ * pinta separación en reposo, que es cuando está sobre el mapa.) */
 .modal-parcela ion-toolbar {
     --border-width: 0;
 }

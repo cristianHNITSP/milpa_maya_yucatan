@@ -59,11 +59,15 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
-    /* `pan-y`, no `none`: desde el disparador se puede seguir desplazando la
-       página en vertical (lo normal si solo ibas de paso), y el arrastre para
-       recorrer la lista lo toma GlideSelect.jsx en cuanto ve que el dedo va a
-       por una opción. Con `none` se perdía el desplazamiento de la página. */
-    touch-action: pan-y;
+    /* Ni `none` ni `pan-y`. Con `none` no se podía desplazar la página
+       empezando encima del campo; con `pan-y` el eje vertical —justo el de
+       recorrer la lista hacia abajo— era del navegador de entrada, y el
+       mantener-y-deslizar lo perdía ("gana el vertical"). `manipulation`
+       deja desplazar si el dedo se mueve al acto, y el gesto lo toma
+       useMantenerYDeslizar cuando el dedo se QUEDA un instante. Sin el
+       menú contextual ni la lupa de iOS al mantener. */
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
     transition: background-color 0.1s ease, border-color 0.15s ease, scale 0.16s var(--gs-ease);
 }
 
@@ -114,7 +118,7 @@
 }
 
 @keyframes gs-cambio {
-    from { opacity: 0.5; filter: blur(2px); }
+    from { opacity: 0.4; transform: translateY(35%); }
 }
 
 .glide-select__flecha {

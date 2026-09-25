@@ -139,6 +139,15 @@
   box-shadow: var(--shadow-sm);
 }
 
+/* Mantenido con el dedo (useMantenerYDeslizar): el indicador se "levanta"
+   —más tinte de marca— para que se note que ahora sigue al dedo, como la
+   lupa del Dock. Sin escala: cambiaría la medida de las ranuras a mitad del
+   gesto. */
+.rubber-segment[data-mantenido] .rubber-segment__thumb {
+  background: color-mix(in srgb, var(--rs-thumb) 82%, var(--ion-color-primary));
+  transition: background-color 120ms ease;
+}
+
 /* Alto contraste: el indicador con borde firme, no solo con sombra. */
 .ion-palette-high-contrast .rubber-segment__thumb {
   box-shadow: inset 0 0 0 2px var(--rs-ink-active);

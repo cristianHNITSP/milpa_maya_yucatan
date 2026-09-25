@@ -63,7 +63,9 @@ export function etiquetasDeMecates(parcela, vertices) {
 
         features.push({
             type: 'Feature',
-            properties: { color, metodo, sinUsar },
+            // `cultivoId`: para el filtro de capas ("solo frijol"), que
+            // esconde las insignias de los cultivos apagados.
+            properties: { color, metodo, sinUsar, cultivoId },
             geometry: { type: 'Point', coordinates: centro },
         });
     }

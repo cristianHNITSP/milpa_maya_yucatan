@@ -9,8 +9,10 @@
 //   · abrir el mapa cerca de donde está, en vez de sobre Yucatán entero con
 //     106 municipios que buscar a mano.
 //
-// De ahí el orden: primero el municipio, que es el dato que se queda; el
-// punto exacto solo sirve mientras dure la sesión del mapa.
+// Se guarda el PUNTO real en la cuenta (`usuario.ubicacion`), y de él el
+// servidor saca el municipio en la misma petición. Así el mapa abre donde
+// estás en cualquiera de tus dispositivos, no solo en el que concedió el
+// permiso. Antes solo se guardaba el municipio y el punto se perdía.
 //
 // ── Por qué vive aquí y no en cada pantalla ─────────────────────────────────
 // Estaba en dos sitios y hacían cosas distintas: el modal del mapa resolvía
@@ -51,38 +53,73 @@ export async function ubicarYGuardarMunicipio() {
         return { estado: ESTADO.SIN_SENAL, punto: null, municipio: null, perfil: null };
     }
 
-    const [lng, lat] = punto;
-
-    // El municipio es lo ÚTIL a largo plazo, pero si falla no se pierde el
-    // punto: quien pulsó quería que el mapa fuera donde está, y eso ya se
-    // puede hacer. Perder el extra no debe costar lo que sí se pidió.
-    let municipio = null;
-    let perfil = null;
-    try {
-        const r = await apiFetch(`/api/gis/municipio-en?lat=${lat}&lng=${lng}`);
-        if (r?.municipio?.nombre) {
-            const { user } = await apiFetch('/api/auth/me', {
-                method: 'PATCH',
-                body: JSON.stringify({ municipio: r.municipio.nombre }),
-            });
-            municipio = r.municipio.nombre;
-            perfil = user ?? null;
-        }
-    } catch { /* sin municipio: el punto sigue valiendo */ }
-
-    return { estado: ESTADO.CONCEDIDO, punto, municipio, perfil };
+    const perfil = await guardarUbicacion(punto);
+    // `guardado` en falso = hubo posición pero el servidor no la guardó (sin
+    // red, sesión caducada). Sin distinguirlo, el aviso decía "Ubicación
+    // actualizada" y el perfil "no cae en ningún municipio": las dos, mentira.
+    return { estado: ESTADO.CONCEDIDO, punto, municipio: perfil?.municipio ?? null, perfil, guardado: Boolean(perfil) };
 }
+
+/**
+ * Guarda el punto ([lng, lat]) en la cuenta; el servidor resuelve el
+ * municipio y marca la decisión como aceptada. Devuelve el usuario
+ * actualizado, o `null` si no se pudo (sin red, invitado caducado…): el
+ * punto sigue valiendo para mover el mapa aunque no se guarde.
+ */
+export async function guardarUbicacion([lng, lat]) {
+    try {
+        const { user } = await apiFetch('/api/auth/me', {
+            method: 'PATCH',
+            body: JSON.stringify({ ubicacion: { lat, lng } }),
+        });
+        return user ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * "No, gracias": se guarda en la CUENTA, así que el mapa no vuelve a
+ * preguntar en ningún dispositivo. Devuelve el usuario actualizado o `null`.
+ */
+export async function rechazarUbicacion() {
+    try {
+        const { user } = await apiFetch('/api/auth/me', {
+            method: 'PATCH',
+            body: JSON.stringify({ ubicacion_decision: 'rechazada' }),
+        });
+        return user ?? null;
+    } catch {
+        return null;
+    }
+}
+
+/** Distancia aproximada en metros entre dos [lng, lat] (basta para decidir si
+ *  vale la pena volver a guardar). */
+export function metrosEntre([lng1, lat1], [lng2, lat2]) {
+    const r = Math.PI / 180;
+    const x = (lng2 - lng1) * r * Math.cos(((lat1 + lat2) / 2) * r);
+    const y = (lat2 - lat1) * r;
+    return Math.hypot(x, y) * 6371000;
+}
+
+export const NO_SE_GUARDO = 'No se pudo guardar tu ubicación. Inténtalo otra vez en un rato.';
 
 /**
  * Qué decirle al usuario según cómo fue. Un solo sitio para los mensajes:
  * estaban repartidos y se contradecían — uno decía "Ubicación activada" y
  * otro "Listo, estás en X" para exactamente el mismo resultado.
  */
-export function mensajeDeUbicacion({ estado, municipio }) {
+export function mensajeDeUbicacion({ estado, municipio, guardado }) {
+    if (estado === ESTADO.CONCEDIDO && guardado === false) {
+        return { ok: false, texto: NO_SE_GUARDO };
+    }
     if (estado === ESTADO.CONCEDIDO) {
+        // "Estás en Progreso" se leía como un estado, no como el municipio
+        // Progreso (reportado): se nombra el municipio como tal.
         return municipio
-            ? { ok: true, texto: `Ubicación actualizada. Estás en ${municipio}.` }
-            : { ok: true, texto: 'Ubicación actualizada.' };
+            ? { ok: true, texto: `Ubicación guardada. Tu municipio es ${municipio}.` }
+            : { ok: true, texto: 'Ubicación guardada.' };
     }
     if (estado === ESTADO.DENEGADO) {
         return {

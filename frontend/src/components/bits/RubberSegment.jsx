@@ -23,6 +23,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { animacionesActivas } from '../../utils/movimiento';
+import { useMantenerYDeslizar } from '../../hooks/useMantenerYDeslizar';
 
 import Counter from './Counter';
 import './RubberSegment.css';
@@ -124,6 +125,9 @@ export default function RubberSegment({
   const handoff = useRef(0);
   const drag = useRef(null);
   const gen = useRef(0);
+  // Qué puntero hizo el último `pointerdown`: el dedo va por su propio gesto
+  // (useMantenerYDeslizar, abajo) y el ratón por los manejadores de puntero.
+  const puntero = useRef('mouse');
 
   const edgeL = useMotionValue(0);
   const edgeR = useMotionValue(0);
@@ -256,28 +260,24 @@ export default function RubberSegment({
   };
 
   const handlePointerDown = (e, i) => {
+    puntero.current = e.pointerType;
+    // ── El DEDO no pasa por aquí ──────────────────────────────────────────
+    // Va por `useMantenerYDeslizar` (abajo), el gesto del Dock: toque corto
+    // elige, mantener y deslizar lleva el indicador. Con eventos de puntero
+    // y el dedo, iOS cancelaba el puntero en cuanto sospechaba un
+    // desplazamiento, y capturarlo le quitaba la tira al scroll — "a veces se
+    // activa el scroll horizontal o vertical o simplemente no pasa nada".
+    if (e.pointerType !== 'mouse') return;
     if (disabled || drag.current || e.button !== 0) return;
     box.current = trackRef.current.getBoundingClientRect();
-    // ── Con el dedo, DESPLAZAR gana a arrastrar el indicador ──────────────
-    // En una tira que no cabe (Administración tiene seis pestañas), lo que
-    // el dedo quiere es moverla de lado. Capturar el puntero aquí le quita
-    // el gesto al contenedor —en Safari, capturar cancela el desplazamiento
-    // táctil— y la tira se quedaba clavada (reportado: "en iOS a veces no
-    // puedo desplazarlos, no tienen nada de soporte para touch"). Con el
-    // ratón no hay conflicto: no desplaza por arrastre, así que ahí el
-    // indicador se sigue pudiendo llevar.
-    const tactil = e.pointerType !== 'mouse';
-    const soloDesplazar = tactil && seDesliza();
-    if (!soloDesplazar) {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Algunos navegadores no dejan capturar un puntero que ya se soltó:
-        // el arrastre sigue funcionando sin captura.
-      }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Algunos navegadores no dejan capturar un puntero que ya se soltó:
+      // el arrastre sigue funcionando sin captura.
     }
     const x = localX(e);
-    const onThumb = !soloDesplazar && draggable && x >= edgeL.get() && x <= edgeR.get();
+    const onThumb = draggable && x >= edgeL.get() && x <= edgeR.get();
     drag.current = { id: e.pointerId, x0: x, slot: i, onThumb, live: false, offset: 0, w: 0, hist: [[e.timeStamp, x]] };
     if (onThumb) {
       clearTimeout(handoff.current);
@@ -289,19 +289,9 @@ export default function RubberSegment({
     }
   };
 
-  const handlePointerMove = e => {
-    const d = drag.current;
-    if (!d || e.pointerId !== d.id || !d.onThumb) return;
-    const x = localX(e);
-    d.hist.push([e.timeStamp, x]);
-    if (d.hist.length > 8) d.hist.shift();
-    if (!d.live) {
-      if (Math.abs(x - d.x0) < DEADZONE) return;
-      d.live = true;
-      d.offset = x - edgeL.get();
-      d.w = edgeR.get() - edgeL.get();
-      if (trackRef.current) trackRef.current.dataset.held = '';
-    }
+  // El indicador bajo el dedo (o el ratón), con resistencia elástica en los
+  // extremos. Lo comparten el arrastre del ratón y el del dedo.
+  const seguir = (d, x) => {
     const width = innerW.get();
     const l = x - d.offset;
     const maxL = width - d.w;
@@ -319,6 +309,33 @@ export default function RubberSegment({
       edgeL.set(l);
       edgeR.set(l + d.w);
     }
+  };
+
+  const handlePointerMove = e => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id || !d.onThumb) return;
+    const x = localX(e);
+    d.hist.push([e.timeStamp, x]);
+    if (d.hist.length > 8) d.hist.shift();
+    if (!d.live) {
+      if (Math.abs(x - d.x0) < DEADZONE) return;
+      d.live = true;
+      d.offset = x - edgeL.get();
+      d.w = edgeR.get() - edgeL.get();
+      if (trackRef.current) trackRef.current.dataset.held = '';
+    }
+    seguir(d, x);
+  };
+
+  // Soltar un indicador que se arrastraba: a la ranura más cercana, con el
+  // impulso del lanzamiento si lo hubo.
+  const asentar = v => {
+    const flick = Math.abs(v) > FLICK;
+    let to = nearestSlot(slots.current, (edgeL.get() + edgeR.get()) / 2 + project(v, glide));
+    if (flick && to === committed.current) to = clamp(to + Math.sign(v), 0, list.length - 1);
+    commit(to);
+    if (reduce) jumpTo(to);
+    else land(to, v, flick, flick);
   };
 
   const release = () => {
@@ -343,13 +360,7 @@ export default function RubberSegment({
       }
       return;
     }
-    const v = velocityOf(d.hist, e.timeStamp);
-    const flick = Math.abs(v) > FLICK;
-    let to = nearestSlot(slots.current, (edgeL.get() + edgeR.get()) / 2 + project(v, glide));
-    if (flick && to === committed.current) to = clamp(to + Math.sign(v), 0, list.length - 1);
-    commit(to);
-    if (reduce) jumpTo(to);
-    else land(to, v, flick, flick);
+    asentar(velocityOf(d.hist, e.timeStamp));
   };
 
   const handlePointerCancel = e => {
@@ -360,6 +371,71 @@ export default function RubberSegment({
     if (reduce) jumpTo(committed.current);
     else land(committed.current, null, false, false);
   };
+
+  // ── El dedo: el gesto del Dock ────────────────────────────────────────
+  // Toque corto: elige (por `onClick`, abajo). Quieto un instante: el
+  // indicador se "levanta" hacia donde está el dedo y lo sigue; al soltar se
+  // asienta en la ranura más cercana. Con la tira que se desliza, arrastrar
+  // sin esperar la desplaza (nativo); si no se desliza, arrastrar de lado
+  // arma al acto, como el Dock. En el filo de una tira que no cabe, la tira
+  // corre sola para alcanzar las pestañas escondidas.
+  const tocar = i => {
+    if (disabled || i === committed.current) return;
+    const from = committed.current;
+    commit(i);
+    travel(from, i);
+  };
+  const xLocal = clientX => {
+    box.current = trackRef.current.getBoundingClientRect();
+    return clientX - box.current.left - inset;
+  };
+  useMantenerYDeslizar(trackRef, {
+    activo: () => !disabled && draggable,
+    indiceEn: x => (slots.current.length ? nearestSlot(slots.current, xLocal(x)) : null),
+    armarDeLado: (dx, dy) => !seDesliza() && Math.abs(dx) > Math.abs(dy) * 1.2,
+    caja: () => (seDesliza() ? { el: trackRef.current.closest('.rubber-segment-desliza'), eje: 'x' } : null),
+    alArmar: (i, clientX, _y, ahora) => {
+      const x = xLocal(clientX);
+      const w = edgeR.get() - edgeL.get() || (slots.current[i] ? slots.current[i].r - slots.current[i].l : 0);
+      drag.current = { id: 'dedo', x0: x, slot: i ?? committed.current, onThumb: true, live: true, offset: w / 2, w, hist: [[ahora, x]] };
+      trackRef.current.dataset.held = '';
+      clearTimeout(handoff.current);
+      gen.current += 1;
+      edgeL.stop();
+      edgeR.stop();
+      // El indicador VA hacia el dedo (no aparece de golpe), y desde el
+      // primer movimiento lo sigue directo.
+      if (reduce) seguir(drag.current, x);
+      else {
+        const l = clamp(x - w / 2, 0, Math.max(0, innerW.get() - w));
+        animate(edgeL, l, { ...SPRING_UI, duration: t(0.2) });
+        animate(edgeR, l + w, { ...SPRING_UI, duration: t(0.2) });
+      }
+    },
+    alPasar: (i, clientX, _y, ahora) => {
+      const d = drag.current;
+      if (!d || d.id !== 'dedo') return;
+      const x = xLocal(clientX);
+      d.hist.push([ahora, x]);
+      if (d.hist.length > 8) d.hist.shift();
+      edgeL.stop();
+      edgeR.stop();
+      seguir(d, x);
+    },
+    alSoltar: (_i, _x, _y, ahora) => {
+      const d = drag.current;
+      if (!d || d.id !== 'dedo') return;
+      release();
+      asentar(velocityOf(d.hist, ahora));
+    },
+    alCancelar: () => {
+      const d = drag.current;
+      if (!d || d.id !== 'dedo') return;
+      release();
+      if (reduce) jumpTo(committed.current);
+      else land(committed.current, null, false, false);
+    }
+  });
 
   const handleKeyDown = e => {
     if (disabled) return;
@@ -423,6 +499,13 @@ export default function RubberSegment({
           disabled={disabled}
           className="rubber-segment__item"
           onPointerDown={e => handlePointerDown(e, i)}
+          // Toque del dedo y Enter/Espacio del teclado (detail 0). El clic del
+          // ratón ya lo resolvió `handlePointerUp`. `puntero` y no el
+          // `pointerType` del clic: iOS manda el clic de un toque como "mouse".
+          onClick={e => {
+            if (e.detail !== 0 && puntero.current === 'mouse') return;
+            tocar(i);
+          }}
           onKeyDown={handleKeyDown}
         >
           {item.icon}
@@ -439,8 +522,7 @@ export default function RubberSegment({
       </motion.div>
     </div>
   );
-  // La caja que desliza lleva su propio arrastre con el dedo: si se deja al
-  // navegador, entre el eje vertical de la página y el horizontal de la
-  // tira gana siempre el vertical (ver hooks/useArrastreHorizontal.js).
+  // La caja que desliza la desplaza el propio navegador (nativo, con su
+  // inercia); el mantener-y-deslizar corre la caja al llegar a su filo.
   return ancho ? <div className="rubber-segment-desliza" ref={deslizaRef}>{pista}</div> : pista;
 }

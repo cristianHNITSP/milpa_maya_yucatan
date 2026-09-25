@@ -43,7 +43,9 @@ def _con_proyecto(c, H, mecates=4):
     correcto para la app, y un tropiezo para una prueba que necesita DOS
     parcelas. Cambiar el número de mecates cambia la geometría.
     """
-    pid = _crear_parcela_en_fila(c, H, mecates, punto_equipo=[LNG - 0.0005, LAT])
+    # Y en otra FILA por lo mismo: dos parcelas del mismo usuario ya no
+    # pueden encimarse (gis/traslape.py).
+    pid = _crear_parcela_en_fila(c, H, mecates, punto_equipo=[LNG - 0.0005, LAT], fila=mecates)
     c.post(f"/api/calculos/parcelas/{pid}/calculo", headers=H)
     r = c.post("/api/calculos/proyectos/guardar", headers=H,
                json={"parcela_id": pid, "resultado": {"zonas": True}})

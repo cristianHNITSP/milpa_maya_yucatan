@@ -53,7 +53,7 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
     }
 
     const cuerpo = (
-        <div className="empty aviso lq-enter">
+        <div className="empty aviso-hoja lq-enter">
             <span className={`empty__ic ident-ic--${tone}`}>
                 <IonIcon icon={icon} aria-hidden="true" />
             </span>
@@ -65,7 +65,7 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
             )}
             <LqBtn
                 expand="block"
-                className="aviso__cta"
+                className="aviso-hoja__cta"
                 onClick={onDidDismiss}
                 label="Entendido"
             />

@@ -57,10 +57,13 @@ _ORIGENES = {
 }
 
 
+SIN_DATO = "Sin dato"
+
+
 def _t(valor, decimales=3):
-    """Un número legible, o una raya si no lo hay."""
+    """Un número legible, o "Sin dato" si no lo hay (nunca una raya, §3.1)."""
     if valor is None:
-        return "—"
+        return SIN_DATO
     if isinstance(valor, (int, float)):
         return f"{valor:,.{decimales}f}".rstrip("0").rstrip(".") if decimales else f"{valor:,.0f}"
     return str(valor)
@@ -103,10 +106,10 @@ def construir(resultado: dict) -> dict:
         _paso("Superficie que se riega", "área efectiva",
               "la sembrada, no la del polígono", _t(area_ha, 4), "ha"),
         _paso("Eficiencia del riego", "aprovechamiento del método",
-              origen(sup.get("origen_eficiencia_riego")) or "—",
+              origen(sup.get("origen_eficiencia_riego")) or SIN_DATO,
               _t(sup.get("eficiencia_riego"), 2)),
         _paso("Lluvia aprovechable", "fracción de la lluvia que llega a la raíz",
-              f"escenario {sup.get('escenario') or '—'}",
+              f"escenario {sup['escenario']}" if sup.get('escenario') else SIN_DATO,
               _t(sup.get("lluvia_efectiva"), 2)),
         _paso("Reposición", "criterio de riego",
               "1.0 repone todo el déficit; menos es riego de auxilio",
@@ -160,7 +163,7 @@ def construir(resultado: dict) -> dict:
 
     # ── 3. El mes que manda ─────────────────────────────────────────────
     mes_n = critico.get("mes") or 0
-    nombre_mes = MESES[mes_n] if 0 < mes_n < 13 else "—"
+    nombre_mes = MESES[mes_n] if 0 < mes_n < 13 else SIN_DATO
     lluvia_efectiva = sup.get("lluvia_efectiva")
     pe = (critico.get("precipitacion_mm_dia") or 0) * (lluvia_efectiva or 0)
     eficiencia = sup.get("eficiencia_riego")
@@ -200,7 +203,7 @@ def construir(resultado: dict) -> dict:
         "descripcion": "Los cuatro términos que la bomba tiene que vencer, sumados.",
         "pasos": [
             _paso("Profundidad del pozo", "nivel estático",
-                  origen(hidr.get("origen_profundidad")) or "—",
+                  origen(hidr.get("origen_profundidad")) or SIN_DATO,
                   _t(hidr.get("profundidad_estimada_m"), 2), "m"),
             _paso("Abatimiento", "cuánto baja el nivel al bombear",
                   "de la tabla de parámetros",
@@ -236,10 +239,10 @@ def construir(resultado: dict) -> dict:
             "de riego más lejano, a caudal completo."),
         "pasos": [
             _paso("Longitud que se compra", "toda la red",
-                  origen(hidr.get("origen_longitud_conduccion")) or "—",
+                  origen(hidr.get("origen_longitud_conduccion")) or SIN_DATO,
                   _t(hidr.get("longitud_conduccion_m"), 2), "m"),
             _paso("Longitud que roza", "camino del agua",
-                  origen(hidr.get("origen_longitud_friccion")) or "—",
+                  origen(hidr.get("origen_longitud_friccion")) or SIN_DATO,
                   _t(hidr.get("longitud_friccion_m"), 2), "m"),
             _paso("Velocidad del agua", "v = Q ÷ sección",
                   f"Q = {_t(hidr.get('caudal_diseno_m3h'))} m³/h",

@@ -1,0 +1,29 @@
+/* Avatar (bits/Avatar.jsx). Tokens: el tinte de marca de `.ident-ic`. */
+.avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--avatar-tam);
+    height: var(--avatar-tam);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+    font-family: var(--heading, inherit);
+    font-size: calc(var(--avatar-tam) * 0.4);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.avatar ion-icon {
+    font-size: calc(var(--avatar-tam) * 0.56);
+}

@@ -28,6 +28,7 @@ import { Children, isValidElement, useEffect, useId, useLayoutEffect, useRef, us
 import { createPortal } from 'react-dom';
 import { IonIcon } from '@ionic/react';
 import { checkmark, chevronDown } from 'ionicons/icons';
+import { useMantenerYDeslizar } from '../../hooks/useMantenerYDeslizar';
 import './GlideSelect.css';
 
 const FILA = 36;
@@ -68,10 +69,10 @@ export default function GlideSelect({
     const reloj = useRef(0);
     const arrastre = useRef(null);
     const atendido = useRef(false);
-    // El dedo que abrió el menú desde el disparador y sigue abajo: con él se
-    // recorre la lista sin levantar (ver `onPointerDown` del disparador).
+    // El RATÓN que abrió el menú desde el disparador y sigue abajo: con él se
+    // recorre la lista sin soltar (ver `onPointerDown` del disparador). El
+    // dedo va por `useMantenerYDeslizar`, más abajo.
     const desdeElDisparador = useRef(null);
-    const recienAbierto = useRef(false);
     const id = useId();
 
     // Dónde va el menú: debajo del disparador, o encima si no cabe. El ANCHO
@@ -204,63 +205,34 @@ export default function GlideSelect({
     }, [fase]);
     useEffect(() => () => clearTimeout(reloj.current), []);
 
-    // ── Mantener y deslizar, con el DEDO ────────────────────────────────────
-    // El gesto del escritorio (bajar, recorrer, soltar) llevado al táctil, que
-    // es como se comportan los menús nativos de iOS. Con eventos `touch` y no
-    // de puntero: iOS cancela el puntero en cuanto sospecha que el gesto es un
-    // desplazamiento, y el arrastre se moría a medias.
+    // ── Mantener y deslizar, con el DEDO (el gesto del Dock) ────────────────
+    // Un toque abre (y otro elige), como siempre. Con el dedo QUIETO un
+    // instante sobre el campo, el menú se abre y ese mismo dedo recorre las
+    // opciones sin levantarse; al soltar sobre una, queda elegida. Es el
+    // "hover" del escritorio llevado al dedo, y lo que hacen los menús
+    // nativos de iOS al mantener pulsado un botón con menú.
     //
-    // Criterio: solo se arma si la lista CABE ENTERA. Si hay que desplazarla,
-    // arrastrar significa moverla —lo que espera cualquiera— y elegir se hace
-    // con un segundo toque. Eso lo decide `desdeElDisparador.tactil`, que se
-    // apaga aquí mismo al abrir si el menú no cabe.
-    useEffect(() => {
-        if (fase !== 'abierto') return undefined;
-        const d = desdeElDisparador.current;
-        if (!d?.tactil) return undefined;
-        // El que se desplaza es el MENÚ (`overflow-y: auto` vive ahí, no en la
-        // lista de dentro): preguntárselo a la lista daba siempre "cabe", el
-        // arrastre seguía armado y su `preventDefault` dejaba las opciones de
-        // abajo fuera de alcance — el "no me deja desplazar la opción".
-        const caja = menuRef.current;
-        if (caja && caja.scrollHeight > caja.clientHeight + 1) {
-            desdeElDisparador.current = null;
-            return undefined;
-        }
-        const filaEnPunto = (x, y) => {
-            const fila = document.elementFromPoint(x, y)?.closest('[data-indice]');
-            return fila && menuRef.current?.contains(fila) ? Number(fila.dataset.indice) : null;
-        };
-        const alMover = (e) => {
-            const g = desdeElDisparador.current;
-            if (!g || e.touches.length !== 1) return;
-            const t = e.touches[0];
-            if (!g.movido && Math.hypot(t.clientX - g.x, t.clientY - g.y) < 8) return;
-            g.movido = true;
-            // El gesto es nuestro: sin esto la página se desplaza debajo y la
-            // lista se va del dedo.
-            if (e.cancelable) e.preventDefault();
-            const i = filaEnPunto(t.clientX, t.clientY);
-            setActiva((prev) => (prev === i ? prev : i));
-        };
-        const alSoltar = (e) => {
-            const g = desdeElDisparador.current;
-            desdeElDisparador.current = null;
-            if (!g?.movido) return;
-            const t = e.changedTouches?.[0];
-            const i = t ? filaEnPunto(t.clientX, t.clientY) : null;
-            if (i !== null) elegir(i); else setActiva(null);
-        };
-        document.addEventListener('touchmove', alMover, { passive: false });
-        document.addEventListener('touchend', alSoltar, { passive: true });
-        document.addEventListener('touchcancel', alSoltar, { passive: true });
-        return () => {
-            document.removeEventListener('touchmove', alMover);
-            document.removeEventListener('touchend', alSoltar);
-            document.removeEventListener('touchcancel', alSoltar);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fase]);
+    // Por qué ya no abre al BAJAR el dedo: un desplazamiento de la página que
+    // empezara encima del campo abría el menú sin querer. Y por qué el
+    // seguimiento ya no se engancha al abrirse: un `touchmove` no pasivo
+    // añadido DESPUÉS de que el dedo bajó llega tarde —el navegador ya decidió
+    // que el gesto era un desplazamiento— y en el iPhone "gana el vertical".
+    // `useMantenerYDeslizar` lo pone en el disparador desde el montaje. Si la
+    // lista es larga, el dedo pegado a su filo la hace correr.
+    const filaEnPunto = (x, y) => {
+        const fila = document.elementFromPoint(x, y)?.closest('[data-indice]');
+        return fila && menuRef.current?.contains(fila) ? Number(fila.dataset.indice) : null;
+    };
+    useMantenerYDeslizar(botonRef, {
+        activo: () => !disabled && opciones.length > 0,
+        indiceEn: filaEnPunto,
+        caja: () => (menuRef.current ? { el: menuRef.current, eje: 'y' } : null),
+        alArmar: () => { if (fase === 'cerrado' || fase === 'cerrando') abrir(false); },
+        alPasar: (i) => setActiva((prev) => (prev === i ? prev : i)),
+        // Soltar sin haber llegado a una opción deja el menú abierto, como un
+        // toque: se elige con un segundo toque.
+        alSoltar: (i) => { if (i !== null) elegir(i); },
+    });
 
     const siguiente = (desde, dir) => {
         const n = opciones.length;
@@ -403,32 +375,11 @@ export default function GlideSelect({
                         desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false };
                         return;
                     }
-                    // ── Dedo: mantener y deslizar, igual que con el ratón ────
-                    // Antes el dedo SOLO abría al soltar (click) y había que
-                    // dar un segundo toque en la opción; mantener pulsado y
-                    // arrastrar no hacía nada (reportado: "en touch no me
-                    // deja mantener presionado y deslizar como si fuera un
-                    // hover"). Ahora el mismo gesto vale para los dos: se abre
-                    // al bajar y ESTE dedo ya puede recorrer la lista.
-                    // Si se suelta sin moverse, el menú se queda abierto y se
-                    // elige con un segundo toque, como siempre.
-                    if (fase === 'abierto') return;
-                    abrir(false);
-                    recienAbierto.current = true;
-                    setTimeout(() => { recienAbierto.current = false; }, 400);
-                    // El seguimiento del dedo va con eventos TÁCTILES y no con
-                    // los de puntero: en iOS, en cuanto el navegador cree que
-                    // el gesto es un desplazamiento, cancela el puntero y el
-                    // arrastre se pierde a medias (reportado: "primero trata
-                    // de hacer scroll y no responde casi nunca"). Con
-                    // `touchmove` no pasivo se le quita el gesto en cuanto se
-                    // ve que el dedo va a la lista, y el menú responde igual
-                    // que el "hover" del escritorio. Se arma en
-                    // `seguirConElDedo` (efecto de abajo).
-                    desdeElDisparador.current = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: false, tactil: true };
+                    // El dedo: `onClick` (toque) y `useMantenerYDeslizar`
+                    // (mantener y deslizar). Nada al bajar.
                 }}
                 onPointerMove={(e) => {
-                    // Solo el ratón: el dedo va por `seguirConElDedo`.
+                    // Solo el ratón: el dedo va por `useMantenerYDeslizar`.
                     const d = desdeElDisparador.current;
                     if (!d || d.tactil || d.id !== e.pointerId) return;
                     if (!d.movido && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return;
@@ -452,9 +403,6 @@ export default function GlideSelect({
                 onClick={(e) => {
                     if (atendido.current) { atendido.current = false; return; }
                     if (disabled || e.detail === 0) return;
-                    // En táctil el menú ya lo abrió `pointerdown`; este click
-                    // es el final de ESE mismo toque y no debe cerrarlo.
-                    if (recienAbierto.current) { recienAbierto.current = false; return; }
                     if (fase === 'abierto') cerrar(false); else abrir(false);
                 }}
                 onKeyDown={alTeclado}

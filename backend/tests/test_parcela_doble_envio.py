@@ -18,9 +18,10 @@ from app.parcelas.models import Parcela
 LNG, LAT, D = -89.41, 20.31, 0.0002
 
 
-def _anillo(n=3):
-    return [[LNG, LAT], [LNG + n * D, LAT], [LNG + n * D, LAT + D],
-            [LNG, LAT + D], [LNG, LAT]]
+def _anillo(n=3, x0=0):
+    x = LNG + x0 * D
+    return [[x, LAT], [x + n * D, LAT], [x + n * D, LAT + D],
+            [x, LAT + D], [x, LAT]]
 
 
 @pytest.fixture
@@ -44,10 +45,10 @@ def cliente(app):
         db.session.commit()
 
 
-def _cuerpo(nombre="doble prueba", n=3):
+def _cuerpo(nombre="doble prueba", n=3, x0=0):
     return {
         "nombre": nombre,
-        "geometry": {"type": "Polygon", "coordinates": [_anillo(n)]},
+        "geometry": {"type": "Polygon", "coordinates": [_anillo(n, x0)]},
     }
 
 
@@ -78,7 +79,9 @@ def test_una_parcela_DISTINTA_no_se_bloquea(cliente):
         r1 = c.post("/api/gis/parcelas", json=_cuerpo(nombre="una"))
         assert r1.status_code == 201
 
-        r2 = c.post("/api/gis/parcelas", json=_cuerpo(nombre="otra", n=4))
+        # En otro sitio: la misma tierra en dos parcelas ya no se permite
+        # (gis/traslape.py), y esta prueba es sobre el candado, no sobre eso.
+        r2 = c.post("/api/gis/parcelas", json=_cuerpo(nombre="otra", n=4, x0=10))
         assert r2.status_code == 201
 
         assert Parcela.query.filter_by(usuario_id=uid).count() == 2
@@ -104,9 +107,13 @@ def test_tras_soltar_el_candado_se_puede_reintentar(cliente):
         ).hexdigest()
         soltar(f"crear-parcela:{uid}:{huella}")
 
+        # Suelto el candado, lo que frena el reintento YA NO es él: es que
+        # esa tierra ya tiene su parcela (la del primer envío, que sí se
+        # guardó) — gis/traslape.py. Antes de esa regla el reintento creaba
+        # un duplicado exacto encima.
         r2 = c.post("/api/gis/parcelas", json=cuerpo)
-        assert r2.status_code == 201
-        assert Parcela.query.filter_by(usuario_id=uid, nombre=cuerpo["nombre"]).count() == 2
+        assert r2.status_code == 409
+        assert r2.get_json().get("codigo") == "traslape", r2.get_data(as_text=True)
     finally:
         Parcela.query.filter_by(usuario_id=uid).delete()
         db.session.commit()

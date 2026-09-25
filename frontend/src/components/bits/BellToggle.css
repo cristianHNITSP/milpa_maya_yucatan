@@ -203,16 +203,16 @@
   grid-area: 1 / 1;
   justify-self: start;
   opacity: 0;
-  filter: blur(2px);
+  transform: translateY(40%);
   transition:
     opacity var(--bt-fade) ease,
-    filter var(--bt-fade) ease;
+    transform var(--bt-fade) ease;
 }
 
 .bell-toggle[data-on='false'] .bell-toggle__face--off,
 .bell-toggle[data-on='true'] .bell-toggle__face--on {
   opacity: 1;
-  filter: blur(0);
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
