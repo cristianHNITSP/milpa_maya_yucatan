@@ -15,7 +15,11 @@ psycopg2-binary==2.9.9     # PostgreSQL driver
 
 # GIS / Spatial analysis
 geopandas==1.0.1
-shapely==2.0.4
+# 2.1.x y no 2.0.4: numpy no está fijado (lo trae geopandas), y con cualquier
+# numpy 2.x la 2.0.4 revienta en `unary_union` y al construir colecciones
+# ("ufunc 'create_collection' not supported"). Probado: 2.0.4 falla con numpy
+# 2.2, 2.3 y 2.5; 2.1.2 con 2.5 pasa la suite completa.
+shapely==2.1.2
 pyproj==3.6.1
 fiona==1.10.1
 

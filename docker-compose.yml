@@ -98,6 +98,14 @@ services:
       # que es exactamente lo que ya nos pasó con la carga del DENUE.
       # El API solo los LEE para servirlos; quien escribe es el worker.
       - reportes_data:/var/lib/simdes/reportes
+      # Las teselas de la Ciudad 3D (calles, edificios, uso de suelo…), las
+      # MISMAS que sirve Nginx: la API las lee para no dejar trazar ni
+      # dimensionar una parcela sobre la ciudad (app/gis/suelo_urbano.py).
+      # Sin este montaje la imagen no las trae (no viajan con git) y la
+      # validación se quedaba sin dato — en silencio, con solo un error en
+      # el log. Solo lectura: quien las genera es el host (ver
+      # docs/deploy-config.local.md §6).
+      - ./backend/scripts/data/relieve:/app/scripts/data/relieve:ro
     networks:
       - internal
     depends_on:
