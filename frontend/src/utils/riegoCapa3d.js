@@ -22,6 +22,8 @@ import { perfEvento } from './perfLog';
 import { vectoresDeCamara } from './arbolesImpostores';
 import { ESTILOS_RIEGO, HALO_RIEGO, lineasDeRiego } from './riegoLineas';
 import { piezasDelTrazado } from './equipoPiezas';
+import { modeloRecinto } from './equipoMallas';
+import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modeloDePieza, discoMojado, goteros, chorros, barridoMojado, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
 import { perfilDeCultivo } from './cultivosSurcos';
@@ -120,13 +122,16 @@ export class CapaRiego3D {
         // Qué grupos se ven (el filtro del hub, ver MapView.jsx). Ausente =
         // visible: el filtro solo APAGA lo que se le pide.
         this._visibles = {};
-        this._cuadro = 0;
     }
 
     /** `{ tuberia, cable, cinta, equipo, aspersores, goteros }` en `false`
      *  para ocultar ese grupo. */
     setVisibles(visibles) {
-        this._visibles = visibles ?? {};
+        // Sin cambio, nada: MapView lo reaplica en cada `styledata`, y un
+        // repintado por evento de estilo era un bucle de cuadros de más.
+        const nuevo = visibles ?? {};
+        if (JSON.stringify(nuevo) === JSON.stringify(this._visibles)) return;
+        this._visibles = nuevo;
         this.map?.triggerRepaint();
     }
 
@@ -134,6 +139,7 @@ export class CapaRiego3D {
         const t = obj.userData?.tipo;
         if (t === 'aspersor' || t === 'disco' || t === 'chorro' || t === 'barrido') return 'aspersores';
         if (t === 'gotero') return 'goteros';
+        if (t === 'recinto') return 'recinto';
         return 'equipo';
     }
 
@@ -205,17 +211,23 @@ export class CapaRiego3D {
         canvas.addEventListener('webglcontextlost', this._onLost, false);
         canvas.addEventListener('webglcontextrestored', this._onRestored, false);
         if (this._datos) { this._firma = null; this.actualizar(this._datos); }
+        // Cambiar el estilo visual (utils/estiloVisual.js) rehace las piezas
+        // con el acabado nuevo. La primera llamada es la de alta: no cambia nada.
+        let primera = true;
+        this._quitarEstilo = onCambioEstiloVisual(() => {
+            if (primera) { primera = false; return; }
+            if (this._datos) { this._firma = null; this.actualizar(this._datos); }
+        });
     }
 
     onRemove() {
+        this._quitarEstilo?.();
         // Las texturas de los carteles se comparten entre piezas y sobreviven
         // a un `_soltar()`; al quitar la capa sí se van.
         soltarTexturasEquipo();
         const canvas = this.map?.getCanvas();
         canvas?.removeEventListener('webglcontextlost', this._onLost);
         canvas?.removeEventListener('webglcontextrestored', this._onRestored);
-        clearTimeout(this._cuadro);
-        this._cuadro = 0;
         this._soltar();
         this.renderer?.dispose();
     }
@@ -232,7 +244,12 @@ export class CapaRiego3D {
         // carteles (bomba, controlador, aspersor) son `MeshBasic` y la
         // ignoran: su dibujo ya trae la luz horneada. Ambiente alto para
         // que la cara de los módulos conserve el azul del sprite.
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+        // Cielo arriba y suelo cálido abajo en vez de una ambiente pareja: es
+        // lo que da a los modelos del equipo (utils/equipoMallas.js) el
+        // modelado suave de un juego — la parte de arriba clara, los bajos
+        // con el rebote ocre del terreno —, en lugar de caras planas.
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+        this.scene.add(new THREE.HemisphereLight(0xeaf2ff, 0x9c8a62, 0.75));
         const sol = new THREE.DirectionalLight(0xfff4e0, 0.9);
         sol.position.set(-0.4, 0.8, 0.45).normalize();
         this.scene.add(sol);
@@ -281,7 +298,7 @@ export class CapaRiego3D {
         this._datos = datos;
         if (!this.scene) return;
         const lineas = datos ? lineasDeRiego(datos.emisores, datos.equipo) : null;
-        const firma = datos ? JSON.stringify([lineas, datos.equipo, datos.emisores?.features?.length]) : '';
+        const firma = datos ? JSON.stringify([lineas, datos.equipo, datos.emisores?.features?.length, estiloVisual()]) : '';
         if (firma === this._firma) return;
         this._firma = firma;
         const t0 = performance.now();
@@ -341,6 +358,18 @@ export class CapaRiego3D {
         this._piezas3d = [];
         this._cabezal = null;
         const piezas = piezasDelTrazado(datos?.equipo, datos?.emisores);
+        // El recinto del equipo en 3D: losa y cerca sobre el polígono que ya
+        // manda el backend (`zona_equipo`, calculos/trazado.py). Era solo una
+        // mancha terracota plana con borde discontinuo.
+        for (const f of datos?.equipo?.features ?? []) {
+            if (f?.properties?.tipo !== 'zona_equipo' || f.geometry?.type !== 'Polygon') continue;
+            const anillo = f.geometry.coordinates[0].slice(0, -1).map(local);
+            const recinto = modeloRecinto(anillo, estiloVisual());
+            recinto.userData.tipo = 'recinto';
+            recinto.traverse((o) => { o.frustumCulled = false; });
+            this.scene.add(recinto);
+            this._piezas3d.push(recinto);
+        }
         // Hacia dónde mira el arreglo: su FRENTE (el borde bajo, por donde
         // salen los cables) apunta al pozo, que es la dirección en la que
         // el backend tendió el circuito (`_direccion_hacia_fuera`). Fijo en
@@ -382,7 +411,7 @@ export class CapaRiego3D {
                 this.scene.add(barrido);
                 this._piezas3d.push(barrido);
             }
-            const modelo = modeloDePieza(pieza);
+            const modelo = modeloDePieza(pieza, estiloVisual());
             // El agua sale del CABEZAL del modelo (su altura la sabe el
             // modelo, ver equipoModelos3d.js::modeloDePieza), no de un número
             // fijo que dejaba el chorro saliendo del vástago.
@@ -488,9 +517,21 @@ export class CapaRiego3D {
         // ── El agua, en movimiento ──────────────────────────────────────
         //
         // Con `prefers-reduced-motion` o la pestaña oculta el reloj se queda
-        // quieto (los chorros se ven, no se mueven). Si no, la escena pide su
-        // siguiente cuadro a 24 por segundo MIENTRAS haya chorros a la vista:
-        // lejos no se distinguen las gotas y no se gasta nada.
+        // quieto (los chorros se ven, no se mueven). El RITMO no lo pone esta
+        // capa: tenía su propio temporizador a 24 cuadros por segundo que
+        // redibujaba el mapa entero sin parar, también en reposo (medido, ver
+        // el latido de MapView.jsx). Ahora avanza con ese latido, que se para
+        // cuando nadie toca el mapa.
+        //
+        // Lo que se mueve en los MODELOS (ventilador de la bomba, LED del
+        // controlador, anillo holográfico de Endfield): mismo reloj y misma
+        // regla — sin latido no hay cuadros, y sin cuadros no gasta.
+        {
+            const quietoModelos = document.hidden
+                || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+            const tModelos = quietoModelos ? 0 : performance.now() / 1000;
+            for (const obj of this._piezas3d ?? []) obj.userData.animar?.(tModelos);
+        }
         if (this._chorros) {
             const quieto = document.hidden
                 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -508,10 +549,6 @@ export class CapaRiego3D {
                 // hace un vuelo): ver `VERT_CHORRO`. El sector, en el plano
                 // XZ tumbado, avanza al revés que el ángulo del shader.
                 obj.rotation.y = -((t - VUELO_S) * GIRO_RAD_S + obj.userData.fase);
-            }
-            const aLaVista = this._chorros.visible && zoom >= 16;
-            if (!quieto && aLaVista && !this._cuadro) {
-                this._cuadro = setTimeout(() => { this._cuadro = 0; this.map?.triggerRepaint(); }, 1000 / 24);
             }
         }
         this.renderer.resetState();

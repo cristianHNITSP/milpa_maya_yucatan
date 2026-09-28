@@ -45,6 +45,17 @@ const FUERA_DE_PANTALLA = {
     opacity: 1,
 };
 
+// ¿Exporta WebP este navegador? `null` = aún no se sabe (se averigua con la
+// primera miniatura).
+let exportaWebp = null;
+const blobDe = (lienzo, tipo, calidad) => new Promise((ok) => { lienzo.toBlob(ok, tipo, calidad); });
+const dataUrlDe = (blob) => new Promise((ok, mal) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => mal(r.error);
+    r.readAsDataURL(blob);
+});
+
 // Techo de espera por miniatura. El mapa avisa con 'idle' cuando no le queda
 // nada pendiente, pero en una zona nueva y con red lenta eso puede tardar:
 // mejor una miniatura con el terreno a medio cargar que una tarjeta en
@@ -281,18 +292,24 @@ const FabricaMiniaturas = () => {
                 map.redraw();
                 // WebP si el navegador sabe exportarlo, PNG si no.
                 //
-                // `toDataURL` con un tipo no soportado NO falla: devuelve un
-                // PNG etiquetado como 'image/png' y se queda tan tranquilo.
-                // Safari y los WebKit de iOS (Brave y Chrome de iPhone son
-                // WebKit por dentro) llevan años sin exportar WebP, así que
-                // pedirlo a ciegas funcionaba en el escritorio y en el
-                // teléfono devolvía otra cosa. Se comprueba lo que salió, no
-                // lo que se pidió.
+                // Pedir un tipo no soportado NO falla: sale un PNG. Safari y
+                // los WebKit de iOS (Brave y Chrome de iPhone son WebKit por
+                // dentro) no exportan WebP, así que se comprueba lo que salió,
+                // no lo que se pidió — y se recuerda (`exportaWebp`) para no
+                // codificar dos veces por miniatura.
+                //
+                // Con `toBlob` y no `toDataURL`: `toDataURL` copia el lienzo
+                // Y lo comprime en el hilo principal, de golpe. Perfilado
+                // abriendo Mis Parcelas: una tarea larga dominada por
+                // `toDataURL` que congelaba la pantalla mientras se hacían
+                // las miniaturas. `toBlob` toma la copia en el acto (lo que
+                // ya se pintó con `redraw()`) y comprime aparte.
                 const lienzo = map.getCanvas();
-                let url = lienzo.toDataURL('image/webp', 0.85);
-                if (!url.startsWith('data:image/webp')) {
-                    url = lienzo.toDataURL('image/png');
-                }
+                let blob = exportaWebp !== false ? await blobDe(lienzo, 'image/webp', 0.85) : null;
+                if (blob && exportaWebp == null) exportaWebp = blob.type === 'image/webp';
+                if (!blob || blob.type !== 'image/webp') blob = await blobDe(lienzo, 'image/png');
+                if (!blob) { terminar(null, 'lienzo-sin-blob'); return; }
+                const url = await dataUrlDe(blob);
                 // Un lienzo que todavía no ha pintado nada devuelve un PNG
                 // mínimo. Entregarlo dejaría la tarjeta con un rectángulo en
                 // blanco para siempre, que es peor que reintentar.

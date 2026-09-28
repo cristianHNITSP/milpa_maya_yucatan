@@ -237,6 +237,43 @@ def create_app(env: str | None = None) -> Flask:
                     response.headers.add("Set-Cookie", cookie)
         return response
 
+    # ── ETag y 304 en las LECTURAS de la API ──────────────────────────────────
+    #
+    # Ninguna respuesta de la API llevaba validador de caché: cada visita a
+    # Mis Parcelas o al resumen volvía a bajar las listas enteras (medido:
+    # ~480 KB de `/api/gis/parcelas` y otros ~470 KB de `/api/calculos/
+    # proyectos` por carga, sin haber cambiado nada). Con un ETag del cuerpo,
+    # el navegador pregunta "¿sigue siendo esto?" y, si sí, recibe un 304
+    # vacío y reutiliza lo que ya tiene.
+    #
+    # `private, no-cache`: se guarda solo en el navegador de esa persona y se
+    # REVALIDA siempre — nunca se sirve algo viejo sin preguntar (los datos
+    # cambian con el cálculo, el hub y el panel). Y la huella es del cuerpo,
+    # así que otro usuario en el mismo navegador recibe su propia respuesta.
+    #
+    # Flask-Compress (registrado antes, corre DESPUÉS) añade `:gzip` al ETag;
+    # el navegador lo devuelve así en If-None-Match, y aquí se quita.
+    @app.after_request
+    def etag_en_lecturas(response):
+        import hashlib
+        import re
+        from flask import request
+        if (request.method != "GET" or response.status_code != 200
+                or not request.path.startswith("/api/")
+                or request.path.startswith("/api/relieve/")
+                or response.direct_passthrough
+                or response.mimetype != "application/json"):
+            return response
+        etag = 'W/"%s"' % hashlib.blake2b(response.get_data(), digest_size=12).hexdigest()
+        response.headers["ETag"] = etag
+        response.headers.setdefault("Cache-Control", "private, no-cache")
+        pedidos = {re.sub(r':(gzip|br|deflate|zstd)"$', '"', e.strip())
+                   for e in request.headers.get("If-None-Match", "").split(",")}
+        if etag in pedidos:
+            response.status_code = 304
+            response.set_data(b"")
+        return response
+
     # ── JWT Blocklist — OWASP A07 ─────────────────────────────────────────────
     # Permite revocar access tokens al instante (logout, cambio de password).
     # El callback se consulta en cada request protegido por @jwt_required.

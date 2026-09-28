@@ -27,7 +27,7 @@ import { tapadosPorCopas, copasDePuntos } from './oclusionArboles';
 import { construirModelo, PERFILES, NIVELES, VARIANTES_POR_NIVEL } from './arbolesModelos';
 import {
     hornearAtlas, materialImpostor, geometriaImpostor, vectoresDeCamara, columnaAtlas,
-    VIDA_GLSL, DURACION_VIDA_MS,
+    VIDA_GLSL, DURACION_VIDA_MS, planosFrustum,
     APLASTADO_GLSL, MAX_ANILLO,
 } from './arbolesImpostores';
 import { ESPECIES } from './arbolesMuestreo';
@@ -216,10 +216,67 @@ const DURACION_MORIR = DURACION_VIDA_MS;
  *  la GPU, ver arbolesImpostores.js) y, si `achatar`, el achatado por
  *  inclinación en Y. El modelo tiene el pie en y = 0: escalar el objeto antes
  *  de la matriz de instancia lo hace crecer desde el suelo. */
+// ── Recorte por frustum, por instancia y EN LA GPU ──────────────────────
+//
+// Las instancias no se reparten por chunk (van por especie y nivel), así que
+// no hay lotes que saltarse en la CPU; y reconstruirlas al girar costaría
+// 7-26 ms por giro — el tirón que se nota justo al mover la cámara. En su
+// lugar cada árbol se prueba contra los 4 planos con su esfera envolvente
+// (radio de copa y media altura, de su propia matriz) y, si queda fuera,
+// sale del shader antes de hacer nada más con un vértice que el recorte
+// descarta. Los datos siguen ahí: girar la cámara los vuelve a dibujar en
+// ese mismo cuadro, sin pedir nada. `uRecorte` = 0 lo apaga (horneado del
+// atlas, que no tiene cámara de mapa).
+const RECORTE_GLSL = /* glsl */ `
+uniform vec4 uPlanos[4];
+uniform float uRecorte;
+bool fueraDeVista() {
+    if (uRecorte < 0.5) return false;
+    float rx = length(instanceMatrix[0].xyz);
+    float hy = 0.5 * length(instanceMatrix[1].xyz);
+    vec3 c = instanceMatrix[3].xyz + vec3(0.0, hy, 0.0);
+    float r = sqrt(rx * rx + hy * hy);
+    for (int i = 0; i < 4; i++) {
+        if (dot(uPlanos[i].xyz, c) + uPlanos[i].w < -r) return true;
+    }
+    return false;
+}`;
+
+// Proporción natural copa/altura: la más ancha de `radioPropio`
+// (arbolesMuestreo.js). Por encima, la copa está inflada y el tronco no la sigue.
+const TRONCO_POR_ALTO = 0.45;
+
 function inyectarVida(material, uniformes, achatar) {
     material.onBeforeCompile = (sh) => {
-        for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco']) {
+        for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco', 'uPlanos', 'uRecorte', 'uOjo', 'uFoco', 'uDesvanecer']) {
             sh.uniforms[nombre] = uniformes[nombre];
+        }
+        // Desvanecido por TRAMADO de lo que queda entre la cámara y el
+        // caminante (modo a pie, utils/modoSuelo.js): la técnica de los juegos
+        // en tercera persona para que un arbusto no tape al personaje. Se
+        // descartan fragmentos con ruido en pantalla —sin transparencia, sin
+        // ordenar nada— más cuanto más cerca del ojo. `uDesvanecer` = 0 lo
+        // apaga (toda vista que no es a pie). En este espacio la vista es la
+        // identidad (la cámara lo lleva todo en la proyección), así que
+        // −vViewPosition es la posición local del fragmento.
+        if (achatar) {
+            // Dos volúmenes: un CILINDRO del ojo al hombro del caminante
+            // (`uFoco`, radio `uDesvanecer`, más fino hacia él) —lo que lo
+            // tapa— y una esfera chica alrededor del ojo —lo que roza la
+            // cámara—. Lo de detrás del caminante no se toca.
+            sh.fragmentShader = 'uniform vec3 uOjo;\nuniform vec3 uFoco;\nuniform float uDesvanecer;\n'
+                + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+    if (uDesvanecer > 0.0) {
+        vec3 p = -vViewPosition;
+        vec3 eje = uFoco - uOjo;
+        float t = dot(p - uOjo, eje) / max(dot(eje, eje), 1e-4);
+        float radio = uDesvanecer * (1.0 - 0.4 * clamp(t, 0.0, 1.0));
+        float enEje = length(p - (uOjo + eje * clamp(t, 0.0, 1.0)));
+        float a = t < 0.97 ? smoothstep(radio * 0.55, radio, enEje) : 1.0;
+        a = min(a, smoothstep(1.2, 2.6, length(p - uOjo)));
+        float ruido = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (a < ruido) discard;
+    }`);
         }
         // Aplastado bajo la parcela (APLASTADO_GLSL): centro y radio salen de
         // la matriz de la instancia. Solo en dibujo instanciado — el horneado
@@ -227,8 +284,23 @@ function inyectarVida(material, uniformes, achatar) {
         const aplastar = achatar
             ? 'transformed.y *= 1.0 - ap; transformed.xz *= 1.0 - ap * ap;'
             : 'transformed *= 1.0 - ap;';
-        sh.vertexShader = `attribute vec2 aVida;\nuniform float uReloj;\nuniform float uAchatado;\n${VIDA_GLSL}\n${APLASTADO_GLSL}\n`
+        // Tronco (`aTronco` en arbolesModelos.js): la instancia estira el XZ
+        // con el radio de copa; el tronco se devuelve hacia su eje cuando la
+        // copa pasa de TRONCO_POR_ALTO veces la altura, para que su grosor
+        // siga a la altura del árbol y no al tamaño de la masa que dibuja.
+        const tronco = achatar ? `
+    #ifdef USE_INSTANCING
+    float anchoI = length(instanceMatrix[0].xyz);
+    float kTronco = min(1.0, ${TRONCO_POR_ALTO.toFixed(3)} * length(instanceMatrix[1].xyz) / max(anchoI, 1e-4));
+    transformed.xz = mix(transformed.xz, aTronco.yz + (transformed.xz - aTronco.yz) * kTronco, aTronco.x);
+    #endif` : '';
+        sh.vertexShader = `attribute vec2 aVida;\n${achatar ? 'attribute vec3 aTronco;\n' : ''}uniform float uReloj;\nuniform float uAchatado;\n${VIDA_GLSL}\n${APLASTADO_GLSL}\n#ifdef USE_INSTANCING\n${RECORTE_GLSL}\n#endif\n`
             + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    #ifdef USE_INSTANCING
+    // Fuera del frustum: un punto más allá del plano lejano, que el recorte
+    // de primitivas tira sin rasterizar (ver RECORTE_GLSL).
+    if (fueraDeVista()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+    #endif${tronco}
     transformed *= escalaVida();
     ${achatar ? 'transformed.y *= uAchatado;' : ''}
     #ifdef USE_INSTANCING
@@ -275,7 +347,20 @@ function atributoVida(reserva) {
 //
 // Un árbol que pasa de CERCA a MEDIO es el mismo árbol: la instancia se mueve
 // de una malla a otra y ya está. Sin nacimiento, sin muerte, sin animación.
-const clavePunto = (p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`;
+// MEMORIZADA en el propio punto. Se pide tres veces por árbol en cada
+// `actualizarArboles` (conjunto nuevo, nacidos, los que salen) y con ~8 600
+// árboles eso eran 26 000 cadenas nuevas por cada arrastre de la cámara:
+// perfilado, `clavePunto` + las búsquedas en Set/Map de esas cadenas eran el
+// grueso del hilo principal al mover el mapa "tantito". Los objetos punto
+// viven entre vistas (arbolesDatos.js escribe la banda en sitio) y su
+// posición no cambia, así que la clave tampoco; y V8 guarda el hash en la
+// cadena, así que las búsquedas repetidas salen casi gratis.
+// Propiedad PROPIA (`_claveIdentidad`), no `_clave`: el aclareo de
+// arbolesDatos.js ya memoriza `_clave` con otro formato (precisión completa),
+// y compartir el nombre hacía que el formato dependiera de quién la escribiera
+// primero — el mismo árbol con dos claves, muerto y renacido sin moverse.
+const clavePunto = (p) => p._claveIdentidad
+    ?? (p._claveIdentidad = `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`);
 // Bandas que ya no se animan al nacer ni al morir (ver `actualizarArboles`).
 const esLejano = (p) => {
     const n = nivelDe(p);
@@ -480,6 +565,7 @@ export class CapaArboles3D {
             this._impostorMat?.dispose();
             this._atlas?.dispose();
             this._material?.dispose();
+            this._materialRamas?.dispose();
             this._sombraMat?.dispose();
             // El renderer es el recurso más caro de los que se recreaban:
             // lleva su propia caché de programas compilados y su propio
@@ -573,10 +659,26 @@ export class CapaArboles3D {
             // caso de siempre: sin riego calculado no hay equipo que
             // despejar. Ver APLASTADO_GLSL en arbolesImpostores.js.
             uDisco: { value: new THREE.Vector3(0, 0, 0) },
+            uPlanos: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+            uRecorte: { value: 0 },
+            // Ojo en coordenadas locales (lo calcula `render`) y radio del
+            // desvanecido cercano (ver `desvanecerCercanos`).
+            uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
+            uFoco: { value: new THREE.Vector3() },
+            uDesvanecer: { value: 0 },
         };
         this._firmaAnilloLocal = null; // escena nueva: reponer el anillo
         this._t0Reloj ??= performance.now();
         inyectarVida(material, this._uniformesVida, true);
+        // Las RAMAS con su propio material, igual en todo. Compartían el del
+        // follaje, pero el follaje lleva color por instancia y las ramas no:
+        // para three son dos programas distintos del mismo material, y al
+        // alternar follaje/ramas en cada dibujo recalculaba sus parámetros
+        // cada vez (medido a pie: `getParameters` 132 ms en 6 s, en todas las
+        // vistas, no solo a pie).
+        const materialRamas = new THREE.MeshLambertMaterial({ vertexColors: true });
+        inyectarVida(materialRamas, this._uniformesVida, true);
+        this._materialRamas = materialRamas;
 
         // ── El catálogo de modelos: nivel × especie × variante ─────────────
         //
@@ -609,7 +711,7 @@ export class CapaArboles3D {
                     let mRamas = null;
                     if (ramas) {
                         ramas.setAttribute('aVida', atributoVida(reserva));
-                        mRamas = new THREE.InstancedMesh(ramas, material, reserva);
+                        mRamas = new THREE.InstancedMesh(ramas, materialRamas, reserva);
                         mRamas.count = 0;
                         mRamas.frustumCulled = false;
                         this.scene.add(mRamas);
@@ -1074,6 +1176,26 @@ export class CapaArboles3D {
         return this._contextosPerdidos;
     }
 
+    /** Desvanece por tramado la vegetación entre la cámara y `foco`
+     *  ({ lng, lat, alto } en m), en un cilindro de `radioM`; sin foco, en una
+     *  esfera de `radioM` alrededor de la cámara; `radioM` 0 lo apaga. Lo
+     *  llaman la cámara al ras (utils/camaraSuelo.js, esfera) y el modo a pie
+     *  (utils/modoSuelo.js, cilindro hasta el caminante). */
+    desvanecerCercanos(radioM, foco = null) {
+        const u = this._uniformesVida;
+        if (!u) return;
+        u.uDesvanecer.value = radioM;
+        // Sin foco, el cilindro degenera en una ESFERA alrededor del ojo
+        // (`render` iguala el foco al ojo): lo que roza la cámara.
+        this._desvanecerConFoco = Boolean(foco);
+        if (radioM > 0 && foco && this._origen) {
+            const mc = MercatorCoordinate.fromLngLat([foco.lng, foco.lat], 0);
+            // El marco local de las instancias: metros al este (x), arriba (y)
+            // y al SUR (z), desde `_origen` (ver _reconstruirInstancias).
+            u.uFoco.value.set((mc.x - this._origen.x) / this._escala, foco.alto, (mc.y - this._origen.y) / this._escala);
+        }
+    }
+
     cuantosArboles() {
         return this._puntosAnteriores?.length ?? 0;
     }
@@ -1535,8 +1657,12 @@ export class CapaArboles3D {
             .multiply(new THREE.Matrix4().makeScale(esc, -esc, esc))
             .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
         this._hornearSiFalta(gl);
+        planosFrustum(this.camera.projectionMatrix.elements, this._uniformesVida.uPlanos.value);
+        this._uniformesVida.uRecorte.value = 1;
         const u = this._impostorMat.uniforms;
         vectoresDeCamara(this.camera.projectionMatrix.elements, u.uDerecha.value, u.uArriba.value, u.uOjo.value);
+        this._uniformesVida.uOjo.value.copy(u.uOjo.value);
+        if (!this._desvanecerConFoco) this._uniformesVida.uFoco.value.copy(u.uOjo.value);
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);
 

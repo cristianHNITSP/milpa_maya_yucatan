@@ -699,7 +699,6 @@ const ProfilePage = () => {
                             cargando={cargando}
                             perfil={perfil}
                             invitado={esInvitado}
-                            tam="6rem"
                         />
                     </IonAvatar>
                     <Boton tam="sm" icono={cameraOutline} className="perfil-avatar__btn" onClick={abrirOpcionesFoto} disabled={cargando} aria-label="Cambiar foto de perfil" />

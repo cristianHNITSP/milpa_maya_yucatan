@@ -351,15 +351,27 @@ def _angulo(u, v):
     return math.acos(c)
 
 
-def rampa(extremo_nodo, extremo_pt, direccion, largo, vias_por_nodo, geom_utm, nodos_con_via=None):
+def rampa(extremo_nodo, extremo_pt, direccion, largo, vias_por_nodo, geom_utm, nodos_con_via=None, cruces_a_pasar=0):
     """Polilínea (UTM) que sale del extremo del puente siguiendo la vía con
     la que empalma, hasta `largo` metros o hasta donde esa vía deje de seguir
     (gira más de 75°, se acaba). NUNCA sigue recta por donde no hay vía: eso
     dejaba terraplenes cruzando glorietas y "puentes que no llevan a ningún
     lugar" (reportado con capturas de la salida de Progreso). Solo un extremo
-    sin ninguna vía en OSM (dato cortado) se prolonga recto."""
+    sin ninguna vía en OSM (dato cortado) se prolonga recto.
+
+    Y se DETIENE en la primera intersección: una rampa es un terraplén, y un
+    cruce a nivel no puede quedar a media altura. Pasaba en el viaducto nuevo
+    de la Calle 80 de Progreso: su rampa de 148 m pasaba por encima del cruce
+    con la Calle 21 a ~0.6 m, un escalón en medio de la calle (reportado con
+    captura: "hay un error con el puente y ese cruzamiento"). Si lo que queda
+    no alcanza, quien llama la empina (hasta PENDIENTE_MAXIMA), y si ni así,
+    la vuelve a pedir pasando un cruce más (`cruces_a_pasar`): el terraplén
+    cierra esa calle y sigue hasta el siguiente, que es lo que hace un acceso
+    real cuando no cabe (y lo que evita un muro de varios metros en medio del
+    cruce). Solo se pasan los cruces imprescindibles."""
     pts = [extremo_pt]
     nodo, dir_actual, recorrido = extremo_nodo, direccion, 0.0
+    por_pasar = cruces_a_pasar
     vistos = set()
     for _ in range(6):
         mejor = None
@@ -378,7 +390,7 @@ def rampa(extremo_nodo, extremo_pt, direccion, largo, vias_por_nodo, geom_utm, n
             break
         _, w, seq, nseq = mejor
         vistos.add(w["id"])
-        for a, b in zip(seq, seq[1:]):
+        for k, (a, b) in enumerate(zip(seq, seq[1:])):
             d = math.dist(a, b)
             if recorrido + d >= largo:
                 t = (largo - recorrido) / d if d else 0
@@ -386,6 +398,14 @@ def rampa(extremo_nodo, extremo_pt, direccion, largo, vias_por_nodo, geom_utm, n
                 return pts
             pts.append(b)
             recorrido += d
+            # ¿Cruce? Otra calle en un nodo intermedio de esta vía, o dos o
+            # más donde esta se acaba (si es UNA, es la misma calle partida en
+            # dos tramos de OSM y la rampa sigue por ella).
+            otras = [v for v in vias_por_nodo.get(nseq[k + 1], []) if v["id"] != w["id"]]
+            if len(otras) >= 2 or (otras and k + 1 < len(nseq) - 1):
+                if por_pasar == 0:
+                    return pts
+                por_pasar -= 1
         dir_actual = (seq[-1][0] - seq[-2][0], seq[-1][1] - seq[-2][1])
         nodo = nseq[-1]
     con_via = extremo_nodo in nodos_con_via if nodos_con_via is not None else bool(vias_por_nodo.get(extremo_nodo))
@@ -671,20 +691,38 @@ def construir(osm_json: dict, agua_geojson: dict | None = None, oceano_geojson: 
             # ningún lado: la estructura termina ahí, a su rasante.
             # Lo mismo un extremo que empalma con otra estructura en alto.
             mar0, mar1 = en_mar(pts[0]) or union0 > 0, en_mar(pts[-1]) or union1 > 0
-            for _ in range(2):
+            pendiente_diseno = pendiente
+            pasar = [0, 0]  # cruces que la rampa de cada punta tiene que pasar
+            for _ in range(12):
                 pvis, medias = alineamiento(mesetas, pendiente, velocidad(tags))
                 antes = 0.0 if mar0 else max(0.0, -pvis[0][0])
                 despues = 0.0 if mar1 else max(0.0, pvis[-1][0] - largo)
-                r0 = rampa(nodos[0], pts[0], dir0, antes, vias_por_nodo, geom_utm, nodos_con_via) if antes > 0 else []
-                r1 = rampa(nodos[-1], pts[-1], dir1, despues, vias_por_nodo, geom_utm, nodos_con_via) if despues > 0 else []
-                corta = [(n, _largo(r)) for n, r in ((antes, r0), (despues, r1)) if n > 0 and _largo(r) < n * 0.98]
-                if not corta or pendiente >= PENDIENTE_MAXIMA:
+                r0 = rampa(nodos[0], pts[0], dir0, antes, vias_por_nodo, geom_utm, nodos_con_via, pasar[0]) if antes > 0 else []
+                r1 = rampa(nodos[-1], pts[-1], dir1, despues, vias_por_nodo, geom_utm, nodos_con_via, pasar[1]) if despues > 0 else []
+                cortas = [i for i, (n, r) in enumerate(((antes, r0), (despues, r1))) if n > 0 and _largo(r) < n * 0.98]
+                if not cortas:
                     break
-                # La vía con la que empalma no da para la rampa de diseño: se
-                # empina (hasta el 10 %, lo de un enlace urbano) y, si ni así
-                # alcanza, el terraplén acaba en muro (el frontend lo cierra).
-                disponible = min(l for _, l in corta)
-                pendiente = min(PENDIENTE_MAXIMA, max(pendiente, max(m[2] for m in mesetas) / max(1.0, disponible * 0.8)))
+                if pendiente < PENDIENTE_MAXIMA:
+                    # La vía con la que empalma no da para la rampa de diseño:
+                    # se empina (hasta el 10 %, lo de un enlace urbano).
+                    disponible = min(_largo((r0, r1)[i]) for i in cortas)
+                    pendiente = min(PENDIENTE_MAXIMA, max(pendiente, max(m[2] for m in mesetas) / max(1.0, disponible * 0.8)))
+                    continue
+                # Ni al 10 %: si lo que la corta es un cruce, el terraplén lo
+                # cierra y sigue hasta el siguiente, de vuelta a la pendiente de
+                # diseño (antes que un muro a media calle). Si ya no hay más
+                # vía (la rampa no creció al pasar un cruce más), acaba en muro
+                # y el frontend lo cierra.
+                sigue = False
+                for i in cortas:
+                    otra = rampa((nodos[0], nodos[-1])[i], (pts[0], pts[-1])[i], (dir0, dir1)[i], (antes, despues)[i],
+                                 vias_por_nodo, geom_utm, nodos_con_via, pasar[i] + 1)
+                    if _largo(otra) > _largo((r0, r1)[i]) + 0.5:
+                        pasar[i] += 1
+                        sigue = True
+                if not sigue:
+                    break
+                pendiente = pendiente_diseno
             cota = perfil(pvis, medias)
             rampas = (r0, r1)
         else:

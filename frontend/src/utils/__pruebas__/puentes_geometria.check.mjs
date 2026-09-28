@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { construirPuente, decodificarEje, anchoVisualM } from '../puentesGeometria.js';
+import { expresionAnchoVia, capasPorClase } from '../anchoVias.js';
 
 function assert(c, m) { if (!c) throw new Error(`FALLÓ: ${m}`); }
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -107,15 +108,31 @@ for (const props of muestra) {
         'lo que sigue al tablero ya es estructura');
 }
 
-// El tablero mide lo que su calle en Ciudad 3D: los px de ANCHO_FILO a z16 de
-// MapView.jsx, en metros. Si alguien cambia el estilo de calles sin tocar esto,
-// el puente vuelve a no casar con su carretera.
+// El tablero mide lo que su calle en Ciudad 3D, en METROS y a cualquier zoom
+// desde z14 (utils/anchoVias.js). Antes la calle iba en píxeles y solo casaba
+// con el tablero cerca de z16: "las carreteras se hacen muy delgadas y ya no
+// coinciden con los puentes".
 {
     const mapView = readFileSync(join(aqui, '..', '..', 'components', 'MapView.jsx'), 'utf8');
-    assert(mapView.includes('const ANCHO_FILO = anchoVia([1.3, 4.5, 44], [2.0, 8.5, 100]);'),
-        'ANCHO_FILO de MapView sigue en 4.5/8.5 px a z16 (puentesGeometria.js::PX_FILO_Z16)');
-    const m = (px) => (px * 40_075_016.686 * Math.cos((21 * Math.PI) / 180)) / (512 * 2 ** 16);
-    assert(Math.abs(anchoVisualM('trunk', 21) - m(8.5)) < 1e-9 && Math.abs(anchoVisualM('secondary_link', 21) - m(4.5)) < 1e-9, 'ancho visual por clase');
+    assert(!/'line-width': ANCHO_/.test(mapView), 'MapView ya no usa un ancho de vía que mezcle zoom y dato');
+    const mPorPx = (z) => (40_075_016.686 * Math.cos((21 * Math.PI) / 180)) / (512 * 2 ** z);
+    for (const [clase, highway] of [['principal', 'trunk'], ['otra', 'secondary_link']]) {
+        const expr = expresionAnchoVia(clase);
+        // Solo zoom: ningún ['get', …] dentro (ver anchoVias.js: el ancho de
+        // una expresión con dato se evalúa al zoom de la TESELA y, con la
+        // cámara inclinada, las calles cercanas salían 4-8 veces más anchas).
+        assert(!JSON.stringify(expr).includes('"get"'), `el ancho de ${clase} es solo de zoom`);
+        for (const z of [14, 16, 18, 20, 22, 24]) {
+            const i = expr.indexOf(z, 3);
+            assert(i > 0, `hay parada en z${z}`);
+            assert(Math.abs(expr[i + 1] * mPorPx(z) - anchoVisualM(highway)) < 0.05,
+                `z${z}: la vía ${clase} mide ${(expr[i + 1] * mPorPx(z)).toFixed(2)} m y su puente ${anchoVisualM(highway)} m`);
+        }
+    }
+    const [otra, principal] = capasPorClase({ id: 'x', type: 'line', filter: ['has', 'bridge'], paint: { 'line-color': 'red' } });
+    assert(otra.id === 'x' && principal.id === 'x-principal', 'la capa de siempre conserva su id; la principal va aparte');
+    assert(!JSON.stringify(otra.paint['line-width']).includes('"get"') && otra.paint['line-color'] === 'red', 'cada mitad lleva su ancho de solo zoom y el resto de su pintura');
+    console.log('OK: calle y tablero miden lo mismo en metros de z14 a z24');
     const paso = muestra.find((p) => p.id === 202756084);
     const aL = aLocalDe(paso);
     const mm = construirPuente(paso, aL, paleta, true);
@@ -131,7 +148,7 @@ for (const props of muestra) {
             const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / L2));
             dMin = Math.min(dMin, Math.hypot(x - (ax + t * (bx - ax)), z - (az + t * (bz - az))));
         }
-        if (dMin > anchoVisualM(paso.highway, 21) / 2 + 0.05) lejos++;
+        if (dMin > anchoVisualM(paso.highway) / 2 + 0.05) lejos++;
     }
     assert(lejos === 0, `la carpeta no pasa del ancho de su calle (${lejos} vértices fuera)`);
     // Y la rampa a ras de suelo no se dibuja: ningún vértice de carpeta por debajo del umbral.

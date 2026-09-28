@@ -111,6 +111,20 @@ function recorrerSurcos(celdas, perfilDe, alSurco) {
 }
 
 /**
+ * Por cada mecate sembrado, su perfil y UN punto [lng, lat] sobre una de sus
+ * hileras: con él, el suelo labrado (cultivosCapa3d.js) pone los camellones
+ * justo bajo las matas y no a media fase.
+ * @returns {Map<object, {perfil: object, punto: [number, number]}>}
+ */
+export function hilerasDeMecates(celdas, perfilDe) {
+    const salida = new Map();
+    recorrerSurcos(celdas, perfilDe, (celda, perfil, y, x0, x1, deRejilla) => {
+        if (!salida.has(celda)) salida.set(celda, { perfil, punto: deRejilla((x0 + x1) / 2, y) });
+    });
+    return salida;
+}
+
+/**
  * Tramos de surco de todos los mecates pintados.
  *
  * @param {Array<{esquinas: Array<[number,number]>, cultivoId: any, angulo?: number, origen?: [number,number]}>} celdas

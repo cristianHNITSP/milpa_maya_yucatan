@@ -41,6 +41,7 @@
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
 import { lienzoDeSprite, FRACCION_CABEZAL_ASPERSOR } from './spritesRiego';
+import { modeloBomba, modeloControlador, modeloEstructura } from './equipoMallas';
 import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
 /**
@@ -60,18 +61,18 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // (reportado con captura de iPhone, tras el primer aumento).
 // El aspersor, de 52 a 64 con su dibujo propio de cabezal (spritesRiego.js::
 // cabezaAspersor3d): "exagéralos tantito".
-const MIN_PX = { estructura: 40, bomba: 84, controlador: 80, aspersor: 64, gotero: 6 };
-
-/** Los colores del sprite de la estructura (`dibujoArreglo`), para que la
- *  placa 3D sea la misma pieza y no una parecida. */
-const COLOR = {
-    marco: '#D7DEE1',
-    reverso: '#2E3A42',
-    pataTrasera: '#5F696D',
-    pataDelantera: '#4E585C',
-    riel: '#8A9396',
-    sombra: '#0B1216',
-};
+// Bomba y controlador bajaron de 84/80 a 48/36 al pasar de carteles a
+// modelos 3D: un cartel plano necesitaba ser grande para leerse; un modelo con
+// volumen se reconoce más chico, y a 84 px una bomba de 1 m medía 23 m a z19
+// y tapaba el recinto entero.
+const MIN_PX = { estructura: 40, bomba: 90, controlador: 70, aspersor: 64, gotero: 6 };
+const ESCALA_MAX = { bomba: 6, controlador: 6 };
+// …pero con TOPE de exageración para los modelos 3D: el zoom máximo del mapa
+// es 22, y ahí una bomba real de 1.2 m medía ~50 px — los detalles del modelo
+// (válvula, manómetro, aletas) no se leían. Con 90 px de mínimo sin tope, a
+// z19 la bomba mediría 25 m. Mínimo en píxeles Y tope en veces su tamaño real:
+// a z22 se ve de ~90 px; a z19, 6× (~6 m, ~20 px); más lejos se encoge con el
+// mapa en vez de taparlo.
 
 // ── Texturas, una vez y compartidas ──────────────────────────────────────
 const texturas = new Map();
@@ -109,89 +110,21 @@ function cartel(id, anchoM, altoM) {
     return m;
 }
 
-const lambert = (color) => new THREE.MeshLambertMaterial({ color });
-
-/**
- * Una fila de `n` módulos sobre su caballete, FIJA en el terreno.
- * `dim` = [ancho de la fila, largo del módulo, alto] en metros;
- * `inclinacion` en grados (la que manda el backend: la latitud, 21°).
- *
- * Origen en el suelo, en el centro de la fila. El FRENTE (borde bajo) mira
- * a +Z local; `riegoCapa3d` la gira para que ese frente apunte hacia el
- * pozo, que es hacia donde el backend tiende los cables.
- */
-function estructura(dim, n = 1, inclinacion = 21) {
-    const [anchoFila, largo, alto] = dim;
-    const g = new THREE.Group();
-    const cara = texturaDe(`riego-cara-modulos-${Math.min(4, Math.max(1, n))}`);
-    const tilt = THREE.MathUtils.degToRad(inclinacion);
-    const grosor = 0.045;
-
-    // La placa: seis materiales, la cara de arriba con los módulos, el
-    // reverso oscuro, los cantos con el marco claro.
-    const matCara = cara
-        ? new THREE.MeshLambertMaterial({ map: cara.textura, toneMapped: false })
-        : lambert('#3D6B8F');
-    const matReverso = lambert(COLOR.reverso);
-    const matCanto = lambert(COLOR.marco);
-    const placa = new THREE.Mesh(
-        new THREE.BoxGeometry(anchoFila, grosor, largo),
-        [matCanto, matCanto, matCara, matReverso, matCanto, matCanto],
-    );
-    // Altura del CENTRO de la placa: las patas delanteras son cortas y las
-    // traseras altas; la placa cuelga entre ellas.
-    const alturaFrente = Math.max(0.35, alto * 0.45);
-    const subida = largo * Math.sin(tilt);
-    const yCentro = alturaFrente + subida / 2;
-    placa.position.y = yCentro;
-    placa.rotation.x = -tilt;   // borde bajo hacia +Z (el frente)
-    g.add(placa);
-
-    // Patas: dos delanteras (cortas, a +Z) y dos traseras (altas, a −Z),
-    // más una por cada junta de módulos cuando hay más de dos.
-    const fondo = (largo / 2) * Math.cos(tilt);
-    const patas = [];
-    const xs = [-anchoFila / 2 + 0.08, anchoFila / 2 - 0.08];
-    if (n > 2) for (let i = 1; i < n; i += 1) xs.push(-anchoFila / 2 + (i * anchoFila) / n);
-    for (const x of xs) {
-        const hTras = alturaFrente + subida;
-        const tras = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, hTras, 6), lambert(COLOR.pataTrasera));
-        tras.position.set(x, hTras / 2, -fondo * 0.92);
-        const del = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, alturaFrente, 6), lambert(COLOR.pataDelantera));
-        del.position.set(x, alturaFrente / 2, fondo * 0.92);
-        patas.push(tras, del);
-    }
-    g.add(...patas);
-    // El riel delantero que une las patas.
-    const riel = new THREE.Mesh(new THREE.BoxGeometry(anchoFila, 0.05, 0.05), lambert(COLOR.riel));
-    riel.position.set(0, alturaFrente * 0.55, fondo * 0.92);
-    g.add(riel);
-    // La sombra en el suelo, como la del sprite: sin ella la pieza flota.
-    const sombra = new THREE.Mesh(
-        new THREE.CircleGeometry(1, 24),
-        new THREE.MeshBasicMaterial({ color: COLOR.sombra, transparent: true, opacity: 0.22, depthWrite: false }),
-    );
-    sombra.rotation.x = -Math.PI / 2;
-    sombra.scale.set(anchoFila / 2 + 0.15, fondo + 0.25, 1);
-    sombra.position.set(0, 0.03, 0.1);
-    g.add(sombra);
-
-    g.userData.fijo = true;
-    g.userData.anchoM = anchoFila;
-    return g;
-}
-
 /**
  * El modelo de una pieza, a escala y con el origen en el suelo.
  * @param {{tipo, dim, n, inclinacion}} pieza  de `equipoPiezas.js`
  */
-export function modeloDePieza(pieza) {
+export function modeloDePieza(pieza, tema = 'natural') {
     const [largo, , alto] = pieza?.dim ?? [1, 1, 1];
     let m;
     switch (pieza?.tipo) {
-        case 'estructura': m = estructura(pieza.dim, pieza.n, pieza.inclinacion); break;
-        case 'bomba': m = cartel('riego-bomba', largo, alto); break;
-        case 'controlador': m = cartel('riego-controlador', largo, alto); break;
+        // Modelos 3D de verdad (utils/equipoMallas.js); los carteles planos
+        // de la bomba y el controlador eran lo que más delataba el prototipo.
+        case 'estructura':
+            m = modeloEstructura(pieza.dim, pieza.n, pieza.inclinacion, tema, texturaDe('riego-cara-modulos-1')?.textura ?? null);
+            break;
+        case 'bomba': m = modeloBomba(tema); m.userData.fijo = true; break;
+        case 'controlador': m = modeloControlador(tema); m.userData.fijo = true; break;
         case 'aspersor': m = cartel('riego-aspersor-alzado-quieto', largo, alto); break;
         default: return null;
     }
@@ -455,7 +388,7 @@ export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null
         const anchoM = tipo === 'estructura' ? anchoArreglo : p.userData?.anchoM;
         if (!minPx || !anchoM) continue;
         // Crece hasta el mínimo, nunca encoge por debajo de su tamaño real.
-        const escala = Math.max(1, (minPx * mPorPx) / anchoM);
+        const escala = Math.min(ESCALA_MAX[tipo] ?? Infinity, Math.max(1, (minPx * mPorPx) / anchoM));
         if (p.scale.x !== escala) {
             p.scale.setScalar(escala);
             if (tipo === 'estructura') {

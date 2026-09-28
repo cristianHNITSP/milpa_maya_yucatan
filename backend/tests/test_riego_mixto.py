@@ -13,6 +13,14 @@ from app.calculos.reparto import (
 from app.calculos.tuberia import distribucion_mixta
 
 
+
+def _dimensionable(consulta):
+    """La primera parcela de `consulta` que se puede dimensionar: fuera de la
+    ciudad (gis/suelo_urbano.py). La base de desarrollo trae parcelas
+    trazadas en el centro de Valladolid, y esas ya no se dimensionan."""
+    from app.gis.suelo_urbano import conflicto_de_parcela
+    return next((p for p in consulta.limit(50) if conflicto_de_parcela(p) is None), None)
+
 def _cultivo(nombre, area_ha, metodo=None, sugerido=None, motivo=None,
              kc=1.0, separacion=None):
     return CultivoEnParcela(
@@ -545,9 +553,9 @@ def test_sin_pozo_ni_tuberia_medida_dimensionar_cae_al_respaldo(app):
     from app import db as _db
 
     with app.app_context():
-        parcela = Parcela.query.filter(
+        parcela = _dimensionable(Parcela.query.filter(
             Parcela.deleted_at.is_(None), Parcela.id.in_(_ids_con_metodo()),
-        ).first()
+        ))
         if parcela is None:
             pytest.skip("no hay ninguna parcela con método de riego para probar")
         # Estado limpio: ni punto marcado ni medida a mano, sea cual sea el
@@ -584,9 +592,9 @@ def test_con_tuberia_medida_a_mano_dimensionar_no_pide_el_pozo(app):
     from app import db as _db
 
     with app.app_context():
-        parcela = Parcela.query.filter(
+        parcela = _dimensionable(Parcela.query.filter(
             Parcela.deleted_at.is_(None), Parcela.id.in_(_ids_con_metodo()),
-        ).first()
+        ))
         if parcela is None:
             pytest.skip("no hay ninguna parcela con método de riego para probar")
         previo_punto = parcela.punto_equipo
@@ -827,11 +835,11 @@ def _cuerpo_de_test_guardar_dos_veces(app):
     from app import db as _db
 
     with app.app_context():
-        parcela = Parcela.query.filter(
+        parcela = _dimensionable(Parcela.query.filter(
             Parcela.deleted_at.is_(None),
             Parcela.geom.isnot(None),
             Parcela.id.in_(_ids_con_metodo()),
-        ).first()
+        ))
         if parcela is None:
             pytest.skip("no hay parcela dimensionable con la que probar")
 

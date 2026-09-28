@@ -121,7 +121,7 @@ export const PERFILES = [
     },
     {
         nombre: 'ceiba', corteza: [0.50, 0.54, 0.46], hoja: [0.30, 0.48, 0.20],
-        fuste: 0.55, angulos: [46, 50], acorta: 0.62, foto: -0.32, grosor: 0.075, grumo: 0.92, caduca: true,
+        fuste: 0.55, angulos: [46, 50], acorta: 0.62, foto: -0.32, grosor: 0.058, grumo: 0.92, caduca: true,
         // Ramas principales en pisos horizontales (~90° del eje): el árbol
         // joven de la ceiba es un cilindro con pisos bien definidos.
         contrafuertes: true, angulosPrimario: [84, 90], pisos: 3,
@@ -351,14 +351,20 @@ export function construirModelo(especie, nivel, semilla = 0) {
         if (perfil.contrafuertes && (nivel === 'D' || nivel === 'C')) {
             // Contrafuertes de la ceiba: aletas delgadas que se abren desde la
             // base del fuste, "vectores de soporte sobre la roca caliza".
+            //
+            // Medidas de una ceiba real: la aleta sale ~1 diámetro del fuste y
+            // sube un sexto de él. Con 2.4 diámetros y un 28 % de altura la
+            // base ocupaba el 70 % del radio de la copa (los demás árboles,
+            // 9–17 %) y se veía como una pirámide gris al pie (reportado: "el
+            // árbol gris").
             const aletas = 5;
             for (let k = 0; k < aletas; k++) {
                 const ang = (k / aletas) * Math.PI * 2 + azar(k, 9);
-                const fuera = dFuste * 2.4;
+                const fuera = dFuste * 1.25;
                 const base = new THREE.Vector3(Math.cos(ang) * fuera, 0, Math.sin(ang) * fuera);
-                const alto = new THREE.Vector3(Math.cos(ang) * dFuste * 0.35, alturaFuste * 0.28, Math.sin(ang) * dFuste * 0.35);
+                const alto = new THREE.Vector3(Math.cos(ang) * dFuste * 0.45, alturaFuste * 0.16, Math.sin(ang) * dFuste * 0.45);
                 const centro = new THREE.Vector3(0, -0.02, 0);
-                const lateral = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang)).multiplyScalar(dFuste * 0.12);
+                const lateral = new THREE.Vector3(-Math.sin(ang), 0, Math.cos(ang)).multiplyScalar(dFuste * 0.08);
                 const c = perfil.corteza.map((v) => v * 0.8);
                 // Dos caras espalda con espalda, separadas un poco a cada lado:
                 // la aleta tiene grosor y se ve desde los dos lados.
@@ -374,6 +380,10 @@ export function construirModelo(especie, nivel, semilla = 0) {
             }
         }
     }
+
+    // Todo lo de arriba (fuste, zancos, neumatóforos, contrafuertes) es el
+    // TRONCO; lo que sigue, ramas. Ver `aTronco` en `empaquetar`.
+    const tronco = { n: posR.length / 3, cimaX: cimaFuste.x, cimaZ: cimaFuste.z, alto: alturaFuste };
 
     // ── Ramificación recursiva ──────────────────────────────────────────
     const longitudInicial = (H - alturaFuste) * 0.52;
@@ -488,7 +498,7 @@ export function construirModelo(especie, nivel, semilla = 0) {
         }
     }
 
-    return empaquetar(posR, colR, posF, colF);
+    return empaquetar(posR, colR, posF, colF, tronco);
 }
 
 // ── Vegetación baja ─────────────────────────────────────────────────────
@@ -699,7 +709,7 @@ export function huellaEnPlanta(pos, cx, cz, r) {
     return (n * (2 / N) ** 2) / Math.PI;
 }
 
-function empaquetar(posR, colR, posF, colF) {
+function empaquetar(posR, colR, posF, colF, tronco = null) {
     // Normalizar: suelo en 0, altura total 1, radio de copa 1 en XZ, con el
     // eje de la copa en el origen (si no, al girar la instancia la copa
     // orbitaría alrededor del tronco).
@@ -750,8 +760,59 @@ function empaquetar(posR, colR, posF, colF) {
         g.computeVertexNormals();
         return g;
     };
+    // ── Eje del tronco por vértice ──────────────────────────────────────
+    //
+    // La instancia escala el modelo en XZ con el radio de COPA. Para las
+    // ramas es lo correcto (tienen que llegar al borde de la copa), pero el
+    // tronco engordaba igual: una copa inflada por masa o fundida en una
+    // costura (hasta 24 m, ver costurasArboles.js) salía con un fuste de
+    // varios metros (reportado: "el árbol gris"). `aTronco` = (peso, eje x,
+    // eje z): el shader (inyectarVida, arbolesCapa3d.js) encoge los vértices
+    // del tronco hacia su eje cuando la copa pasa de su proporción natural.
+    // El eje a la altura de cada vértice es el del fuste inclinado, así la
+    // cima del tronco sigue pegada a donde nacen las ramas.
+    const ejes = (n, deTronco) => {
+        const a = new Float32Array(n * 3);
+        for (let i = 0; i < deTronco; i++) {
+            const t = Math.min(1, Math.max(0, posR[i * 3 + 1] / tronco.alto));
+            a[i * 3] = 1;
+            a[i * 3 + 1] = (tronco.cimaX * t - cx) * sxz;
+            a[i * 3 + 2] = (tronco.cimaZ * t - cz) * sxz;
+        }
+        return new THREE.Float32BufferAttribute(a, 3);
+    };
+    // Antes de `geo`, que normaliza `posR` en su sitio.
+    const ejeRamas = posR && posR.length ? ejes(posR.length / 3, tronco ? tronco.n : 0) : null;
     const follaje = geo(posF, colF);
+    // El follaje lleva el atributo en cero: comparte material con las ramas y
+    // un atributo ausente lee lo que otro programa dejó en esa ranura.
+    follaje.setAttribute('aTronco', new THREE.Float32BufferAttribute(new Float32Array(follaje.attributes.position.count * 3), 3));
     const ramas = posR && posR.length ? geo(posR, colR) : null;
+    if (ramas) ramas.setAttribute('aTronco', ejeRamas);
     const triangulos = follaje.attributes.position.count / 3 + (ramas ? ramas.attributes.position.count / 3 : 0);
     return { ramas, follaje, triangulos };
+}
+
+// ── Medidas del pie, para chocar con él (utils/modoSuelo.js) ─────────────
+//
+// Radio del pie (tronco con contrafuertes o zancos, lo que abra más a ras de
+// suelo) en unidades de COPA — las del modelo normalizado, que la instancia
+// escala por el radio de copa — y la fracción de la altura donde empieza la
+// copa. Así el círculo con el que se choca mide lo mismo que el tronco que se
+// dibuja. Solo para especies con fuste (árbol, mangle); lo bajo se atraviesa.
+const cacheMedidas = new Map();
+export function medidasTronco(especie) {
+    if (cacheMedidas.has(especie)) return cacheMedidas.get(especie);
+    const perfil = PERFILES[especie];
+    const forma = perfil?.forma ?? 'arbol';
+    let medidas = null;
+    if (forma === 'arbol' || forma === 'mangle') {
+        const { ramas } = construirModelo(especie, 'C', 0);
+        const pos = ramas?.attributes.position.array;
+        let pie = 0;
+        if (pos) for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < 0.03) pie = Math.max(pie, Math.hypot(pos[i], pos[i + 2]));
+        medidas = { pie, fuste: perfil.fuste };
+    }
+    cacheMedidas.set(especie, medidas);
+    return medidas;
 }

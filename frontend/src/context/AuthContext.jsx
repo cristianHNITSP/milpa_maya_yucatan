@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Network } from '@capacitor/network';
-import { detenerHub } from '../utils/hubSocket';
+import { detenerHub, hubConSesion } from '../utils/hubSocket';
 import { apiFetch, alTerminarSesion, sesionRecuperada } from '../utils/apiCliente';
 import { avisoOk, avisoError, avisoInfo } from '../utils/avisos';
 import { cargarCatalogos } from '../utils/catalogos';
@@ -83,6 +83,12 @@ export const AuthProvider = ({ children }) => {
     // vuelva a correr en cada cambio de sesión.
     useEffect(() => {
         if (sesion) cargarCatalogos();
+    }, [sesion]);
+
+    // El hub de avisos solo se conecta con sesión (cuenta o invitado): sin
+    // cookie contesta 401 y el socket reintentaba en bucle. Ver utils/hubSocket.js.
+    useEffect(() => {
+        hubConSesion(Boolean(sesion));
     }, [sesion]);
 
     // Primeros pasos (utils/primerosPasos.js) — se recalculan cada vez que

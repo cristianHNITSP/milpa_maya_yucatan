@@ -276,7 +276,7 @@ function radioPropio(alto, r) {
 // REPRESENTADO, hasta RADIO_MAX_MASA; con muchos árboles por tesela (la tesela
 // cercana) el representado es chico y manda RADIO_MAX.
 const RADIO_MAX = 11;
-const RADIO_MAX_MASA = 24;
+export const RADIO_MAX_MASA = 24;
 
 // ── Separación mínima entre troncos ─────────────────────────────────────
 //
@@ -302,7 +302,7 @@ const RADIO_MAX_MASA = 24;
 //
 // Es la "timidez de copa" de los bosques reales, que es por lo que un dosel
 // cerrado no se ve como copas metidas unas dentro de otras.
-const SEPARACION_MIN = 0.6;
+export const SEPARACION_MIN = 0.6;
 const FRACCION_VECINO = 1.6;
 
 /**
@@ -562,6 +562,10 @@ export function muestrearChunk({ z, x, y, cupo, cupoBaja = cupo, sup, clases = n
             especie: c.especie,
             // Semilla de forma por individuo, estable y global.
             forma: hash01(c.gx, c.gy, SAL.forma * 64 + c.k),
+            // Prioridad GLOBAL del muestreo (igual en cualquier chunk y nivel):
+            // decide quién gana en la costura entre dos chunks
+            // (utils/costurasArboles.js).
+            rango: c.rango,
         };
     }
     if (clases && z >= NIVEL_MIN_BAJA && cupoBaja > 0) {
@@ -701,15 +705,49 @@ function plantaDeHilera(wx, wy) {
     return { wx: c * sx - s * sy, wy: s * sx + c * sy, clave: `${px},${py},${i},${j}` };
 }
 
-function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlobal, metrosTesela, claseEn, arboles, tesela, minimoArbol }) {
-    const M = CANDIDATOS_POR_CELDA;
+// ── Rejilla PROPIA de la vegetación baja ───────────────────────────────
+//
+// Compartía las celdas de los árboles (z21, ~18 m) con sus 16 candidatos: por
+// construcción no pasaba de ~490 plantas por hectárea por mucho cupo que se le
+// diera — un macollo cada 20 m² —, y eso es lo que se veía a pie: "el zacate y
+// los arbustos no se ven densos". Las celdas de z23 (~4.5 m) dan hasta ~7 900
+// por hectárea; lo que de verdad se pinta lo fija el cupo por nivel
+// (`cupoBajaDe`, arbolesDatos.js), más denso cuanto más cerca.
+export const NIVEL_CELDA_BAJA = 23;
+// Plantas bajas por hectárea según el nivel de la tesela: más en las finas
+// (cercanas), ver `cupoBajaDe` en arbolesDatos.js.
+const DENSIDAD_BAJA_HA = { 16: 1500, 17: 1500, 18: 2500, 19: 4000, 20: 6000, 21: 6000 };
+export const densidadBajaHa = (z) => DENSIDAD_BAJA_HA[Math.min(21, Math.max(16, z))];
+// Sotobosque: bajo el dosel solo arbustos, y ralos (la sombra no deja más).
+const P_SOTOBOSQUE = 0.35;
+// Separación de un arbusto al TRONCO de un árbol, en fracción de la copa
+// propia del árbol: bajo la copa sí, encima del tronco no.
+const SEP_TRONCO = 0.18;
+
+// Candidatos por celda baja: el zacate va en manchas (Turing) y el arbusto se
+// sortea, así que de cada candidato sobrevive ~1 de 4; con 16 una tesela z20
+// no llegaba a su cupo (medido: 1 200/ha de 4 000). Las teselas gruesas no lo
+// pagan: el bucle de cada celda corta en cuanto el rango pasa el umbral.
+const CANDIDATOS_BAJA = 48;
+
+function muestrearBaja({ cupo, alturas, ancho, alto, metrosTesela, claseEn, arboles, tesela, minimoArbol }) {
+    const M = CANDIDATOS_BAJA;
+    const celdasLado = 2 ** (NIVEL_CELDA_BAJA - tesela.z);
+    const gx0 = tesela.x * celdasLado;
+    const gy0 = tesela.y * celdasLado;
+    const nGlobal = 2 ** NIVEL_CELDA_BAJA;
     const totalCeldas = celdasLado * celdasLado;
     let sinDosel = 0;
     for (let k = 0; k < alturas.length; k++) {
         if (!(alturas[k] >= minimoArbol(((k % ancho) + 0.5) / ancho, (((k / ancho) | 0) + 0.5) / alto))) sinDosel++;
     }
-    const fraccionSinDosel = sinDosel / alturas.length;
-    if (fraccionSinDosel === 0) return [];
+    // Lo que puede llevar planta: lo abierto entero y el sotobosque en parte.
+    const fraccionSinDosel = sinDosel / alturas.length + P_SOTOBOSQUE * (1 - sinDosel / alturas.length);
+    // El cupo es para lo ABIERTO: bajo dosel cerrado la tesela se queda con
+    // P_SOTOBOSQUE de él. Sin esto el sotobosque llenaba el cupo entero y salía
+    // tan tupido como un pastizal.
+    cupo = Math.round(cupo * fraccionSinDosel);
+    if (cupo === 0) return [];
     const fxMin = tesela.x / 2 ** tesela.z; const fxMax = (tesela.x + 1) / 2 ** tesela.z;
     const fyMin = tesela.y / 2 ** tesela.z; const fyMax = (tesela.y + 1) / 2 ** tesela.z;
     const CELDA = SEPARACION_MIN * RADIO_MAX * 1.6;
@@ -735,14 +773,21 @@ function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlob
                     };
                     let u = (fx - fxMin) / (fxMax - fxMin);
                     let v = (fy - fyMin) / (fyMax - fyMin);
-                    if (!dentro(u, v)) continue;
+                    const abierto = dentro(u, v);
                     const clase = claseEn(u, v);
                     const tabla = BAJA_POR_CLASE[clase];
                     if (!tabla) continue;
                     const sorteo = hash01(gx, gy, (SAL.especie + 20) * 64 + k + SAL_BAJA);
-                    let acumulado = 0;
                     let nombre = tabla[tabla.length - 1][0];
-                    for (const [n, w] of tabla) { acumulado += w; if (sorteo < acumulado) { nombre = n; break; } }
+                    if (abierto) {
+                        let acumulado = 0;
+                        for (const [n, w] of tabla) { acumulado += w; if (sorteo < acumulado) { nombre = n; break; } }
+                    } else {
+                        // Bajo el dosel: el arbusto de la comunidad, o nada.
+                        const arbusto = tabla.find(([n]) => ESPECIES[INDICE_ESPECIE[n]].forma === 'arbusto');
+                        if (!arbusto || sorteo >= P_SOTOBOSQUE) continue;
+                        nombre = arbusto[0];
+                    }
                     const especie = INDICE_ESPECIE[nombre];
                     const { forma } = ESPECIES[especie];
                     const wx = fx * METROS_MERCATOR; const wy = fy * METROS_MERCATOR;
@@ -762,7 +807,7 @@ function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlob
                         if (fx < fxMin || fx >= fxMax || fy < fyMin || fy >= fyMax) continue;
                         u = (fx - fxMin) / (fxMax - fxMin);
                         v = (fy - fyMin) / (fyMax - fyMin);
-                        if (!dentro(u, v) || claseEn(u, v) !== CLASE.CULTIVO) continue;
+                        if (!abierto || !dentro(u, v) || claseEn(u, v) !== CLASE.CULTIVO) continue;
                     }
                     const e = ESPECIES[especie];
                     const altoPlanta = e.alto[0] + (e.alto[1] - e.alto[0]) * hash01(gx, gy, SAL.altura * 64 + k + SAL_BAJA);
@@ -782,7 +827,7 @@ function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlob
             const lista = rejilla.get(clave);
             if (lista) lista.push(o); else rejilla.set(clave, [o]);
         };
-        for (const a of arboles) meter(a);
+        for (const a of arboles) meter({ xm: a.xm, ym: a.ym, propio: a.propio, arbol: true });
         const elegidas = [];
         for (const c of cand) {
             const cx = Math.floor(c.xm / CELDA); const cy = Math.floor(c.ym / CELDA);
@@ -790,7 +835,9 @@ function muestrearBaja({ cupo, alturas, ancho, alto, celdasLado, gx0, gy0, nGlob
             for (let dy = -1; dy <= 1 && libre; dy++) {
                 for (let dx = -1; dx <= 1 && libre; dx++) {
                     for (const o of rejilla.get((cx + dx) * 65536 + (cy + dy)) ?? []) {
-                        const sep = SEPARACION_MIN * Math.max(c.propio, o.propio);
+                        const sep = o.arbol
+                            ? SEP_TRONCO * o.propio + 0.5 * c.propio
+                            : SEPARACION_MIN * Math.max(c.propio, o.propio);
                         if ((c.xm - o.xm) ** 2 + (c.ym - o.ym) ** 2 < sep * sep) { libre = false; break; }
                     }
                 }

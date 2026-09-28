@@ -23,12 +23,20 @@
     border: 2px solid var(--surface-solid);
 }
 
-/* Botón de cámara anclado a la esquina del avatar. */
+/* Botón de cámara anclado a la esquina del avatar.
+   REDONDO, no la esquina de 11px de .boton--sm: un cuadrado (aunque
+   redondeado) tangente a un círculo solo lo toca en un punto — el resto de
+   sus lados se despega de la curva y deja un hueco de fondo visible en las
+   dos esquinas de contacto (reportado: "se buggea, no está alineado"). Con
+   los dos círculos, el anillo del propio avatar (su `border`) los separa
+   limpiamente en vez de dejar ese hueco. */
 .perfil-avatar__btn {
     position: absolute;
-    right: -0.35rem;
-    bottom: -0.35rem;
+    right: -0.2rem;
+    bottom: -0.2rem;
     margin: 0;
+    border-radius: 50%;
+    border: 2px solid var(--surface-solid);
     --padding-start: 0.5rem;
     --padding-end: 0.5rem;
     --box-shadow: var(--shadow-sm);

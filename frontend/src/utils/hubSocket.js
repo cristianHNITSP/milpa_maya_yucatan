@@ -58,8 +58,28 @@ function urlDelHub() {
   return `${protocolo}//${window.location.host}/ws`;
 }
 
+// ── Sin sesión, sin socket ───────────────────────────────────────────────
+//
+// El hub exige la cookie de sesión y, sin ella, contesta 401 al handshake. El
+// navegador no deja ver ese 401 (solo un `onclose` 1006), así que se tomaba
+// por una caída de red y se reintentaba para siempre: un "WebSocket connection
+// to …/ws failed" cada 2-30 s en la consola, en toda la sesión, con el mapa
+// abierto sin haber entrado (log del usuario, 16 fallos y un solo
+// `/api/auth/me` 401). Ahora quien sabe si hay sesión (context/AuthContext.jsx)
+// lo dice con `hubConSesion`, y hasta entonces `iniciarHub` solo queda
+// apuntado.
+let conSesion = false;
+let pedido = false;
+
+/** Lo llama AuthContext cada vez que cambia la sesión. */
+export function hubConSesion(hay) {
+  conSesion = Boolean(hay);
+  if (!conSesion) { detenerHub(); return; }
+  if (pedido) conectar();
+}
+
 function conectar() {
-  if (socket || typeof window === 'undefined') return;
+  if (socket || typeof window === 'undefined' || !conSesion) return;
   try {
     socket = new WebSocket(urlDelHub());
   } catch {
@@ -117,6 +137,7 @@ function programarReintento() {
 /** Abre la conexión si no está abierta. Idempotente: llamarlo de más no cuesta. */
 export function iniciarHub() {
   if (typeof window === 'undefined') return;
+  pedido = true;
   conectar();
 }
 

@@ -1,16 +1,25 @@
-/* Avatar (bits/Avatar.jsx). Tokens: el tinte de marca de `.ident-ic`. */
+/* Avatar (bits/Avatar.jsx). Tokens: el tinte de marca de `.ident-ic`.
+
+   Las iniciales y la silueta se miden contra el círculo YA DIBUJADO
+   (`cqi`, con el avatar como contenedor), no contra `--avatar-tam`: dentro de
+   un marco (IonAvatar con borde, la foto de Mi resumen) el avatar llena el
+   hueco que le dejan (`tam="100%"`), y con un número fijo se salía de él —
+   6rem dentro de un IonAvatar de 6rem con 2px de borde, 52px dentro de un
+   marco que en teléfono baja a 40px—, así que arrancaba en la esquina de
+   arriba y se recortaba abajo a la derecha: descentrado de su anillo
+   (reportado con captura, "en todas las secciones"). */
 .avatar {
     display: inline-grid;
     place-items: center;
     flex: none;
     width: var(--avatar-tam);
     height: var(--avatar-tam);
+    container-type: inline-size;
     border-radius: 50%;
     overflow: hidden;
     background: var(--tint-primary);
     color: var(--tint-primary-fg);
     font-family: var(--heading, inherit);
-    font-size: calc(var(--avatar-tam) * 0.4);
     font-weight: 700;
     line-height: 1;
     letter-spacing: 0.02em;
@@ -24,6 +33,10 @@
     object-fit: cover;
 }
 
+.avatar__ini {
+    font-size: 40cqi;
+}
+
 .avatar ion-icon {
-    font-size: calc(var(--avatar-tam) * 0.56);
+    font-size: 56cqi;
 }

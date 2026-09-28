@@ -567,6 +567,11 @@ export class CapaTrazado3D {
         // 0, así que mismos vértices, cierre, rejilla y ángulo es exactamente
         // la misma malla: rehacerla (y antes, animar 500 ms una diferencia de
         // cero) era trabajo en pleno gesto de cámara.
+        // La retícula de mecates: blanca, o en Endfield amarilla y más
+        // tenue — la casilla de despliegue del Arknights original.
+        const endfield = datos?.estilo === 'endfield';
+        this._materialCuadricula.uniforms.uColor.value.setHex(endfield ? 0xffe600 : 0xffffff);
+        this._materialCuadricula.uniforms.uOpacidad.value = endfield ? 0.42 : 0.55;
         const firma = firmaDatos(datos);
         if (firma === this._firmaDatos && !this.map.getTerrain() && this._ladosObjetivo && !datos.enGesto) {
             this._material.color.setHex(datos.color);
@@ -953,7 +958,10 @@ export class CapaTrazado3D {
 
     /** Ver `_visibles` en el constructor. */
     setVisibles(visibles) {
-        this._visibles = visibles ?? {};
+        // Sin cambio, nada (ver el mismo método en riegoCapa3d.js).
+        const nuevo = visibles ?? {};
+        if (JSON.stringify(nuevo) === JSON.stringify(this._visibles)) return;
+        this._visibles = nuevo;
         this.map?.triggerRepaint();
     }
 

@@ -24,7 +24,8 @@
 // frontera las dos representaciones se funden en 3 m.
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
-import { tramosDeSurcos, plantasDeSurcos, perfilDeCultivo } from './cultivosSurcos';
+import { tramosDeSurcos, plantasDeSurcos, perfilDeCultivo, hilerasDeMecates, hexARgb } from './cultivosSurcos';
+import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modelosDePlanta, modelosSimplesDePlanta } from './cultivosModelos';
 import { PLANTAS_CERCA, PLANTAS_MEDIA } from './capacidadDispositivo';
 import { cultivoPorId, cultivoPorNombre, SIN_USAR } from './cultivos';
@@ -204,6 +205,56 @@ function perfilDe(cultivo) {
     return perfilDeCultivo(nombre, fila?.separacion_cintas_sugerida_m);
 }
 
+// ── Suelo labrado bajo las matas ──────────────────────────────────────
+//
+// Pedido: "como se ve el cultivo a nivel visual… algo más de videojuego,
+// refinado". Debajo de las matas solo estaba la foto satelital con el color
+// del mecate encima: las plantas flotaban sobre una mancha. Un juego de granja
+// pinta TIERRA LABRADA: camellones claros bajo cada hilera y surcos oscuros
+// entre ellas, orientados con la hilera y a su separación real (`surco` del
+// perfil), en fase con las matas (`hilerasDeMecates`). Un toque del color del
+// cultivo deja seguir leyendo qué mecate es de qué. En 'endfield', bandas
+// duras de dos tonos, como el resto del estilo.
+const VERT_SUELO = /* glsl */ `
+attribute vec2 aPerp;
+attribute float aSep;
+attribute float aFase;
+attribute vec3 aTinte;
+varying float vFila;
+varying vec3 vTinte;
+varying vec2 vXZ;
+void main() {
+    vFila = (dot(position.xz, aPerp) - aFase) / aSep;
+    vTinte = aTinte;
+    vXZ = position.xz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const FRAG_SUELO = /* glsl */ `
+uniform float uEstilo;
+varying float vFila;
+varying vec3 vTinte;
+varying vec2 vXZ;
+float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+    // 1 en el eje de la hilera (camellón), -1 a media separación (surco).
+    float cresta = cos(fract(vFila) * 6.2831853);
+    vec3 color;
+    if (uEstilo > 0.5) {
+        float banda = step(0.1, cresta);
+        color = mix(vec3(0.23, 0.19, 0.16), vec3(0.42, 0.35, 0.28), banda);
+        color = mix(color, vTinte, 0.16);
+    } else {
+        float c = smoothstep(-0.6, 0.95, cresta);
+        // La cara del camellón que mira al sol, un poco más clara.
+        float ladera = 0.08 * sin(fract(vFila) * 6.2831853);
+        color = mix(vec3(0.33, 0.23, 0.15), vec3(0.55, 0.41, 0.27), c) * (1.0 + ladera);
+        // Grano de tierra: terrones de ~12 cm.
+        color *= 0.9 + 0.2 * h(floor(vXZ * 8.0));
+        color = mix(color, vTinte, 0.14);
+    }
+    gl_FragColor = vec4(color, 1.0);
+}`;
+
 export class CapaCultivos3D {
     constructor() {
         this.id = 'cultivos-3d';
@@ -224,9 +275,16 @@ export class CapaCultivos3D {
         canvas.addEventListener('webglcontextlost', this._onLost, false);
         canvas.addEventListener('webglcontextrestored', this._onRestored, false);
         if (this._celdas) { this._firma = null; this.actualizar(this._celdas); }
+        // El estilo visual solo cambia un uniforme del suelo: sin reconstruir.
+        this._uEstiloSuelo ??= { value: 0 };
+        this._quitarEstilo = onCambioEstiloVisual((e) => {
+            this._uEstiloSuelo.value = e === 'endfield' ? 1 : 0;
+            this.map?.triggerRepaint();
+        });
     }
 
     onRemove() {
+        this._quitarEstilo?.();
         clearTimeout(this._espera);
         const canvas = this.map?.getCanvas();
         canvas?.removeEventListener('webglcontextlost', this._onLost);
@@ -344,6 +402,12 @@ varying vec3 vColorPlanta;`)
     }
 
     _soltarMalla() {
+        if (this._suelo) {
+            this.scene?.remove(this._suelo);
+            this._suelo.geometry.dispose();
+            this._suelo.material.dispose();
+            this._suelo = null;
+        }
         for (const m of [...(this._plantas ?? []), ...(this._media ?? [])]) {
             if (!m) continue;
             this.scene?.remove(m);
@@ -561,8 +625,55 @@ varying vec3 vColorPlanta;`)
         this.scene.add(malla);
         this._malla = malla;
         const plantas = this._construirPlantas(celdas, o);
+        this._construirSuelo(celdas, o);
         perfEvento('cultivos', performance.now() - t0, { tramos: n, plantas });
         this.map?.triggerRepaint();
+    }
+
+    /** El suelo labrado de cada mecate sembrado (ver VERT_SUELO arriba). */
+    _construirSuelo(celdas, o) {
+        const hileras = hilerasDeMecates(celdas, perfilDe);
+        if (!hileras.size) return;
+        const local = ([lng, lat]) => {
+            const mc = MercatorCoordinate.fromLngLat({ lng, lat }, 0);
+            return [(mc.x - o.x) / this._escala, (mc.y - o.y) / this._escala];
+        };
+        const pos = []; const perp = []; const sep = []; const fase = []; const tinte = [];
+        for (const [celda, { perfil, punto }] of hileras) {
+            const esq = celda.esquinas;
+            if (!esq || esq.length < 3) continue;
+            const a = celda.angulo ?? 0;
+            // Eje de la hilera en local (este, sur) = (cos a, −sin a); la
+            // perpendicular, (sin a, cos a). Ver `actualizar`.
+            const nx = Math.sin(a); const nz = Math.cos(a);
+            const [px, pz] = local(punto);
+            const f = px * nx + pz * nz;
+            const rgb = hexARgb(celda.color) ?? [0.5, 0.45, 0.3];
+            const v = esq.map(local);
+            for (let k = 1; k + 1 < v.length; k++) {
+                for (const [x, z] of [v[0], v[k], v[k + 1]]) {
+                    pos.push(x, 0.015, z);
+                    perp.push(nx, nz); sep.push(perfil.surco); fase.push(f); tinte.push(...rgb);
+                }
+            }
+        }
+        if (!pos.length) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('aPerp', new THREE.Float32BufferAttribute(perp, 2));
+        geo.setAttribute('aSep', new THREE.Float32BufferAttribute(sep, 1));
+        geo.setAttribute('aFase', new THREE.Float32BufferAttribute(fase, 1));
+        geo.setAttribute('aTinte', new THREE.Float32BufferAttribute(tinte, 3));
+        this._uEstiloSuelo ??= { value: estiloVisual() === 'endfield' ? 1 : 0 };
+        const mat = new THREE.ShaderMaterial({
+            vertexShader: VERT_SUELO, fragmentShader: FRAG_SUELO,
+            uniforms: { uEstilo: this._uEstiloSuelo }, side: THREE.DoubleSide,
+        });
+        this._suelo = new THREE.Mesh(geo, mat);
+        this._suelo.frustumCulled = false;
+        // Antes que las matas: es el fondo sobre el que se paran.
+        this._suelo.renderOrder = -1;
+        this.scene.add(this._suelo);
     }
 
     render(gl, options) {

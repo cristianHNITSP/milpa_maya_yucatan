@@ -24,9 +24,12 @@ import Avatar from '../bits/Avatar';
  * @param {boolean} cargando  estado de carga externo (de la página/sección)
  * @param {object} [perfil]   para las iniciales del respaldo
  * @param {boolean} [invitado]
- * @param {string|number} [tam]  tamaño del respaldo (el del contenedor)
+ *
+ * Sin `tam`: va siempre dentro de un marco que decide el tamaño (IonAvatar,
+ * `.mr-saludo__foto`), y el respaldo lo LLENA. Un tamaño propio se salía del
+ * marco en cuanto éste tenía borde o cambiaba por pantalla (bits/Avatar.css).
  */
-const AvatarImg = ({ src, alt, cargando = false, perfil, invitado = false, tam = '100%' }) => {
+const AvatarImg = ({ src, alt, cargando = false, perfil, invitado = false }) => {
     const [cargada, setCargada] = useState(false);
     const [fallo, setFallo] = useState(false);
     // Si `src` cambia (p. ej. el usuario sube una foto nueva) hay que volver a
@@ -40,7 +43,7 @@ const AvatarImg = ({ src, alt, cargando = false, perfil, invitado = false, tam =
         setFallo(false);
     }
     if (!src || fallo) {
-        return cargando ? <Hueso alto="100%" radio="50%" /> : <Avatar perfil={perfil} invitado={invitado} tam={tam} />;
+        return cargando ? <Hueso alto="100%" radio="50%" /> : <Avatar perfil={perfil} invitado={invitado} tam="100%" />;
     }
     const listo = !cargando && cargada;
 

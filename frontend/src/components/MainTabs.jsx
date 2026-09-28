@@ -167,7 +167,11 @@ const MainTabs = () => {
             },
             {
                 clave: 'preferencias', etiqueta: 'Preferencias', icono: settingsOutline,
-                onClick: () => menuController.open('preferencias'),
+                // `toggle` y no `open`: el raíl sigue a la vista y tocable con
+                // el panel abierto (lo empuja, no lo tapa), así que el segundo
+                // toque llega aquí y con `open` no hacía nada (reportado:
+                // "se abre pero al presionarlo otra vez no lo cierra").
+                onClick: () => menuController.toggle('preferencias'),
             },
             ...(perfil ? [itemDe(perfil)] : []),
         ];

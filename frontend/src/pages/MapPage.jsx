@@ -19,6 +19,8 @@ import CoordinateChips from '../components/CoordinateChips';
 import { FranjaMapa, PiezaFranja } from '../components/FranjaMapa';
 import LeyendaVegetacion from '../components/LeyendaVegetacion';
 import EstadoCargaMapa from '../components/EstadoCargaMapa';
+import ControlesSuelo from '../components/ControlesSuelo';
+import { crearCamaraSuelo } from '../utils/camaraSuelo';
 import LeyendaRaster from '../components/LeyendaRaster';
 import TrazadoPanel from '../components/TrazadoPanel';
 import '../components/TrazadoPanel.css';
@@ -32,6 +34,7 @@ import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, co
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { parcelaEncimada } from '../utils/traslapeParcelas';
+import { sueloDelTrazo } from '../utils/sueloParcela';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { colorDeCultivoId } from '../utils/cultivos';
 import { crearZona, actualizarZona, eliminarZona, reasignarZonas } from '../utils/zonas';
@@ -106,6 +109,12 @@ const AVISOS = {
 export const NOMBRE_PARCELA_POR_DEFECTO = 'Parcela sin nombre';
 
 // MapLibre usa orden [lng, lat]. Centro y límites del estado de Yucatán.
+// Modo a pie en tercera persona (utils/modoSuelo.js): desactivado a pedido
+// —"no lo descartes, solo desactívalo"—. Con él apagado corre la cámara al
+// ras con colisión (utils/camaraSuelo.js); los dos mueven la cámara, así que
+// es uno u otro.
+const MODO_A_PIE = false;
+
 const YUCATAN_CENTER = [-89.624, 20.967];
 const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; 
 const MapPage = () => {
@@ -772,6 +781,25 @@ const MapPage = () => {
             ? parcelaEncimada(vertices, misParcelasLista, idEnEdicion) : null),
         [modoDibujo, vertices, misParcelasLista, idEnEdicion],
     );
+    // Sobre la ciudad (calles, edificios, infraestructura, zona urbana): se
+    // le pregunta al MISMO validador del backend (utils/sueloParcela.js), con
+    // medio segundo de respiro para no consultar a cada arrastre, y la
+    // consulta vieja se cancela. Mientras llega la nueva se conserva la
+    // anterior: mejor un aviso de más medio segundo que dejar cerrar un trazo
+    // que el guardado va a rechazar (409, gis/suelo_urbano.py).
+    const claveSuelo = modoDibujo && vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme
+        ? JSON.stringify(vertices) : null;
+    const [sueloTrazo, setSueloTrazo] = useState(null);
+    useEffect(() => {
+        if (!claveSuelo) return undefined;
+        const control = new AbortController();
+        const espera = setTimeout(async () => {
+            const valor = await sueloDelTrazo(JSON.parse(claveSuelo), { signal: control.signal });
+            if (!control.signal.aborted) setSueloTrazo(valor);
+        }, 450);
+        return () => { clearTimeout(espera); control.abort(); };
+    }, [claveSuelo]);
+    const trazadoSobreCiudad = claveSuelo ? sueloTrazo : null;
 
     // "Nueva parcela" desde Mis Parcelas deja una bandera (ver
     // utils/parcelasGuardadas.js) y navega aquí.
@@ -1236,6 +1264,13 @@ const MapPage = () => {
     // estado, antes de este cambio). Los dos se escriben juntos en
     // `handleReady`, nunca por separado.
     const [mapaListo, setMapaListo] = useState(null);
+    // Cámara al ras con colisión y sensibilidad fija (utils/camaraSuelo.js).
+    // Fuera del modo dibujo, que tiene sus propios gestos sobre el mapa.
+    useEffect(() => {
+        if (!mapaListo || modoDibujo || MODO_A_PIE) return undefined;
+        const camara = crearCamaraSuelo(mapaListo);
+        return () => camara.destruir();
+    }, [mapaListo, modoDibujo]);
 
     // ── Espejo real para PintorMecates.jsx (paso "Qué siembras") ───────────
     // Antes ese paso montaba su PROPIO <MapView> — terreno, dosel, árboles
@@ -1455,7 +1490,7 @@ const MapPage = () => {
             // devuelve justo dónde se está pintando el vértice.
             // Tampoco se cierra tocando el primer vértice si el área se pasó
             // del tope: si no, ese camino se saltaba la validación del panel.
-            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido && !trazadoEncimado) {
+            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido && !trazadoEncimado && !trazadoSobreCiudad) {
                 const primero = map.project(vertices[0]);
                 const aqui = map.project([lng, lat]);
                 const dx = primero.x - aqui.x;
@@ -2521,8 +2556,9 @@ const MapPage = () => {
                 // no se está trazando: saltar a mitad de un trazo lo tiraría.
                 onIrAMisParcelas={!modoDibujo && misParcelasLista.length > 0 ? irAMisParcelas : null}
                 onParcelaTocada={verParcelaEnMapa}
-                dibujoInvalido={trazadoInvalido || trazadoEnorme || Boolean(trazadoEncimado)}
-                dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme && !trazadoEncimado}
+                dibujoInvalido={trazadoInvalido || trazadoEnorme || Boolean(trazadoEncimado) || Boolean(trazadoSobreCiudad)}
+                dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme && !trazadoEncimado && !trazadoSobreCiudad}
+                zonasConflicto={trazadoSobreCiudad?.zonas ?? null}
                 onReady={handleReady}
                 onClick={handleClick}
                 style={{ position: 'absolute', inset: 0 }}
@@ -2676,6 +2712,7 @@ const MapPage = () => {
                     cerrado={dibujoCerrado}
                     invalido={trazadoInvalido}
                     encimaDe={trazadoEncimado?.nombre ?? null}
+                    sobreCiudad={trazadoSobreCiudad?.texto ?? null}
                     onDeshacer={deshacerTrazo}
                     onRehacer={rehacerTrazo}
                     puedeDeshacer={pilaDeshacerTrazo.length > 0}
@@ -2834,6 +2871,8 @@ const MapPage = () => {
                 Se monta siempre (él decide si hay algo que decir): montarlo
                 solo cuando ya hay carga llegaría tarde a enterarse. */}
             <EstadoCargaMapa />
+            {/* Modo a pie (utils/modoSuelo.js): DESACTIVADO, ver MODO_A_PIE. */}
+            {MODO_A_PIE && <ControlesSuelo mapa={mapaListo} habilitado={!modoDibujo} />}
             <div className="leyendas-mapa">
                 {/* Autocontrolada: se suscribe directo a rasterCapaEstilo.js
                     y decide sola si mostrarse, salvo en modo dibujo. */}

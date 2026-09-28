@@ -15,7 +15,7 @@
 //
 // Lo que NO controla: el relieve 3D y la cámara inclinada, que se mantienen en
 // los dos modos. Y los árboles, que tienen su propio selector de vegetación.
-import { NUCLEOS } from './capacidadDispositivo';
+import { CAPACIDAD_GPU } from './capacidadDispositivo';
 import { isMobile } from './platform';
 
 const STORAGE_KEY = 'calidad-visual';
@@ -51,23 +51,14 @@ export const CALIDADES = [
  */
 export function equipoSoportaDetallado() {
     if (typeof navigator === 'undefined') return false;
-
-    // Núcleos de capacidadDispositivo.js: cuando el navegador informa 4 o
-    // menos —WebKit en iOS, y los escudos antihuella de Brave o Firefox en
-    // cualquier sistema— el número se estima MIDIENDO, normalizado por motor.
-    // Con el valor topado un iPhone 13 caía siempre en 'plano' —sin cielo ni
-    // niebla, sombreado plano—, y la vegetación se veía saturada frente a la
-    // laptop emulando el mismo teléfono (8 hilos), que sí iba en 'detallado'
-    // (reportado con capturas, en Safari y en Brave).
-    // Memoria desconocida (Safari, Firefox) NO es poca: manda el otro dato.
-    const nucleos = NUCLEOS;
-    const memoria = navigator.deviceMemory ?? null;
-
-    // En móvil el listón sube: la GPU integrada de un teléfono con el terreno
-    // 3D, el dosel y los árboles ya va justa sin añadirle cielo y niebla.
-    if (isMobile()) return nucleos >= 6 && (memoria == null || memoria >= 4);
-
-    return nucleos >= 4 && (memoria == null || memoria >= 4);
+    // La capacidad de DIBUJO de utils/capacidadDispositivo.js, que es la que
+    // pesa aquí: cielo, niebla y sombras son trabajo de GPU. Había una regla
+    // propia (hilos ≥ 6 y memoria ≥ 4 en móvil) que decía otra cosa que el
+    // resto del motor sobre el mismo aparato, y no miraba la GPU: una
+    // portátil pintando con la Intel UHD salía 'detallado' y a tirones.
+    // En móvil el listón sube: el terreno 3D, el dosel y los árboles ya van
+    // justos en la GPU de un teléfono sin añadirle cielo y niebla.
+    return CAPACIDAD_GPU >= (isMobile() ? 0.6 : 0.45);
 }
 
 function leerGuardado() {

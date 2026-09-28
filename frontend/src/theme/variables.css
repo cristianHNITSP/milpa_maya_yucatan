@@ -390,6 +390,14 @@
   --fx-lente: saturate(180%) brightness(1.35);
   --surface-sunken: #eeefe9;
 
+  /* Superficie de navegación (panel de Preferencias y raíl): en claro, la
+     misma que el contenedor padre de toda la app. Ver la nota completa junto
+     a `--surface-nav` en paleta oscura — ahí SÍ hay una escalera; aquí no
+     hace falta (reportado con captura: el raíl y el cajón se veían de un
+     tono distinto al resto de la app, "no son el mismo, verifícalo"). */
+  --surface-nav: var(--ion-background-color);
+  --surface-nav-item: var(--surface-raised);
+
   /* ── Texto (jerarquía) ──────────────────────────────────────────────────── */
   --text-strong: #121a1c;
   --text-primary: #2d3536;
@@ -599,28 +607,18 @@
   --surface-sunken: #0c1214;
 
   /* ── Superficie de NAVEGACIÓN (panel de Preferencias y raíl) ───────────────
-     Un plano propio, y por eso un token propio.
+     Se intentó como un plano PROPIO, un paso más claro que la página
+     (escalera de elevación de Material 3). Medido y reportado con captura:
+     el panel quedaba de un tono claramente distinto al del resto de la
+     app —"no son el mismo, no cohesiona"— tanto en el raíl como en el
+     cajón de Preferencias, en los tres temas. El panel se funde con la
+     página (mismo token); el hairline (`border-inline-end`/`border`) ya
+     marca dónde empieza uno y acaba otro, sin necesitar un color distinto.
 
-     El primer intento fue hundir el panel por debajo de la página. Se midió
-     después y el paso era de 1.09:1 de contraste — o sea, nada: se reportó que
-     "sigo sin ver contraste". Y no era cuestión de afinar el valor: por el lado
-     oscuro no hay recorrido, la página ya está casi en negro, así que bajando
-     el techo son 1.2:1 haga lo que haga.
-
-     Hacia ARRIBA sí hay sitio. De ahí la escalera de tres planos, cada salto
-     por encima de 1.2:1, que es donde un cambio de superficie se empieza a ver
-     de verdad en un tema oscuro:
-
-         página  →  panel (--surface-nav)  →  tarjetas (--surface-nav-item)
-          1.00          1.26                        1.58
-
-     Es la regla de elevación de Material 3 —más alto, más claro— aplicada
-     entera en vez de a medias: si el panel sube, lo que va dentro tiene que
-     subir con él o se queda plano un nivel más adentro.
-
-     En claro NO existe esta escalera: allí la sombra ya separa el panel y estos
-     tonos no hacen falta (probado, y el reporte lo confirmaba). */
-  --surface-nav: #232F31;
+     Las TARJETAS de dentro (`--surface-nav-item`: el fondo de cada renglón
+     del cajón, la loseta del raíl) sí se quedan un paso más claras —esas no
+     se reportaron, y sin ningún salto de plano se leerían pegadas al fondo. */
+  --surface-nav: var(--ion-background-color);
   --surface-nav-item: #303F41;
 
   /* ── Texto ──────────────────────────────────────────────────────────────── */
@@ -874,8 +872,8 @@ html[data-theme="deep"]:not(.ion-palette-high-contrast) {
   --fx-lente: saturate(180%) brightness(0.55);
   --surface-sunken: #05090A;
 
-  /* Ver la escalera de navegación en la paleta oscura. */
-  --surface-nav: #1E2A2B;
+  /* Ver la nota de `--surface-nav` en paleta oscura: se funde con la página. */
+  --surface-nav: var(--ion-background-color);
   --surface-nav-item: #2C3B39;
 
   /* ── Texto ──────────────────────────────────────────────────────────────── */

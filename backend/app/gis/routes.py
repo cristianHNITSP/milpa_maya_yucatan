@@ -506,6 +506,18 @@ def listar_parcelas():
     else:
         query = query.filter(Parcela.deleted_at.is_(None))
 
+    # `ids=3,7`: solo esas, con la MISMA forma enriquecida que la lista. Es el
+    # delta del cliente (utils/parcelasGuardadas.js::refrescarParcelas): tras
+    # guardar UNA parcela se pedía la lista entera otra vez. El filtro va
+    # DESPUÉS del de dueño, así que no abre nada que la lista no abriera ya.
+    ids_pedidos = request.args.get("ids")
+    if ids_pedidos is not None:
+        try:
+            ids_filtro = [int(v) for v in ids_pedidos.split(",") if v.strip()][:100]
+        except ValueError:
+            return jsonify({"error": "ids debe ser una lista de números"}), 400
+        query = query.filter(Parcela.id.in_(ids_filtro))
+
     # ?q= — el mismo buscador de Mis Parcelas (frontend/PanelDeBusqueda.jsx)
     # que antes filtraba en el navegador sobre la lista COMPLETA ya
     # descargada. Con `?pagina=` de verdad (ver más abajo) eso deja de ser
@@ -562,6 +574,17 @@ def listar_parcelas():
             ))
         )
 
+    # Carga ANTICIPADA de lo que `to_dict` recorre por parcela. Sin esto era
+    # N+1: medido, 62 consultas para una página de 7 parcelas (cultivos,
+    # celdas, zonas y el cultivo, cada uno por parcela). `selectinload` hace
+    # UNA consulta por relación para toda la página.
+    from sqlalchemy.orm import selectinload, joinedload
+    query = query.options(
+        selectinload(Parcela.overrides_cultivo),
+        selectinload(Parcela.celdas),
+        selectinload(Parcela.zonas_extra),
+        joinedload(Parcela.cultivo),
+    )
     parcelas, meta = paginar(query.order_by(Parcela.created_at.desc()))
 
     incluir_esquinas = request.args.get("esquinas") == "1"
@@ -823,6 +846,40 @@ def _aplicar_overrides_cultivo(parcela, crudo):
     return None
 
 
+@gis_bp.post("/parcelas/validar-suelo")
+@jwt_required()
+def validar_suelo_parcela():
+    """
+    ¿Se puede trazar aquí? La misma regla que al guardar (gis/suelo_urbano.py).
+    ---
+    post:
+      summary: Valida que un trazo no caiga sobre la ciudad
+      description: >
+        La pantalla lo pregunta mientras se marcan las esquinas, para avisar
+        antes de guardar. No sustituye a la validación del alta: crear,
+        redibujar, restaurar y dimensionar la aplican igual.
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: "`{ok: true}` o `{ok: false, error, motivo, zonas}`"
+        '400':
+          description: GeoJSON inválido
+    """
+    data = request.get_json(silent=True) or {}
+    geojson_geom = data.get("geometry")
+    err = validar_geometry(geojson_geom)
+    if err:
+        return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
+    from shapely.geometry import shape
+    from app.gis.suelo_urbano import conflicto_suelo, mensaje_suelo
+    sobre_ciudad = conflicto_suelo(shape(geojson_geom))
+    if not sobre_ciudad:
+        return jsonify({"ok": True})
+    return jsonify({"ok": False, **mensaje_suelo(sobre_ciudad)})
+
+
 @gis_bp.post("/parcelas")
 @jwt_required()
 def crear_parcela():
@@ -923,6 +980,12 @@ def crear_parcela():
     encimada = traslape_con_otras(identity, geom_wkt)
     if encimada:
         return jsonify(mensaje_traslape(encimada)), 409
+    # Ni sobre la ciudad: calles, edificios, infraestructura, sitios
+    # históricos o suelo construido (ver gis/suelo_urbano.py).
+    from app.gis.suelo_urbano import conflicto_suelo, mensaje_suelo
+    sobre_ciudad = conflicto_suelo(geom_shapely)
+    if sobre_ciudad:
+        return jsonify(mensaje_suelo(sobre_ciudad)), 409
 
     # El frontend manda el municipio como NOMBRE (geocodificación inversa
     # del centro del trazado, ver utils/lugarCercano.js), no como id — se
@@ -1258,6 +1321,11 @@ def actualizar_parcela(parcela_id: int):
         encimada = traslape_con_otras(parcela.usuario_id, forma.wkt, excluir_id=parcela.id)
         if encimada:
             return jsonify(mensaje_traslape(encimada)), 409
+        # Ni sobre la ciudad (ver gis/suelo_urbano.py).
+        from app.gis.suelo_urbano import conflicto_suelo, mensaje_suelo
+        sobre_ciudad = conflicto_suelo(forma)
+        if sobre_ciudad:
+            return jsonify(mensaje_suelo(sobre_ciudad)), 409
         parcela.geom = f"SRID=4326;{forma.wkt}"
         parcela.centroide = f"SRID=4326;{forma.centroid.wkt}"
         area_ha = calcular_area_ha(nueva_geom)
@@ -1993,6 +2061,12 @@ def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
     encimada = traslape_de_parcela(parcela)
     if encimada:
         raise ErrorFila(mensaje_traslape(encimada, "restaurarla")["error"], 409)
+    # Ni sobre la ciudad (gis/suelo_urbano.py): una parcela de antes de la
+    # regla no vuelve por la papelera.
+    from app.gis.suelo_urbano import conflicto_de_parcela, mensaje_suelo
+    sobre_ciudad = conflicto_de_parcela(parcela)
+    if sobre_ciudad:
+        raise ErrorFila(mensaje_suelo(sobre_ciudad, "restaurarla")["error"], 409)
 
     parcela.deleted_at = None
     log_accion(

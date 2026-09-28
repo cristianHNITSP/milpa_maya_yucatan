@@ -145,35 +145,163 @@ function medirCpu() {
 // medida solo puede salir PEOR por contención, nunca mejor.
 // Sin DOM (pruebas de mesa en Node) no se mide: ahí `navigator` es un doble
 // y el bucle mediría esta máquina, no el aparato del perfil que se prueba.
-export const MS_CPU = (NUCLEOS_INFORMADOS > 4 || typeof document === 'undefined') ? null : (() => {
+//
+// Se mide SIEMPRE (con navegador), no solo cuando los hilos informados son
+// pocos: la velocidad del procesador es un indicador de gama por sí misma
+// (`puntajeCpu`), no solo una forma de desmentir a WebKit. En un equipo
+// rápido cuesta ~5 ms al arrancar (calentar + una pasada que ya sale ≤ 4).
+export const MS_CPU = typeof document === 'undefined' ? null : (() => {
     try { return medirCpu(); } catch { return null; }
 })();
+// Para estimar núcleos, solo cuando el navegador informa pocos (ver arriba).
+const MS_CPU_HILOS = NUCLEOS_INFORMADOS > 4 ? null : MS_CPU;
 
-export const NUCLEOS = MS_CPU == null
+export const NUCLEOS = MS_CPU_HILOS == null
     ? NUCLEOS_INFORMADOS
-    : nucleosEstimados(MS_CPU, NUCLEOS_INFORMADOS, ES_TELEFONO);
+    : nucleosEstimados(MS_CPU_HILOS, NUCLEOS_INFORMADOS, ES_TELEFONO);
+
+// ── La GPU, que antes no se miraba ─────────────────────────────────────
+//
+// Reportado con log: una MSI Cyborg 15 (12 hilos, 16 GB, RTX 4050) salía en
+// capacidad 1.00 y aun así iba a tirones — el pulso decía `GPU ANGLE (Intel,
+// Intel(R) UHD Graphics …)`: Chrome dibujaba con la GRÁFICA INTEGRADA, y todo
+// se dimensionaba como si pintara la 4050. La capacidad se calculaba solo con
+// hilos y memoria; quien dibuja el mapa, los árboles y el relieve es la GPU.
+//
+// Se lee el nombre del renderizador de un contexto de un solo uso (pedido con
+// `high-performance`, lo mismo que pide MapLibre) y se suelta en el acto con
+// WEBGL_lose_context: no queda un contexto vivo más en una página que ya
+// pelea por el suyo.
+function leerGpu() {
+    if (typeof document === 'undefined') return null;
+    try {
+        const c = document.createElement('canvas');
+        const attrs = { powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
+        const gl = c.getContext('webgl2', attrs) || c.getContext('webgl', attrs);
+        if (!gl) return null;
+        let r = gl.getParameter(gl.RENDERER);
+        // Chromium y Safari enmascaran RENDERER ("WebKit WebGL"); Firefox no,
+        // y en Firefox pedir la extensión imprime un aviso de obsoleta.
+        if (!r || /webkit webgl/i.test(r)) {
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            if (info) r = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+        }
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return r || null;
+    } catch {
+        return null;
+    }
+}
 
 /**
- * Un solo número de 0 a 1 que resume "cuánto aguanta este aparato", y del que
- * cuelga todo lo demás. Así los topes no pueden volver a contradecirse entre
- * archivos: si uno sube, suben todos, y en la misma proporción.
+ * Qué tan capaz es una GPU, de 0 a 1, por su nombre. `null` = no se sabe
+ * (nombre enmascarado, como el "Apple GPU" de iOS, o desconocido): entonces
+ * no opina y manda la CPU. Pura: la prueba de mesa la llama con nombres
+ * reales (`__pruebas__/capacidad_dispositivo.check.mjs`).
  *
- * Se combinan los dos indicadores con el MÍNIMO, no con la media: un equipo de
- * 16 hilos con 2 GB sigue estando limitado por la memoria, y promediar lo
- * disfrazaría de gama alta.
+ * Por familias y generación, no por modelo exacto: el objetivo es separar
+ * "render por software" / "integrada modesta" / "móvil de gama media" /
+ * "discreta", que es lo que cambia cuánto se puede dibujar.
  */
-export const CAPACIDAD = (() => {
-    // 2 hilos → 0, 8 hilos o más → 1.
-    const porHilos = Math.max(0, Math.min(1, (NUCLEOS - 2) / 6));
-    // Sin dato de memoria manda lo que sí tenemos: los hilos.
-    if (MEMORIA_GB == null) return porHilos;
-    // 2 GB → 0, 8 GB o más → 1.
-    const porMemoria = Math.max(0, Math.min(1, (MEMORIA_GB - 2) / 6));
-    return Math.min(porHilos, porMemoria);
-})();
+export function puntajeGpu(renderer) {
+    const r = String(renderer ?? '').toLowerCase();
+    if (!r) return null;
+    if (/swiftshader|llvmpipe|softpipe|basic render|software/.test(r)) return 0;
+    if (/apple m\d/.test(r)) return 1;
+    if (/apple/.test(r)) return null; // iOS/Safari lo enmascara: no se sabe qué chip es
+    if (/nvidia|geforce|quadro|rtx|gtx/.test(r)) {
+        return /geforce (mx|gt )|\bmx ?\d{3}\b|\bgt \d{3}\b/.test(r) ? 0.5 : 1;
+    }
+    if (/intel/.test(r)) {
+        if (/\barc\b/.test(r)) return 0.85;
+        if (/iris.*xe|xe graphics/.test(r)) return 0.55;
+        if (/iris/.test(r)) return 0.45;
+        return 0.3; // UHD / HD Graphics
+    }
+    if (/radeon|amd/.test(r)) {
+        if (/r[79] \d{3}|hd \d{4}/.test(r)) return 0.5; // Radeon viejas (R9 200, HD 7000)
+        if (/\brx\b|radeon pro/.test(r)) return 0.9;
+        return 0.5; // integradas: "AMD Radeon(TM) Graphics", Vega 8
+    }
+    const adreno = r.match(/adreno[^0-9]*(\d{3})/);
+    if (adreno) {
+        const n = Number(adreno[1]);
+        if (n >= 730) return 1;
+        if (n >= 700) return 0.85;
+        if (n >= 640) return 0.65;
+        if (n >= 600) return 0.45;
+        if (n >= 500) return 0.25;
+        return 0.1;
+    }
+    if (/immortalis/.test(r)) return 0.95;
+    if (/xclipse/.test(r)) return 0.8;
+    const mali = r.match(/mali-g(\d{2,3})/);
+    if (mali) {
+        const n = Number(mali[1]);
+        if (n >= 100) return 0.8;  // G710, G715, G720…
+        if (n >= 76) return 0.55;  // G76, G77, G78
+        if (n >= 70) return 0.35;  // G71, G72
+        if (n >= 50) return 0.25;  // G51, G52, G57
+        return 0.1;                // G31
+    }
+    if (/mali|powervr/.test(r)) return 0.15;
+    return null;
+}
 
-/** Interpola entre el valor de gama baja y el de gama alta según CAPACIDAD. */
-const escalar = (bajo, alto) => Math.round(bajo + (alto - bajo) * CAPACIDAD);
+/**
+ * Velocidad del procesador, de 0 a 1, por lo que tardó el bucle fijo (ver la
+ * calibración de arriba): 2.5 ms o menos → 1 (escritorio actual, A15 de un
+ * iPhone 13), 12 ms o más → 0 (Helio G25 de un Redmi 9A). Pura.
+ */
+export const puntajeCpu = (ms) => (ms == null ? null : Math.max(0, Math.min(1, (12 - ms) / 9.5)));
+
+/**
+ * Paralelismo, de 0 a 1: 2 hilos → 0, 6 o más → 1.
+ *
+ * Era `(hilos − 2) / 6` con los teléfonos topados a 6 hilos: ningún teléfono
+ * podía pasar de 0.67, así que un iPhone 13 era gama media POR CONSTRUCCIÓN
+ * (reportado: "mi iPhone es gama alta, un 13, y lo trata como gama baja o
+ * media"). Seis hilos ya alcanzan para el pool entero; más no cambia nada.
+ */
+export const puntajeHilos = (hilos) => Math.max(0, Math.min(1, (hilos - 2) / 4));
+
+/** Memoria, de 0 a 1: 2 GB → 0, 8 GB (el máximo que informa Chrome) → 1. */
+export const puntajeMemoria = (gb) => (gb == null ? null : Math.max(0, Math.min(1, (gb - 2) / 6)));
+
+/** El MÍNIMO de lo que sí se sabe: un equipo de 16 hilos con 2 GB sigue
+ *  limitado por la memoria, y promediar lo disfrazaría de gama alta. */
+const minimoConocido = (...v) => {
+    const sabidos = v.filter((x) => x != null);
+    return sabidos.length ? Math.min(...sabidos) : 0.5;
+};
+
+export const GPU_RENDERER = leerGpu();
+export const PUNTAJE_GPU = puntajeGpu(GPU_RENDERER);
+
+/**
+ * Capacidad de CÁLCULO (procesador y memoria): de ella cuelgan los workers,
+ * las cachés y la RAM retenida.
+ */
+export const CAPACIDAD_CPU = minimoConocido(puntajeCpu(MS_CPU), puntajeHilos(NUCLEOS), puntajeMemoria(MEMORIA_GB));
+
+/**
+ * Capacidad de DIBUJO: de ella cuelga cuánto se pinta (árboles, plantas,
+ * chunks a la vista, teselas retenidas en GPU, calidad visual). Sin GPU
+ * conocida se asume a la par del procesador: en un iPhone el chip gráfico es
+ * de la misma generación que la CPU que sí se midió.
+ */
+export const CAPACIDAD_GPU = PUNTAJE_GPU ?? CAPACIDAD_CPU;
+
+/**
+ * Un solo número de 0 a 1 que resume "cuánto aguanta este aparato": el menor
+ * de los dos. Lo usan las animaciones de la interfaz (utils/movimiento.js).
+ */
+export const CAPACIDAD = Math.min(CAPACIDAD_CPU, CAPACIDAD_GPU);
+
+/** Interpola entre el valor de gama baja y el de gama alta según `cap`. */
+const escalarCon = (cap, bajo, alto) => Math.round(bajo + (alto - bajo) * cap);
+const escalar = (bajo, alto) => escalarCon(CAPACIDAD_CPU, bajo, alto);
+const escalarDibujo = (bajo, alto) => escalarCon(CAPACIDAD_GPU, bajo, alto);
 
 /**
  * Workers del pool. Uno menos que los hilos, con techo por capacidad: el hilo
@@ -219,7 +347,7 @@ export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD
  * (4 → 1, 8 → 2, 12+ → 3), y uno solo con memoria escasa: cada worker carga
  * su copia del estilo y de las teselas en proceso.
  */
-export const WORKERS_MAPLIBRE = CAPACIDAD === 0 ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
+export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
 
 /**
  * Trabajos EN VUELO a la vez. Es la contrapresión: cuántas peticiones nuevas
@@ -234,7 +362,7 @@ export const EN_VUELO_MAX = WORKERS * escalar(2, 3);
  * trabajo lo raciona EN_VUELO_MAX). Con más memoria caben más instancias vivas
  * sin que la GPU empiece a perder el contexto.
  */
-export const CHUNKS_A_LA_VEZ = escalar(16, 64);
+export const CHUNKS_A_LA_VEZ = escalarDibujo(16, 64);
 
 // ── Presupuesto de RAM, en BYTES, no en entradas ────────────────────────
 //
@@ -295,18 +423,18 @@ export const TOPE_CACHE_DOSEL = Math.max(16, Math.floor(
  * (~0.8 MB). En una tarjeta vieja eso es lo que precede a "WebGL context was
  * lost". Gama baja guarda 2 niveles; gama alta, los 5 de MapLibre.
  */
-export const NIVELES_CACHE_TESELAS = escalar(2, 5);
+export const NIVELES_CACHE_TESELAS = escalarDibujo(2, 5);
 
 /**
  * Plantas de cultivo con modelo 3D a la vez (utils/cultivosCapa3d.js). Cada
  * una son 90-150 triángulos: 3 000 son ~400 k en gama baja, 12 000 ~1.7 M en
  * gama alta. Las de más allá se dibujan como tramos de surco.
  */
-export const PLANTAS_CERCA = escalar(3000, 12000);
+export const PLANTAS_CERCA = escalarDibujo(3000, 12000);
 
 /** Plantas con modelo SIMPLE (6-12 triángulos) en la vista media: toda la
  *  parcela, si cabe. Más allá de esto la parcela se dibuja con tramos. */
-export const PLANTAS_MEDIA = escalar(25000, 80000);
+export const PLANTAS_MEDIA = escalarDibujo(25000, 80000);
 
 /** Entradas de la caché PERSISTENTE (IndexedDB). Es disco, no RAM, así que
  *  puede ser mucho más generosa — pero en un equipo con poca memoria también
@@ -316,9 +444,12 @@ export const TOPE_CACHE_DISCO = escalar(300, 1500);
 /** Resumen para el pulso de perfLog: sin esto no hay forma de saber en qué
  *  gama se clasificó el aparato del usuario cuando reporta algo. */
 export const resumenCapacidad = () => (
-    `cap ${CAPACIDAD.toFixed(2)} (hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS
-        ? ` estimados de ${MS_CPU.toFixed(1)} ms de bucle, el navegador informa ${NUCLEOS_INFORMADOS}`
-        : ''}, mem ${MEMORIA_GB ?? 'n/d'}${MEMORIA_CRUDA != null && MEMORIA_GB == null ? ` (informa ${MEMORIA_CRUDA}, implausible)` : ''})`
+    `cap ${CAPACIDAD.toFixed(2)} [cálculo ${CAPACIDAD_CPU.toFixed(2)}, dibujo ${CAPACIDAD_GPU.toFixed(2)}]`
+    + ` (bucle ${MS_CPU == null ? 'n/d' : `${MS_CPU.toFixed(1)} ms`}`
+    + `, hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS ? ` (el navegador informa ${NUCLEOS_INFORMADOS})` : ''}`
+    + `, mem ${MEMORIA_GB ?? 'n/d'}${MEMORIA_CRUDA != null && MEMORIA_GB == null ? ` (informa ${MEMORIA_CRUDA}, implausible)` : ''}`
+    + `${MEMORIA_CRUDA == null && typeof window !== 'undefined' && window.isSecureContext === false ? ' — página sin HTTPS: el navegador oculta la memoria' : ''}`
+    + `, GPU ${PUNTAJE_GPU == null ? 'n/d' : PUNTAJE_GPU.toFixed(2)})`
     + ` → workers ${WORKERS}${WORKERS_TOPE > WORKERS ? `..${WORKERS_TOPE}` : ' (fijo)'} + MapLibre ${WORKERS_MAPLIBRE}`
     + `, enVuelo ${EN_VUELO_MAX}, chunks ${CHUNKS_A_LA_VEZ}`
     + `, RAM ${PRESUPUESTO_RAM_MB} MB (árboles ${TOPE_ARBOLES_MEMORIA}, dosel ${TOPE_CACHE_DOSEL}/worker), disco ${TOPE_CACHE_DISCO}`

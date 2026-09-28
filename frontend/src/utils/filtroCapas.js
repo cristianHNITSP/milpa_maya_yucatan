@@ -43,6 +43,8 @@ const RIEGO_3D_DE_GRUPO = {
     equipo: ['equipo'],
     aspersores: ['aspersores'],
     goteo: ['cinta', 'goteros'],
+    // La losa y la cerca 3D del recinto (utils/equipoMallas.js::modeloRecinto).
+    zona: ['recinto'],
 };
 
 const NOMBRES = {

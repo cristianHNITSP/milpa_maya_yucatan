@@ -27,9 +27,12 @@
     border-inline-end: 1px solid var(--border);
 }
 
-.ion-palette-dark ion-menu ion-content.prefs-content {
-    --background: var(--surface-nav);
-}
+/* El `--background` de este content (con su trama de surcos) ya lo pone
+   `ion-menu ion-content.prefs-content` en theme/identidad.css — no se repite
+   aquí. Repetirlo era justo el bug: esta regla, con una clase de más
+   (`.ion-palette-dark`), le ganaba por especificidad a la de identidad.css
+   pero solo ponía el color liso, sin la trama — así que en oscuro y en deep
+   el cajón se quedaba sin surcos y solo se veían en claro (reportado). */
 
 /* Y las tarjetas de dentro suben con él. Si solo sube el panel, el problema se
    muda un nivel más adentro: las listas quedarían del mismo tono que su propio

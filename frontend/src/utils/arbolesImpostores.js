@@ -189,6 +189,28 @@ export function vectoresDeCamara(elementos, derecha, arriba, ojo) {
 }
 
 /**
+ * Planos laterales del frustum (Gribb-Hartmann) de una matriz de vista-
+ * proyección column-major, normalizados, en `destino` (4 × Vector4): un punto
+ * `p` está dentro si `dot(n, p) + d >= 0` para los cuatro. Solo los laterales:
+ * juntos forman una cuña con el vértice en el ojo, así que ya dejan fuera lo
+ * que queda detrás de la cámara sin necesitar el plano cercano.
+ */
+export function planosFrustum(e, destino) {
+    const fila = (r) => [e[r], e[4 + r], e[8 + r], e[12 + r]];
+    const w = fila(3);
+    const x = fila(0);
+    const y = fila(1);
+    const combos = [[x, 1], [x, -1], [y, 1], [y, -1]];
+    for (let i = 0; i < 4; i++) {
+        const [f, s] = combos[i];
+        const a = w[0] + s * f[0]; const b = w[1] + s * f[1]; const c = w[2] + s * f[2]; const d = w[3] + s * f[3];
+        const n = Math.hypot(a, b, c) || 1;
+        destino[i].set(a / n, b / n, c / n, d / n);
+    }
+    return destino;
+}
+
+/**
  * Crecer y encoger EN LA GPU. `aVida` = (inicio en segundos del reloj de la
  * capa, modo): modo 1 crece con ease-out cúbico, −1 se encoge con ease-in,
  * 0 quieto. Antes la escala se horneaba en la matriz de cada instancia y,

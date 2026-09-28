@@ -41,8 +41,10 @@ import { perf, perfClave, perfEvento } from './perfLog';
 import { crearPeso, ponerConPeso, quitarConPeso, fijarPeso } from './lruConPeso.js';
 import { factorAclareo, conservadosCon, sorteoAclareo, REFUERZO_DIBUJADO } from './aclareo.js';
 import { nivelConHisteresis } from './arbolesNiveles.js';
+import { fundirCosturas } from './costurasArboles.js';
+import { densidadBajaHa } from './arbolesMuestreo';
 import {
-    CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA, NUCLEOS,
+    CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA, CAPACIDAD_GPU,
 } from './capacidadDispositivo';
 
 // Solo a partir de este zoom: más lejos, un árbol individual mide menos de un
@@ -198,6 +200,14 @@ function camaraDeMapa(map) {
  * en pantalla ocupara 30: "lo que está cerca se renderiza como si estuviera
  * lejos".
  */
+// Búferes de `emitir`, compartidos entre emisiones (una a la vez: es
+// síncrona). Crecen al doble cuando no alcanzan y no encogen.
+const bufEmitir = { cand: [], px: new Float32Array(4096), pesos: new Float32Array(4096), sorteos: new Float32Array(4096) };
+function asegurar(nombre, n) {
+    if (bufEmitir[nombre].length < n) bufEmitir[nombre] = new Float32Array(Math.max(n, bufEmitir[nombre].length * 2));
+    return bufEmitir[nombre];
+}
+
 function tamanoArbolEnPantalla(cam, lng, lat, diametroM, t = null) {
     // La posición Mercator de un árbol no cambia: se guarda en el propio punto
     // la primera vez. `emitir` la pedía para 10-100 mil árboles en CADA emisión
@@ -209,7 +219,11 @@ function tamanoArbolEnPantalla(cam, lng, lat, diametroM, t = null) {
     } else {
         [mx, my] = aMercator(lng, lat);
     }
-    const d = Math.hypot(mx - cam.x, my - cam.y, cam.z);
+    // `sqrt` y no `Math.hypot`: con tres argumentos, en V8, hypot es varias
+    // veces más lenta, y esto corre para cada árbol en cada emisión.
+    const dx = mx - cam.x;
+    const dy = my - cam.y;
+    const d = Math.sqrt(dx * dx + dy * dy + cam.z * cam.z);
     return (cam.f * diametroM * cam.uPorM) / d;
 }
 
@@ -262,7 +276,29 @@ export function registrarMovimiento(map) {
         vy: mov.vy + (crudoY - mov.vy) * SUAVIZADO_VELOCIDAD,
     });
 }
+// ── Modo a pie (utils/modoSuelo.js) ────────────────────────────────────
+//
+// Con la cámara al ras detrás de un personaje, el zoom del mapa solo dice lo
+// largo que es el brazo de la cámara (z23 ≈ 10 m), no cuánto suelo se ve: el
+// nivel de chunk que le tocaría (z21, teselas de 18 m) pediría cientos de
+// teselas para rodear al personaje. Ahí el nivel es fijo, y alrededor del
+// personaje se carga un ANILLO completo, se mire hacia donde se mire: como en
+// un juego, girar la cámara encuentra los árboles ya cargados (el recorte de
+// lo que no se ve lo hace la GPU, ver RECORTE_GLSL en arbolesCapa3d.js).
+const sueloPorMapa = new WeakMap();
+/** `cfg` = { anillos: [[nivel, radioM], …] } al entrar en modo a pie (el
+ *  nivel fino en el radio chico: más detalle cuanto más cerca), `null` al
+ *  salir. */
+export function configurarSuelo(map, cfg) {
+    if (cfg) sueloPorMapa.set(map, cfg); else sueloPorMapa.delete(map);
+}
 const chunkZoomPara = (map, zoomMapa) => {
+    const suelo = sueloPorMapa.get(map);
+    if (suelo) {
+        const z = Math.max(...suelo.anillos.map(([n]) => n));
+        ultimoChunkZoomPorMapa.set(map, z);
+        return z;
+    }
     const z = nivelConHisteresis(zoomMapa, ultimoChunkZoomPorMapa.get(map));
     ultimoChunkZoomPorMapa.set(map, z);
     return z;
@@ -313,9 +349,8 @@ function maxChunksPara(visibles) {
  *
  * Dos factores, y los dos importan:
  *
- *   · EL EQUIPO. Un móvil de campo no mueve lo mismo que una torre. Se mira
- *     `deviceMemory` y `hardwareConcurrency` donde existan (Safari no expone
- *     `deviceMemory`), y en su ausencia se asume gama media.
+ *   · EL EQUIPO. Un móvil de campo no mueve lo mismo que una torre. Manda
+ *     la capacidad de dibujo (`CAPACIDAD_GPU`, utils/capacidadDispositivo.js).
  *   · LA VENTANA. Un monitor de escritorio abarca mucha más superficie que un
  *     teléfono al mismo zoom, así que necesita más árboles para verse igual
  *     de poblado. Se escala por área de lienzo contra una referencia de
@@ -324,27 +359,20 @@ function maxChunksPara(visibles) {
  * Devuelve el TOTAL; el reparto por chunk lo hace `puntosArbolesEnVista`.
  */
 export function presupuestoArboles(map) {
-    // Los de capacidadDispositivo.js: en iPhone/iPad WebKit topa los hilos a
-    // 2-4 y allí se estiman midiendo (ver NUCLEOS).
-    const nucleos = NUCLEOS;
-    // `deviceMemory` no existe en Firefox ni en Safari/iOS. Tratarlo como 4
-    // degradaba a gama media a cualquier equipo en esos navegadores: en el
-    // log del usuario, un escritorio de 8 hilos y 12.7 Mpx se quedaba con
-    // base 4000 en vez de 6000 — un tercio menos de árboles, por un dato que
-    // el navegador simplemente no da. De ahí parte del "queda demasiado
-    // pelón". Sin dato NO es "poca memoria": es "no se sabe", y entonces
-    // manda el otro indicador que sí tenemos, los núcleos. Mismo criterio
-    // que ya usa arbolesWorkerPool.js::tamanoPoolIdeal.
-    const memoria = navigator.deviceMemory ?? null;
-    const memoriaAlta = memoria == null ? null : memoria >= 8;
-
+    // Por la capacidad de DIBUJO (utils/capacidadDispositivo.js): cada árbol
+    // es una instancia que pinta la GPU. Aquí había otra regla propia
+    // (hilos ≥ 8, `deviceMemory`) que no miraba la GPU y que en un iPhone
+    // dependía de hilos que WebKit topa.
+    //
     // La tableta se comprueba ANTES que el móvil: para Ionic un iPad es
     // plataforma 'ios', así que `isMobile()` también da true en tableta y si
     // fuera primero se llevaría el presupuesto de teléfono.
+    const cap = CAPACIDAD_GPU;
+    const entre = (bajo, alto) => Math.round(bajo + (alto - bajo) * cap);
     let base;
-    if (isPlatform('tablet')) base = 3000;
-    else if (isMobile()) base = nucleos >= 8 && (memoria == null || memoria >= 6) ? 2200 : 1400;
-    else base = nucleos >= 8 && memoriaAlta !== false ? 6000 : 4000;
+    if (isPlatform('tablet')) base = entre(2000, 3600);
+    else if (isMobile()) base = entre(1200, 2600);
+    else base = entre(3000, 6000);
 
     const lienzo = map.getCanvas();
     // En píxeles CSS, con el mismo respaldo que `puntosArbolesEnVista` — y
@@ -805,12 +833,20 @@ const claveMemoria = (z, x, y, cupo, hayTerreno, mascara) => (
 // plantas: reportado, "en z20 los arbustos desaparecen". Sale de la SUPERFICIE
 // de la tesela (1 500 plantas/ha) y del equipo (`cupoHojaVigente`, el cupo por
 // hoja del LOD), así que es determinista por tesela y va en la clave de caché.
-const DENSIDAD_BAJA_HA = 1500;
+//
+// Más densa en teselas más FINAS: una tesela fina es una tesela cercana (el
+// LOD cuádruple las subdivide por tamaño en pantalla, y el modo a pie por
+// distancia), y un macollo de un metro solo se distingue de cerca. Lejos, 1 500
+// por hectárea ya tapan lo que se ve; a los pies, hacen falta ~4 000 para que
+// el pastizal no se vea salpicado (reportado a pie: "el zacate y los
+// arbustos no se ven densos"). Sigue siendo función de la tesela: va en la
+// clave de caché igual que antes.
 let cupoHojaVigente = 512;
 function cupoBajaDe(z, y) {
     const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z))) * 180) / Math.PI;
     const ha = ((CIRCUNFERENCIA_M * Math.cos((lat * Math.PI) / 180)) / 2 ** z) ** 2 / 10_000;
-    return Math.max(0, cupoEnCubeta(Math.min(DENSIDAD_BAJA_HA * ha, cupoHojaVigente)));
+    const densidad = densidadBajaHa(z);
+    return Math.max(0, cupoEnCubeta(Math.min(densidad * ha, cupoHojaVigente)));
 }
 
 /** ¿Este chunk ya está en memoria? Síncrono y sin efectos: sirve para decidir
@@ -1059,6 +1095,23 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     const HISTERESIS_LOD = 1.35;
     const pxNominalFino = 512 * 2 ** (zoomMapa - z);
     const hayTerrenoAhora = map.getTerrain() != null;
+    const anillos = sueloPorMapa.get(map)?.anillos ?? [];
+    const anilloM = anillos.reduce((m, [, r]) => Math.max(m, r), 0);
+    const anilloMerc = anilloM * cam.uPorM;
+    // Distancia en planta (Mercator) de la cámara al punto más cercano de la
+    // tesela: 0 si la cámara está encima.
+    const distPlanta = (zt, x, y) => {
+        const lado = 1 / 2 ** zt;
+        const x0 = x * lado; const y0 = y * lado;
+        return Math.hypot(Math.min(Math.max(cam.x, x0), x0 + lado) - cam.x,
+            Math.min(Math.max(cam.y, y0), y0 + lado) - cam.y);
+    };
+    // ¿Algún anillo pide bajar esta tesela a un nivel más fino que el suyo?
+    const anilloPideDividir = (zt, x, y) => {
+        if (!anillos.length) return false;
+        const d = distPlanta(zt, x, y);
+        return anillos.some(([n, r]) => n > zt && d < r * cam.uPorM);
+    };
 
     // Una tesela contra la cámara: null si no se ve, o su tamaño y posición.
     const evaluar = (zt, x, y) => {
@@ -1077,10 +1130,13 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         const dxC = mxC - cam.x;
         const dyC = myC - cam.y;
         const ladoTeselaMerc = 1 / 2 ** zt;
+        // Dentro del anillo del modo a pie: entra siempre, como la de debajo
+        // de la cámara, y cuenta como vista (se calcula primero).
+        const enAnillo = anilloMerc > 0 && distPlanta(zt, x, y) < anilloMerc;
         // Entera detrás de la cámara: fuera. Con media diagonal de holgura.
-        if (dxC * cam.adelanteX + dyC * cam.adelanteY < -ladoTeselaMerc * 0.75) return null;
+        if (!enAnillo && dxC * cam.adelanteX + dyC * cam.adelanteY < -ladoTeselaMerc * 0.75) return null;
         // La tesela bajo la cámara entra siempre, se proyecte como se proyecte.
-        const pegada = Math.abs(dxC) < ladoTeselaMerc && Math.abs(dyC) < ladoTeselaMerc;
+        const pegada = enAnillo || (Math.abs(dxC) < ladoTeselaMerc && Math.abs(dyC) < ladoTeselaMerc);
         if (esquinas.length < 3 && !pegada) return null;
         let minX = Infinity; let maxX = -Infinity;
         let minY = Infinity; let maxY = -Infinity;
@@ -1130,8 +1186,19 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     const lista = [];
     const divididas = new Set();
     let masCercanaGeo = null; // respaldo si la proyección no deja pasar nada
-    const [xMin, yMin] = tileDeLngLat(b.getWest() - dLng, b.getNorth() + dLat, zBase);
-    const [xMax, yMax] = tileDeLngLat(b.getEast() + dLng, b.getSouth() - dLat, zBase);
+    // En modo a pie el anillo rodea a la cámara también por DETRÁS, fuera de
+    // los límites de lo que se ve: se suma a la caja que se enumera.
+    let oeste = b.getWest() - dLng; let este = b.getEast() + dLng;
+    let norte = b.getNorth() + dLat; let sur = b.getSouth() - dLat;
+    if (anilloMerc > 0) {
+        const camLL = map.transform.getCameraLngLat();
+        const gLng = anilloM / (111_320 * Math.cos((camLL.lat * Math.PI) / 180));
+        const gLat = anilloM / 110_574;
+        oeste = Math.min(oeste, camLL.lng - gLng); este = Math.max(este, camLL.lng + gLng);
+        norte = Math.max(norte, camLL.lat + gLat); sur = Math.min(sur, camLL.lat - gLat);
+    }
+    const [xMin, yMin] = tileDeLngLat(oeste, norte, zBase);
+    const [xMax, yMax] = tileDeLngLat(este, sur, zBase);
     const pila = [];
     for (let x = Math.min(xMin, xMax); x <= Math.max(xMin, xMax); x++) {
         for (let y = Math.min(yMin, yMax); y <= Math.max(yMin, yMax); y++) pila.push([zBase, x, y]);
@@ -1162,7 +1229,10 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         let umbral = pxNominalFino;
         if (hojasAntes.has(clave)) umbral *= HISTERESIS_LOD;
         else if (divididasAntes.has(clave)) umbral /= HISTERESIS_LOD;
-        if (zt < z && t.px > umbral) {
+        // El anillo del modo a pie se baja entero al nivel fino: alrededor del
+        // personaje la densidad es pareja, no la de una tesela gruesa que
+        // mide poco en pantalla por verse de canto.
+        if (zt < z && (t.px > umbral || anilloPideDividir(zt, x, y))) {
             divididas.add(clave);
             for (let dy = 0; dy < 2; dy++) {
                 for (let dx = 0; dx < 2; dx++) pila.push([zt + 1, 2 * x + dx, 2 * y + dy]);
@@ -1581,24 +1651,38 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // depende de dónde está la cámara AHORA, no de cuándo se calculó el
     // chunk. Y se decide por ÁRBOL (ver `escalaLocal` arriba), no por chunk.
     const emitir = () => {
+        const tEmitir0 = performance.now();
         const cuentaBanda = { D: 0, C: 0, M: 0, L: 0, P: 0 };
         let pxMin = Infinity;
         let pxMax = 0;
         const ladoMayorLienzo = Math.max(anchoPx, altoPx);
 
+        // ── Pasada 0: los encimados en la costura entre chunks, fundidos ───
+        // Ver utils/costurasArboles.js: cada chunk se muestrea sin ver al
+        // vecino y en el borde aceptaban árboles uno encima de otro.
+        const listas = fundirCosturas(puntosPorChunk, dibujados);
+
         // ── Pasada 1: candidatos, con su tamaño en pantalla y su banda ─────
-        const cand = [];
-        const px = [];
-        for (let i = 0; i < puntosPorChunk.length; i++) {
-            const r = puntosPorChunk[i];
+        //
+        // Con búferes REUTILIZADOS entre emisiones (ver `bufEmitir`): se emite
+        // cada 150 ms mientras llegan chunks y en cada gesto de cámara, con
+        // ~8-20 mil árboles, y cada emisión creaba y tiraba sus arreglos —
+        // recolección de basura justo al mover el mapa.
+        let total = 0;
+        for (const r of listas) if (r) total += r.length;
+        const cand = bufEmitir.cand;
+        cand.length = 0;
+        const px = asegurar('px', total);
+        for (let i = 0; i < listas.length; i++) {
+            const r = listas[i];
             if (!r) continue;
             for (const t of r) {
                 // Diámetro REAL de este árbol si lo trae (radio del worker, en
                 // metros), no el típico: una copa de 16 m y un arbusto de 4 m a
                 // la misma distancia no piden la misma malla.
                 const diametroM = t.radio > 0 ? t.radio * 2 : DIAMETRO_COPA_M;
+                px[cand.length] = Math.min(ladoMayorLienzo, tamanoArbolEnPantalla(cam, t.lng, t.lat, diametroM, t));
                 cand.push(t);
-                px.push(Math.min(ladoMayorLienzo, tamanoArbolEnPantalla(cam, t.lng, t.lat, diametroM, t)));
             }
         }
 
@@ -1613,8 +1697,10 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         let pesos = null;
         let sorteos = null;
         if (cand.length > topeVista) {
-            pesos = new Float32Array(cand.length);
-            sorteos = new Float32Array(cand.length);
+            // Vistas del tamaño exacto sobre búferes reutilizados: quien las
+            // recibe (utils/aclareo.js) recorre su `length`.
+            pesos = asegurar('pesos', cand.length).subarray(0, cand.length);
+            sorteos = asegurar('sorteos', cand.length).subarray(0, cand.length);
             // Ver REFUERZO_DIBUJADO en utils/aclareo.js. Por POSICIÓN y no por
             // objeto: el dato fresco del worker trae objetos nuevos del mismo árbol.
             const clave = (t) => (t._clave ??= `${t.lng},${t.lat}`);
@@ -1663,6 +1749,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         }
         ultimoRepartoBandas = { ...cuentaBanda, pxMin, pxMax };
         ultimaSalida = salida;
+        perfEvento('emitir', performance.now() - tEmitir0, { árboles: salida.length });
         return salida;
     };
 

@@ -137,6 +137,49 @@ def test_rampa_no_sigue_recta_donde_hay_otra_via():
     assert lon_max <= -89.6 + d + 1e-6
 
 
+def test_rampa_se_detiene_en_el_primer_cruce_y_se_empina():
+    # Viaducto de la Calle 80 en Progreso: el acceso cruza una calle a 100 m del
+    # estribo. La rampa no puede pasar ese cruce a media altura: acaba en él
+    # (a nivel de suelo) y, para alcanzar la rasante, se empina.
+    lat = 21.0
+    d = 0.0003
+    x_cruce = -89.6 - d - 100 / 103_900
+    puente = _way(1, [(-89.6 - d, lat), (-89.6 + d, lat)], [10, 11], highway="secondary", bridge="yes", layer="1")
+    acceso_o = _way(2, [(-89.6 - 0.003, lat), (x_cruce, lat), (-89.6 - d, lat)], [20, 25, 10], highway="secondary")
+    cruce = _way(3, [(x_cruce, lat - 0.001), (x_cruce, lat), (x_cruce, lat + 0.001)], [30, 25, 31], highway="residential")
+    acceso_e = _way(4, [(-89.6 + d, lat), (-89.6 + 0.003, lat)], [11, 21], highway="secondary")
+    calle = _way(5, [(-89.6, lat - 0.001), (-89.6, lat + 0.001)], [40, 41], highway="tertiary")
+    fc = P.construir({"elements": [puente, acceso_o, cruce, acceso_e, calle]})
+    eje = [v.split(",") for v in fc["features"][0]["properties"]["eje"].split(";")]
+    lon_min = min(float(v[0]) for v in eje)
+    assert lon_min >= x_cruce - 1e-7, "la rampa pasó del cruce"
+    # En el cruce, a nivel de suelo.
+    en_cruce = min(eje, key=lambda v: abs(float(v[0]) - x_cruce))
+    assert float(en_cruce[2]) == pytest.approx(0, abs=0.05)
+    # Y la otra punta también baja a tierra, sobre su vía de acceso. (La
+    # pendiente es una para las dos rampas: si una se empina, las dos.)
+    assert float(eje[-1][2]) == pytest.approx(0, abs=0.05) and int(eje[-1][3]) == 0
+    assert float(eje[-1][0]) > -89.6 + d
+
+
+def test_rampa_que_no_cabe_antes_del_cruce_lo_cierra_y_sigue():
+    # El cruce está a 8 m del estribo (el extremo norte del mismo viaducto):
+    # ni al 10 % cabe la rampa. Detenerla ahí dejaba un muro de 6 m en medio
+    # de la calle; el terraplén cierra el cruce y sigue hasta el suelo.
+    lat = 21.0
+    d = 0.0003
+    x_cruce = -89.6 - d - 8 / 103_900
+    puente = _way(1, [(-89.6 - d, lat), (-89.6 + d, lat)], [10, 11], highway="secondary", bridge="yes", layer="1")
+    acceso_o = _way(2, [(-89.6 - 0.003, lat), (x_cruce, lat), (-89.6 - d, lat)], [20, 25, 10], highway="secondary")
+    cruce = _way(3, [(x_cruce, lat - 0.001), (x_cruce, lat), (x_cruce, lat + 0.001)], [30, 25, 31], highway="residential")
+    acceso_e = _way(4, [(-89.6 + d, lat), (-89.6 + 0.003, lat)], [11, 21], highway="secondary")
+    calle = _way(5, [(-89.6, lat - 0.001), (-89.6, lat + 0.001)], [40, 41], highway="tertiary")
+    fc = P.construir({"elements": [puente, acceso_o, cruce, acceso_e, calle]})
+    eje = [v.split(",") for v in fc["features"][0]["properties"]["eje"].split(";")]
+    assert float(eje[0][2]) == pytest.approx(0, abs=0.05), f"la punta oeste acaba a {eje[0][2]} m: un muro"
+    assert min(float(v[0]) for v in eje) < x_cruce
+
+
 def test_rampa_no_sigue_vias_que_el_mapa_no_dibuja():
     # El acceso del puente es una vía de servicio (Ciudad 3D no la pinta): la
     # rampa no puede ir por ahí.

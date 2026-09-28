@@ -19,7 +19,10 @@ from app.parcelas.models import Parcela, ParcelaCelda, ParcelaZona
 # Mismo rincón de Yucatán que ya usan test_redimensionar.py y
 # test_parcela_doble_envio.py: tiene municipio y clima resolubles, así que
 # /dimensionar no se queda en 503 por falta de datos.
-LNG, LAT, D = -89.41, 20.31, 0.0002
+# Campo abierto de Oxkutzcab: la parcela no puede caer sobre calles ni
+# edificios (gis/suelo_urbano.py); el punto de antes, -89.41/20.31, estaba
+# en el pueblo.
+LNG, LAT, D = -89.398, 20.286, 0.0002
 
 
 def _cuadro(i, fila=0):

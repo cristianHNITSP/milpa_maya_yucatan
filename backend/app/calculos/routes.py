@@ -648,6 +648,11 @@ def _bloqueo_para_dimensionar(parcela):
     encimada = traslape_de_parcela(parcela)
     if encimada:
         return jsonify(mensaje_traslape(encimada, "dimensionar esta parcela")), 409
+    # Ni sobre la ciudad (gis/suelo_urbano.py), también las trazadas antes.
+    from app.gis.suelo_urbano import conflicto_de_parcela, mensaje_suelo
+    sobre_ciudad = conflicto_de_parcela(parcela)
+    if sobre_ciudad:
+        return jsonify(mensaje_suelo(sobre_ciudad, "dimensionar esta parcela")), 409
     return None
 
 
@@ -1999,7 +2004,16 @@ def proyectos_sin_ver():
     """Cuántos y cuáles. El conteo va aparte porque la campana está en
     todas las pantallas y el listado solo en una."""
     identity = int(get_jwt_identity())
+    # Solo las columnas que se devuelven, y SIN las relaciones `selectin` del
+    # modelo (zonas, productos, parcela): la campana pide esto en TODAS las
+    # pantallas y cargaba el proyecto entero —trazado y resultados JSON
+    # incluidos— para contar y listar siete campos. Medido: 17 consultas.
+    from sqlalchemy.orm import load_only, lazyload
+    P = ProyectoDimensionamiento
+    ligero = (load_only(P.id, P.parcela_id, P.visto_en, P.nombre_proyecto, P.created_at,
+                        P.potencia_fv_kwp, P.costo_total_mxn), lazyload("*"))
     consulta = (ProyectoDimensionamiento.query
+                .options(*ligero)
                 .filter(ProyectoDimensionamiento.usuario_id == identity,
                         ProyectoDimensionamiento.deleted_at.is_(None),
                         ProyectoDimensionamiento.visto_en.is_(None))
@@ -2010,6 +2024,7 @@ def proyectos_sin_ver():
     # panel, y reaparecía "de la nada" al guardar otro (reportado).
     # El conteo `sin_ver` —el de la campana— sigue siendo solo los nuevos.
     recientes = (ProyectoDimensionamiento.query
+                 .options(*ligero)
                  .filter(ProyectoDimensionamiento.usuario_id == identity,
                          ProyectoDimensionamiento.deleted_at.is_(None),
                          ProyectoDimensionamiento.visto_en.isnot(None),

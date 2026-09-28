@@ -2,8 +2,35 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
+// Desde la red local (el teléfono, otra laptop), la app se abre por la entrada
+// HTTPS de desarrollo (:5443, simdes-edge, backend/nginx/nginx.dev.conf) y no
+// por Vite a pelo (:5174). Log del usuario entrando por http://<ip>:5174:
+//   · HTTP/1.1 → 6 conexiones por origen para decenas de rangos de PMTiles a
+//     la vez, y cada uno pasando por Flask: red p50 194 ms, máx 729 ms, y los
+//     workers de árboles esperando turno ("ms datos" ≈ 600 ms por chunk).
+//     Medido con 60 rangos en paralelo: :5174 p50 105 ms, :5443 p50 15 ms.
+//   · Página SIN HTTPS → el navegador oculta `deviceMemory` y la geolocalización
+//     ("memoria n/d", "Geolocation support is not available"), así que la gama
+//     del aparato se decidía a ciegas.
+// `localhost` se queda como está (herramientas locales), y lo que ya viene del
+// edge trae `X-Forwarded-Proto: https`, así que no hay bucle.
+const aLaEntradaHttps = {
+  name: 'simdes-red-local-a-https',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const host = (req.headers.host || '').replace(/:\d+$/, '');
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(host);
+      const html = req.method === 'GET' && (req.headers.accept || '').includes('text/html');
+      if (local || !html || req.headers['x-forwarded-proto'] === 'https') return next();
+      res.statusCode = 302;
+      res.setHeader('Location', `https://${host}:5443${req.url}`);
+      res.end();
+    });
+  },
+};
+
 export default defineConfig(() => ({
-  plugins: [react()],
+  plugins: [react(), aLaEntradaHttps],
   // (Nada de config de build aquí para quitar console.log de producción:
   // se probaron `build.terserOptions` y `esbuild.drop`, y esta versión de
   // Vite minifica con `oxc` por defecto — ninguna de las dos opciones se

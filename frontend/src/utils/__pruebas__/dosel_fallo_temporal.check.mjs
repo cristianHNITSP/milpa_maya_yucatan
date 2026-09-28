@@ -29,6 +29,8 @@ assert(/if \(r\.provisional\) elevacionCompleta = false;/.test(datos), 'provisio
 assert(/if \(calculado && !calculado\.provisional\) guardarChunk/.test(datos), 'provisional no se persiste');
 
 // 4. Y la caché persistente tira lo envenenado.
-assert(/const VERSION = 17;/.test(cache), 'versión nueva de caché');
+// ≥ 17 y no == 17: lo que importa es que lo guardado ANTES de la 17 se tire;
+// versiones posteriores (18: `rango` por árbol) lo siguen cumpliendo.
+assert(Number(cache.match(/const VERSION = (\d+);/)?.[1]) >= 17, 'versión nueva de caché');
 
 console.log('dosel_fallo_temporal: OK — lo que no llegó se vuelve a pedir; no se guarda como vacío');

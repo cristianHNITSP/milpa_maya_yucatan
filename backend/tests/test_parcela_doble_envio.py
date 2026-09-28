@@ -15,7 +15,10 @@ from app.auth.models import Usuario
 from app.common.candado import soltar
 from app.parcelas.models import Parcela
 
-LNG, LAT, D = -89.41, 20.31, 0.0002
+# Campo abierto de Oxkutzcab: la parcela no puede caer sobre calles ni
+# edificios (gis/suelo_urbano.py); el punto de antes, -89.41/20.31, estaba
+# en el pueblo.
+LNG, LAT, D = -89.398, 20.286, 0.0002
 
 
 def _anillo(n=3, x0=0):

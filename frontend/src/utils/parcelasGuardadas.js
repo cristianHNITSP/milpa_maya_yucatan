@@ -337,6 +337,38 @@ export async function recargarParcelasTrazadas(silencioso = false) {
  * `Paginador`/`paginarLocal.js` en el resto de la app (`total`, `pagina`,
  * `por_pagina`, `paginas`).
  */
+/**
+ * DELTA: refresca solo las parcelas `ids` (numéricos, los de la API) en la
+ * lista, en vez de volver a pedirla entera. Tras guardar, cambiar o restaurar
+ * UNA parcela se traía la lista completa —cada parcela con su trazado de riego
+ * y su propuesta, ~11 KB por parcela— para cambiar una fila. `quitar` las saca
+ * sin preguntar (se acaban de borrar). Si el delta falla, la lista completa:
+ * nunca queda una lista a medio actualizar.
+ */
+export async function refrescarParcelas(ids, { quitar = false } = {}) {
+    const claves = new Set(ids.map((id) => `PRC-${id}`));
+    if (!claves.size) return;
+    if (quitar) {
+        parcelas = parcelas.filter((p) => !claves.has(p.id));
+        avisar();
+        return;
+    }
+    try {
+        const { parcelas: frescas } = await apiFetch(`/api/gis/parcelas?ids=${ids.join(',')}`);
+        const porId = new Map(frescas.map(normalizar).map((p) => [p.id, p]));
+        const nuevas = [...porId.values()].filter((p) => !parcelas.some((q) => q.id === p.id));
+        // Las que ya no vuelven (otra pestaña las borró): fuera.
+        parcelas = [...nuevas, ...parcelas
+            .filter((p) => !claves.has(p.id) || porId.has(p.id))
+            .map((p) => porId.get(p.id) ?? p)];
+        // Mismo orden que la lista del backend (la más reciente primero).
+        parcelas.sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
+        avisar();
+    } catch {
+        await recargarParcelasTrazadas(true);
+    }
+}
+
 export async function listarParcelasPaginado({ pagina = 1, porPagina = 3, q = '' } = {}) {
     const params = new URLSearchParams({ pagina: String(pagina), por_pagina: String(porPagina) });
     if (q) params.set('q', q);
@@ -350,7 +382,7 @@ export async function guardarParcelaTrazada(datos) {
         method: 'POST',
         body: JSON.stringify(datos),
     });
-    await recargarParcelasTrazadas();
+    await refrescarParcelas([parcela.id]);
     return parcela;
 }
 
@@ -366,7 +398,7 @@ export async function actualizarParcelaTrazada(id, datos) {
         method: 'PATCH',
         body: JSON.stringify(datos),
     });
-    await recargarParcelasTrazadas(true);
+    await refrescarParcelas([id]);
     // La parcela con lo que el backend tenga que CONTAR encima. Devolver
     // solo `parcela` perdía `trazo_cambio` y `mecates_perdidos`, que son
     // justo lo que hay que avisar al redimensionar: sin ellos, el
@@ -401,7 +433,7 @@ export async function borrarParcelaTrazada(id, { conProyecto = false } = {}) {
         `/api/gis/parcelas/${id}${conProyecto ? '?con_proyecto=1' : ''}`,
         { method: 'DELETE' },
     );
-    await recargarParcelasTrazadas();
+    await refrescarParcelas([id], { quitar: true });
     return r ?? {};
 }
 
@@ -418,7 +450,7 @@ export async function borrarParcelasTrazadas(ids, { conProyecto = false } = {}) 
         // si selecciono uno como si selecciono varios".
         body: JSON.stringify({ ids, con_proyecto: conProyecto }),
     });
-    await recargarParcelasTrazadas();
+    await refrescarParcelas(ids, { quitar: true });
     return resultado;
 }
 
@@ -439,7 +471,7 @@ export async function restaurarParcelaTrazada(id, { conProyecto = false } = {}) 
         `/api/gis/parcelas/${id}/restaurar${conProyecto ? '?con_proyecto=1' : ''}`,
         { method: 'POST' },
     );
-    await recargarParcelasTrazadas();
+    await refrescarParcelas([id]);
     return r ?? {};
 }
 
@@ -449,7 +481,7 @@ export async function restaurarParcelasTrazadas(ids, { conProyecto = false } = {
         method: 'POST',
         body: JSON.stringify({ ids, con_proyecto: conProyecto }),
     });
-    await recargarParcelasTrazadas();
+    await refrescarParcelas(ids);
     return resultado;
 }
 

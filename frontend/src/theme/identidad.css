@@ -240,55 +240,65 @@ ion-list-header ion-label {
    `--background` dentro del propio componente con `:host`, que pesa (0,1,0) y
    le gana a un `ion-content` pelado de (0,0,1). Medido: la trama no entraba y
    el fondo seguía resolviendo al color liso. Con el ancestro son (0,1,1) y
-   gana. */
-.ion-page ion-content {
-    --background:
-        repeating-linear-gradient(
-            to bottom,
-            transparent 0,
-            transparent 7px,
-            color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 7px,
-            color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 8px
-        ),
-        var(--ion-background-color);
+   gana.
+
+   La trama es una VARIABLE (`--surcos`) y no un valor repetido en cada
+   selector: el raíl y el cajón de Preferencias (más abajo, y Dock.css) usan
+   la misma —antes tenían su "propia superficie", plana, y quedaba de un tono
+   y una textura distintos al resto de la app (reportado con capturas: "no
+   tiene las franjas"). Con la variable, los tres —página, raíl, cajón—
+   pintan exactamente la misma trama sin repetir el degradado tres veces. */
+:root {
+    --surcos: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 7px,
+        color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 7px,
+        color-mix(in srgb, var(--ion-color-primary) 3.5%, transparent) 8px
+    );
 }
 
 /* En temas oscuros la trama se sube un punto: sobre fondo oscuro el mismo 3.5%
    se pierde del todo, y un fondo liso vuelve a ser un fondo liso. */
-.ion-palette-dark .ion-page ion-content {
-    --background:
-        repeating-linear-gradient(
-            to bottom,
-            transparent 0,
-            transparent 7px,
-            color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 7px,
-            color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 8px
-        ),
-        var(--ion-background-color);
+.ion-palette-dark {
+    --surcos: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 7px,
+        color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 7px,
+        color-mix(in srgb, var(--ion-color-primary) 7%, transparent) 8px
+    );
 }
 
-/* Alto contraste: fondo liso. Cualquier trama bajo el texto es ruido justo para
-   quien activó esa paleta para quitarse ruido de encima. */
-.ion-palette-high-contrast .ion-page ion-content {
+.ion-page ion-content {
+    --background: var(--surcos), var(--ion-background-color);
+}
+
+/* El cajón de Preferencias lleva la MISMA trama que el resto de la app — ver
+   la nota de `--surcos` arriba. El raíl NO: se queda con su superficie plana
+   (Dock.css), esto es solo el menú. El fondo de abajo sigue siendo
+   `--surface-nav` (hoy igual a `--ion-background-color`, variables.css) y no
+   el color liso a secas, por si algún día vuelven a separarse. */
+ion-menu ion-content.prefs-content {
+    --background: var(--surcos), var(--surface-nav, var(--ion-background-color));
+}
+
+/* Alto contraste: fondo liso en la página y en el cajón. Cualquier trama bajo
+   el texto es ruido justo para quien activó esa paleta para quitarse ruido de
+   encima. */
+.ion-palette-high-contrast .ion-page ion-content,
+.ion-palette-high-contrast ion-menu ion-content.prefs-content {
     --background: var(--ion-background-color);
 }
 
 /* El mapa NO lleva surcos: allí el fondo es la foto satelital y la trama se
-   vería como un defecto de la imagen. Mismo criterio para el pintor de mecates
-   y para el diagrama, que ya tienen su propio dibujo. */
-/* El mapa NO lleva surcos: allí el fondo es la foto satelital y la trama se
-   vería como un defecto de la imagen. Tampoco el menú de Preferencias, que ya
-   tiene su propia superficie de navegación (ver PreferenciasMenu.css), ni el
-   pintor de mecates. Doble clase para ganarle al selector de arriba. */
+   vería como un defecto de la imagen. Mismo criterio para el pintor de
+   mecates y para el diagrama, que ya tienen su propio dibujo. Doble clase
+   para ganarle al selector de arriba. */
 .ion-page ion-content.map-content,
 .ion-page.map-page ion-content,
-ion-menu ion-content,
 .pintor ion-content {
     --background: var(--ion-background-color);
-}
-
-ion-menu ion-content.prefs-content {
-    --background: var(--surface-nav, var(--ion-background-color));
 }
 
 /* ── 7. Los números, como en un instrumento ───────────────────────────────────

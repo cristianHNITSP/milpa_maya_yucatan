@@ -9,7 +9,7 @@ import { fuentePmtilesRemota } from '../utils/relieveProtocol';
 import { fuenteCapaSegunConexion, resumenDescargas } from '../utils/relieveOffline';
 import {
     registrarSpritesRiego, quitarSpritesRiego,
-    CUADROS_POR_SEGUNDO,
+    CUADROS_POR_SEGUNDO, avanzarSprites,
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { IonIcon } from '@ionic/react';
@@ -72,6 +72,11 @@ import { ENTORNO } from '../utils/entorno';
 import { isMobile, isPlatform } from '../utils/platform';
 import { perf, perfEvento, iniciarPulso, PERF_ACTIVO, formatoBytes } from '../utils/perfLog';
 import { mapaVivo } from '../utils/mapaVivo';
+import { toparCuadros } from '../utils/topeCuadros';
+import { remuestreoPermitidoEnSuelo } from '../utils/camaraSuelo';
+import { capasPorClase, idsPorClase } from '../utils/anchoVias';
+import { remuestreoPermitidoAPie } from '../utils/modoSuelo';
+import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import { acomodarCapas } from '../utils/ordenCapas';
 import { consultarPermiso, ESTADO as ESTADO_UBICACION } from '../utils/permisoUbicacion';
 import { seguirCargaDelMapa, marcarCarga, PRIORIDAD } from '../utils/cargaMapa';
@@ -414,9 +419,10 @@ function aplicarPoiOsm(map, visible) {
 const CAPAS_CIUDAD3D = [
     'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
     'ciudad3d-humedal-osm', 'ciudad3d-agua',
-    'ciudad3d-calles-tunel',
-    'ciudad3d-calles-filo', 'ciudad3d-calles',
-    'ciudad3d-calles-puente-filo', 'ciudad3d-calles-puente-plano', 'sonda-puentes-3d',
+    // Cada capa de vía va partida por clase (utils/anchoVias.js::capasPorClase).
+    ...idsPorClase(['ciudad3d-calles-tunel', 'ciudad3d-calles-filo', 'ciudad3d-calles',
+        'ciudad3d-calles-puente-filo', 'ciudad3d-calles-puente-plano']),
+    'sonda-puentes-3d',
     'ciudad3d-edificios-huella', 'ciudad3d-edificios', 'ciudad3d-rotulos',
     'ciudad3d-historicos-huella', 'ciudad3d-historicos-volumen', 'ciudad3d-historicos-iconos', 'ciudad3d-historicos-rotulos',
     'ciudad3d-infraestructura-iconos', 'ciudad3d-infraestructura-rotulos',
@@ -446,19 +452,11 @@ const aRasDeSuelo = ['all',
     ['any', ['!', ['has', 'tunnel']], ['==', ['get', 'tunnel'], 'no']],
 ];
 
-// El ancho de vía, en un solo sitio: lo comparten la calle a ras de suelo y el
-// puente, que es la MISMA carretera y tiene que medir igual. Estaba escrito dos
-// veces (calle y filo) con los mismos números; con el puente serían cuatro
-// copias del mismo dato, y la primera que se olvidara de actualizar dejaría el
-// puente más flaco que su propia carretera justo en el empalme.
-const anchoVia = (base, ancha) => [
-    'interpolate', ['exponential', 2], ['zoom'],
-    12, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[0], base[0]],
-    16, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[1], base[1]],
-    20, ['match', ['get', 'highway'], ['motorway', 'trunk', 'primary'], ancha[2], base[2]],
-];
-const ANCHO_CALLE = anchoVia([0.5, 2.5, 40], [1.2, 6, 96]);
-const ANCHO_FILO = anchoVia([1.3, 4.5, 44], [2.0, 8.5, 100]);
+// El ancho de vía, en METROS reales desde z14, compartido con el tablero del
+// puente 3D: ver utils/anchoVias.js. Cada capa de vía va partida por clase
+// (`capasPorClase`) para que el ancho dependa solo del zoom. El filo (la
+// orilla) es la calle más un borde fijo en píxeles, más ancho de cerca.
+const BORDE_FILO = (z) => (z < 14 ? 0.8 : z < 18 ? 2 : 3);
 
 // Fuente de EDIFICIOS de 'ciudad3d' (calles/agua/rótulos/poi ya no dependen
 // de esto — desde que se reemplazó OpenFreeMap por PMTiles propio, ver el
@@ -922,7 +920,7 @@ const buildStyle = (
             // pueden reordenar: el tinte las taparía igual. Se redibujan encima
             // con la misma fuente vectorial de Ciudad 3D, SOLO en esa base y solo
             // con la vegetación encendida (ver el efecto de `doselVisible`).
-            {
+            ...capasPorClase({
                 id: 'topo-calles-filo',
                 type: 'line',
                 source: 'ciudad3d-calles',
@@ -930,10 +928,10 @@ const buildStyle = (
                 // Puentes incluidos: en Topográfica no hay puentes 3D, y el
                 // ráster los trae pintados como cualquier otra calle.
                 filter: ['!', esTunel],
-                paint: { 'line-color': colors.ciudadCalleFilo, 'line-width': ANCHO_FILO, 'line-opacity': 0.5 },
+                paint: { 'line-color': colors.ciudadCalleFilo, 'line-opacity': 0.5 },
                 layout: { visibility: baseLayer === BASE_LAYERS.TOPO && mostrarDosel ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' },
-            },
-            {
+            }, BORDE_FILO),
+            ...capasPorClase({
                 id: 'topo-calles',
                 type: 'line',
                 source: 'ciudad3d-calles',
@@ -941,9 +939,9 @@ const buildStyle = (
                 // Puentes incluidos: en Topográfica no hay puentes 3D, y el
                 // ráster los trae pintados como cualquier otra calle.
                 filter: ['!', esTunel],
-                paint: { 'line-color': colors.ciudadCalle, 'line-width': ANCHO_CALLE, 'line-opacity': 0.9 },
+                paint: { 'line-color': colors.ciudadCalle, 'line-opacity': 0.9 },
                 layout: { visibility: baseLayer === BASE_LAYERS.TOPO && mostrarDosel ? 'visible' : 'none', 'line-cap': 'round', 'line-join': 'round' },
-            },
+            }),
             // ── El FILO de las calles ───────────────────────────────
             //
             // Va ANTES que la calle para pintarse DEBAJO: el orden del array
@@ -974,7 +972,7 @@ const buildStyle = (
             // El guion es fijo en píxeles y no en metros a propósito: es un
             // signo cartográfico ("aquí no ves la vía"), no una medida del
             // terreno, y tiene que leerse igual de cerca que de lejos.
-            {
+            ...capasPorClase({
                 id: 'ciudad3d-calles-tunel',
                 type: 'line',
                 source: 'ciudad3d-calles',
@@ -982,13 +980,13 @@ const buildStyle = (
                 filter: esTunel,
                 paint: {
                     'line-color': colors.ciudadCalleFilo,
-                    'line-width': ANCHO_CALLE,
+                    
                     'line-opacity': 0.45,
                     'line-dasharray': [2, 2],
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'butt', 'line-join': 'round' },
-            },
-            {
+            }),
+            ...capasPorClase({
                 id: 'ciudad3d-calles-filo',
                 type: 'line',
                 source: 'ciudad3d-calles',
@@ -999,15 +997,15 @@ const buildStyle = (
                 filter: aRasDeSuelo,
                 paint: {
                     'line-color': colors.ciudadCalleFilo,
-                    'line-width': ANCHO_FILO,
+                    
                     // Translúcido: a plena tinta el pardo compite con los
                     // rótulos y con los edificios altos, que son del mismo
                     // color. Al 55 % marca el borde sin volverse otro trazo.
                     'line-opacity': 0.55,
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
-            },
-            {
+            }, BORDE_FILO),
+            ...capasPorClase({
                 id: 'ciudad3d-calles',
                 type: 'line',
                 source: 'ciudad3d-calles',
@@ -1042,33 +1040,33 @@ const buildStyle = (
                 filter: aRasDeSuelo,
                 paint: {
                     'line-color': colors.ciudadCalle,
-                    'line-width': ANCHO_CALLE,
+                    
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
-            },
+            }),
             // Puentes de lejos: la misma calle, plana. De z14 en adelante los
             // dibuja la capa 3D (utils/puentesCapa3d.js) con su estructura, y
             // estas se apagan para no asomar debajo del tablero.
-            {
+            ...capasPorClase({
                 id: 'ciudad3d-calles-puente-filo',
                 type: 'line',
                 source: 'ciudad3d-calles',
                 'source-layer': 'calles',
                 maxzoom: ZOOM_PUENTES_3D,
                 filter: esPuente,
-                paint: { 'line-color': colors.ciudadCalleFilo, 'line-width': ANCHO_FILO, 'line-opacity': 0.55 },
+                paint: { 'line-color': colors.ciudadCalleFilo, 'line-opacity': 0.55 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
-            },
-            {
+            }, BORDE_FILO),
+            ...capasPorClase({
                 id: 'ciudad3d-calles-puente-plano',
                 type: 'line',
                 source: 'ciudad3d-calles',
                 'source-layer': 'calles',
                 maxzoom: ZOOM_PUENTES_3D,
                 filter: esPuente,
-                paint: { 'line-color': colors.ciudadCalle, 'line-width': ANCHO_CALLE },
+                paint: { 'line-color': colors.ciudadCalle },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
-            },
+            }),
             // Sonda de la capa 3D de puentes: la lee con `querySourceFeatures`,
             // y MapLibre solo baja teselas de una fuente con una capa visible
             // que la use. Filtro imposible: no pinta nada.
@@ -2300,6 +2298,9 @@ const MapView = ({
     // El trazo ya tiene esquinas suficientes para cerrarse. Marca el primer
     // vértice como diana de cierre y activa el resalte al pasar el puntero.
     dibujoCerrable = false,
+    // Lo que el trazo pisa de la ciudad (GeoJSON de gis/suelo_urbano.py): se
+    // pinta en rojo encima de todo mientras se traza. Ver utils/sueloParcela.js.
+    zonasConflicto = null,
     // Mecates ya asignados a un cultivo: [{ clave, esquinas, color }]. Se
     // pintan como relleno por celda — es la vista previa del reparto.
     celdasPintadas = null,
@@ -2638,6 +2639,10 @@ const MapView = ({
         [celdasPintadas, ocultosEfectivos],
     );
     useEffect(() => onCambioEstiloDosel(setEstiloDosel), []);
+    // Estilo visual del equipo y la parcela (utils/estiloVisual.js): cambia
+    // el color del lindero y de la retícula, y las casillas de mecate.
+    const [estiloVis, setEstiloVis] = useState(estiloVisual);
+    useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
     const estiloDoselRef = useRef(estiloDosel);
     estiloDoselRef.current = estiloDosel;
     // ¿Falló la fuente de negocios del DENUE? Solo entonces se encienden los
@@ -2894,6 +2899,9 @@ const MapView = ({
         }
 
         mapRef.current = map;
+        // Hasta ~60-72 cuadros por segundo al moverse, no uno por refresco de
+        // una pantalla de 120-144 Hz. Ver utils/topeCuadros.js.
+        toparCuadros(map);
         // Orden de capas: toda capa que se añade (árboles, riego, mecates,
         // malla, rótulos…) va al final por defecto, así que lo que tapaba a
         // qué dependía del orden en que corrían los efectos — los árboles
@@ -3772,7 +3780,7 @@ const MapView = ({
             }
             // Calles redibujadas sobre la vegetación, solo en la topográfica.
             const callesTopo = doselVisible && baseLayer === BASE_LAYERS.TOPO ? 'visible' : 'none';
-            ['topo-calles-filo', 'topo-calles'].forEach((id) => {
+            idsPorClase(['topo-calles-filo', 'topo-calles']).forEach((id) => {
                 if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', callesTopo);
             });
         };
@@ -4005,9 +4013,23 @@ const MapView = ({
             // chequeo de vigencia (`cancelado`/`mia !== generacion`) que la
             // llamada final de abajo, porque un progreso a medias de un
             // remuestreo YA OBSOLETO no debe pintarse tampoco.
+            // Al CUADRO siguiente y no en la misma tarea: `emitir` (5-15 ms) y
+            // `actualizarArboles` (1-9 ms) seguidos eran una sola tarea larga
+            // justo al soltar la cámara — el micro-tirón. Separados, cada uno
+            // cabe en su cuadro. Si llegan varios progresos en un cuadro, solo
+            // se aplica el último.
+            let progresoPendiente = null;
             const alProgresar = (puntosHastaAhora) => {
                 if (cancelado || mia !== generacion) return;
-                capa.actualizarArboles(puntosHastaAhora);
+                const yaProgramado = progresoPendiente !== null;
+                progresoPendiente = puntosHastaAhora;
+                if (yaProgramado) return;
+                requestAnimationFrame(() => {
+                    const p = progresoPendiente;
+                    progresoPendiente = null;
+                    if (cancelado || mia !== generacion || !p) return;
+                    capa.actualizarArboles(p);
+                });
             };
             // Los chunks de árboles no son una fuente de MapLibre (los
             // resuelven los workers), así que se marcan a mano — y son
@@ -4019,6 +4041,11 @@ const MapView = ({
             } finally {
                 finArboles();
             }
+            if (cancelado || mia !== generacion) return;
+            // Mismo motivo que en `alProgresar`: su propio cuadro. Y el último
+            // progreso pendiente ya no hace falta, lo sustituye este.
+            progresoPendiente = null;
+            await new Promise((r) => { requestAnimationFrame(r); });
             if (cancelado || mia !== generacion) return;
             capa.actualizarArboles(puntos);
             // La vegetación de ESTA vista ya está sembrada. Lo usa la
@@ -4130,6 +4157,11 @@ const MapView = ({
             registrarMovimiento(map);
             const ahora = performance.now();
             if (ahora - ultimoEnMovimiento < MS_REMUESTREO_EN_MOVIMIENTO) return;
+            // Al ras (utils/camaraSuelo.js, y el modo a pie desactivado de
+            // utils/modoSuelo.js) la cámara se mueve en cada cuadro del gesto:
+            // se remuestrea por metros recorridos y grados girados, no por
+            // reloj. El anillo cargado alrededor cubre el resto.
+            if (!remuestreoPermitidoEnSuelo(map) || !remuestreoPermitidoAPie(map)) return;
             ultimoEnMovimiento = ahora;
             remuestrear(false, true);
         };
@@ -4312,7 +4344,9 @@ const MapView = ({
             if (!map.getLayer('satelite')) return;
 
             const c = mapColors();
-            const color = dibujoInvalido ? c.dibujoInvalido : c.dibujo;
+            // En Endfield el lindero va en el amarillo ácido del juego. El
+            // rojo de "trazo inválido" no se toca: es un aviso, no un estilo.
+            const color = dibujoInvalido ? c.dibujoInvalido : (estiloVis === 'endfield' ? '#FFE600' : c.dibujo);
 
             // El polígono (el relleno) solo es geometría válida con 3 vértices
             // y el anillo cerrado. Solo se manda cuando está cerrado, que es
@@ -4756,6 +4790,7 @@ const MapView = ({
                     vertices: dibujo,
                     cerrado: dibujoCerrado,
                     color: Number.isNaN(colorHex) ? 0xd0368a : colorHex,
+                    estilo: estiloVis,
                     // La rejilla YA calculada por quien nos usa, subdivisiones
                     // incluidas. Si no viene, la capa la calcula sola con la
                     // malla base (ver trazadoCapa3d.js).
@@ -4938,7 +4973,7 @@ const MapView = ({
             // salir del modo, la mano se queda pegada por todo el mapa.
             if (map.getCanvas()) map.getCanvas().style.cursor = '';
         };
-    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla, anguloRejilla, arrastrandoTrazo, mostrarRejillaEnGesto, mapaMontado]);
+    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla, anguloRejilla, arrastrandoTrazo, mostrarRejillaEnGesto, mapaMontado, estiloVis]);
 
     // ── Rejilla de mecates (mapas SIN relieve) ──────────────────────────────
     //
@@ -5213,6 +5248,25 @@ const MapView = ({
 
         cuandoEstiloUsable(map, pintar);
     }, [celdasFiltradas]);
+
+    // Casillas de despliegue (Endfield): el mecate con borde amarillo ácido y
+    // relleno algo más tenue, como las casillas del Arknights original. Va
+    // aparte del efecto de arriba (que crea las capas) para no rehacer
+    // fuentes por un cambio de estilo.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return;
+        const aplicar = () => {
+            if (!mapaVivo(map) || !map.getLayer('celdas-borde')) return;
+            const e = estiloVis === 'endfield';
+            map.setPaintProperty('celdas-borde', 'line-color', e ? '#FFE600' : '#ffffff');
+            map.setPaintProperty('celdas-borde', 'line-width', e ? 1.6 : 1);
+            map.setPaintProperty('celdas-borde', 'line-opacity', e ? 0.6 : 0.75);
+            map.setPaintProperty('celdas-relleno', 'fill-opacity',
+                ['case', ['boolean', ['get', 'sinUsar'], false], 0, e ? 0.34 : 0.5]);
+        };
+        cuandoEstiloUsable(map, aplicar);
+    }, [estiloVis, celdasFiltradas]);
 
 
     // ── El trazado del riego: dónde va cada cinta, cada aspersor y el
@@ -6188,9 +6242,19 @@ const MapView = ({
         //   · nada con la pestaña oculta — no hay nada que animar para
         //     nadie, y es justo el caso que rompía;
         //   · nada en pausa ni con `prefers-reduced-motion`.
+        //   · y en REPOSO, nada. Reportado: "el CPU pasa de 5 % a 20 % para
+        //     una web de geometría básica". Medido con la cámara quieta y una
+        //     parcela con riego: el mapa ENTERO (árboles, relieve, símbolos)
+        //     se redibujaba sin parar, a 12 cuadros por segundo por este
+        //     latido y a 24 por los chorros, aunque nadie mirara. Ahora anima
+        //     `MS_ANIMAR_TRAS_ACTIVIDAD` desde el último gesto sobre el mapa
+        //     (mover, tocar, rueda, pasar el ratón) y se queda en el último
+        //     cuadro; el siguiente gesto lo despierta.
         let vivo = true;
         let latido = 0;
         const MS_LATIDO = 1000 / CUADROS_POR_SEGUNDO;
+        const MS_ANIMAR_TRAS_ACTIVIDAD = 8000;
+        let ultimaActividad = performance.now();
 
         const debeLatir = () => !enPausa
             && !document.hidden
@@ -6202,24 +6266,38 @@ const MapView = ({
         // oculta y la de `enPausa`, que es lo que `debeLatir()` ya decide
         // para los sprites.
         let faseFlujo = 0;
+        // El latido SE DETIENE (no sigue despertándose en vacío) cuando no
+        // toca animar; `despertar` lo vuelve a poner en marcha.
         const tic = () => {
-            if (!vivo || !mapaVivo(map)) return;
-            if (debeLatir()) {
-                if (map.getLayer('riego-tuberia-flujo')) {
-                    faseFlujo = (faseFlujo + 1) % PASOS_FLUJO.length;
-                    map.setPaintProperty('riego-tuberia-flujo', 'line-dasharray',
-                                         PASOS_FLUJO[faseFlujo]);
-                }
-                map.triggerRepaint();
+            latido = 0;
+            if (!vivo || !mapaVivo(map) || !debeLatir()) return;
+            if (performance.now() - ultimaActividad > MS_ANIMAR_TRAS_ACTIVIDAD) return;
+            // `setPaintProperty` ensucia el estilo entero; si el filtro de
+            // capas apagó la tubería no hay flujo que mover.
+            if (map.getLayer('riego-tuberia-flujo')
+                && map.getLayoutProperty('riego-tuberia-flujo', 'visibility') !== 'none') {
+                faseFlujo = (faseFlujo + 1) % PASOS_FLUJO.length;
+                map.setPaintProperty('riego-tuberia-flujo', 'line-dasharray',
+                                     PASOS_FLUJO[faseFlujo]);
             }
+            // Con relieve los sprites planos van a opacidad 0 (los dibuja el
+            // 3D): avanzarlos sería redibujarlos para nadie.
+            if (!terrain) avanzarSprites();
+            map.triggerRepaint();
             latido = setTimeout(tic, MS_LATIDO);
         };
-        if (!enPausa) latido = setTimeout(tic, MS_LATIDO);
+        const despertar = () => {
+            ultimaActividad = performance.now();
+            if (!latido && vivo && debeLatir()) latido = setTimeout(tic, MS_LATIDO);
+        };
+        despertar();
+        const GESTOS = ['movestart', 'mousemove', 'mousedown', 'touchstart', 'wheel'];
+        GESTOS.forEach((ev) => map.on(ev, despertar));
 
         // Al volver a la pestaña, retomar en el acto en vez de esperar al
-        // siguiente latido.
+        // siguiente gesto.
         const alCambiarVisibilidad = () => {
-            if (!document.hidden && mapaVivo(map)) map.triggerRepaint();
+            if (!document.hidden && mapaVivo(map)) { despertar(); map.triggerRepaint(); }
         };
         document.addEventListener('visibilitychange', alCambiarVisibilidad);
 
@@ -6241,7 +6319,10 @@ const MapView = ({
             vivo = false;
             clearTimeout(latido);
             document.removeEventListener('visibilitychange', alCambiarVisibilidad);
-            if (mapaVivo(map)) sinCapas();
+            if (mapaVivo(map)) {
+                GESTOS.forEach((ev) => map.off(ev, despertar));
+                sinCapas();
+            }
         };
     }, [trazadoRiego, enPausa, terrain]);
 
@@ -6434,6 +6515,36 @@ const MapView = ({
 
     // ── Los contornos de TODAS mis parcelas, siempre ─────────────────────
     //
+    // ── Lo que el trazo pisa de la ciudad ───────────────────────────────
+    //
+    // El panel dice QUÉ ("cruza Calle 21"); esto enseña DÓNDE: el trozo de
+    // calzada, de edificio o de zona urbana que queda dentro del trazo, en el
+    // rojo de "trazo inválido". Encima de todo (al final del orden): tiene
+    // que verse aunque haya edificios en 3D delante.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+        const ID = 'dibujo-conflicto';
+        const quitar = () => {
+            if (!mapaVivo(map)) return;
+            for (const id of [`${ID}-relleno`, `${ID}-linea`]) if (map.getLayer(id)) map.removeLayer(id);
+            if (map.getSource(ID)) map.removeSource(ID);
+        };
+        if (!zonasConflicto) { quitar(); return undefined; }
+        const datos = { type: 'Feature', properties: {}, geometry: zonasConflicto };
+        const pintar = () => {
+            if (!mapaVivo(map)) return;
+            const fuente = map.getSource(ID);
+            if (fuente) { fuente.setData(datos); return; }
+            const rojo = mapColors().dibujoInvalido;
+            map.addSource(ID, { type: 'geojson', data: datos });
+            map.addLayer({ id: `${ID}-relleno`, type: 'fill', source: ID, paint: { 'fill-color': rojo, 'fill-opacity': 0.45 } });
+            map.addLayer({ id: `${ID}-linea`, type: 'line', source: ID, paint: { 'line-color': rojo, 'line-width': 2 } });
+        };
+        cuandoEstiloUsable(map, pintar);
+        return quitar;
+    }, [zonasConflicto, mapaMontado]);
+
     // Reportado: "la parcela sí o sí debe mostrarse en el mapa". La que se
     // está mirando llega entera por `celdasPintadas`/`trazadoRiego`; estas
     // son las DEMÁS, con su trazo y el color de su estado, para que dos

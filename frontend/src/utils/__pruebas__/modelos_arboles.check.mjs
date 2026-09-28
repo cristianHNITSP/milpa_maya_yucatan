@@ -154,6 +154,27 @@ const deg = (r) => (r * 180) / Math.PI;
     console.log('OK: tronco cónico R₀(1−z/H)^½, zanco parabólico anclado, voladizo de Euler-Bernoulli (0 en el empotre, δ en la punta, monótono), filotaxis de 137.5° sin alinear hojas, y ramas de arbusto sobre el paraboloide');
 }
 
+// ── 5b. El pie del árbol no se come la copa, y el tronco lleva su eje ───
+{
+    // Reportado: "el árbol gris" — los contrafuertes de la ceiba abrían el 70 %
+    // del radio de la copa, una pirámide al pie.
+    for (let e = 0; e < PERFILES.length; e++) {
+        if ((PERFILES[e].forma ?? 'arbol') !== 'arbol') continue;
+        const { ramas, follaje } = construirModelo(e, 'D', 0);
+        const pos = ramas.attributes.position.array;
+        let base = 0;
+        for (let i = 0; i < pos.length; i += 3) if (pos[i + 1] < 0.03) base = Math.max(base, Math.hypot(pos[i], pos[i + 2]));
+        assert(base < 0.36, `${PERFILES[e].nombre}: el pie abre ${base.toFixed(2)} del radio de copa (tope 0.36)`);
+        const t = ramas.attributes.aTronco;
+        assert(t && t.count === ramas.attributes.position.count, `${PERFILES[e].nombre}: las ramas llevan aTronco por vértice`);
+        let nTronco = 0;
+        for (let i = 0; i < t.count; i++) nTronco += t.array[i * 3];
+        assert(nTronco > 0 && nTronco < t.count, `${PERFILES[e].nombre}: aTronco marca el tronco y no las ramas (${nTronco}/${t.count})`);
+        assert(follaje.attributes.aTronco?.array.every((v) => v === 0), `${PERFILES[e].nombre}: el follaje lleva aTronco en cero`);
+    }
+    console.log('OK: el pie de cada árbol abre < 0.36 del radio de copa, y el tronco (solo el tronco) lleva su eje para no engordar con la copa inflada');
+}
+
 // ── 6. Coste de construir todo el catálogo ─────────────────────────────
 {
     const t0 = performance.now();

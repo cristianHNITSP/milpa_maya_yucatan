@@ -14,22 +14,18 @@
 // (utils/puentesCapa3d.js) solo los envuelva en un BufferGeometry.
 // Coordenadas locales en metros: x al este, y arriba, z al sur.
 
+import { anchoViaM } from './anchoVias';
 const LOSA = 0.25;
 
 // ── El puente mide lo que mide su CALLE en el mapa ──────────────────────────
 //
-// Ciudad 3D dibuja las calles con un ancho fijo por clase (MapView.jsx:
-// ANCHO_FILO, que crece con base 2 desde z16 y por eso es un ancho en METROS
-// constante de ahí para arriba): 8.5 px a z16 las principales y 4.5 px las
-// demás, con teselas de 512 px. Con el ancho real de la vía (8-12 m) el tablero
-// salía más ancho que su propia calle y, visto desde arriba, parecía otra cosa
-// puesta encima ("no están bien cohesionados sobre la carretera", reportado
-// con captura). Mismo ancho: el puente se lee como la calle levantada.
-const PX_FILO_Z16 = { principal: 8.5, otra: 4.5 };
-const PRINCIPALES = new Set(['motorway', 'trunk', 'primary']);
-export function anchoVisualM(highway, lat) {
-    const mPorPxZ16 = (40_075_016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** 16);
-    return (PRINCIPALES.has(highway) ? PX_FILO_Z16.principal : PX_FILO_Z16.otra) * mPorPxZ16;
+// Con el ancho real de la vía (8-12 m del dato) el tablero salía más ancho que
+// su propia calle y, visto desde arriba, parecía otra cosa puesta encima ("no
+// están bien cohesionados sobre la carretera", reportado con captura). Mismo
+// ancho que la calle del mapa, y los dos en METROS (utils/anchoVias.js): antes
+// la calle iba en píxeles y solo coincidía con el tablero cerca de z16.
+export function anchoVisualM(highway) {
+    return anchoViaM(highway);
 }
 // Una rampa por debajo de esto ya es la calle a ras: la dibuja el mapa.
 const RAMPA_VISIBLE_M = 0.3;
@@ -204,7 +200,7 @@ function tramos(est, pred) {
 
 function puenteVial(B, est, props, paleta, alto) {
     const ferro = props.tipo === 'ferroviario';
-    const W = ferro ? props.ancho : anchoVisualM(props.highway, props.lat ?? 21);
+    const W = ferro ? props.ancho : anchoVisualM(props.highway);
     const T = props.trabe || 1.5;
     const tipo = props.tipo;
     // e: 0 rampa sobre vía vecina, 1/2 estructura (2 con pila), 3 terraplén o

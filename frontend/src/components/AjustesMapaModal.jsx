@@ -4,6 +4,7 @@ import { IonModal, IonContent, IonIcon } from '@ionic/react';
 import SquishSwitch from './bits/SquishSwitch';
 import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline } from 'ionicons/icons';
 import { ESTILOS_DOSEL } from '../utils/doselEstilo';
+import { ESTILOS_VISUALES, estiloVisual, establecerEstiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import {
     obtenerRasterCapa,
     establecerActivo as establecerRasterActivo,
@@ -69,6 +70,9 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     // elegible una opción que se sabe de antemano que no va a cargar.
     // Reportado tal cual: "invalida las opciones que no pueden entrar,
     // déjalas disabled [...] y que no se puedan forzar".
+    const [estiloVis, setEstiloVis] = useState(estiloVisual);
+    useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
+
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
 
@@ -116,6 +120,31 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                             )}
                         </Renglon>
                     ))}
+                </Seccion>
+
+                {/* ── Estilo del equipo y la parcela ─────────────────── */}
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Estilo del equipo y la parcela</Rotulo>
+                    </SeccionTitulo>
+                    <Renglon lines="none">
+                        <GrupoRadio
+                            aria-label="Estilo del equipo y la parcela"
+                            value={estiloVis}
+                            onIonChange={(e) => establecerEstiloVisual(e.detail.value)}
+                        >
+                            {ESTILOS_VISUALES.map((e) => (
+                                <OpcionRadio key={e.valor} value={e.valor}>{e.label}</OpcionRadio>
+                            ))}
+                        </GrupoRadio>
+                    </Renglon>
+                    <Renglon lines="none">
+                        <Rotulo>
+                            <Nota className="prefs-hint">
+                                {ESTILOS_VISUALES.find((e) => e.valor === estiloVis)?.detalle}
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
                 </Seccion>
 
                 {/* ── Capas de datos GIS (mapa) ───────────────────────── */}

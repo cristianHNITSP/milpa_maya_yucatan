@@ -73,7 +73,7 @@ const AppHeader = ({ title, loading = false, onSearch }) => {
                     aria-current={enPerfil ? 'page' : undefined}
                     aria-haspopup="menu"
                     aria-label="Tu cuenta y preferencias"
-                    onClick={() => menuController.open('preferencias')}
+                    onClick={() => menuController.toggle('preferencias')}
                 >
                     <Avatar perfil={perfil} invitado={esInvitado} tam={32} />
                 </button>

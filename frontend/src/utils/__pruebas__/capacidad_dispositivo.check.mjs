@@ -14,7 +14,7 @@ import { strict as assert } from 'node:assert';
 
 // El módulo toca `navigator` al importarse (es lo que mide el aparato real).
 Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, userAgent: 'node', platform: 'Linux' }, configurable: true });
-const { nucleosEstimados } = await import('../capacidadDispositivo.js');
+const { nucleosEstimados, puntajeGpu, puntajeCpu, puntajeHilos } = await import('../capacidadDispositivo.js');
 
 const casos = [
     // [ms normalizado, informados, esTelefono, esperado, por qué ]
@@ -43,4 +43,30 @@ for (const [ms, informados, telefono, esperado, porQue] of casos) {
 assert.equal(nucleosEstimados(2.0, 4, true), 6, 'un iPhone moderno sale en su gama real, no en la topada');
 assert(nucleosEstimados(2.0, 4, true) > 4, 'y por encima de lo que el navegador informa');
 
-console.log(`capacidad_dispositivo: OK (${casos.length + 2} comprobaciones)`);
+// ── La GPU, por su nombre (los del log del usuario incluidos) ──────────
+const gpus = [
+    ['ANGLE (Intel, Intel(R) UHD Graphics (0x000046A3) Direct3D11 vs_5_0 ps_5_0, D3D11)', 0.3, 'Cyborg 15 pintando con la integrada'],
+    ['ANGLE (NVIDIA, NVIDIA GeForce RTX 4050 Laptop GPU (0x000028A1) Direct3D11 vs_5_0 ps_5_0, D3D11)', 1, 'la misma, con la 4050'],
+    ['ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 0.55, 'Iris Xe'],
+    ['AMD Radeon R9 200 Series', 0.5, 'la Radeon vieja de otro log'],
+    ['Apple GPU', null, 'iOS lo enmascara: decide la CPU'],
+    ['Apple M2', 1, 'Mac con chip M'],
+    ['Adreno (TM) 610', 0.45, 'Android de gama media-baja'],
+    ['Adreno (TM) 740', 1, 'Android de gama alta'],
+    ['Mali-G52 MC2', 0.25, 'Redmi de gama baja'],
+    ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 0, 'render por software'],
+    ['', null, 'sin dato'],
+];
+for (const [nombre, esperado, porQue] of gpus) {
+    assert.equal(puntajeGpu(nombre), esperado, `${porQue}: puntajeGpu(${JSON.stringify(nombre)})`);
+}
+
+// ── El iPhone 13 ya no es gama media por construcción ──────────────────
+// A15: el bucle tarda lo que un escritorio (~2 ms), WebKit informa 4 hilos, la
+// medida estima 6. Antes: (6 − 2) / 6 = 0.67 como techo de CUALQUIER teléfono.
+assert.equal(puntajeCpu(2.0), 1, 'A15 / escritorio: CPU al máximo');
+assert.equal(puntajeHilos(nucleosEstimados(2.0, 4, true)), 1, 'iPhone 13: sus 6 núcleos estimados bastan para el máximo');
+assert.equal(puntajeCpu(20), 0, 'Helio G25: CPU al mínimo');
+assert(puntajeCpu(4.1) > 0.8 && puntajeCpu(9.0) < 0.35, 'la escala sigue la calibración (×2 casi alta, ×4 baja)');
+
+console.log(`capacidad_dispositivo: OK (${casos.length + 2 + gpus.length + 4} comprobaciones)`);

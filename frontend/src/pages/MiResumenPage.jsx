@@ -1149,7 +1149,7 @@ const MiResumenPage = () => {
                 su municipio y el rol. */}
             <section className="mr-saludo lq-enter col-completa" aria-label="Tu cuenta">
                 <span className="mr-saludo__foto">
-                    <AvatarImg alt="" src={perfil?.avatar_url} cargando={cargando} perfil={perfil} invitado={esInvitado} tam={52} />
+                    <AvatarImg alt="" src={perfil?.avatar_url} cargando={cargando} perfil={perfil} invitado={esInvitado} />
                 </span>
                 <div className="mr-saludo__texto">
                     {cargando ? (

@@ -87,12 +87,36 @@
     padding: 12px 0;
     background: var(--surface-nav, var(--surface-raised));
     border-inline-end: 1px solid var(--id-filo, var(--border-light));
+    /* Fondo de la loseta en reposo (`.bits-dock__item`, más abajo): ver la
+       nota junto a la regla de `.ion-palette-dark` un poco más abajo. */
+    --dock-item-bg: transparent;
 }
 
 .bits-dock--vertical .bits-dock__grupo,
 .bits-dock--vertical .bits-dock__hueco {
     flex-direction: column;
     align-items: center;
+}
+
+/* La loseta del raíl sube con el panel, no con un campo hundido.
+   `--surface-sunken` (fondo por omisión de la loseta, ver `.bits-dock__item`
+   más abajo) es para RECESOS —campos de texto— y en oscuro/deep cae casi a
+   negro: más oscuro que la propia página, así que cada icono se veía como un
+   agujero suelto que no cohesionaba ni con el panel ni con el resto de la
+   app (reportado con captura, en los tres temas — medido: página
+   rgb(19,28,30), panel rgb(35,47,49), loseta rgb(12,18,20) en oscuro).
+
+   Una variable heredada del PANEL, no un selector más específico: el estado
+   de reposo tiene que seguir perdiendo, a igualdad de especificidad y por
+   orden de aparición, contra `:hover`/`--activo`/`--destacado` de más abajo
+   —subir la especificidad para llegar hasta la loseta les habría ganado
+   también a ellos. Mismo criterio que ya usa PreferenciasMenu.css para las
+   tarjetas de su cajón: un peldaño más que el panel, y en claro no hace
+   falta ningún tono de más —ahí no existe esa escalera (ver la nota de
+   `--surface-nav` en variables.css)—, así que la loseta se funde con el
+   panel (--dock-item-bg: transparent, puesto arriba en este mismo panel). */
+.ion-palette-dark .bits-dock--vertical .bits-dock__panel {
+    --dock-item-bg: var(--surface-nav-item);
 }
 
 /* ── Separador ────────────────────────────────────────────────────────── */
@@ -124,7 +148,7 @@
     border: 1px solid var(--border-light);
     padding: 0;
     border-radius: 12px;
-    background: var(--surface-sunken, var(--surface-raised));
+    background: var(--dock-item-bg, var(--surface-sunken, var(--surface-raised)));
     color: var(--text-secondary);
     cursor: pointer;
     outline: none;

@@ -50,7 +50,7 @@ function AccionIcono({ icono, etiqueta, onClick, activo = false, disabled = fals
 }
 
 const TrazadoPanel = ({
-    vertices, cerrado, invalido, encimaDe = null, onDeshacer, onCerrar, onCancelar, onTopeCambia,
+    vertices, cerrado, invalido, encimaDe = null, sobreCiudad = null, onDeshacer, onCerrar, onCancelar, onTopeCambia,
     // Deshacer/Rehacer del trazado — pila de verdad en MapPage.jsx, así que
     // la visibilidad depende de si hay algo en cada pila, no de
     // `vertices.length`: cubre también deshacer hasta vacío (Deshacer
@@ -89,7 +89,9 @@ const TrazadoPanel = ({
     const demasiadoGrande = mecatesDe(area) > MAX_MECATES_PARCELA;
     // `encimaDe`: el nombre de la parcela ya trazada que este trazo pisa
     // (utils/traslapeParcelas.js). Tampoco se cierra así.
-    const puedeCerrar = vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe;
+    // `sobreCiudad`: lo que el backend dice que el trazo pisa ("cruza Calle
+    // 21", "pisa un edificio"…; utils/sueloParcela.js). Tampoco se cierra así.
+    const puedeCerrar = vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe && !sobreCiudad;
 
     // ── Un modo de edición armado BLOQUEA "Dimensionar" ─────────────────
     //
@@ -130,6 +132,7 @@ const TrazadoPanel = ({
     let titulo;
     if (invalido) titulo = 'El contorno se cruza';
     else if (encimaDe) titulo = 'Pisa otra parcela';
+    else if (sobreCiudad) titulo = 'Sobre la ciudad';
     else if (demasiadoGrande) titulo = 'Área demasiado grande';
     // Con un tamaño elegido, el toque coloca la parcela entera de una — ya
     // no se trata de ir marcando esquinas.
@@ -198,6 +201,7 @@ const TrazadoPanel = ({
     let ayuda;
     if (invalido) ayuda = 'Los lados no pueden cruzarse';
     else if (encimaDe) ayuda = `Se encima con «${encimaDe}»: solo pueden tocarse por la orilla`;
+    else if (sobreCiudad) ayuda = `${sobreCiudad[0].toUpperCase()}${sobreCiudad.slice(1)}: una parcela no puede ir sobre calles, edificios ni zona urbana`;
     else if (demasiadoGrande) ayuda = `Máximo ${MAX_MECATES_PARCELA.toLocaleString('es-MX')} mecates`;
     else if (vertices.length === 0 && presetElegido) {
         ayuda = `${presetElegido.mecates} mecate${presetElegido.mecates === 1 ? '' : 's'} (${presetElegido.cols}×${presetElegido.filas})`;
@@ -233,7 +237,7 @@ const TrazadoPanel = ({
                     aparecía en el error. */}
                 <StatusMark
                     size={22}
-                    status={invalido || demasiadoGrande || encimaDe ? 'failed'
+                    status={invalido || demasiadoGrande || encimaDe || sobreCiudad ? 'failed'
                         : vertices.length >= 3 ? 'done'
                             : vertices.length > 0 ? 'running' : 'pending'}
                     progress={vertices.length > 0 && vertices.length < 3 ? vertices.length / 3 : undefined}
@@ -242,7 +246,7 @@ const TrazadoPanel = ({
                 <span className="trazado-panel__textos">
                     <span
                         key={titulo}
-                        className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe ? '' : ' trazado-panel__cifra--guia'}`}
+                        className={`trazado-panel__cifra${vertices.length >= 3 && !invalido && !demasiadoGrande && !encimaDe && !sobreCiudad ? '' : ' trazado-panel__cifra--guia'}`}
                         aria-live="polite"
                     >
                         {titulo}

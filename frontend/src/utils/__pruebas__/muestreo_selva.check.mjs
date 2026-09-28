@@ -273,7 +273,11 @@ const cuenta = (arr) => arr.length;
     assert(new Set(manglar.map((e) => e.nombre)).size >= 3, 'el manglar trae al menos tres especies');
     const altos = arr.filter((t) => ESPECIES[t.especie].forma === 'mangle').map((t) => t.alto);
     assert(Math.max(...altos) <= 9 + 1e-9, `un mangle no pasa de 9 m (máximo ${Math.max(...altos).toFixed(1)})`);
-    assert(selva.length > 20 && selva.every((e) => e.comunidad === 'selva'), 'bajo arbolado, selva');
+    // Bajo el dosel: los árboles de selva y, debajo, sotobosque de arbustos —
+    // nunca zacate ni henequén, que son de lo abierto.
+    assert(selva.filter((e) => e.comunidad === 'selva').length > 20, 'bajo arbolado, árboles de selva');
+    assert(selva.every((e) => e.comunidad === 'selva' || e.forma === 'arbusto'), 'bajo arbolado, lo demás es sotobosque de arbustos');
+    assert(selva.some((e) => e.forma === 'arbusto'), 'bajo arbolado hay sotobosque');
     assert(pastizal.length > 10 && pastizal.every((e) => ['zacate', 'tsiuché'].includes(e.nombre)), 'el pastizal sin dosel trae zacate y arbusto');
     assert(pastizal.filter((e) => e.nombre === 'zacate').length > pastizal.length * 0.5, 'en el pastizal domina el zacate');
     assert(cultivo.some((e) => e.nombre === 'henequén'), 'en el cultivo hay henequén');

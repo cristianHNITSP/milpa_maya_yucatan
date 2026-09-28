@@ -16,9 +16,10 @@ from app.parcelas.models import Parcela
 # que es lo que se está probando. Lo que se siembre dentro da igual aquí.
 GEOMETRIA = {
     "type": "Polygon",
-    "coordinates": [[[-88.200, 20.680], [-88.199, 20.680],
-                     [-88.199, 20.681], [-88.200, 20.681],
-                     [-88.200, 20.680]]],
+    # Campo abierto de Valladolid (no el centro: ver gis/suelo_urbano.py).
+    "coordinates": [[[-88.216, 20.668], [-88.215, 20.668],
+                     [-88.215, 20.669], [-88.216, 20.669],
+                     [-88.216, 20.668]]],
 }
 
 

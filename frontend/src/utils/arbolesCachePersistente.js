@@ -90,7 +90,9 @@ export const CADUCIDAD_MS = 21 * 24 * 3600 * 1000;
 // qué teselas había cargado MapLibre, que era el motivo de la versión 9.
 // 17: hasta la 16 un chunk cuyo dosel no llegó (red, tope) se guardaba como
 // VACÍO definitivo. Las entradas viejas pueden ser de esas: se descartan.
-const VERSION = 17;
+// 18: cada árbol guarda su `rango` global, que decide quién gana al fundir los
+// encimados en la costura entre chunks (utils/costurasArboles.js).
+const VERSION = 19;
 
 // Tope de entradas. Cada chunk son ~56 bytes por árbol (ver `aColumnas`), o
 // sea ~22 KB con el cupo máximo de 400. 600 entradas ≈ 13 MB en disco, que
@@ -259,6 +261,9 @@ function aColumnas(puntos) {
         // disco perdía la especie y todos sus árboles caían en la misma.
         especie: new Uint8Array(n),
         forma: new Float32Array(n),
+        // Prioridad global del muestreo (utils/costurasArboles.js). Sin ella,
+        // un chunk servido de disco no podría decidir quién gana en la costura.
+        rango: new Float32Array(n),
     };
     for (let i = 0; i < n; i++) {
         const p = puntos[i];
@@ -271,6 +276,7 @@ function aColumnas(puntos) {
         col.fundidos[i] = p.fundidos ?? 1;
         col.especie[i] = p.especie ?? 0;
         col.forma[i] = p.forma ?? 0;
+        col.rango[i] = p.rango ?? 2;
     }
     return col;
 }
@@ -288,6 +294,7 @@ function aPuntos(col) {
             fundidos: col.fundidos[i],
             especie: col.especie[i],
             forma: col.forma[i],
+            rango: col.rango[i],
         };
     }
     return salida;
@@ -344,7 +351,7 @@ export async function leerChunk(clave, limites) {
 // versión anterior— y se descarta para recalcularla. Una entrada mala solo
 // cuesta un recálculo; darla por buena contamina el mapa hasta que el
 // usuario borre los datos del sitio.
-const COLUMNAS = ['lng', 'lat', 'radio', 'alto', 'densidad', 'suelo', 'fundidos', 'especie', 'forma'];
+const COLUMNAS = ['lng', 'lat', 'radio', 'alto', 'densidad', 'suelo', 'fundidos', 'especie', 'forma', 'rango'];
 
 function validar(col, limites) {
     if (!col || !Number.isInteger(col.n) || col.n <= 0) return false;

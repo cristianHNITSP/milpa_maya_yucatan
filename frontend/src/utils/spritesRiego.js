@@ -16,12 +16,13 @@
 // lo que habría que hacer es lo contrario, si se quisieran pegados al suelo.
 //
 // ── La animación ────────────────────────────────────────────────────────────
-// MapLibre admite imágenes con `render()` (StyleImageInterface): se llama por
-// cuadro y, devolviendo `true`, el mapa se repinta. Con eso el goteo gotea y
-// el aspersor barre — pero OJO, cada `true` fuerza un repintado del mapa
-// entero, así que:
+// MapLibre admite imágenes con `render()` (StyleImageInterface): se llama en
+// cada cuadro del mapa que use la imagen y, devolviendo `true`, se resube a la
+// textura de iconos. NO pide otro cuadro (MapLibre 5, `dispatchRenderCallbacks`):
+// quien marca el ritmo es el latido de MapView.jsx, que avanza el cuadro
+// (`avanzarSprites`) y repinta. Así que:
 //
-//   · la animación se apaga cuando la capa no se ve (`detener`), y
+//   · se redibuja solo cuando el latido avanza, no en cada cuadro del mapa, y
 //   · con `prefers-reduced-motion` el sprite se queda quieto en su primer
 //     fotograma. La sectorización se sigue leyendo por color, que es la
 //     información; el movimiento solo la subraya.
@@ -61,20 +62,35 @@ function lienzo() {
     return [c, c.getContext('2d', { willReadFrequently: true })];
 }
 
+// ── El cuadro lo AVANZA el latido, no el reloj ─────────────────────────
+//
+// MapLibre llama a `render()` de cada imagen EN CADA cuadro del mapa en que
+// se use, visible o no (con relieve estas capas van a opacidad 0 y siguen
+// "usándose"). Y cada llamada redibujaba el sprite entero —cuatro pasadas
+// con sombra y un `getImageData`— y devolvía `true`, que resube la textura
+// de iconos. Con el mapa a 80-95 cuadros por segundo (log del usuario) eso
+// eran cientos de redibujos por segundo de lo mismo.
+//
+// Ahora el cuadro de la animación es un CONTADOR que solo avanza el latido de
+// MapView.jsx (`avanzarSprites`, a `CUADROS_POR_SEGUNDO`, y nada en reposo ni
+// con relieve). Entre dos avances `render()` devuelve `false` sin dibujar.
+let cuadroSprites = 0;
+export const avanzarSprites = () => { cuadroSprites += 1; };
+
 /** Imagen animada para MapLibre. `pintar(ctx, t)` recibe t en [0,1). */
 function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
     const [c, ctx] = lienzo();
-    let inicio = null;
+    let dibujado = null; // cuadro del contador que tiene pintado ahora
     return {
         width: TAM,
         height: TAM,
         data: new Uint8Array(TAM * TAM * 4),
-        onAdd() { inicio = performance.now(); },
         render() {
             const quieto = menosMovimiento();
-            const t = quieto
-                ? 0
-                : ((performance.now() - (inicio ?? 0)) % duracionMs) / duracionMs;
+            const cuadro = quieto ? 0 : cuadroSprites;
+            if (cuadro === dibujado) return false;
+            dibujado = cuadro;
+            const t = ((cuadro * 1000 / CUADROS_POR_SEGUNDO) % duracionMs) / duracionMs;
             ctx.clearRect(0, 0, TAM, TAM);
             // Los dibujos de abajo están escritos en coordenadas de un
             // lienzo de 48, que es el tamaño que tenían cuando se hicieron.
@@ -102,9 +118,7 @@ function spriteAnimado(mapa, id, pintar, { duracionMs = 1200 } = {}) {
             pintar(ctx, t);
             ctx.restore();
             this.data = ctx.getImageData(0, 0, TAM, TAM).data;
-            // Devolver `false` cuando no hay movimiento evita que el mapa se
-            // repinte sesenta veces por segundo para dibujar lo mismo.
-            return !quieto;
+            return true;
         },
         _canvas: c,
     };
