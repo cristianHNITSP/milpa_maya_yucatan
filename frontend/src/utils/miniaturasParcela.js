@@ -118,11 +118,13 @@ export function firmaDeParcela(parcela) {
         // la marca natural. Se acompaña de cuántas piezas y emisores trae el
         // dibujo, para que un trazado distinto con la misma marca de tiempo
         // —dos guardados en el mismo segundo— tampoco se confunda.
-        parcela?.trazado
+        // `trazadoVigente` y no `trazado`: la miniatura enseña el cálculo
+        // más nuevo (el sin guardar, si lo hay), y su fecha manda.
+        parcela?.trazadoVigente
             ? ['T',
-               parcela?.propuesta?.actualizadoEn ?? '',
-               parcela.trazado.equipo?.features?.length ?? 0,
-               parcela.trazado.emisores?.features?.length ?? 0].join(':')
+               parcela?.precalculo?.calculadoEn ?? parcela?.propuesta?.actualizadoEn ?? '',
+               parcela.trazadoVigente.equipo?.features?.length ?? 0,
+               parcela.trazadoVigente.emisores?.features?.length ?? 0].join(':')
             : '-',
         vista,
     ].join('|');

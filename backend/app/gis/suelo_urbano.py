@@ -58,6 +58,8 @@ TOLERANCIA_EDIFICIO_M2 = 2.0
 TOLERANCIA_OTRO_M2 = 1.0
 CLASE_CONSTRUIDO = 50
 FRACCION_URBANA_MAX = 0.5
+# Alto de una infraestructura sin `height` en el dato (un silo, un tanque).
+ALTURA_INFRA_M = 6.0
 
 _NOMBRE_INFRA = {"water_tower": "un tanque elevado", "tower": "una torre", "storage_tank": "un tanque",
                  "silo": "un silo", "power": "infraestructura eléctrica"}
@@ -248,8 +250,18 @@ def _fraccion_construida(geom):
 def conflicto_suelo(geom):
     """Lo que impide poner una parcela en `geom` (shapely, lon/lat), o None.
 
-    `{motivo, texto, m2?, fraccion?, zonas}`: `zonas` es un GeoJSON (lon/lat)
-    de lo que estorba, para pintarlo en el mapa.
+    `{motivo, motivos, texto, m2, fraccion?, zonas}`. TODOS los motivos a la
+    vez, no el primero: antes se paraba en la primera calle y los edificios o
+    la infraestructura que también pisaba ni se buscaban ni se pintaban
+    (reportado: "no detecta bien infraestructuras y sus geometrías").
+
+    `zonas` es una FeatureCollection en lon/lat, una pieza por cosa que
+    estorba, con `motivo` y `altura_m`:
+      · vía, sitio histórico y mancha urbana: el trozo que queda DENTRO de la
+        parcela, a ras de suelo (altura 0);
+      · edificio e infraestructura: la huella ENTERA con su altura, para que
+        el mapa los levante en rojo — en la Ciudad 3D su propio volumen
+        tapaba el rojo pintado en el suelo debajo.
     """
     if geom.is_empty:
         return None
@@ -257,6 +269,8 @@ def conflicto_suelo(geom):
         geom = geom.buffer(0)
     a_local, a_lonlat = _local(geom)
     parcela = a_local(geom)
+    motivos, textos, piezas = [], [], []
+    m2_total = 0.0
 
     # ── Vías y vías férreas ─────────────────────────────────────────────
     calzadas, nombres = [], []
@@ -269,7 +283,11 @@ def conflicto_suelo(geom):
             continue
         ancho = ANCHO_VIA_FERREA_M if ferrea and hw not in VIAS else \
             ANCHO_VIA_M["principal" if hw in PRINCIPALES else "otra"]
-        calzada = a_local(linea).buffer(ancho / 2, cap_style="flat")
+        # Remate REDONDO: una calle llega partida en tramos (uno por tesela y
+        # por vértice de corte), y con remate plano cada unión dejaba una
+        # muesca — la calzada salía cortada a trozos (reportado: "las
+        # carreteras no es continuo").
+        calzada = a_local(linea).buffer(ancho / 2, cap_style="round")
         if calzada.intersects(parcela):
             calzadas.append(calzada)
             nombres.append(props.get("name") or ("la vía del tren" if ferrea and hw not in VIAS else "una calle"))
@@ -278,43 +296,95 @@ def conflicto_suelo(geom):
         if encima.area > TOLERANCIA_VIA_M2:
             # Las que tienen nombre; "una calle" solo si ninguna lo tiene.
             unicos = list(dict.fromkeys(n for n in nombres if n != "una calle")) or ["una calle"]
-            cuales = unicos[0] if len(unicos) == 1 else f"{', '.join(unicos[:-1][:3])} y {unicos[-1]}"
-            return _conflicto("via", f"cruza {cuales}", encima, a_lonlat, m2=encima.area)
+            motivos.append("via")
+            textos.append(f"cruza {_enumerar(unicos[:4])}")
+            piezas.append(("via", a_lonlat(encima), 0.0))
+            m2_total += encima.area
 
     # ── Edificios, infraestructura, sitios históricos ───────────────────
     for fuente, motivo, tolerancia in (("edificios", "edificio", TOLERANCIA_EDIFICIO_M2),
                                        ("infraestructura", "infraestructura", TOLERANCIA_OTRO_M2),
                                        ("historicos", "historico", TOLERANCIA_OTRO_M2)):
-        piezas, etiquetas = [], []
+        tocados = []  # (huella lon/lat, props, parte dentro en local)
         for poli, props in _rasgos(fuente, geom, margen_grados=0.0):
             if poli.geom_type not in ("Polygon", "MultiPolygon"):
                 continue
-            local = a_local(poli)
-            if local.intersects(parcela):
-                piezas.append(local)
-                etiquetas.append(props)
-        if not piezas:
+            dentro = a_local(poli).intersection(parcela)
+            if dentro.area > 0.1:
+                tocados.append((poli, props, dentro))
+        if not tocados:
             continue
-        encima = _unir(piezas).intersection(parcela)
+        encima = _unir([d for _, _, d in tocados])
         if encima.area <= tolerancia:
             continue
+        motivos.append(motivo)
+        m2_total += encima.area
         if motivo == "edificio":
-            cuantos = sum(1 for p in piezas if p.intersection(parcela).area > 0.1)
-            texto = "pisa un edificio" if cuantos <= 1 else f"pisa {cuantos} edificios"
+            textos.append("pisa un edificio" if len(tocados) == 1 else f"pisa {len(tocados)} edificios")
+            for poli, props, _ in tocados:
+                piezas.append(("edificio", _envolver(poli, a_local, a_lonlat), _altura_edificio(props)))
         elif motivo == "infraestructura":
-            clase = etiquetas[0].get("class")
-            texto = f"pisa {etiquetas[0].get('name') or _NOMBRE_INFRA.get(clase, 'infraestructura')}"
+            props = tocados[0][1]
+            textos.append(f"pisa {props.get('name') or _NOMBRE_INFRA.get(props.get('class'), 'infraestructura')}")
+            for poli, props, _ in tocados:
+                piezas.append(("infraestructura", _envolver(poli, a_local, a_lonlat),
+                               float(props.get("height") or ALTURA_INFRA_M)))
         else:
-            nombre = next((e.get("name") for e in etiquetas if e.get("name")), None)
-            texto = f"entra en la zona histórica «{nombre}»" if nombre else "entra en una zona histórica"
-        return _conflicto(motivo, texto, encima, a_lonlat, m2=encima.area)
+            nombre = next((p.get("name") for _, p, _ in tocados if p.get("name")), None)
+            textos.append(f"entra en la zona histórica «{nombre}»" if nombre else "entra en una zona histórica")
+            piezas.append(("historico", a_lonlat(encima), 0.0))
 
     # ── Suelo construido (mancha urbana) ────────────────────────────────
     fraccion = _fraccion_construida(geom)
     if fraccion >= FRACCION_URBANA_MAX:
-        return {"motivo": "urbano", "texto": f"el {fraccion:.0%} de su superficie es zona urbana construida",
-                "fraccion": round(fraccion, 3), "zonas": mapping(geom)}
-    return None
+        motivos.append("urbano")
+        textos.append(f"el {fraccion:.0%} de su superficie es zona urbana construida")
+        piezas.append(("urbano", geom, 0.0))
+
+    if not motivos:
+        return None
+    salida = {"motivo": motivos[0], "motivos": motivos, "texto": _enumerar(textos),
+              "m2": round(float(m2_total), 1), "zonas": _coleccion(piezas)}
+    if "urbano" in motivos:
+        salida["fraccion"] = round(fraccion, 3)
+    return salida
+
+
+def _envolver(poli, a_local, a_lonlat):
+    """La huella, 0.4 m más ancha: el volumen rojo que la marca en el mapa
+    no puede compartir paredes con el edificio real o las dos caras pelean
+    por el mismo píxel y parpadean."""
+    return a_lonlat(a_local(poli).buffer(0.4, join_style="mitre"))
+
+
+def _altura_edificio(props):
+    """La MISMA altura con la que el mapa levanta el edificio (MapView.jsx,
+    capa `ciudad3d-edificios`): `height`, o pisos × 3.2 m, o 4 m."""
+    if props.get("height") is not None:
+        return float(props["height"])
+    if props.get("num_floors") is not None:
+        return float(props["num_floors"]) * 3.2
+    return 4.0
+
+
+def _enumerar(cosas):
+    """"a", "a y b", "a, b y c"."""
+    cosas = list(cosas)
+    return cosas[0] if len(cosas) == 1 else f"{', '.join(cosas[:-1])} y {cosas[-1]}"
+
+
+def _coleccion(piezas):
+    """FeatureCollection lon/lat de las piezas `(motivo, geometría, altura)`."""
+    feats = []
+    for motivo, g, altura in piezas:
+        if not isinstance(g, (Polygon, MultiPolygon)):
+            g = g.buffer(0)
+        if g.is_empty:
+            continue
+        feats.append({"type": "Feature",
+                      "properties": {"motivo": motivo, "altura_m": round(altura, 1)},
+                      "geometry": mapping(g.simplify(0.000002))})
+    return {"type": "FeatureCollection", "features": feats}
 
 
 def _unir(geoms):
@@ -323,14 +393,6 @@ def _unir(geoms):
     un numpy más nuevo; ver calculos/trazado.py). Una parcela toca decenas de
     piezas, no miles."""
     return reduce(lambda a, b: a.union(b), geoms)
-
-
-def _conflicto(motivo, texto, encima_local, a_lonlat, m2):
-    zonas = a_lonlat(encima_local)
-    if not isinstance(zonas, (Polygon, MultiPolygon)):
-        zonas = zonas.buffer(0)
-    return {"motivo": motivo, "texto": texto, "m2": round(float(m2), 1),
-            "zonas": mapping(zonas.simplify(0.000002))}
 
 
 def conflicto_de_parcela(parcela):

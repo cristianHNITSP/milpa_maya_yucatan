@@ -44,9 +44,13 @@ const ALTURA_SALIR_M = 80;
 // ── Sensibilidad ────────────────────────────────────────────────────────
 // Metros por píxel de arrastre: proporcionales a la altura de la cámara, con
 // piso y techo. A 7 m de altura, 300 px de arrastre son ~13 m.
+// Tope del arrastre, en metros por píxel por metro de altura de la cámara:
+// a 7 m, ~0.04 m/px; a 300 m, ~1.8 m/px. Con piso para no quedarse clavado.
 const M_POR_PX_POR_M_ALTURA = 0.006;
 const M_POR_PX_MIN = 0.03;
-const M_POR_PX_MAX = 1.5;
+// Desde qué inclinación el arrastre va acotado (con histéresis).
+const PITCH_ACOTAR = 45;
+const PITCH_ACOTAR_SALIR = 42;
 
 // ── Colisión ────────────────────────────────────────────────────────────
 // Un salto de cámara mayor que esto no se barre (un "ir a" del buscador): la
@@ -262,10 +266,31 @@ export function crearCamaraSuelo(map) {
         };
     };
 
-    // ── ¿Al ras? Se decide tras cada movimiento ───────────────────────
+    // ── Dos estados, cada uno con su umbral ───────────────────────────
+    //
+    //   · INCLINADA (≥ PITCH_ACOTAR, a cualquier altura): el arrastre va
+    //     acotado y la rueda acerca hacia el centro. Era solo "al ras" (a
+    //     menos de 60 m), y reportado con capturas a cientos de metros: "de la
+    //     nada ya se puede hacer ese movimiento ultra mega rápido, no es nada
+    //     robusto". Con la cámara inclinada, el punto que se agarra cerca del
+    //     horizonte está a kilómetros a CUALQUIER altura; y el cambio de
+    //     sensibilidad al cruzar los 60/80 m era, él mismo, un salto.
+    //   · AL RAS (bajo y casi horizontal): además, colisión, anillo de carga
+    //     y desvanecido de lo que roza la cámara.
+    let inclinada = false;
     const alMover = () => {
         const alt = map.transform.getCameraAltitude?.() ?? Infinity;
         const pitch = map.getPitch();
+        const incl = inclinada ? pitch >= PITCH_ACOTAR_SALIR : pitch >= PITCH_ACOTAR;
+        if (incl !== inclinada) {
+            inclinada = incl;
+            // Rueda y pellizco hacia el CENTRO: inclinada, el cursor suele
+            // apuntar lejos, y acercarse "hacia él" es salir volando.
+            const opciones = inclinada ? { around: 'center' } : undefined;
+            if (map.scrollZoom.isEnabled()) map.scrollZoom.enable(opciones);
+            if (map.touchZoomRotate.isEnabled()) map.touchZoomRotate.enable(opciones);
+            if (!inclinada) arrastre = null;
+        }
         const ahora = alRas ? !(pitch < PITCH_SALIR || alt > ALTURA_SALIR_M) : (pitch >= PITCH_AL_RAS && alt <= ALTURA_AL_RAS_M);
         if (ahora === alRas) return;
         alRas = ahora;
@@ -273,58 +298,69 @@ export function crearCamaraSuelo(map) {
         if (alRas) {
             configurarSuelo(map, { anillos: ANILLOS });
             capa?.desvanecerCercanos?.(RADIO_DESVANECIDO_M);
-            // Zoom de rueda y pellizco hacia el centro: al ras el cursor
-            // apunta al horizonte, y acercarse "hacia él" es salir volando.
-            if (map.scrollZoom.isEnabled()) map.scrollZoom.enable({ around: 'center' });
-            if (map.touchZoomRotate.isEnabled()) map.touchZoomRotate.enable({ around: 'center' });
             ultimoRemuestreo = null;
         } else {
             configurarSuelo(map, null);
             capa?.desvanecerCercanos?.(0);
-            if (map.scrollZoom.isEnabled()) map.scrollZoom.enable();
-            if (map.touchZoomRotate.isEnabled()) map.touchZoomRotate.enable();
             ultimaCamara = null;
-            arrastre = null;
         }
     };
 
-    // ── Arrastre al ras: metros por píxel fijos ───────────────────────
-    // Se corta en fase de CAPTURA en el contenedor (MapLibre escucha en el
-    // contenedor del lienzo y no llega a verlo). Solo un dedo o el botón
-    // izquierdo: el derecho (o Ctrl) gira y dos dedos pellizcan, y eso sigue
-    // siendo de MapLibre.
+    // ── Arrastre acotado ──────────────────────────────────────────────
+    //
+    // Por píxel, lo mismo que haría MapLibre (el suelo bajo el dedo lo
+    // sigue), pero con TOPE: `M_POR_PX_POR_M_ALTURA` × la altura de la
+    // cámara. Cerca del borde de abajo el suelo sigue al dedo tal cual; hacia
+    // el horizonte, donde un píxel son cientos de metros, manda el tope. Sin
+    // umbrales de altura: la sensibilidad cambia de forma continua.
+    //
+    // MapLibre sigue recibiendo el INICIO y el FIN del gesto (su lógica de
+    // clic, globos y vértices queda intacta); solo el MOVIMIENTO se le corta
+    // mientras dura un arrastre acotado: el del ratón en la captura de
+    // `window`, que corre ANTES que su escucha en `document`, y el del dedo en
+    // el contenedor. Así no desplaza el mapa ni lanza inercia. Un segundo dedo
+    // devuelve el gesto a MapLibre (pellizco). Solo si su `dragPan` está
+    // activo: los modos que lo apagan (mover o girar un trazo, MapPage.jsx)
+    // tienen sus propios gestos.
     const deLienzo = (e) => lienzos.contains(e.target);
-    const cortar = (e) => {
-        if (!alRas || !deLienzo(e)) return;
-        if (e.type === 'mousedown' && (e.button !== 0 || e.ctrlKey)) return;
-        if (e.type === 'touchstart' && e.touches.length !== 1) { arrastre = null; return; }
+    const cortarMovimiento = (e) => {
+        if (!arrastre) return;
+        if (e.type === 'touchmove') {
+            if (e.touches.length !== 1) { arrastre = null; return; }
+            if (e.cancelable) e.preventDefault();
+        }
         e.stopPropagation();
     };
     const alBajar = (e) => {
-        if (!alRas || !deLienzo(e) || arrastre) return;
+        if (!inclinada || !deLienzo(e) || arrastre || !map.dragPan.isEnabled()) return;
         if (e.pointerType === 'mouse' && (e.button !== 0 || e.ctrlKey)) return;
         arrastre = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: 0 };
     };
     const alMoverPuntero = (e) => {
-        if (!arrastre || e.pointerId !== arrastre.id || !alRas) return;
-        const dxPx = e.clientX - arrastre.x; const dyPx = e.clientY - arrastre.y;
+        if (!arrastre || e.pointerId !== arrastre.id || !inclinada) return;
+        const r = map.getCanvas().getBoundingClientRect();
+        const antes = [arrastre.x - r.left, arrastre.y - r.top];
+        const ahora = [e.clientX - r.left, e.clientY - r.top];
+        const px = Math.hypot(ahora[0] - antes[0], ahora[1] - antes[1]);
         arrastre.x = e.clientX; arrastre.y = e.clientY;
-        arrastre.movido += Math.abs(dxPx) + Math.abs(dyPx);
-        const alt = map.transform.getCameraAltitude?.() ?? 10;
-        const k = Math.min(M_POR_PX_MAX, Math.max(M_POR_PX_MIN, alt * M_POR_PX_POR_M_ALTURA));
-        // Como agarrar el suelo: bajar el dedo acerca lo de enfrente (la
-        // cámara avanza), moverlo a la derecha la lleva a la izquierda.
-        const adelante = dyPx * k; const derecha = -dxPx * k;
-        const b = (map.getBearing() * Math.PI) / 180;
-        const este = Math.sin(b) * adelante + Math.cos(b) * derecha;
-        const norte = Math.cos(b) * adelante - Math.sin(b) * derecha;
+        arrastre.movido += px;
+        if (px === 0) return;
         const c = map.getCenter();
         const kx = 111_320 * Math.cos((c.lat * Math.PI) / 180);
-        // Pasa por `transformCameraUpdate`: la colisión la corrige.
+        // El desplazamiento natural: el punto del suelo que estaba bajo el
+        // dedo pasa a estar bajo el dedo otra vez.
+        const a = map.unproject(antes); const b = map.unproject(ahora);
+        let este = (a.lng - b.lng) * kx; let norte = (a.lat - b.lat) * 110_574;
+        const natural = Math.hypot(este, norte);
+        const alt = map.transform.getCameraAltitude?.() ?? 100;
+        const tope = Math.max(M_POR_PX_MIN, alt * M_POR_PX_POR_M_ALTURA) * px;
+        if (!Number.isFinite(natural) || natural === 0) return;
+        if (natural > tope) { este *= tope / natural; norte *= tope / natural; }
+        // Pasa por `transformCameraUpdate`: al ras, la colisión lo corrige.
         map.jumpTo({ center: [c.lng + este / kx, c.lat + norte / 110_574] });
     };
-    // Un clic sin arrastre sigue siendo un clic del mapa (globos, parcelas);
-    // el que cierra un arrastre, no.
+    // Un clic sin arrastre sigue siendo un clic del mapa; el que cierra un
+    // arrastre, no (MapLibre no vio el movimiento y lo tomaría por clic).
     let movidoUltimo = 0;
     const alSubir = (e) => {
         if (!arrastre || e.pointerId !== arrastre.id) return;
@@ -332,16 +368,16 @@ export function crearCamaraSuelo(map) {
         arrastre = null;
     };
     const alClic = (e) => {
-        if (alRas && deLienzo(e) && movidoUltimo > 6) e.stopPropagation();
+        if (deLienzo(e) && movidoUltimo > 6) e.stopPropagation();
         movidoUltimo = 0;
     };
 
-    const CORTADOS = ['mousedown', 'touchstart'];
-    CORTADOS.forEach((t) => contenedor.addEventListener(t, cortar, { capture: true, passive: true }));
     contenedor.addEventListener('pointerdown', alBajar, true);
     window.addEventListener('pointermove', alMoverPuntero, true);
     window.addEventListener('pointerup', alSubir, true);
     window.addEventListener('pointercancel', alSubir, true);
+    window.addEventListener('mousemove', cortarMovimiento, true);
+    contenedor.addEventListener('touchmove', cortarMovimiento, { capture: true, passive: false });
     contenedor.addEventListener('click', alClic, true);
     map.on('move', alMover);
     map.on('sourcedata', alLlegarDatos);
@@ -360,16 +396,19 @@ export function crearCamaraSuelo(map) {
             return true;
         },
         destruir() {
-            if (alRas) {
+            if (inclinada) {
                 if (map.scrollZoom.isEnabled()) map.scrollZoom.enable();
                 if (map.touchZoomRotate.isEnabled()) map.touchZoomRotate.enable();
             }
             alRas = false;
+            inclinada = false;
+            arrastre = null;
             if (idleEdificios) (window.cancelIdleCallback ?? clearTimeout)(idleEdificios);
             configurarSuelo(map, null);
             map.getLayer('arboles-3d')?.implementation?.desvanecerCercanos?.(0);
             map.transformCameraUpdate = anterior ?? null;
-            CORTADOS.forEach((t) => contenedor.removeEventListener(t, cortar, { capture: true }));
+            window.removeEventListener('mousemove', cortarMovimiento, true);
+            contenedor.removeEventListener('touchmove', cortarMovimiento, { capture: true });
             contenedor.removeEventListener('pointerdown', alBajar, true);
             window.removeEventListener('pointermove', alMoverPuntero, true);
             window.removeEventListener('pointerup', alSubir, true);

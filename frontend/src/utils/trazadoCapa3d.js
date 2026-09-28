@@ -214,6 +214,8 @@ void main() {
     gl_FragColor = vec4(mix(uColor, cPunto, aPunto / max(a, 1e-3)), a);
 }`;
 const GROSOR_CUADRICULA_PX = 1.6;
+// Cuánto sobresale el filo oscuro a cada lado del lindero claro.
+const FILO_PX = 1.5;
 
 /** Firma por CONTENIDO de lo que define la malla (sin el color). */
 function firmaDatos({ vertices, cerrado, rejilla, angulo = 0, enGesto = false, mostrarRejillaEnGesto = false, relleno = 0, mostrarVertices = true, cerrable = false }) {
@@ -337,6 +339,7 @@ export class CapaTrazado3D {
         this._limpiarMallas();
         this._limpiarSuperficie();
         this._material?.dispose();
+        this._materialFilo?.dispose();
         this._materialRejilla?.dispose();
         this._materialRelleno?.dispose();
         this._materialCuadricula?.dispose();
@@ -359,13 +362,19 @@ export class CapaTrazado3D {
         // Sin prueba de profundidad: es lo que impide que el relieve o un árbol
         // se lo coman. Ver la cabecera del módulo.
         this._material = new THREE.MeshBasicMaterial({
-            // Mismo azul que --map-dibujo (theme/variables.css) — este es
+            // Mismo claro que --map-dibujo (theme/variables.css) — este es
             // solo el color del primer fotograma, antes de que llegue el
             // primer `actualizar()` con el de verdad; que coincida evita
-            // un parpadeo del ámbar viejo al ámbar-ya-no-ámbar nuevo.
-            color: 0xd0368a,
+            // un parpadeo de otro color.
+            color: 0xf1f2ec,
             depthTest: false,
             depthWrite: false,
+        });
+        // El FILO oscuro del lindero (--map-dibujo-filo): el mismo cordón,
+        // un poco más grueso y dibujado justo debajo. El núcleo claro se lee
+        // sobre dosel y foto oscura; el filo, sobre suelo claro y ciudad.
+        this._materialFilo = new THREE.MeshBasicMaterial({
+            color: 0x1e2a2e, depthTest: false, depthWrite: false,
         });
 
         // ── Rejilla de mecates: blanca con transparencia ────────────────────
@@ -400,6 +409,7 @@ export class CapaTrazado3D {
         // pone en cada cuadro con el zoom exacto. Sin reconstrucciones por
         // zoom.
         this._uRadio = { value: 1 };
+        this._uRadioFilo = { value: 1 };
         this._uRadioRejilla = { value: 1 };
         const conRadio = (material, uniforme) => {
             material.onBeforeCompile = (shader) => {
@@ -409,12 +419,13 @@ export class CapaTrazado3D {
             };
         };
         conRadio(this._material, this._uRadio);
+        conRadio(this._materialFilo, this._uRadioFilo);
         conRadio(this._materialRejilla, this._uRadioRejilla);
 
         // Relleno: CON prueba de profundidad (un árbol o un surco delante lo
         // tapan), sin escribirla.
         this._materialRelleno = new THREE.MeshBasicMaterial({
-            color: 0xd0368a, transparent: true, opacity: 0.22,
+            color: 0xf1f2ec, transparent: true, opacity: 0.08,
             depthTest: true, depthWrite: false, side: THREE.DoubleSide,
         });
         // Cuadrícula y vértices: marcas de interfaz, siempre visibles.
@@ -432,7 +443,7 @@ export class CapaTrazado3D {
             fragmentShader: FRAG_VERTICES,
             uniforms: {
                 uEsc: { value: 1 }, uReloj: { value: 0 }, uResalteCierre: { value: 0 },
-                uColor: { value: new THREE.Color(0xd0368a) }, uCentro: { value: new THREE.Color(0xfbfcf9) },
+                uColor: { value: new THREE.Color(0xf1f2ec) }, uCentro: { value: new THREE.Color(0x1e2a2e) },
             },
             transparent: true, depthTest: false, depthWrite: false,
         });
@@ -542,7 +553,20 @@ export class CapaTrazado3D {
         this.map?.triggerRepaint();
     }
 
+    /** Color del filo del lindero y del centro de las esquinas. */
+    _aplicarFilo(filo) {
+        if (filo == null) return;
+        this._materialFilo.color.setHex(filo);
+        this._materialVertices.uniforms.uCentro.value.setHex(filo);
+    }
+
     _limpiarMallas(claves = ['_malla', '_mallaRejilla']) {
+        // El filo COMPARTE la geometría del contorno: se quita de la escena
+        // pero su geometría la libera `_malla`, una sola vez.
+        if (claves.includes('_malla') && this._mallaFilo) {
+            this.scene.remove(this._mallaFilo);
+            this._mallaFilo = null;
+        }
         for (const clave of claves) {
             const m = this[clave];
             if (!m) continue;
@@ -577,6 +601,7 @@ export class CapaTrazado3D {
             this._material.color.setHex(datos.color);
             this._materialRelleno.color.setHex(datos.color);
             this._materialVertices.uniforms.uColor.value.setHex(datos.color);
+            this._aplicarFilo(datos.filo);
             this.map?.triggerRepaint();
             return true;
         }
@@ -644,6 +669,7 @@ export class CapaTrazado3D {
         }
 
         this._material.color.setHex(color);
+        this._aplicarFilo(datos.filo);
 
         // Origen local en el centro, por el mismo motivo que en la capa de
         // árboles: en Mercator las coordenadas son ~1e-1 con la precisión
@@ -920,6 +946,13 @@ export class CapaTrazado3D {
 
         // Radio 1: el de verdad lo pone el shader (`uRadio`, ver _construir).
         this._malla = this._tubos(this._lados, 1, this._material, 999);
+        if (this._malla) {
+            this._mallaFilo = new THREE.Mesh(this._malla.geometry, this._materialFilo);
+            // Entre la rejilla (998) y el contorno (999).
+            this._mallaFilo.renderOrder = 998.5;
+            this._mallaFilo.frustumCulled = false;
+            this.scene.add(this._mallaFilo);
+        }
         if (!this._ocultarRejilla && !saltarRejilla) {
             this._mallaRejilla = this._tubos(
                 this._rejilla,
@@ -969,7 +1002,7 @@ export class CapaTrazado3D {
         if (!this.renderer || !this._origen || !(this._malla || this._vertices || this._relleno || this._cuadricula)) return;
         const lindero = this._visibles.linderos !== false;
         const malla = this._visibles.rejilla !== false;
-        for (const obj of [this._malla, this._relleno, this._vertices]) if (obj) obj.visible = lindero;
+        for (const obj of [this._malla, this._mallaFilo, this._relleno, this._vertices]) if (obj) obj.visible = lindero;
         if (this._cuadricula) this._cuadricula.visible = malla;
         const razon = this.map.getPixelRatio?.() ?? 1;
         this._materialCuadricula.uniforms.uAnchoPx.value = GROSOR_CUADRICULA_PX * razon;
@@ -995,6 +1028,7 @@ export class CapaTrazado3D {
         }
         const mpp = metrosPorPixel(this.map.getZoom(), this._latRef);
         this._uRadio.value = (GROSOR_PX / 2) * mpp;
+        this._uRadioFilo.value = (GROSOR_PX / 2 + FILO_PX) * mpp;
         this._uRadioRejilla.value = (GROSOR_REJILLA_PX / 2) * mpp;
         const esc = this._escala;
         this.camera.projectionMatrix = new THREE.Matrix4()

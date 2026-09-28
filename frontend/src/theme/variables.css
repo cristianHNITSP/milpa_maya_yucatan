@@ -93,8 +93,21 @@
      sumamente molesto". El magenta no está en ningún cultivo (frijol es
      violeta, no rosa), ni en el agua, ni en la vegetación, ni en el
      terracota del equipo; es el color que los SIG reservan para linderos
-     y selección justo porque casi nunca aparece en una foto del campo. */
-  --map-dibujo: #d0368a;
+     y selección justo porque casi nunca aparece en una foto del campo.
+
+     ── Y por qué ahora CLARO con filo oscuro, y no el magenta ────────────
+     El magenta chocaba con el rojo de "aquí no se puede" (suelo urbano,
+     trazo inválido): un lindero válido se leía como uno prohibido.
+     Reportado: "choca con el color de prohibición... no puede ser verde,
+     ni azul ni amarillo". Descartados ya por historial: ámbar (maíz), azul
+     (tubería), magenta (prohibido), y por la paleta de cultivos el naranja
+     y el violeta. Queda lo que usa la cartografía catastral para un
+     lindero: una línea CLARA con filo OSCURO. El núcleo claro contrasta con
+     el dosel y la foto oscura; el filo, con el suelo claro y la Ciudad 3D.
+     Son `--ion-color-light` y `--ion-color-dark` de la paleta, en literal
+     porque MapLibre no resuelve var(). El rojo queda para lo prohibido. */
+  --map-dibujo: #F1F2EC;
+  --map-dibujo-filo: #1E2A2E;
   /* Tercera base ("Ciudad 3D", ver mapBaseLayers.js): a diferencia de las
      otras dos, ESTA base es el propio mapa (vectorial, sin foto debajo), así
      que su paleta sí es un diseño propio y no solo un tinte sobre una imagen

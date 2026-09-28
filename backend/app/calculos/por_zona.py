@@ -705,9 +705,49 @@ def borrar_precalculo(parcela_id: int) -> None:
         log.debug("No se pudo borrar el precálculo", exc_info=True)
 
 
-def hay_precalculos(parcelas: list) -> dict[int, str]:
-    """`{parcela_id: calculado_en}` de las que tienen un precálculo vigente.
-    Para la lista de parcelas: una consulta a Redis por página, no por fila."""
+def resumen_para_lista(calculo: dict) -> dict:
+    """Lo que la LISTA de parcelas necesita de un precálculo: sus cifras
+    (escenario prudente, sumadas entre zonas) y el dibujo del equipo.
+
+    Sin esto, un cálculo hecho y sin guardar solo existía dentro del
+    detalle: la tarjeta decía "Falta calcular" junto a "Tienes un cálculo
+    sin guardar", y el mapa grande enseñaba los mecates sin bomba ni
+    paneles — el caso del invitado, que no puede guardar, era permanente
+    (reportado con capturas).
+    """
+    costo = kwp = deficit = 0.0
+    hay_costo = hay_kwp = hay_deficit = False
+    capas = {"equipo": [], "emisores": []}
+    for z in calculo.get("zonas", []):
+        res = (z.get("resultados") or {}).get("neutro")
+        if not isinstance(res, dict):
+            continue
+        r = resumen_de_resultado(res)
+        if r["costo_total_mxn"] is not None:
+            costo += r["costo_total_mxn"]
+            hay_costo = True
+        if r["potencia_fv_kwp"] is not None:
+            kwp += r["potencia_fv_kwp"]
+            hay_kwp = True
+        if r["deficit_m3_dia"] is not None:
+            deficit += r["deficit_m3_dia"]
+            hay_deficit = True
+        for nombre in capas:
+            capas[nombre].extend(((res.get("trazado") or {}).get(nombre) or {}).get("features") or [])
+    return {
+        "calculado_en": calculo.get("calculado_en"),
+        "costo_total_mxn": round(costo, 2) if hay_costo else None,
+        "potencia_fv_kwp": round(kwp, 3) if hay_kwp else None,
+        "deficit_m3_dia": round(deficit, 2) if hay_deficit else None,
+        "trazado": ({n: {"type": "FeatureCollection", "features": f} for n, f in capas.items()}
+                    if capas["equipo"] or capas["emisores"] else None),
+    }
+
+
+def precalculos_vigentes(parcelas: list) -> dict[int, dict]:
+    """`{parcela_id: precálculo}` de las que tienen uno vigente (su firma
+    casa con las entradas de hoy). Para la lista de parcelas: una consulta
+    a Redis por página, no por fila."""
     cliente = _redis()
     if cliente is None or not parcelas:
         return {}
@@ -726,5 +766,5 @@ def hay_precalculos(parcelas: list) -> dict[int, str]:
         except Exception:  # noqa: BLE001  # nosec B112
             continue
         if calculo.get("firma") == firma_de_entradas(p):
-            salida[p.id] = calculo.get("calculado_en")
+            salida[p.id] = calculo
     return salida

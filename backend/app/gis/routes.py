@@ -604,11 +604,11 @@ def listar_parcelas():
     # a la base para pintar diez recuadros.
     from app.calculos.models import ProyectoDimensionamiento, escenarios_ligeros
     from app.calculos.modelos_parametro import VERSION_CAPACIDADES_ACTUAL
-    from app.calculos.por_zona import hay_precalculos
+    from app.calculos.por_zona import precalculos_vigentes, resumen_para_lista
     ids = [p.id for p in parcelas]
     # Las que tienen un cálculo hecho y SIN GUARDAR que sigue valiendo: la
     # tarjeta lo dice, en vez de que parezca que se perdió al cerrar.
-    precalculos = hay_precalculos(parcelas)
+    precalculos = precalculos_vigentes(parcelas)
     proyectos = {}
     if ids:
         proyectos = {
@@ -622,7 +622,12 @@ def listar_parcelas():
     salida = []
     for p in parcelas:
         d = p.to_dict(incluir_celdas=True, incluir_esquinas=incluir_esquinas)
-        d["precalculo_en"] = precalculos.get(p.id)
+        pre = precalculos.get(p.id)
+        d["precalculo_en"] = pre.get("calculado_en") if pre else None
+        # Sus cifras y su dibujo: la tarjeta y el mapa grande enseñan el
+        # cálculo MÁS NUEVO, como ya hace el detalle. Un precálculo vigente
+        # siempre es más nuevo que lo guardado: guardar lo descarta.
+        d["precalculo"] = resumen_para_lista(pre) if pre else None
         pr = proyectos.get(p.id)
         d["trazado"] = (pr.trazado or _trazado_de_zonas(pr)) if pr else None
         # `None` cuando no se ha dimensionado nunca. La pantalla distingue
@@ -3161,6 +3166,34 @@ def raster_et0_view():
 # necesita ANTES de que el usuario tenga sesión (el mapa es la pantalla de
 # entrada de la app). Caché larga (24h): esta tabla no cambia en producción.
 # ---------------------------------------------------------------------------
+
+@gis_bp.get("/lugares")
+@check_maintenance
+def buscar_lugares():
+    """
+    Pueblos, comisarías, localidades y colonias de Yucatán por nombre
+    ---
+    get:
+      summary: Buscador local de lugares (rótulos del mapa, ver gis/lugares.py)
+      description: >
+        Tolerante a acentos, mayúsculas y erratas. Público, como el catálogo de
+        municipios: el buscador del mapa lo usa antes de que haya sesión.
+      tags: [GIS]
+      parameters:
+        - {in: query, name: q, required: true, schema: {type: string}}
+        - {in: query, name: limite, schema: {type: integer, default: 10, maximum: 25}}
+      responses:
+        '200':
+          description: '[{nombre, clase, municipio, lng, lat}]'
+    """
+    from app.gis.lugares import buscar
+    try:
+        limite = max(1, min(25, int(request.args.get("limite", 10))))
+    except ValueError:
+        return jsonify({"error": "limite debe ser un entero"}), 400
+    consulta = (request.args.get("q") or "")[:80]
+    return jsonify(buscar(consulta, limite))
+
 
 @gis_bp.get("/municipios")
 @check_maintenance

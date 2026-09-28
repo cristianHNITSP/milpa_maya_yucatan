@@ -79,7 +79,8 @@ const AvisoUbicacion = () => {
     const { estado, revisar } = usePermisoUbicacion();
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.
-    const { actualizarPerfil, perfil } = useAuth();
+    // Invitado incluido (ver `perfilSesion` en AuthContext).
+    const { actualizarPerfil, perfilSesion: perfil } = useAuth();
     // El "estoy en ello" es de ESTE botón, no del hook.
     //
     // Venía de `usePermisoUbicacion`, y desde que el botón llama a

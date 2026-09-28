@@ -124,7 +124,9 @@ const MapPage = () => {
     // pantalla que no puede abrir. Se sigue el mismo criterio que con
     // Administración — no se carga lo que no se puede usar, en vez de
     // enseñarlo y bloquearlo después.
-    const { esInvitado, invitadoPuedeDimensionar, perfil, actualizarPerfil } = useAuth();
+    // `perfilSesion` y no `perfil`: aquí solo se usa para la ubicación y
+    // para dónde abrir el mapa, que también valen para el invitado.
+    const { esInvitado, invitadoPuedeDimensionar, perfilSesion: perfil, actualizarPerfil } = useAuth();
     // Dónde está de verdad, si lo compartió ([lng, lat], en su cuenta): el
     // mapa abre ahí en cualquiera de sus aparatos, antes que en el centro de
     // su municipio.
@@ -1264,13 +1266,16 @@ const MapPage = () => {
     // estado, antes de este cambio). Los dos se escriben juntos en
     // `handleReady`, nunca por separado.
     const [mapaListo, setMapaListo] = useState(null);
-    // Cámara al ras con colisión y sensibilidad fija (utils/camaraSuelo.js).
-    // Fuera del modo dibujo, que tiene sus propios gestos sobre el mapa.
+    // Cámara al ras con colisión y arrastre acotado (utils/camaraSuelo.js).
+    // TAMBIÉN al trazar: con la cámara inclinada, marcar esquinas con el
+    // arrastre nativo volvía a los saltos de kilómetros. Convive con los
+    // gestos del trazo: no corta clics y se aparta cuando un modo (mover,
+    // girar, ajustar rejilla) apaga el `dragPan` del mapa.
     useEffect(() => {
-        if (!mapaListo || modoDibujo || MODO_A_PIE) return undefined;
+        if (!mapaListo || MODO_A_PIE) return undefined;
         const camara = crearCamaraSuelo(mapaListo);
         return () => camara.destruir();
-    }, [mapaListo, modoDibujo]);
+    }, [mapaListo]);
 
     // ── Espejo real para PintorMecates.jsx (paso "Qué siembras") ───────────
     // Antes ese paso montaba su PROPIO <MapView> — terreno, dosel, árboles
@@ -2547,7 +2552,7 @@ const MapPage = () => {
                 // varias zonas el backend funde en una sola colección, ver
                 // gis/routes.py::_trazado_de_zonas), así que no hace falta
                 // otra petición.
-                trazadoRiego={!modoDibujo ? (parcelaVista?.trazado ?? null) : null}
+                trazadoRiego={!modoDibujo ? (parcelaVista?.trazadoVigente ?? null) : null}
                 misParcelas={misParcelasGeo}
                 contornosParcelas={contornosGeo}
                 // "Mis parcelas" va en la columna DERECHA del mapa (con
@@ -2683,7 +2688,7 @@ const MapPage = () => {
                         Pero el mapa no lo decía: enseñaba el contorno y ya, y
                         desde fuera eso se lee como "se perdió el dibujo".
                         Así que se distingue "no hay" de "falló". */}
-                    {!parcelaVista.trazado && (
+                    {!parcelaVista.trazadoVigente && (
                         <p className="map-parcela-vista__nota">
                             {parcelaVista.celdas && Object.keys(parcelaVista.celdas).length
                                 ? 'Sin calcular: por eso no se ven tuberías ni equipo.'

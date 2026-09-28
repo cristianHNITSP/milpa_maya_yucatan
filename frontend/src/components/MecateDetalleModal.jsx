@@ -2246,13 +2246,25 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 <IonIcon slot="start" icon={hayPrecalculo ? calculatorOutline : checkmarkCircle}
                                          color={hayPrecalculo ? 'warning' : 'success'} />
                                 <Rotulo className="ion-text-wrap">
-                                    {hayPrecalculo ? 'Cálculo sin guardar' : 'Propuesta guardada'}
+                                    {/* Sin cuenta no hay "guardar": pedírselo es pedirle algo
+                                        que no puede hacer (reportado). Se le dice lo que SÍ
+                                        tiene —su documento— y cómo conservarlo. */}
+                                    {esInvitado
+                                        ? (hayPrecalculo ? 'Tu cálculo está listo' : 'Tu documento está hecho')
+                                        : (hayPrecalculo ? 'Cálculo sin guardar' : 'Propuesta guardada')}
                                     <Nota>
                                         {` ${new Date(calculo.resumen.calculado_en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}`}
-                                        {hayPrecalculo && ', se conserva aunque cierres. Guárdalo para quedártelo'}
+                                        {esInvitado
+                                            ? '. Para conservarlo después de esta sesión, crea una cuenta'
+                                            : (hayPrecalculo && ', se conserva aunque cierres. Guárdalo para quedártelo')}
                                     </Nota>
                                 </Rotulo>
-                                {hayPrecalculo && hayPropuestaGuardada && (
+                                {esInvitado && (
+                                    <Boton slot="end" variante="claro" tam="sm" onClick={() => pedirRegistro()}>
+                                        Crear mi cuenta
+                                    </Boton>
+                                )}
+                                {!esInvitado && hayPrecalculo && hayPropuestaGuardada && (
                                     <Boton slot="end" variante="claro" tam="sm" onClick={calculo.descartar}>
                                         Ver lo guardado
                                     </Boton>

@@ -2,6 +2,7 @@ import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useIonViewDidEnter } from '@ionic/react';
 import maplibregl from 'maplibre-gl';
+import { animacionesActivas } from '../utils/movimiento';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
 import { BASE_LAYERS } from './mapBaseLayers';
@@ -181,7 +182,8 @@ const mapColors = () => ({
     // dibuja SOBRE la foto satelital y sobre el tinte verde del dosel, y tiene
     // que leerse encima de los dos. El ámbar es el único de la paleta que
     // contrasta con el verde oscuro de selva y con el claro de milpa.
-    dibujo: token('--map-dibujo', '#d0368a'),
+    dibujo: token('--map-dibujo', '#F1F2EC'),
+    dibujoFilo: token('--map-dibujo-filo', '#1E2A2E'),
     dibujoInvalido: token('--ion-color-danger', '#c5271d'),
     // Chinchetas de MIS parcelas en el mapa grande (utils/iconoParcela.js).
     // El estado va en el color, y el color sale de los tokens semánticos que
@@ -1676,6 +1678,75 @@ class ParcelasControl {
     onRemove() { this._container?.remove(); }
 }
 
+// ── La malla de "aquí no se puede" ──────────────────────────────────────
+// Rayas diagonales rojas sobre un velo rojo tenue: la trama de obra/peligro,
+// que se lee como PROHIBIDO sin depender solo del color (daltonismo, sol de
+// mediodía en el campo). Se dibuja una vez en un canvas y MapLibre la repite.
+const MALLA_PROHIBIDA = 'malla-prohibida';
+function mallaProhibida(rojo) {
+    const lado = 24;
+    const lienzo = document.createElement('canvas');
+    lienzo.width = lado;
+    lienzo.height = lado;
+    const g = lienzo.getContext('2d');
+    g.fillStyle = rojo;
+    g.globalAlpha = 0.28;
+    g.fillRect(0, 0, lado, lado);
+    g.globalAlpha = 0.95;
+    g.strokeStyle = rojo;
+    g.lineWidth = 4;
+    g.lineCap = 'square';
+    // Tres trazos para que la raya siga sin cortes al repetirse la loseta.
+    for (const d of [-lado, 0, lado]) {
+        g.beginPath();
+        g.moveTo(d, lado);
+        g.lineTo(d + lado, 0);
+        g.stroke();
+    }
+    const { data } = g.getImageData(0, 0, lado, lado);
+    return { width: lado, height: lado, data: new Uint8Array(data.buffer) };
+}
+
+// "Reducir movimiento" de la app (AccessibilityContext) o del sistema.
+function movimientoReducido() {
+    return document.body.classList.contains('ax-reduce-motion')
+        || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+// ── Brújula ─────────────────────────────────────────────────────────────────
+// El `NavigationControl` de MapLibre tal cual (arrastrar gira e inclina, tocar
+// vuelve al norte y a plano); solo cambia el dibujo. El de fábrica era un SVG
+// negro y gris sin norte marcado, y visualizaba la inclinación con
+// `scale(1/√cos) rotateX(inclinación)`: con la cámara a 70-85° la aguja
+// quedaba aplastada en una raya más ancha que la celda (reportado con foto:
+// "no indica cómo estamos posicionados").
+//
+// Aquí: aguja con el NORTE en rojo del tema sobre un disco que es el suelo;
+// el disco gira con el rumbo y se inclina con perspectiva, TOPADO a 50°
+// (a 85° ya no se leería). Colores por tokens en MapView.css.
+const INCLINACION_MAX_BRUJULA = 50;
+const SVG_BRUJULA =
+    '<svg class="brujula" viewBox="0 0 24 24" aria-hidden="true">'
+    + '<circle class="brujula__suelo" cx="12" cy="12" r="10"></circle>'
+    + '<path class="brujula__norte" d="M12 2.4 15.8 12H8.2z"></path>'
+    + '<path class="brujula__sur" d="M12 21.6 8.2 12h7.6z"></path>'
+    + '<circle class="brujula__eje" cx="12" cy="12" r="1.6"></circle>'
+    + '</svg>';
+
+class NavegacionControl extends maplibregl.NavigationControl {
+    constructor() {
+        super({ visualizePitch: true });
+        this._compassIcon.innerHTML = SVG_BRUJULA;
+        // MapLibre engancha esta función a 'rotate' y 'pitch' en onAdd.
+        this._rotateCompassArrow = () => {
+            const { bearing, pitch } = this._map.transform;
+            const icono = this._compassIcon;
+            icono.style.setProperty('--brujula-rumbo', `${-bearing}deg`);
+            icono.style.setProperty('--brujula-inclinacion', `${Math.min(pitch, INCLINACION_MAX_BRUJULA)}deg`);
+        };
+    }
+}
+
 const SVG_FILTRO =
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"></path></svg>';
 
@@ -1697,9 +1768,45 @@ class FiltroCapasControl {
         this._btn.addEventListener('click', (e) => { e.stopPropagation(); this._alPulsar?.(e); });
         this._container.appendChild(this._btn);
         this.marcar(false);
+        // MapLibre lo inserta en la columna justo al volver de aquí; antes de
+        // pintar, entra.
+        queueMicrotask(() => this._animar(true));
         return this._container;
     }
     establecer(alPulsar) { this._alPulsar = alPulsar; }
+    /**
+     * Aparece y se va con la receta de "Marcar parcela" (MapPage.css,
+     * `map-modo-entra`): sube 8 px y cuaja con un pelo de sobrepaso. Y su
+     * HUECO se abre y se cierra con él (alto y márgenes desde 0): sale solo
+     * cerca de una parcela, y sin esto la columna de abajo saltaba de golpe
+     * (reportado: "sale de forma muy repentina"). La salida, la misma al
+     * revés, más corta (tokens --lq-dur-out/--lq-out).
+     */
+    _animar(entra) {
+        const el = this._container;
+        if (!el?.isConnected || !animacionesActivas()) return null;
+        const cs = getComputedStyle(el);
+        const lleno = { height: `${el.offsetHeight}px`, marginTop: cs.marginTop, marginBottom: cs.marginBottom };
+        const vacio = { height: '0px', marginTop: '0px', marginBottom: '0px' };
+        const cuadros = [
+            { ...vacio, opacity: 0, transform: 'translateY(8px) scale(0.98)' },
+            { ...lleno, opacity: 1, transform: 'scale(1.005)', offset: 0.6 },
+            { ...lleno, opacity: 1, transform: 'none' },
+        ];
+        el.style.transformOrigin = 'right center';
+        if (!entra) {
+            return el.animate([cuadros[2], cuadros[0]], { duration: 300, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' });
+        }
+        // Parada en su primer cuadro (oculto) y en marcha dos cuadros
+        // después: aparece justo cuando el mapa rehace sus capas (al salir
+        // del trazo, al acercarse a una parcela), y el alto se anima en el
+        // hilo principal. Arrancada al momento, esos ~150 ms de trabajo se
+        // comían la animación entera y el botón saltaba de golpe (medido).
+        const anim = el.animate(cuadros, { duration: 500, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'backwards' });
+        anim.pause();
+        requestAnimationFrame(() => requestAnimationFrame(() => anim.play()));
+        return anim;
+    }
     /** Color de acento mientras haya algo oculto, como el resto de la columna:
      *  un mapa al que le faltan cosas tiene que decir por qué. */
     marcar(activo) {
@@ -1708,7 +1815,21 @@ class FiltroCapasControl {
         this._btn.style.color = activo ? c.ctrlActive : c.ctrlInactive;
         this._btn.setAttribute('aria-pressed', String(Boolean(activo)));
     }
-    onRemove() { this._container?.remove(); }
+    /** Con el filtro abierto, el botón se ve pulsado: dice de dónde salió. */
+    abierto(si) {
+        this._container?.classList.toggle('filtro-capas-ctrl--abierto', Boolean(si));
+        this._btn?.setAttribute('aria-expanded', String(Boolean(si)));
+    }
+    onRemove() {
+        // MapLibre deja al control quitar su propio elemento: se va animado
+        // y sin atender toques mientras tanto.
+        const el = this._container;
+        if (!el) return;
+        el.style.pointerEvents = 'none';
+        const salida = this._animar(false);
+        if (salida) salida.finished.then(() => el.remove(), () => el.remove());
+        else el.remove();
+    }
 }
 
 const SVG_SEARCH =
@@ -2852,6 +2973,12 @@ const MapView = ({
             // multiplica el trabajo.
             maxPitch: 85,
             bearing,
+            // Los rótulos de los botones de MapLibre, en español.
+            locale: {
+                'NavigationControl.ResetBearing': 'Arrastra para girar el mapa; tócalo para volver al norte',
+                'NavigationControl.ZoomIn': 'Acercar',
+                'NavigationControl.ZoomOut': 'Alejar',
+            },
             maxBounds,
             interactive,
             // Teselas fuera de vista: ver NIVELES_CACHE_TESELAS.
@@ -3076,7 +3203,7 @@ const MapView = ({
                 map.addControl(baseCtrlRef.current, esquinaDeCapas());
                 ctrlsCapaRef.current.push(baseCtrlRef.current);
             }
-            navCtrlRef.current = new maplibregl.NavigationControl({ visualizePitch: true });
+            navCtrlRef.current = new NavegacionControl();
             map.addControl(navCtrlRef.current, esquinaDelNav());
 
             // ── Vegetación: en TODOS los mapas ──────────────────────────
@@ -4293,7 +4420,7 @@ const MapView = ({
         // módulo. Aquí quedan el relleno (que sí es una superficie del suelo y
         // que el relieve tape es lo natural) y los vértices, que MapLibre
         // dibuja como círculos y nunca oculta.
-        const IDS = ['dibujo-relleno', 'dibujo-linea-plana', 'dibujo-vertices', 'dibujo-vertice-nuevo', 'dibujo-vertice-alta', 'dibujo-vertice-cierre'];
+        const IDS = ['dibujo-relleno', 'dibujo-linea-filo', 'dibujo-linea-plana', 'dibujo-vertices', 'dibujo-vertice-nuevo', 'dibujo-vertice-alta', 'dibujo-vertice-cierre'];
         const quitar = () => {
             // El mapa puede haberse ido ya (contexto WebGL perdido, desmontaje):
             // tocarle capas entonces lanza y tumba el componente. Ver `mapaVivo`.
@@ -4633,7 +4760,10 @@ const MapView = ({
                     filter: ['all', ['==', ['geometry-type'], 'Point'], ['!=', ['get', 'cierre'], 1], ['!=', ['get', 'nuevo'], 1]],
                     paint: {
                         'circle-radius': 6,
-                        'circle-color': c.highlight,
+                        // Centro oscuro y aro del color del lindero: con el
+                        // lindero claro, un centro claro dejaba el punto
+                        // entero blanco sobre la foto.
+                        'circle-color': c.dibujoFilo,
                         'circle-stroke-width': 3,
                         'circle-stroke-color': color,
                     },
@@ -4669,7 +4799,10 @@ const MapView = ({
                     filter: ['all', ['==', ['geometry-type'], 'Point'], ['!=', ['get', 'cierre'], 1], ['==', ['get', 'nuevo'], 1]],
                     paint: {
                         'circle-radius': 6,
-                        'circle-color': c.highlight,
+                        // Centro oscuro y aro del color del lindero: con el
+                        // lindero claro, un centro claro dejaba el punto
+                        // entero blanco sobre la foto.
+                        'circle-color': c.dibujoFilo,
                         'circle-stroke-width': 3,
                         'circle-stroke-color': color,
                     },
@@ -4687,7 +4820,7 @@ const MapView = ({
                         'circle-radius': 9,
                         'circle-color': color,
                         'circle-stroke-width': 4,
-                        'circle-stroke-color': c.highlight,
+                        'circle-stroke-color': c.dibujoFilo,
                     },
                 });
             }
@@ -4704,7 +4837,7 @@ const MapView = ({
                 // Con relieve (capa 3D del trazo) el relleno lo pinta esa capa
                 // en el mismo cuadro que el contorno: en esta fuente GeoJSON
                 // llegaba varios cuadros tarde al mover el trazo.
-                map.setPaintProperty('dibujo-relleno', 'fill-opacity', dibujoCerrado && !terrain ? 0.14 : 0);
+                map.setPaintProperty('dibujo-relleno', 'fill-opacity', dibujoCerrado && !terrain ? 0.08 : 0);
             }
             // Las esquinas se APAGAN con opacidad, no se dejan de crear: el
             // resto del efecto (y varios de más abajo) dan por hecho que las
@@ -4751,6 +4884,16 @@ const MapView = ({
                         layout: { 'line-join': 'round', 'line-cap': 'round' },
                         paint: { 'line-color': color, 'line-width': 3 },
                     });
+                    // El filo oscuro, DEBAJO del lindero claro (ver
+                    // --map-dibujo-filo en variables.css).
+                    map.addLayer({
+                        id: 'dibujo-linea-filo',
+                        type: 'line',
+                        source: 'dibujo',
+                        filter: ['==', ['geometry-type'], 'LineString'],
+                        layout: { 'line-join': 'round', 'line-cap': 'round' },
+                        paint: { 'line-color': c.dibujoFilo, 'line-width': 6 },
+                    }, 'dibujo-linea-plana');
                 } else {
                     map.setPaintProperty('dibujo-linea-plana', 'line-color', color);
                 }
@@ -4784,12 +4927,14 @@ const MapView = ({
                 capaTrazadoRef.current = crearCapaTrazado(map);
             }
             const colorHex = Number.parseInt(color.replace('#', ''), 16);
+            const filoHex = Number.parseInt(c.dibujoFilo.replace('#', ''), 16);
             const pintarTrazado = () => {
                 const tActualizar0 = performance.now();
                 const listo = capaTrazadoRef.current?.actualizar({
                     vertices: dibujo,
                     cerrado: dibujoCerrado,
-                    color: Number.isNaN(colorHex) ? 0xd0368a : colorHex,
+                    color: Number.isNaN(colorHex) ? 0xf1f2ec : colorHex,
+                    filo: Number.isNaN(filoHex) ? 0x1e2a2e : filoHex,
                     estilo: estiloVis,
                     // La rejilla YA calculada por quien nos usa, subdivisiones
                     // incluidas. Si no viene, la capa la calcula sola con la
@@ -4798,9 +4943,9 @@ const MapView = ({
                     angulo: anguloRejilla,
                     enGesto: arrastrandoTrazo,
                     mostrarRejillaEnGesto,
-                    // 0.14 y no 0.22: con el magenta del lindero, más velo
-                    // teñía de rosa los cultivos de dentro.
-                    relleno: dibujoCerrado ? 0.14 : 0,
+                    // Velo muy tenue: con el lindero claro, más opacidad
+                    // lavaba de blanco los cultivos de dentro.
+                    relleno: dibujoCerrado ? 0.08 : 0,
                     cerrable,
                     mostrarVertices: !dibujoSoloArea,
                 });
@@ -6408,10 +6553,11 @@ const MapView = ({
             map.addLayer({
                 id: 'mis-parcelas-icono', type: 'symbol', source: ID_FUENTE,
                 filter: ['!', ['has', 'point_count']],
-                // La chincheta es para UBICAR desde lejos; de cerca la
-                // parcela se dibuja entera (MapPage la elige sola desde la
-                // cámara a partir de z15) y la gota encima solo la taparía.
-                maxzoom: 16.5,
+                // A TODO zoom. Se apagaba en z16.5 ("de cerca la parcela se
+                // dibuja entera"), pero solo se dibuja entera la que la cámara
+                // abre; las demás quedaban en un contorno fino que en la
+                // ciudad no se distingue. Reportado en Mérida: "sale en lo
+                // grande, pero al acercarme simplemente no sale nada".
                 layout: {
                     'icon-image': ['concat', 'parcela-', ['get', 'grupo']],
                     // AL REVÉS que una pieza: GRANDE de lejos, discreta de
@@ -6422,26 +6568,31 @@ const MapView = ({
                     // península es lo ÚNICO que se ve de ella, así que ahí
                     // tiene que leerse sola; de cerca la parcela se dibuja
                     // entera y la marca se apaga (`maxzoom` abajo).
-                    'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.95, 9, 0.75, 13, 0.55, 16, 0.42],
+                    // Sin bajar de 0.6: entre cientos de negocios (centro de
+                    // Mérida, z14-z16) una gota de 0.42 no se encontraba.
+                    'icon-size': ['interpolate', ['linear'], ['zoom'], 5, 0.95, 9, 0.75, 13, 0.62, 16, 0.6],
                     // La punta de la gota marca el punto, así que el ancla va
                     // abajo; y encara siempre a la cámara, como los demás
                     // marcadores de interfaz.
                     'icon-anchor': 'bottom',
                     'icon-pitch-alignment': 'viewport',
                     'icon-rotation-alignment': 'viewport',
-                    // Sí colisionan entre ellas: con veinte parcelas juntas,
-                    // veinte gotas encimadas no dicen nada. MapLibre esconde
-                    // las que se pisan y las va soltando al acercarse.
-                    'icon-allow-overlap': false,
+                    // Siempre se dibuja y NUNCA la esconde un choque: en la
+                    // ciudad chocaba con los iconos de negocios y se perdía.
+                    // Sigue ocupando su sitio en la colocación
+                    // (`icon-ignore-placement` falso), así que los negocios
+                    // que caigan encima se apartan ellos, no la parcela. Las
+                    // parcelas vecinas ya se agrupan en racimos hasta z14.
+                    'icon-allow-overlap': true,
                 },
             });
             map.addLayer({
                 id: 'mis-parcelas-rotulo', type: 'symbol', source: ID_FUENTE,
                 filter: ['!', ['has', 'point_count']],
                 // Solo de cerca: el nombre de veinte parcelas a la vez en la
-                // vista de un municipio es ruido. La gota ya dice dónde.
+                // vista de un municipio es ruido. La gota ya dice dónde. Y de
+                // cerca, a todo zoom, igual que la gota.
                 minzoom: 13,
-                maxzoom: 16.5,
                 layout: {
                     'text-field': ['get', 'nombre'],
                     'text-font': ['Noto Sans Regular'],
@@ -6517,29 +6668,72 @@ const MapView = ({
     //
     // ── Lo que el trazo pisa de la ciudad ───────────────────────────────
     //
-    // El panel dice QUÉ ("cruza Calle 21"); esto enseña DÓNDE: el trozo de
-    // calzada, de edificio o de zona urbana que queda dentro del trazo, en el
-    // rojo de "trazo inválido". Encima de todo (al final del orden): tiene
-    // que verse aunque haya edificios en 3D delante.
+    // El panel dice QUÉ ("cruza Calle 21 y pisa 3 edificios"); esto enseña
+    // DÓNDE, con TODAS las piezas que devuelve el validador del backend
+    // (gis/suelo_urbano.py), en el rojo de "aquí no se puede":
+    //   · lo que va a ras de suelo (calzada, zona histórica, mancha urbana):
+    //     una MALLA rayada que parpadea;
+    //   · edificios e infraestructura: levantados en rojo a su altura. En la
+    //     Ciudad 3D el volumen del propio edificio tapaba el rojo pintado en
+    //     el suelo debajo, y parecía que no se detectaban (reportado).
+    // El parpadeo es a saltos (un cambio cada ~0.55 s con una transición
+    // corta), no una animación continua: el mapa no repinta sin parar
+    // mientras dura el aviso. Con "reducir movimiento", quieto.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return undefined;
         const ID = 'dibujo-conflicto';
+        const CAPAS = [`${ID}-relleno`, `${ID}-volumen`, `${ID}-linea`];
+        let reloj = 0;
         const quitar = () => {
+            clearInterval(reloj);
+            reloj = 0;
             if (!mapaVivo(map)) return;
-            for (const id of [`${ID}-relleno`, `${ID}-linea`]) if (map.getLayer(id)) map.removeLayer(id);
+            for (const id of CAPAS) if (map.getLayer(id)) map.removeLayer(id);
             if (map.getSource(ID)) map.removeSource(ID);
         };
         if (!zonasConflicto) { quitar(); return undefined; }
-        const datos = { type: 'Feature', properties: {}, geometry: zonasConflicto };
+        const datos = zonasConflicto.type === 'FeatureCollection'
+            ? zonasConflicto
+            : { type: 'Feature', properties: {}, geometry: zonasConflicto };
+        const alSuelo = ['<=', ['coalesce', ['get', 'altura_m'], 0], 0];
         const pintar = () => {
             if (!mapaVivo(map)) return;
             const fuente = map.getSource(ID);
             if (fuente) { fuente.setData(datos); return; }
             const rojo = mapColors().dibujoInvalido;
+            if (!map.hasImage(MALLA_PROHIBIDA)) map.addImage(MALLA_PROHIBIDA, mallaProhibida(rojo), { pixelRatio: 2 });
             map.addSource(ID, { type: 'geojson', data: datos });
-            map.addLayer({ id: `${ID}-relleno`, type: 'fill', source: ID, paint: { 'fill-color': rojo, 'fill-opacity': 0.45 } });
-            map.addLayer({ id: `${ID}-linea`, type: 'line', source: ID, paint: { 'line-color': rojo, 'line-width': 2 } });
+            map.addLayer({
+                id: `${ID}-relleno`, type: 'fill', source: ID, filter: alSuelo,
+                paint: { 'fill-pattern': MALLA_PROHIBIDA, 'fill-opacity': 1, 'fill-opacity-transition': { duration: 320 } },
+            });
+            map.addLayer({
+                id: `${ID}-volumen`, type: 'fill-extrusion', source: ID, filter: ['!', alSuelo],
+                paint: {
+                    'fill-extrusion-color': rojo,
+                    // Un poco más alto que el edificio real (y la huella ya
+                    // viene 0.4 m más ancha): así no comparten caras.
+                    'fill-extrusion-height': ['+', ['get', 'altura_m'], 0.6],
+                    'fill-extrusion-base': 0,
+                    'fill-extrusion-opacity': 0.85,
+                    'fill-extrusion-opacity-transition': { duration: 320 },
+                },
+            });
+            map.addLayer({
+                id: `${ID}-linea`, type: 'line', source: ID,
+                layout: { 'line-join': 'round' },
+                paint: { 'line-color': rojo, 'line-width': 2.5, 'line-opacity-transition': { duration: 320 } },
+            });
+            if (movimientoReducido()) return;
+            let fuerte = true;
+            reloj = setInterval(() => {
+                if (!mapaVivo(map) || !map.getLayer(`${ID}-relleno`)) return;
+                fuerte = !fuerte;
+                map.setPaintProperty(`${ID}-relleno`, 'fill-opacity', fuerte ? 1 : 0.35);
+                map.setPaintProperty(`${ID}-volumen`, 'fill-extrusion-opacity', fuerte ? 0.85 : 0.3);
+                map.setPaintProperty(`${ID}-linea`, 'line-opacity', fuerte ? 1 : 0.45);
+            }, 550);
         };
         cuandoEstiloUsable(map, pintar);
         return quitar;
@@ -6608,11 +6802,13 @@ const MapView = ({
             return;
         }
         if (puesto) return;
-        const nuevo = new FiltroCapasControl((e) => setEventoFiltro(e));
+        // Tocarlo con el filtro ya abierto lo CIERRA, como un interruptor.
+        const nuevo = new FiltroCapasControl((e) => setEventoFiltro((actual) => (actual ? null : e)));
         map.addControl(nuevo, esquinaDeCapas());
         filtroCtrlRef.current = nuevo;
         // `esquinaDeCapas` lee refs; ver la mudanza de controles.
     }, [hayFiltro, mapaMontado]);
+    useEffect(() => { filtroCtrlRef.current?.abierto(Boolean(eventoFiltro)); }, [eventoFiltro, hayFiltro]);
     useEffect(() => () => {
         const map = mapRef.current;
         const ctrl = filtroCtrlRef.current;
@@ -7072,6 +7268,39 @@ const MapView = ({
             }).setLngLat(f.geometry.coordinates).addTo(map);
         });
         return limpiar;
+    }, [trazadoRiego]);
+
+    // ── …y solo cuando se lee ───────────────────────────────────────────
+    //
+    // Un marcador HTML no se esconde solo: al alejarse, al inclinar hacia el
+    // horizonte o al saltar a otro sitio con el buscador, la insignia seguía
+    // flotando sobre la ciudad a su tamaño de siempre. Reportado con
+    // capturas: "cuando me muevo rápidamente los popovers que dicen tipos de
+    // cultivo no desaparecen". Se muestra mientras 10 m de terreno junto a
+    // ella midan al menos PX_POR_10M_INSIGNIA en pantalla — la escala EN SU
+    // SITIO, no el zoom del mapa, así que vale igual con la cámara inclinada
+    // (de cerca sí, en el horizonte no). Una vez por cuadro de movimiento,
+    // para las pocas insignias que haya.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !trazadoRiego) return undefined;
+        const PX_POR_10M_INSIGNIA = 3;
+        let raf = 0;
+        const actualizar = () => {
+            raf = 0;
+            if (!mapaVivo(map)) return;
+            for (const m of insigniasCultivoRef.current) {
+                const ll = m.getLngLat();
+                const a = map.project(ll);
+                const b = map.project([ll.lng + 10 / (111_320 * Math.cos((ll.lat * Math.PI) / 180)), ll.lat]);
+                const px = Math.hypot(b.x - a.x, b.y - a.y);
+                m.getElement().style.visibility = Number.isFinite(px) && px >= PX_POR_10M_INSIGNIA ? '' : 'hidden';
+            }
+        };
+        const pedir = () => { if (!raf) raf = requestAnimationFrame(actualizar); };
+        map.on('move', pedir);
+        pedir();
+        return () => { map.off('move', pedir); cancelAnimationFrame(raf); };
     }, [trazadoRiego]);
 
     // ── Arrastrar el equipo para reubicarlo ─────────────────────────────

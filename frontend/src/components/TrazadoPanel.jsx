@@ -330,7 +330,15 @@ const TrazadoPanel = ({
                     <AccionIcono
                         icono={moveOutline}
                         etiqueta="Editar el trazo: mover, rotar o ajustar la rejilla"
-                        disabled={!puedeCerrar}
+                        // SIEMPRE disponible con el trazo cerrado, también
+                        // si está donde no se puede: moverlo o rotarlo es
+                        // justo como se saca de ahí. Estaba atado a
+                        // `puedeCerrar` y un trazo sobre una calle quedaba
+                        // atrapado (reportado). Lo que no se puede es
+                        // DIMENSIONAR (el botón de al lado), y el backend lo
+                        // rechaza igual (409, gis/suelo_urbano.py): no hay
+                        // bypass por aquí.
+                        disabled={vertices.length < 3}
                         onClick={() => presentActionSheet({
                             header: 'Editar el trazo',
                             buttons: [

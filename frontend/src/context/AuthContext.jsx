@@ -16,6 +16,11 @@ const AuthContext = createContext(null);
 // que no hay nada que el servidor pueda contestar por él.
 const CLAVE_INVITADO = 'sesion-invitado';
 
+/** Quita la marca local de invitado (la sesión ya es de una cuenta). */
+function olvidarInvitado() {
+    try { localStorage.removeItem(CLAVE_INVITADO); } catch { /* modo privado */ }
+}
+
 // Roles con acceso al panel de Administración — ROLES_ADMIN se importa de
 // pages/data/perfil.data.js (derivado de ROLES[clave].administra), no se
 // vuelve a declarar aquí: antes esta lista vivía SOLO en este archivo y
@@ -147,9 +152,14 @@ export const AuthProvider = ({ children }) => {
         apiFetch('/api/auth/me')
             .then(({ user }) => {
                 if (!vigente()) return undefined;
-                if (actual?.tipo === 'invitado') {
+                // Manda el SERVIDOR, no la marca local: un invitado que se
+                // registró es ya una cuenta aunque la marca siguiera puesta
+                // (reportado: tras crear la cuenta y recargar, la app lo
+                // seguía tratando de invitado y le pedía "crea una cuenta").
+                if (user?.es_invitado) {
                     setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
                 } else {
+                    olvidarInvitado();
                     setSesion({ tipo: 'usuario', perfil: user });
                 }
                 return undefined;
@@ -235,6 +245,7 @@ export const AuthProvider = ({ children }) => {
                 method: 'POST',
                 body: JSON.stringify({ identificador: String(identificador || '').trim(), password, recordar }),
             });
+            olvidarInvitado();
             setSesion({ tipo: 'usuario', perfil: user });
             // Vuelve a armar el aviso de "sesión terminada": se dispara una
             // sola vez por sesión para no soltar cinco toasts cuando caen
@@ -282,6 +293,10 @@ export const AuthProvider = ({ children }) => {
                     acepta_datos: aceptaDatos === true,
                 }),
             });
+            // Si venía de invitado, su fila ES ahora la cuenta: la marca
+            // local de invitado sobra (con ella, al recargar volvía a ser
+            // invitado).
+            olvidarInvitado();
             setSesion({ tipo: 'usuario', perfil: user });
             avisoOk('Cuenta creada. Ya estás dentro.');
             return { ok: true };
@@ -304,8 +319,10 @@ export const AuthProvider = ({ children }) => {
     // (ProfilePage.jsx) — sin esto, el resto de la app (PreferenciasMenu.jsx,
     // el chip de rol) seguiría mostrando los datos de antes de guardar
     // hasta la próxima recarga.
+    // También al INVITADO: tiene fila en el servidor, y lo que guarde (su
+    // ubicación, su decisión de compartirla) pasa a su cuenta al registrarse.
     const actualizarPerfil = useCallback((user) => {
-        setSesion((s) => (s?.tipo === 'usuario' ? { ...s, perfil: user } : s));
+        setSesion((s) => (s ? { ...s, perfil: user } : s));
     }, []);
 
     /**
@@ -463,6 +480,12 @@ export const AuthProvider = ({ children }) => {
         sesion,
         cargandoSesion,
         perfil: sesion?.tipo === 'usuario' ? sesion.perfil : null,
+        // El perfil de CUALQUIER sesión, invitado incluido. `perfil` es solo
+        // el de una cuenta (muchas pantallas lo leen como "tiene cuenta");
+        // esto es para lo que también vale sin ella: la ubicación, dónde abre
+        // el mapa. Sin él, el invitado nunca veía la pregunta de ubicación ni
+        // se le guardaba (su `perfil` es null).
+        perfilSesion: sesion?.perfil ?? null,
         autenticado: sesion?.tipo === 'usuario',
         esInvitado: sesion?.tipo === 'invitado',
         // Un invitado CON sesión de verdad contra el backend puede trazar su

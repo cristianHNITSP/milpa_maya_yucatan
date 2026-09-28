@@ -186,6 +186,20 @@ function normalizar(p) {
         // Un cálculo hecho y SIN GUARDAR que sigue valiendo (el backend lo
         // conserva). La tarjeta lo dice para que no parezca que se perdió.
         precalculoEn: p.precalculo_en ?? null,
+        // Sus cifras, para que la tarjeta no diga "Falta calcular" de una
+        // parcela ya calculada (el caso permanente del invitado, que no
+        // puede guardar).
+        precalculo: p.precalculo ? {
+            calculadoEn: p.precalculo.calculado_en ?? null,
+            costoMxn: p.precalculo.costo_total_mxn ?? null,
+            potenciaFvKwp: p.precalculo.potencia_fv_kwp ?? null,
+            deficitM3Dia: p.precalculo.deficit_m3_dia ?? null,
+        } : null,
+        // El dibujo del sistema MÁS NUEVO: el cálculo sin guardar si lo hay
+        // (guardar lo descarta, así que si existe es posterior), si no el
+        // guardado. Es el que enseñan el mapa grande y la miniatura; el
+        // detalle sigue leyendo `trazado` como "lo guardado".
+        trazadoVigente: p.precalculo?.trazado ?? p.trazado ?? null,
     };
 }
 

@@ -163,6 +163,13 @@ html {
     background-color: var(--tint-primary);
 }
 
+/* El embudo de "Qué ver" con su filtro ABIERTO: se queda pulsado, el mismo
+   relleno tintado que al tocarlo, para que se lea de dónde salió el menú. */
+.filtro-capas-ctrl--abierto button {
+    background-color: var(--tint-primary);
+    color: var(--ion-color-primary) !important;
+}
+
 /* Reducir movimiento: la transición se apaga, el color sigue cambiando. */
 @media (prefers-reduced-motion: reduce) {
     .maplibregl-ctrl-group button {
@@ -191,6 +198,46 @@ html {
    — en clara ya se ven bien. */
 html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
     filter: invert(1);
+}
+
+/* ── Brújula (MapView.jsx::NavegacionControl) ───────────────────────────────
+   Dibujo propio en vez del glifo de fábrica: norte en el rojo del tema, sur
+   en tinta, sobre un disco que es el suelo. El disco gira con el rumbo y se
+   inclina con perspectiva (topado a 50° en el JS): lo lejano se achica, que
+   es lo que hace la cámara. `html` delante para ganarle al `invert(1)` del
+   tema oscuro de arriba: estos colores ya son tokens y se adaptan solos. */
+html .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+    display: grid;
+    place-items: center;
+    background-image: none;
+    filter: none;
+    transform: perspective(2.75rem) rotateX(var(--brujula-inclinacion, 0deg)) rotateZ(var(--brujula-rumbo, 0deg));
+}
+
+.brujula {
+    width: 1.6rem;
+    height: 1.6rem;
+    overflow: visible;
+}
+
+.brujula__suelo {
+    fill: var(--tint-primary);
+    stroke: var(--ion-color-primary);
+    stroke-width: 1.25;
+}
+
+.brujula__norte {
+    fill: var(--ion-color-danger);
+}
+
+.brujula__sur {
+    fill: var(--text-secondary);
+}
+
+.brujula__eje {
+    fill: var(--surface-raised);
+    stroke: var(--text-secondary);
+    stroke-width: 1;
 }
 
 /* ── Anclaje al borde inferior ───────────────────────────────────────────── */
@@ -431,13 +478,14 @@ html.armazon-ancho .maplibregl-ctrl-top-left .buscador-ctrl {
     color: var(--text-secondary);
 }
 
-/* Las dos esquinas que hacen algo distinto se tiñen de ámbar, el mismo color
-   del cordón del trazado, para que se lean como parte de él. */
+/* Las dos esquinas que hacen algo distinto llevan el FILO del lindero
+   (--map-dibujo-filo), para que se lean como parte de él. El núcleo del
+   lindero es claro, igual que la pastilla: un aro de ese color no se vería. */
 .vertice-rotulo--primero,
 .vertice-rotulo--ultimo {
     background: rgba(255, 252, 245, 0.97);
     box-shadow:
-        0 0 0 1.5px var(--map-dibujo, #d0368a),
+        0 0 0 1.5px var(--map-dibujo-filo, #1e2a2e),
         0 1px 4px rgb(0 0 0 / 35%);
 }
 
@@ -464,14 +512,14 @@ html.ios .vertice-rotulo {
         0 1px 3px rgb(0 0 0 / 22%);
 }
 
-/* Las dos esquinas que hacen algo distinto se tiñen del ámbar del cordón.
+/* Las dos esquinas que hacen algo distinto se tiñen del filo del lindero.
    Tinte en el propio vidrio, no un anillo de 1.5px alrededor: el anillo era un
    contorno de Material. */
 html.ios .vertice-rotulo--primero,
 html.ios .vertice-rotulo--ultimo {
-    background: color-mix(in srgb, var(--map-dibujo, #d0368a) 22%, var(--surface-glass));
+    background: color-mix(in srgb, var(--map-dibujo-filo, #1e2a2e) 12%, var(--surface-glass));
     box-shadow:
-        inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo, #d0368a) 55%, transparent),
+        inset 0 0 0 0.5px color-mix(in srgb, var(--map-dibujo-filo, #1e2a2e) 55%, transparent),
         0 1px 3px rgb(0 0 0 / 22%);
 }
 

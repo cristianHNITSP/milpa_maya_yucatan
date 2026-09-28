@@ -27,7 +27,23 @@
  * contenido real vuelve a alcanzar o subes. Si lo nuevo es de verdad más
  * corto, al final queda aire hasta que subas: la pantalla nunca se mueve
  * sola.
+ *
+ * ── Salvo cuando ES otra pantalla ────────────────────────────────────────
+ * Conservar el sitio es lo correcto al cambiar de pestaña o de filtro, que
+ * son la MISMA pantalla con otro contenido. Un paso de un asistente no: es
+ * una pantalla nueva y se lee desde arriba. Sin distinguirlo, el paso 4 del
+ * alta heredaba el desplazamiento del 3 (mucho más largo) y lo único a la
+ * vista era el espaciador: pantalla en blanco hasta volver atrás y adelante,
+ * o "aparezco hasta abajo" (reportado con capturas). Quien navega dentro
+ * del mismo contenedor lo dice con `pantallaNueva(contenido)`.
  */
+const REINICIAR = 'ancla-scroll:pantalla-nueva';
+
+/** Lo que hay en `contenido` (un `ion-content`) es otra pantalla: quita el
+ *  espaciador, olvida la posición y sube al principio. */
+export function pantallaNueva(contenido) {
+    contenido?.dispatchEvent(new CustomEvent(REINICIAR));
+}
 const anclados = new WeakSet();
 
 function anclar(contenido) {
@@ -89,6 +105,14 @@ function anclar(contenido) {
             else if (falta < altoEspaciador()) poner(falta);
         };
 
+        const reiniciar = () => {
+            poner(0);
+            caja.scrollTop = 0;
+            ultimo = 0;
+            topeVisto = topeNatural();
+        };
+        contenido.addEventListener(REINICIAR, reiniciar);
+
         const ro = new ResizeObserver(alCambiar);
         const observar = () => {
             // El espaciador, siempre el ÚLTIMO: si React añade un hijo al
@@ -108,6 +132,7 @@ function anclar(contenido) {
             ro.disconnect();
             mo.disconnect();
             caja.removeEventListener('scroll', alDesplazar);
+            contenido.removeEventListener(REINICIAR, reiniciar);
             espaciador?.remove();
             espaciador = null;
             anclados.delete(contenido);

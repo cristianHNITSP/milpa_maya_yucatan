@@ -66,7 +66,7 @@ function gota(ctx, color) {
  */
 export function registrarIconoParcela(map, grupo, color, onIconoListo) {
     const id = idIconoParcela(grupo);
-    if (!map || map.hasImage?.(id)) return id;
+    if (!map?.style || map.hasImage?.(id)) return id;
 
     const lienzo = document.createElement('canvas');
     lienzo.width = lienzo.height = LADO;
@@ -74,6 +74,11 @@ export function registrarIconoParcela(map, grupo, color, onIconoListo) {
     const { c, cy, r } = gota(ctx, color);
 
     const entregar = () => {
+        // Asíncrono (espera al glifo): el mapa pudo desmontarse o cambiar de
+        // estilo mientras tanto, y `hasImage` sobre un mapa sin estilo lanza
+        // ("Cannot read properties of undefined (reading 'getImage')", visto
+        // al salir del mapa con los iconos todavía cargando).
+        if (!map.style) return;
         const { data } = ctx.getImageData(0, 0, LADO, LADO);
         if (map.hasImage?.(id)) return;
         map.addImage(id, { width: LADO, height: LADO, data }, { pixelRatio: 2 });
@@ -98,7 +103,7 @@ export function registrarIconoParcela(map, grupo, color, onIconoListo) {
 /** Al cambiar de estilo MapLibre tira sus imágenes: hay que volver a
  *  registrarlas. Esto las quita para que el siguiente registro no choque. */
 export function quitarIconosParcela(map) {
-    if (!map) return;
+    if (!map?.style) return;
     for (const grupo of Object.keys(GLIFO)) {
         const id = idIconoParcela(grupo);
         if (map.hasImage?.(id)) map.removeImage(id);

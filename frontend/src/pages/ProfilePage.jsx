@@ -649,8 +649,8 @@ const ProfilePage = () => {
         return (
             <AppLayout title="Mi perfil" search={false}>
                 <RequiereCuenta
-                    titulo="Entraste sin cuenta"
-                    mensaje="Tu perfil guarda tus datos, tu municipio y tus parcelas. Entra con tu cuenta para verlo."
+                    titulo="Entraste como invitado"
+                    mensaje="Tu perfil guarda tus datos, tu municipio y tus parcelas. Crea tu cuenta y lo que ya hiciste se queda contigo."
                 />
             </AppLayout>
         );

@@ -37,6 +37,8 @@ import {
 import { avisoOk, avisoError } from '../utils/avisos';
 import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import { vistaDeProyecto } from '../utils/parcelasGuardadas';
+import { useAuth } from '../context/AuthContext';
+import { pedirRegistro } from '../utils/accesoInicial';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
 import IconoCultivo from './IconoCultivo';
@@ -141,6 +143,18 @@ const MecateCard = ({
     // está pidiendo ver (guardada antes de este cambio, o sin pedirlo).
     const { escenario: vistaEscenario } = useEscenario() ?? {};
     const vista = vistaDeProyecto(propuesta, vistaEscenario);
+    // ── Un cálculo hecho y SIN GUARDAR manda sobre lo guardado ─────────
+    //
+    // Es el más nuevo (guardar lo descarta) y es lo que enseñan el detalle
+    // y el mapa grande. La tarjeta decía "Falta calcular" junto a "Tienes
+    // un cálculo sin guardar": las dos cosas a la vez, y la primera falsa.
+    // Y al invitado le pedía "ábrelo para guardarlo", algo que no puede
+    // hacer sin cuenta (reportado con captura).
+    const pre = parcela.precalculo;
+    const { esInvitado } = useAuth() ?? {};
+    const fechaPre = pre?.calculadoEn
+        ? new Date(pre.calculadoEn).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
+        : null;
 
     // Mismo mecanismo que "Marcar parcela" (utils/parcelasGuardadas.js): deja
     // la parcela en una bandera de un solo uso y navega al Mapa, que la
@@ -566,13 +580,45 @@ const MecateCard = ({
                 {/* La propuesta puede NO existir: una parcela recién trazada
                     nace medida pero sin dimensionar. Leer `propuesta.*` a
                     pelo dejaba la pantalla ENTERA en blanco. */}
-                {parcela.precalculoEn && (
-                    <Nota icono={calculatorOutline} color="warning" titulo="Tienes un cálculo sin guardar">
-                        Del {new Date(parcela.precalculoEn).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}.
-                        Ábrelo en «Ver más información» para guardarlo.
-                    </Nota>
-                )}
-                {propuestaVigente ? (
+                {pre ? (
+                    <>
+                        {esInvitado ? (
+                            <Nota icono={calculatorOutline} color="primary" titulo="Tu cálculo está listo">
+                                {fechaPre && `Del ${fechaPre}. `}Genera tu documento en «Ver más información».
+                                Para guardarlo y volver a él cuando quieras, crea una cuenta: se queda
+                                todo tal como está.
+                                <span className="mc-nota__accion">
+                                    <Boton variante="claro" tam="sm" onClick={(e) => { e.stopPropagation(); pedirRegistro(); }}>Crear mi cuenta</Boton>
+                                </span>
+                            </Nota>
+                        ) : (
+                            <Nota icono={calculatorOutline} color="warning" titulo="Cálculo sin guardar">
+                                {fechaPre && `Del ${fechaPre}. `}Guárdalo en «Ver más información» para
+                                que quede como la propuesta de esta parcela.
+                            </Nota>
+                        )}
+                        <div className="mc-cifras">
+                            <Cifra rotulo="Potencia FV" valor={pre.potenciaFvKwp} unidad="kWp" />
+                            <Cifra
+                                rotulo="Agua al día"
+                                valor={pre.deficitM3Dia ? Math.round(pre.deficitM3Dia * 10) / 10 : null}
+                                unidad="m³"
+                                vacio={<span className="mc-cifra__falta">no sale</span>}
+                            />
+                        </div>
+                        <div className="mc-pie">
+                            <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
+                            <span className="mc-pie__texto">
+                                {pre.costoMxn != null ? (
+                                    <><strong className="mono">${pre.costoMxn.toLocaleString('es-MX')}</strong> MXN <span className="mc-tenue">aprox.</span></>
+                                ) : (
+                                    <span className="mc-tenue">Sin costo estimado</span>
+                                )}
+                            </span>
+                            {verMas}
+                        </div>
+                    </>
+                ) : propuestaVigente ? (
                     <>
                         {/* El MOTOR cambió después de este cálculo (distinto
                             de `obsoleta`, que es "cambió el terreno"): mismo

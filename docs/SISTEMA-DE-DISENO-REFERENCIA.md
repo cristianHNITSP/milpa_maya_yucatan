@@ -1009,18 +1009,18 @@ se usa `IonToast`, `useIonToast` ni `toastController`.
 - **Por encima de todo:** el contenedor va en un portal a `body`, fuera de
   `ion-app`, así que se ve sobre los modales (que viven dentro de `ion-app`
   con z-index 20000+).
-- **Dónde salen — lo decide la PANTALLA, no la plataforma**
-  (`components/ui/AvisosTrabajo.jsx`): con el **mapa grande** a la vista y
-  nada encima, **abajo al centro**; en todo lo demás, **arriba al centro**.
-  El motivo: en el mapa la mitad de arriba es donde está lo que se mira y
-  abajo solo hay terreno; en una pantalla de listas o formularios es al revés
-  — abajo están los botones y el teclado, y un aviso encima del botón que
-  acabas de pulsar tapa justo lo que confirma.
-  La señal es `utils/mapaAbierto.js::onCambioMapaPrincipal`, y las **dos**
-  condiciones importan: que MapPage esté a la vista Y que no haya otro mapa
-  registrado. Un modal con mapa dentro NO cuenta como "el map view" — tiene
-  sus propios botones abajo. Ese caso mixto (el detalle de una parcela
-  abierto encima del mapa) tapaba "Guardar la propuesta".
+- **Dónde salen: SIEMPRE arriba al centro**, en toda la app, también sobre el
+  mapa grande (`components/ui/AvisosTrabajo.jsx`). Antes salían abajo en el
+  mapa y arriba en lo demás, decidido por contexto y recolocado al abrir o
+  cerrar un modal; que el aviso cambiara de lado según la pantalla se leía
+  como inconsistente. Pedido explícito: "todos en el top".
+- **Sólidos e invertidos** (`theme/sileo-simdes.css`): la "superficie
+  inversa" de Material — tinta oscura de la marca en claro y superficie clara
+  en oscuro y deep. La superficie mate de las losetas, casi del tono de la
+  página, no se despegaba del fondo. Sin bloque por tema: Ionic intercambia
+  `--ion-color-dark`/`--ion-color-light` en las paletas oscuras, así que
+  "fondo = dark, tinta = light" ya es la inversa en todas; los tonos de estado
+  se mezclan con la tinta para quedar legibles sobre cualquiera de las dos.
 - **Las esquinas, las de la app**: Sileo dibuja la píldora con 16 px de radio
   sobre 40 de alto, casi una cápsula. En la piel **Material (Android y
   escritorio) va a 8** — `--radius-sm`, el mismo radio que las tarjetas y los
@@ -1097,13 +1097,21 @@ cuenta.
   clase de `<html>` reaplica hillshade, marcador y botones de capa cuando el
   usuario alterna claro/oscuro (MapLibre ya construyó el estilo con los valores
   viejos).
-- **Trazado de parcela: `--map-dibujo` (ámbar mate).** No reutiliza
-  `--map-marker`: en una parcela ya trazada conviven el punto elegido y el
-  contorno, y con el mismo color el contorno se leía como una mancha del
-  marcador. El ámbar es el único tono de la paleta que contrasta a la vez con
-  el verde oscuro de selva y con el claro de milpa en descanso, que son los dos
-  fondos sobre los que se traza. Cuando el anillo se cruza a sí mismo pasa a
-  `--ion-color-danger`, que aquí sí es semántico: el trazo está mal.
+- **Lindero de parcela: `--map-dibujo` CLARO con filo `--map-dibujo-filo`
+  OSCURO** (`--ion-color-light`/`--ion-color-dark` de la paleta). Es la línea
+  catastral: el núcleo claro se lee sobre dosel y foto oscura, el filo sobre
+  suelo claro y la Ciudad 3D. Descartados por historial: ámbar (= maíz), azul
+  (= tubería), magenta (= el rojo de "prohibido"), verde y amarillo (pedido).
+  El ROJO queda reservado a lo que no se puede: trazo que se cruza, que pisa
+  otra parcela o la ciudad.
+- **Zona prohibida (`dibujo-conflicto`):** el validador del backend
+  (`gis/suelo_urbano.py`) devuelve TODOS los motivos como piezas con altura.
+  A ras de suelo (calzada, zona histórica, mancha urbana), malla rayada roja
+  que parpadea a saltos (~0.55 s, no una animación continua; quieta con
+  "reducir movimiento"); edificios e infraestructura, levantados en rojo a su
+  altura, porque en la Ciudad 3D su propio volumen tapaba el rojo del suelo.
+  Un trazo en zona prohibida SE PUEDE mover, rotar y ajustar (así se saca de
+  ahí); lo que no se puede es dimensionar, y el backend lo rechaza igual.
 - Mini-mapa en card: `interactive={false}`, altura fija, sin controles.
 - La atribución de MapLibre **no se oculta** (requisito de licencia); se estiliza
   con `--text-subtle`.
@@ -1596,7 +1604,7 @@ cargas y esqueletos. Nada de *liquid glass*, nada de fondos animados.
 | Saludo | `BlurText` | |
 | Retroalimentación de un toque | `ClickSpark` (`data-chispa`) | Un lienzo global |
 | Estado vacío | `ListaVacia` (con `Waves`) | |
-| Avisos (toasts) | **Sileo** (`components/ui/AvisosTrabajo.jsx`, `theme/sileo-simdes.css`) | Pedido explícito: se quedan en Sileo, con la piel del kit (superficie mate, filo claro, radio 14) |
+| Avisos (toasts) | **Sileo** (`components/ui/AvisosTrabajo.jsx`, `theme/sileo-simdes.css`) | Pedido explícito: se quedan en Sileo. Sólidos e invertidos, siempre arriba, radio 14 (§9.1) |
 
 ### 16.2 Distribución
 
@@ -1815,6 +1823,22 @@ responde a un gesto).
   no tenga punto; su "Ahora no" cierra solo esta visita. El "No, gracias" de
   la hoja del mapa lo calla también (decidido con el usuario: banner y hoja,
   y el "no" firme es el de la hoja).
+- Vale también para el **invitado** (`perfilSesion` en AuthContext; `perfil`
+  es solo el de una cuenta): tiene fila en el servidor, y su punto y su
+  decisión pasan a su cuenta al registrarse.
+
+#### Invitado
+
+- Se llama **"Invitado"**, no "Sin cuenta": sí tiene sesión, con sus
+  parcelas y sus cálculos; lo que no tiene es una cuenta que los conserve.
+- A un invitado **nunca se le pide "guardar"**: no puede. Su cálculo se
+  presenta como "Tu cálculo está listo", con su documento a mano y **"Crear
+  mi cuenta"** para conservarlo. Tarjeta, detalle y mapa grande enseñan el
+  cálculo más nuevo aunque no esté guardado (el precálculo manda sobre lo
+  guardado: guardar lo descarta, así que si existe es posterior).
+- Crear la cuenta se ofrece CON la sesión puesta (`pedirRegistro`): su fila
+  se convierte en la cuenta y todo se queda. **"Salir"** y **"Ya tengo
+  cuenta"** dicen antes que lo hecho como invitado ya no se podrá recuperar.
 
 #### Cabecera y panel (§16, decidido con el usuario)
 

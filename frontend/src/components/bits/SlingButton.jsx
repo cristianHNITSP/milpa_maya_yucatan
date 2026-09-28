@@ -387,7 +387,7 @@ export default function SlingButton({
         </button>
       </motion.span>
       <span id={hintId} className="sling-button__sr">
-        Press Enter to send, or drag away and release.
+        Pulsa Intro para enviarlo, o arrástralo hacia atrás y suéltalo.
       </span>
     </span>
   );

@@ -1,6 +1,5 @@
 import { createElement } from 'react';
 import { sileo } from 'sileo';
-import { mostrarAvisoSileo } from './mapaAbierto';
 
 let idEspera = 0;
 
@@ -29,10 +28,9 @@ export function crearAvisoDeEspera({ cargando, esperaMs = 1200 }) {
             if (temporizador || id) return;
             temporizador = setTimeout(() => {
                 temporizador = 0;
-                // Con id y `data-aviso-id` propios, como los de avisos.js:
-                // así se recoloca si se abre o cierra un modal mientras espera.
+                // Con id y `data-aviso-id` propios, como los de avisos.js.
                 const propio = `espera-${++idEspera}`;
-                id = mostrarAvisoSileo({
+                id = sileo.show({
                     id: propio,
                     type: 'loading',
                     title: createElement('span', { 'data-aviso-id': propio }, cargando),

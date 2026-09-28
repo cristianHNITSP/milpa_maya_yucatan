@@ -255,7 +255,8 @@ const PreferenciasMenu = () => {
     const { esInvitado, perfil } = useAuth();
     const confirmLogout = useLogoutConfirm();
     const rol = perfil ? (ROLES[perfil.rol] ?? { label: perfil.rol, tono: 'medium' }) : null;
-    const mostrarRol = perfil && perfil.rol !== 'agricultor';
+    // Al invitado no: su nombre YA dice "Invitado" y la pastilla lo repetía.
+    const mostrarRol = perfil && !esInvitado && perfil.rol !== 'agricultor';
 
     const confirmarRestablecer = () =>
         presentAlert({
@@ -325,10 +326,13 @@ const PreferenciasMenu = () => {
                         <Avatar perfil={perfil} invitado={esInvitado} tam={52} />
                         <span className="prefs-cuenta__datos">
                             <span className="prefs-cuenta__nombre">
-                                {esInvitado ? 'Sin cuenta' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`.trim()}
+                                {/* "Invitado", no "Sin cuenta": SÍ tiene una sesión, con sus
+                                    parcelas y sus cálculos; lo que no tiene es una cuenta que
+                                    los conserve (reportado). */}
+                                {esInvitado ? 'Invitado' : `${perfil?.nombre ?? ''} ${perfil?.apellido_paterno ?? ''}`.trim()}
                             </span>
                             <span className="prefs-cuenta__correo">
-                                {esInvitado ? 'Entra con tu cuenta para ver tu perfil y tus parcelas' : perfil?.email}
+                                {esInvitado ? 'Crea tu cuenta para conservar tus parcelas y cálculos' : perfil?.email}
                             </span>
                             {mostrarRol && (
                                 <Pastilla className={`chip-tint chip-tint--${rol.tono} prefs-cuenta__rol`}>{rol.label}</Pastilla>

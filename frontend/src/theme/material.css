@@ -380,7 +380,7 @@ html.md .vertice-rotulo {
    propia superficie con el color de estado. */
 html.md .vertice-rotulo--primero,
 html.md .vertice-rotulo--ultimo {
-    background: color-mix(in srgb, var(--map-dibujo, #d0368a) 20%, var(--surface-solid));
+    background: color-mix(in srgb, var(--map-dibujo-filo, #1e2a2e) 12%, var(--surface-solid));
     box-shadow: var(--shadow-sm);
 }
 

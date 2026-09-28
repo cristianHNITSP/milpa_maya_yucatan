@@ -20,7 +20,7 @@
 const SUELO = new Set([
     'contornos-parcelas-relleno', 'contornos-parcelas-linea',
     'celdas-relleno', 'celdas-borde', 'celda-foco-relleno', 'celda-foco', 'rejilla-mecates',
-    'dibujo-relleno', 'dibujo-linea-plana',
+    'dibujo-relleno', 'dibujo-linea-filo', 'dibujo-linea-plana',
     'riego-lineas-halo', 'riego-lineas', 'riego-zona-equipo', 'riego-zona-equipo-filo',
     'riego-cableado-halo', 'riego-cableado', 'riego-tuberia', 'riego-tuberia-ejemplo',
 ]);

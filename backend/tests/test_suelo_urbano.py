@@ -66,13 +66,29 @@ def test_casos_reales(app):
         assert conflicto_suelo(CAMPO) is None
         assert _fraccion_construida(CENTRO_MERIDA) > 0.9
         assert _fraccion_construida(CAMPO) < 0.1
-        # Las zonas en conflicto vuelven en lon/lat, dentro de la parcela.
-        # (from_geojson de GEOS: el constructor de MultiPolygon de shapely
-        # revienta en este entorno, ver gis/suelo_urbano.py::_unir.)
+        # Las zonas en conflicto vuelven en lon/lat. La calzada, recortada a
+        # la parcela. (from_geojson de GEOS: el constructor de MultiPolygon
+        # de shapely revienta en este entorno, ver gis/suelo_urbano.py::_unir.)
         import json
 
         from shapely import from_geojson
-        assert from_geojson(json.dumps(via["zonas"])).within(CRUCE_PROGRESO.buffer(1e-6))
+        [calzada] = [f for f in via["zonas"]["features"] if f["properties"]["motivo"] == "via"]
+        assert from_geojson(json.dumps(calzada["geometry"])).within(CRUCE_PROGRESO.buffer(1e-6))
+
+
+def test_se_reportan_todos_los_motivos_y_los_edificios_con_su_altura(app):
+    """Antes se paraba en la primera calle: los edificios que también pisaba
+    ni se buscaban ni se pintaban. Y un edificio vuelve ENTERO y con su
+    altura, para levantarlo en rojo sobre la Ciudad 3D (en el suelo, su
+    propio volumen tapaba el rojo)."""
+    _con_datos(app)
+    from app.gis.suelo_urbano import conflicto_suelo
+    with app.app_context():
+        c = conflicto_suelo(CENTRO_MERIDA)
+    assert c["motivo"] == "via" and {"via", "edificio", "urbano"} <= set(c["motivos"])
+    assert "edificios" in c["texto"] and "Calle" in c["texto"]
+    edificios = [f for f in c["zonas"]["features"] if f["properties"]["motivo"] == "edificio"]
+    assert len(edificios) > 5 and all(f["properties"]["altura_m"] > 0 for f in edificios)
 
 
 def test_una_calle_que_solo_pasa_cerca_no_bloquea(app):

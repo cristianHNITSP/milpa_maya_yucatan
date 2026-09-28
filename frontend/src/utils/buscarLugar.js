@@ -198,16 +198,54 @@ async function buscarMunicipios(query, limite) {
 // buscarLugar) es lo que evita eso.
 const PHOTON_LIMITE_CRUDO = 25;
 
+// Photon es un servicio público y lento: medido desde aquí, 3-8.5 s por
+// consulta ("Mérida" 3.6 s, "Kanasín" 8.6 s). Reportado: "ese menú a veces
+// tarda demasiado en buscar algo". Tres cosas:
+//   · un TOPE de espera: pasado, se queda con lo local en vez de girar;
+//   · una CACHÉ por consulta: borrar una letra y volver a escribirla no vuelve
+//     a pagar la espera (y el mismo lugar se busca seguido);
+//   · lo local se enseña ANTES (ver `alAvance` en `buscarLugar`).
+const PHOTON_TOPE_MS = 5000;
+const cachePhoton = new Map(); // consulta normalizada -> resultados
+const CACHE_PHOTON_MAX = 60;
+
+async function buscarLugaresLocales(query, signal) {
+    try {
+        const res = await fetch(`${GIS_BASE}/lugares?q=${encodeURIComponent(query)}`, { signal });
+        if (!res.ok) return [];
+        return (await res.json()).map((l) => ({
+            tipo: 'lugar', nombre: l.nombre, municipio: l.municipio ?? null, lng: l.lng, lat: l.lat,
+        }));
+    } catch {
+        return []; // sin red o cancelada: quedan los municipios y Photon
+    }
+}
+
 async function buscarPhoton(query, signal) {
+    const clave = normalizar(query);
+    if (cachePhoton.has(clave)) return cachePhoton.get(clave);
+    const r = await buscarPhotonRed(query, signal);
+    // Solo lo que sí respondió: un fallo o un tope no se recuerda como "nada".
+    if (r !== null) {
+        cachePhoton.set(clave, r);
+        if (cachePhoton.size > CACHE_PHOTON_MAX) cachePhoton.delete(cachePhoton.keys().next().value);
+    }
+    return r;
+}
+
+async function buscarPhotonRed(query, signal) {
     const { lonMin, lonMax, latMin, latMax } = BBOX_YUCATAN;
     const params = new URLSearchParams({
         q: query,
         bbox: `${lonMin},${latMin},${lonMax},${latMax}`,
         limit: String(PHOTON_LIMITE_CRUDO),
     });
+    // La cancelación del modal (se escribió otra letra) Y el tope de espera.
+    const tope = AbortSignal.timeout?.(PHOTON_TOPE_MS);
+    const senal = signal && tope && AbortSignal.any ? AbortSignal.any([signal, tope]) : (signal ?? tope);
     try {
-        const res = await fetch(`${PHOTON_URL}?${params}`, { signal, headers: { Accept: 'application/json' } });
-        if (!res.ok) return [];
+        const res = await fetch(`${PHOTON_URL}?${params}`, { signal: senal, headers: { Accept: 'application/json' } });
+        if (!res.ok) return null;
         const { features } = await res.json();
         return (features ?? [])
             // Photon a veces trae un feature sin `name` (p. ej. un punto de
@@ -221,7 +259,7 @@ async function buscarPhoton(query, signal) {
                 lat: f.geometry.coordinates[1],
             }));
     } catch {
-        return []; // sin red, o la petición se canceló: no hay resultados de esta fuente
+        return null; // sin red, tope o cancelación: sin resultados de esta fuente
     }
 }
 
@@ -265,7 +303,12 @@ function comoCoordenada(texto) {
     return null;
 }
 
-export async function buscarLugar(query, signal, limite = 10) {
+/**
+ * `alAvance(lista)`, si se pasa, recibe los resultados LOCALES en cuanto
+ * están (municipios, instantáneos) — antes de esperar a Photon, que tarda
+ * segundos. La promesa devuelve la lista completa.
+ */
+export async function buscarLugar(query, signal, limite = 10, { alAvance } = {}) {
     const texto = query.trim();
     if (texto.length < 2) return [];
 
@@ -282,8 +325,23 @@ export async function buscarLugar(query, signal, limite = 10) {
         }];
     }
 
-    const locales = await buscarMunicipios(texto, limite);
-    if (locales.length >= limite) return locales;
+    const municipios = await buscarMunicipios(texto, limite);
+    if (municipios.length >= limite) return municipios;
+    alAvance?.(municipios);
+
+    // Pueblos, comisarías y colonias: el índice local del backend
+    // (backend/app/gis/lugares.py, los rótulos del mapa). Milisegundos, no
+    // los 3-8 s de Photon.
+    const locales = [...municipios];
+    const nombresYaVistos = new Set(municipios.map((m) => normalizar(m.nombre)));
+    for (const r of await buscarLugaresLocales(texto, signal)) {
+        const n = normalizar(r.nombre);
+        if (nombresYaVistos.has(n) && !r.municipio) continue;
+        nombresYaVistos.add(n);
+        locales.push(r);
+        if (locales.length >= limite) return locales;
+    }
+    alAvance?.(locales);
 
     // Photon se pide COMPLETO (PHOTON_LIMITE_CRUDO, no `limite -
     // locales.length`) y se deduplica/recorta AQUÍ — ver el comentario junto
@@ -292,9 +350,8 @@ export async function buscarLugar(query, signal, limite = 10) {
     // de cada nombre normalizado es quedarse con la de mejor puntaje, no una
     // al azar.
     const photon = await buscarPhoton(texto, signal);
-    const nombresYaVistos = new Set(locales.map((m) => normalizar(m.nombre)));
     const extra = [];
-    for (const r of photon) {
+    for (const r of photon ?? []) {
         const n = normalizar(r.nombre);
         if (nombresYaVistos.has(n)) continue;
         nombresYaVistos.add(n);
@@ -302,5 +359,9 @@ export async function buscarLugar(query, signal, limite = 10) {
         if (locales.length + extra.length >= limite) break;
     }
 
-    return [...locales, ...extra];
+    const resultado = [...locales, ...extra];
+    // Photon no respondió (sin red o pasó el tope): la pantalla no debe decir
+    // "Sin resultados" si lo único que pasó es que el servicio externo tardó.
+    if (photon === null) resultado.incompleta = true;
+    return resultado;
 }

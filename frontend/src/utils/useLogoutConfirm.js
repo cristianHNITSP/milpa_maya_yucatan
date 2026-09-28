@@ -1,34 +1,38 @@
 import { useIonAlert } from '@ionic/react';
 import { useAuth } from '../context/AuthContext';
+import { pedirRegistro } from './accesoInicial';
 
-// Hook reutilizable: devuelve una función que muestra un diálogo de
-// confirmación nativo antes de cerrar sesión. Lo usan tanto el menú de
-// Opciones (AppHeader) como Preferencias.
+/**
+ * Salir, con la pregunta que toca a cada quien.
+ *
+ * El invitado NO pierde "solo la sesión": al salir se borra la cookie con la
+ * que se reanuda (auth/routes.py::logout, a propósito en un aparato
+ * compartido), así que sus parcelas y cálculos ya no se pueden recuperar.
+ * Antes se le preguntaba "¿Volver a la pantalla de acceso?", como si no
+ * hubiera nada en juego. Ahora se le dice qué se pierde y se le ofrece lo que
+ * lo evita: crear la cuenta CON la sesión puesta, que convierte esa misma
+ * fila en su cuenta (ver `register`).
+ */
 export const useLogoutConfirm = () => {
     const [presentAlert] = useIonAlert();
     const { cerrarSesion, esInvitado } = useAuth();
 
-    return () =>
-        presentAlert({
-            // La ACCIÓN se llama igual en los dos casos ("Salir"): lo que
-            // cambia es la CONSECUENCIA, que es lo que el aviso tiene que
-            // explicar. Con cuenta se pierde la sesión; de invitado no hay nada
-            // que perder, solo vuelves a la pantalla de acceso.
-            header: 'Salir',
-            message: esInvitado
-                ? '¿Volver a la pantalla de acceso?'
-                : '¿Seguro que quieres salir? Se cerrará tu sesión.',
-            buttons: [
-                { text: 'Cancelar', role: 'cancel' },
-                {
-                    text: 'Salir',
-                    role: 'destructive',
-                    // Con el backend conectado, aquí habrá que llamar antes a
-                    // `/api/auth/logout` para invalidar el jti en el
-                    // TokenBlocklist (ver CLAUDE.md); `cerrarSesion` solo borra
-                    // el estado del cliente.
-                    handler: () => cerrarSesion(),
-                },
-            ],
-        });
+    return () => presentAlert(esInvitado ? {
+        header: 'Salir del modo invitado',
+        message: 'Lo que hiciste como invitado (tus parcelas y tus cálculos) '
+            + 'ya no se podrá recuperar. Si creas una cuenta ahora, se queda todo '
+            + 'tal como está.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            { text: 'Crear mi cuenta', handler: () => pedirRegistro() },
+            { text: 'Salir', role: 'destructive', handler: () => cerrarSesion() },
+        ],
+    } : {
+        header: 'Salir',
+        message: '¿Seguro que quieres salir? Se cerrará tu sesión.',
+        buttons: [
+            { text: 'Cancelar', role: 'cancel' },
+            { text: 'Salir', role: 'destructive', handler: () => cerrarSesion() },
+        ],
+    });
 };

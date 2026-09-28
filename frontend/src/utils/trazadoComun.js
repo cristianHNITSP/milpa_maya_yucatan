@@ -60,8 +60,8 @@ export function distanciaAprox([lng1, lat1], [lng2, lat2]) {
     return Math.hypot(dx, dy);
 }
 
-/** De color hexadecimal (0xd0368a, como lo manda MapView) a [r, g, b]. */
+/** De color hexadecimal (0xf1f2ec, como lo manda MapView) a [r, g, b]. */
 export function aRgb(hex) {
-    const n = Number.isFinite(hex) ? hex : 0xd0368a;
+    const n = Number.isFinite(hex) ? hex : 0xf1f2ec;
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }

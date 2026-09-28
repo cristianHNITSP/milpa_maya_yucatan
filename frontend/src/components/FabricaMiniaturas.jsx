@@ -462,7 +462,7 @@ const FabricaMiniaturas = () => {
                 // con 18, una parcela de 0.16 ha no llegaba a llenar ni un
                 // cuarto del recuadro por mucho margen que se pusiera.
                 encuadreZoomMax={20}
-                trazadoRiego={parcela?.trazado ?? null}
+                trazadoRiego={parcela?.trazadoVigente ?? null}
                 // La instancia puede cambiar: en desarrollo React monta,
                 // desmonta y vuelve a montar, y el primer mapa llega a
                 // perder su contexto WebGL antes de cargar. Se guarda la

@@ -1,69 +1,105 @@
-/* El menú del filtro de capas (FiltroCapasMenu.jsx).
-   Ancho FIJO: las secciones son contenedores de consulta (`container-type:
-   inline-size`, bits/Seccion.css) y con ancho automático medirían cero. */
-ion-popover.filtro-capas {
-    --width: min(18rem, calc(100vw - 2rem));
-    /* --max-height: en línea, según el sitio junto al botón (FiltroCapasMenu.jsx). */
+/* "Qué ver" (FiltroCapasMenu.jsx): hoja en teléfono, popover en escritorio.
+   Superficie SÓLIDA en los dos: sobre el mapa, el vidrio translúcido dejaba
+   ver la foto y los rótulos a través de la lista (reportado). */
+
+/* ── Escritorio: el popover nativo, con su flecha ────────────────────────── */
+/* `html` delante: el tema iOS de los overlays (theme/ios-overlays.css) y el
+   de la app (overlays-bits.css) también pintan `ion-popover`; esta es LA
+   superficie del filtro y tiene que ganarles. `--background` y no
+   `::part(content)`: la flecha de Ionic se pinta con esa misma variable, y
+   así contenido y flecha son una sola pieza. */
+html ion-popover.filtro-capas {
+    --width: 20rem;
+    /* La superficie de la cabecera de las hojas (bits/Cabecera.css), para
+       que barra y lista sean UNA pieza; opaca. */
+    --background: var(--surface-raised);
+    /* Sobre la foto del mapa, sin sombra el borde de la caja se perdía. */
+    --box-shadow: 0 12px 40px -12px color-mix(in srgb, black 35%, transparent);
 }
 
-ion-popover.filtro-capas::part(content) {
-    background: var(--surface-solid);
-}
-
-/* La cabecera se queda arriba al desplazar: el menú se topa al sitio que hay
-   junto al botón y, con muchas filas, desplaza. Sin esto "Ver todo" se iba. */
-.filtro-capas__cabeza {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    background: var(--surface-solid);
+/* Solo el reparto del alto (cabecera fija, lista que se desplaza); forma,
+   radio y flecha son los de Ionic. */
+html ion-popover.filtro-capas::part(content) {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem 0.5rem;
+    flex-direction: column;
 }
 
-.filtro-capas__titulo {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--text-strong);
+/* Ionic React mete los hijos en un `div.ion-delegate-host` suelto: sin esto
+   crecía a su alto natural, la caja lo recortaba y la lista NO se desplazaba
+   (reportado). Así hereda el tope de la caja y el cuerpo es lo que se mueve. */
+html ion-popover.filtro-capas .ion-delegate-host {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
-ion-popover.filtro-capas .seccion {
+/* Solo la lista se desplaza; la cabecera queda arriba, fija y opaca. */
+.filtro-capas__cuerpo--popover {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.25rem 0;
+}
+
+/* ── Teléfono: la hoja ───────────────────────────────────────────────────── */
+ion-modal.filtro-capas-hoja ion-content {
+    --background: var(--surface-solid);
+}
+
+.filtro-capas__cuerpo {
+    padding-bottom: 0.5rem;
+}
+
+.filtro-capas__nota {
+    display: block;
+    padding: 0.25rem 1rem 0.5rem;
+}
+
+/* ── Las filas ───────────────────────────────────────────────────────────── */
+/* En la hoja, las tarjetas de sección de las demás hojas, OPACAS: sobre la
+   superficie del filtro, no un vidrio más encima de otro. */
+.filtro-capas-hoja .seccion {
     margin: 0 0.5rem 0.5rem;
+    background: var(--surface-raised);
 }
 
-/* Casilla, nombre y "Solo" SIEMPRE en una línea. El renglón genérico pide
-   12rem para el texto y, si no caben, baja las acciones a otra línea; en un
-   menú de 18rem eso partía unas filas sí y otras no según lo que midiera al
-   abrirse (visto en captura: "Solo" recortado en la primera apertura). */
-ion-popover.filtro-capas .renglon {
-    min-height: 44px;
+/* En el popover, lista PLANA como la de un popover de iOS: título de grupo
+   y renglones con su filete, sin tarjetas dentro de la caja (las tarjetas
+   dentro de otra caja eran lo que lo hacía ver hecho a mano). */
+ion-popover.filtro-capas .seccion {
+    margin: 0;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Nombre, "Solo" y el interruptor SIEMPRE en una línea: el renglón genérico
+   baja las acciones a otra línea si el texto no cabe, y en un menú angosto
+   eso partía unas filas sí y otras no. */
+.filtro-capas__fila.renglon {
+    min-height: 48px;
     flex-wrap: nowrap;
 }
 
-ion-popover.filtro-capas .renglon__cuerpo {
+.filtro-capas__fila .renglon__cuerpo {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-ion-popover.filtro-capas .renglon__texto {
-    min-width: 0;
-}
-
-ion-popover.filtro-capas .renglon__fin {
+.filtro-capas__fila .renglon__fin {
     flex: none;
-}
-
-.filtro-capas__nombre {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--text-primary);
+    flex-wrap: nowrap;
+    gap: 4px;
 }
 
 .filtro-capas__icono {
     display: inline-flex;
+}
+
+/* Capa apagada: el nombre en tono secundario, además del interruptor. */
+.filtro-capas__apagada {
+    color: var(--text-muted);
 }

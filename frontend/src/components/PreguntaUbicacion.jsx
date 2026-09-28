@@ -36,7 +36,8 @@ import './PreguntaUbicacion.css';
 const ESPERA_MS = 1400;
 
 export default function PreguntaUbicacion({ mapaListo, onPunto }) {
-    const { perfil, actualizarPerfil } = useAuth();
+    // Invitado incluido: su decisión y su punto pasan a su cuenta al registrarse.
+    const { perfilSesion: perfil, actualizarPerfil } = useAuth();
     const { isMobile } = useBreakpoint();
     const [abierta, setAbierta] = useState(false);
     const [trabajando, setTrabajando] = useState(false);

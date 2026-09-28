@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Hueso } from './LoadingSkeletons';
 import { IonModal, IonToolbar, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
 import Boton from './bits/Boton';
@@ -26,6 +26,7 @@ import GlideSelect, { Opcion } from './bits/GlideSelect';
 import Pastilla from './bits/Pastilla';
 import { Seccion, Renglon, Rotulo, Nota, Campo } from './bits/Seccion';
 import LatticeLoader from './bits/LatticeLoader';
+import { pantallaNueva } from '../utils/anclaScroll';
 
 // El catálogo de cultivos (con su color y su Kc) vive en utils/cultivos.js.
 // Los métodos de riego (con su aprovechamiento) vienen del mismo catálogo
@@ -166,6 +167,13 @@ const NuevaParcelaModal = ({
         return () => clearTimeout(t);
     }, [paso]);
     const pasoAsentado = pasoListo === paso;
+
+    // Cada paso es una pantalla nueva y empieza ARRIBA. Sin esto el ancla de
+    // scroll global (utils/anclaScroll.js), que conserva la posición al
+    // cambiar de pestaña, conservaba la del paso anterior: el 4 abría en
+    // blanco o "hasta abajo" (reportado). En el layout, antes de pintar.
+    const contenidoRef = useRef(null);
+    useLayoutEffect(() => { pantallaNueva(contenidoRef.current); }, [paso]);
 
     const [nombre, setNombre] = useState('');
     // Reparto de cultivos: clave de celda → nombre de cultivo (o SIN_USAR).
@@ -1148,7 +1156,7 @@ const NuevaParcelaModal = ({
                 />
             </Cabecera>
 
-            <IonContent>
+            <IonContent ref={contenidoRef}>
                 {/* Cada paso se MONTA solo al llegar a él. No es un `display:
                     none` sobre todo el árbol: el mini-mapa del paso 2 abre
                     conexiones y descarga teselas en cuanto existe, y ese

@@ -21,6 +21,12 @@
     vertical-align: middle;
 }
 
+/* Solo contorno: sin relleno, filo del borde normal. */
+.pastilla--contorno {
+    background: transparent;
+    border-color: var(--border);
+}
+
 .pastilla ion-icon {
     flex: none;
     font-size: 1.05em;

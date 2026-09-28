@@ -100,10 +100,20 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
             setBuscando(true);
             const controlador = new AbortController();
             abortRef.current = controlador;
-            const lista = await buscarLugar(consulta, controlador.signal);
+            // Lo local se enseña en cuanto está; lo de Photon se suma
+            // después (tarda segundos, ver utils/buscarLugar.js).
+            const lista = await buscarLugar(consulta, controlador.signal, undefined, {
+                // Siempre, aunque venga vacía: si no, quedaría a la vista la
+                // lista de la consulta ANTERIOR mientras llega Photon.
+                alAvance: (locales) => {
+                    if (!controlador.signal.aborted) setResultados(locales);
+                },
+            });
             if (controlador.signal.aborted) return; // se escribió otra letra mientras tanto
             setResultados(lista);
-            setSinResultados(lista.length === 0);
+            // `incompleta`: el buscador externo no respondió. Sin nada que
+            // enseñar, se dice eso, no "Sin resultados" (sería mentira).
+            setSinResultados(lista.length === 0 ? (lista.incompleta ? 'sin-respuesta' : true) : false);
             setBuscando(false);
         }, consulta.length < 2 ? 0 : DEBOUNCE_MS);
 
@@ -174,8 +184,11 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                         <Nota className="prefs-hint">Capital del estado</Nota>
                                     ) : r.tipo === 'municipio' ? (
                                         <Nota className="prefs-hint">Municipio</Nota>
-                                    ) : r.tipo === 'coordenadas' && (
+                                    ) : r.tipo === 'coordenadas' ? (
                                         <Nota className="prefs-hint">Coordenadas</Nota>
+                                    ) : r.municipio && (
+                                        // De qué municipio: hay varias "Papacal".
+                                        <Nota className="prefs-hint">{r.municipio}</Nota>
                                     )}
                                 </Rotulo>
                             </Renglon>
@@ -183,13 +196,9 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                     </Seccion>
                 )}
 
-                {buscando && (
-                    <div className="ion-text-center ion-padding">
-                        <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
-                    </div>
-                )}
-
-                {!buscando && resultados.length > 0 && (
+                {/* Lo que ya hay se enseña aunque siga buscando: los
+                    municipios son instantáneos y Photon tarda segundos. */}
+                {resultados.length > 0 && (
                     <Seccion>
                         {resultados.map((r, i) => (
                             <Renglon
@@ -224,9 +233,17 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                     </Seccion>
                 )}
 
+                {buscando && (
+                    <div className="ion-text-center ion-padding">
+                        <LatticeLoader soloGlifo cellSize={4} label="Cargando" />
+                    </div>
+                )}
+
                 {!buscando && sinResultados && (
                     <p className="ion-text-center ion-padding" style={{ color: 'var(--text-muted)' }}>
-                        Sin resultados para «{texto.trim()}»
+                        {sinResultados === 'sin-respuesta'
+                            ? 'El buscador de lugares no respondió a tiempo. Intenta de nuevo en un momento.'
+                            : <>Sin resultados para «{texto.trim()}»</>}
                     </p>
                 )}
             </IonContent>
