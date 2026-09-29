@@ -205,9 +205,45 @@ ion-menu ion-item:active::part(native) {
    `menu-content-open` al empezar el gesto y lo quita al terminar de cerrar;
    `menu-content-empuje` lo pone por el tipo. Radio fijo, no animado: así la
    esquina la recorta el compositor y no se repinta a cada cuadro del dedo. */
+/* El RECORTE va siempre puesto, no solo abierto: cambiar `overflow` al
+   empezar el gesto obligaba a maquetar la página entera en ese cuadro (el
+   tirón del arranque, medido abajo). `clip` y no `hidden`: recorta igual
+   pero no convierte el contenido en contenedor de scroll. A pantalla
+   completa, sin esquinas ni sombra, no se nota nada. */
+.menu-content-empuje {
+    overflow: clip;
+}
+
+/* Ionic, al abrir, CONGELA el scroll de todos los `ion-content` del
+   contenido (`.menu-content-open ion-content { --overflow: hidden }` en su
+   core.css): cambiar el `overflow` de cada página obliga a maquetarlas todas
+   en el cuadro en que empieza el gesto (el grueso del tirón medido abajo).
+   No hace falta: el contenido empujado ya no recibe el dedo (Ionic le pone
+   `pointer-events: none`), así que no se puede desplazar. Se deja como está. */
+.menu-content-empuje.menu-content-open ion-content {
+    --overflow: auto;
+}
+
+.menu-content-empuje.menu-content-open .ion-content-scroll-host {
+    overflow: auto;
+}
+
 .menu-content-empuje.menu-content-open {
+    overflow-y: clip;
+    /* Ionic le pone `cursor: pointer` al contenido abierto. Es HEREDADA y,
+       a diferencia de `pointer-events` (que Chrome propaga por una vía
+       rápida), obliga a recalcular el estilo de TODOS los elementos de la
+       app en el cuadro en que arranca el gesto: 63 ms con la CPU a ×4,
+       medido en la traza. En un teléfono no hay cursor que mostrar. El
+       `pointer-events: none` de Ionic se queda: es lo que deja que tocar la
+       franja empujada llegue al panel y lo cierre. */
+    cursor: auto;
+    /* Igual con su `touch-action: manipulation`: no es heredada, pero Chrome
+       calcula el `touch-action` EFECTIVO de cada elemento a partir del de su
+       padre, así que cambiarlo en la raíz también recalculaba el árbol
+       entero. Con `pointer-events: none` el contenido no recibe toques. */
+    touch-action: auto;
     border-radius: 28px 0 0 28px;
-    overflow: hidden;
     box-shadow: var(--shadow-lg);
     /* Opaca: la cabecera (bits/Cabecera) es transparente en reposo para
        fundirse con la página, y sin fondo aquí se veía el panel de DEBAJO
@@ -219,6 +255,21 @@ ion-menu ion-item:active::part(native) {
    encima y, con el paralaje, la taparía a medias). */
 ion-menu.cajon {
     z-index: 0;
+}
+
+/* ── Maquetado aunque esté cerrado ──────────────────────────────────────────
+   Ionic lo tiene en `display: none` mientras está cerrado y lo muestra al
+   confirmarse el gesto, midiéndolo en el acto: el navegador tenía que
+   maquetar el panel entero de Preferencias en ESE cuadro. Medido con la CPU
+   a ×4 (móvil de gama media): 151 ms, 108 de estilo y maquetación forzados
+   dentro del `touchmove` de Ionic — el tirón al empezar a abrir (reportado:
+   "la animación va con demasiados tirones"). Cerrado queda maquetado pero
+   INVISIBLE y sin atender toques (`visibility: hidden` hace las dos cosas y
+   lo saca también del lector de pantalla, igual que `display: none`). */
+ion-menu.cajon:not(.show-menu) {
+    display: block;
+    visibility: hidden;
+    pointer-events: none;
 }
 
 ion-menu.cajon::part(container) {

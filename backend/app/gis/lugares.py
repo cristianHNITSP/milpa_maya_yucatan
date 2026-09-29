@@ -23,13 +23,12 @@ y cada palabra de la consulta tiene que estar en el nombre, en cualquier
 orden. Entre muchos iguales ("oxxo"), primero el más cercano a lo que se
 mira (`cerca`).
 
-En memoria y no con ILIKE: medido, un LIKE sin índice sobre la tabla tarda
-~210 ms por tecla; aquí 10-30 ms, y el índice se rehace cada 6 h.
+En la base con un índice trigram (migración e3a9c1f7b5d2); ver la nota
+junto a `buscar_negocios`.
 """
 import math
 import os
 import threading
-import time
 import unicodedata
 from functools import lru_cache
 
@@ -186,99 +185,83 @@ def _buscar(q, limite, _version):
 
 
 # ── Negocios (gis.denue_negocio) ────────────────────────────────────────────
-
-TTL_NEGOCIOS_S = 6 * 3600
-_candado_negocios = threading.Lock()
-_negocios_idx = {"cargado": None, "filas": []}
-
-
-def _cargar_negocios():
-    """(compacto, palabras, nombre, municipio, actividad, lng, lat) por negocio.
-    ponytail: una copia por proceso de gunicorn (~20 MB); si la tabla crece
-    mucho, índice trigram (pg_trgm) en la base en vez de esto."""
-    filas = db.session.execute(text(
-        "SELECT nombre, municipio, actividad, ST_X(punto), ST_Y(punto) FROM gis.denue_negocio"
-    )).all()
-    salida = []
-    for nombre, municipio, actividad, lng, lat in filas:
-        # El 95 % es ASCII puro: sin pasar por unicodedata (0.55 s → 0.1 s).
-        n = " ".join(nombre.lower().split()) if nombre.isascii() else normalizar(nombre)
-        salida.append((n.replace(" ", ""), tuple(n.split()), nombre, municipio, actividad,
-                       round(lng, 6), round(lat, 6)))
-    return salida
-
-
-def _negocios():
-    with _candado_negocios:
-        cargado = _negocios_idx["cargado"]
-        if cargado is None or time.monotonic() - cargado > TTL_NEGOCIOS_S:
-            try:
-                _negocios_idx["filas"] = _cargar_negocios()
-            except Exception:  # noqa: BLE001 — sin la tabla, el buscador sigue con lugares y Photon
-                current_app.logger.exception("lugares: no se pudo leer gis.denue_negocio")
-                db.session.rollback()
-            _negocios_idx["cargado"] = time.monotonic()
-            _coincidencias.cache_clear()
-        return _negocios_idx["filas"]
-
-
-def calentar(app):
-    """Arma los dos índices en segundo plano al arrancar cada proceso de
-    gunicorn (ver run.py): si no, la primera búsqueda de cada uno tardaba
-    2.5-3.3 s (medido) leyendo 146 mil negocios."""
-    def _trabajo():
-        with app.app_context():
-            try:
-                _lugares()
-                _negocios()
-            finally:
-                db.session.remove()
-    threading.Thread(target=_trabajo, name="calentar-buscador", daemon=True).start()
-
+#
+# En la BASE, no en memoria. La primera versión cargaba los 146 000 negocios
+# en cada proceso de gunicorn (~300 MB cada uno): en producción, con 4
+# procesos y 1 GiB de límite, el kernel mataba uno cada ~4 s (413 reinicios
+# en 35 min, un núcleo al 100 %). Ahora cada búsqueda es una consulta con el
+# índice trigram de `nombre_busqueda` (migración e3a9c1f7b5d2): milisegundos
+# y cero memoria por proceso.
 
 def _titulo(nombre):
     """El DENUE viene en MAYÚSCULAS; en la lista se lee mejor en tipo título."""
     return " ".join(p if len(p) <= 3 and "." in p else p.capitalize() for p in nombre.split())
 
 
-@lru_cache(maxsize=256)
-def _coincidencias(q):
-    """(puntuación, fila) de los negocios cuyo nombre contiene TODAS las
-    palabras de `q`. Puntuación en la misma escala que los lugares: exacto 0,
-    empieza por 0.5, alguna palabra empieza por 0.8, contiene 1."""
+def _like(fragmento):
+    """Escapa comodines de LIKE en un fragmento de la consulta."""
+    return fragmento.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@lru_cache(maxsize=512)
+def _consultar(q, limite, cerca):
     palabras = q.split()
     if len(q) < 3 or not palabras:
         return ()
     compacta = q.replace(" ", "")
-    # La palabra más larga filtra primero: la más rara, menos candidatos.
-    larga = max(palabras, key=len)
-    candidatos = [f for f in _negocios_idx["filas"] if larga in f[0]]
-    salida = []
-    for f in candidatos:
-        if not all(p in f[0] for p in palabras):
-            continue
-        if f[0] == compacta:
-            s = 0
-        elif f[0].startswith(compacta):
-            s = 0.5
-        elif any(w.startswith(palabras[0]) for w in f[1]):
-            s = 0.8
-        else:
-            s = 1
-        salida.append((s, f))
-    return tuple(salida)
+    # Cada palabra tiene que estar en el nombre (sin espacios, así "carwash"
+    # casa con "CAR WASH"), en cualquier orden. Las de 3+ letras usan el
+    # índice trigram; las más cortas solo filtran lo que ese ya encontró.
+    condiciones = []
+    params = {"compacta": compacta, "compacta_ini": _like(compacta) + "%",
+              "palabra0": "% " + _like(palabras[0]) + "%", "limite": limite}
+    for k, p in enumerate(palabras):
+        condiciones.append(f"nombre_busqueda LIKE :p{k}")
+        params[f"p{k}"] = "%" + _like(p) + "%"
+    # Misma escala que los lugares: exacto 0, empieza por 0.5, alguna palabra
+    # empieza por 0.8, contiene 1. Entre iguales, el más cercano a `cerca`.
+    orden_dist = "punto <-> ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)" if cerca else "nombre"
+    if cerca:
+        params["lng"], params["lat"] = cerca
+    filas = db.session.execute(text(f"""
+        SELECT nombre, municipio, actividad, ST_X(punto), ST_Y(punto),
+               CASE WHEN nombre_busqueda = :compacta THEN 0
+                    WHEN nombre_busqueda LIKE :compacta_ini THEN 0.5
+                    WHEN ' ' || nombre_norm LIKE :palabra0 THEN 0.8
+                    ELSE 1 END AS puntuacion
+        FROM gis.denue_negocio
+        WHERE {' AND '.join(condiciones)}
+        ORDER BY puntuacion, {orden_dist}
+        LIMIT :limite
+    """), params).all()
+    return tuple((float(s), {"nombre": _titulo(n), "clase": "negocio", "municipio": m,
+                             "actividad": a, "lng": round(x, 6), "lat": round(y, 6)})
+                 for n, m, a, x, y, s in filas)
 
 
 def buscar_negocios(q, limite=10, cerca=None):
-    """[(puntuación, negocio)] para la consulta ya normalizada `q`."""
-    _negocios()
-    hallados = _coincidencias(q)
-    if cerca:
-        lng0, lat0 = cerca
-        kx = math.cos(math.radians(lat0))
-        clave = lambda t: (t[0], ((t[1][5] - lng0) * kx) ** 2 + (t[1][6] - lat0) ** 2)  # noqa: E731
-    else:
-        clave = lambda t: (t[0], t[1][2])  # noqa: E731
-    return [(s, {"nombre": _titulo(f[2]), "clase": "negocio", "municipio": f[3],
-                 "actividad": f[4], "lng": f[5], "lat": f[6]})
-            for s, f in sorted(hallados, key=clave)[:limite]]
+    """[(puntuación, negocio)] para la consulta ya normalizada `q`. Sin la
+    tabla o sin la migración, lista vacía: el buscador sigue con lugares y
+    Photon."""
+    # `cerca` redondeado a ~100 m: la caché sirve para quien teclea sin
+    # mover el mapa, y el orden por distancia no cambia por unos metros.
+    cerca = (round(cerca[0], 3), round(cerca[1], 3)) if cerca else None
+    try:
+        return list(_consultar(q, limite, cerca))
+    except Exception:  # noqa: BLE001
+        current_app.logger.exception("lugares: no se pudo buscar en gis.denue_negocio")
+        db.session.rollback()
+        return []
+
+
+def calentar(app):
+    """Arma el índice de RÓTULOS (≈3 500 lugares, unos KB) en segundo plano
+    al arrancar cada proceso de gunicorn (ver run.py). Los negocios ya no:
+    viven en la base."""
+    def _trabajo():
+        with app.app_context():
+            try:
+                _lugares()
+            finally:
+                db.session.remove()
+    threading.Thread(target=_trabajo, name="calentar-buscador", daemon=True).start()

@@ -35,40 +35,33 @@ def test_entradas_invalidas(app, client):
     assert len(client.get("/api/gis/lugares?q=san&limite=99").get_json()) <= 25
 
 
-def test_busca_negocios_del_denue_sin_espacios_y_por_cercania(app, client, monkeypatch):
-    """Reportado: «carwash anita» no salía aunque su ícono sí. Ver gis/lugares.py."""
+def test_busca_negocios_del_denue_sin_espacios_y_por_cercania(app, client):
+    """Reportado: «carwash anita» no salía aunque su ícono sí. Contra la tabla
+    real (la de desarrollo trae el DENUE completo); ver gis/lugares.py."""
+    from sqlalchemy import text
+
+    from app import db
     from app.gis import lugares
-
-    def filas():
-        crudas = [("CAR WASH ANITA", "Progreso", "Lavado y lubricado de automóviles", -89.66, 21.28),
-                  ("OXXO SUC CENTRO", "Mérida", "Comercio al por menor", -89.62, 20.97),
-                  ("OXXO SUC PROGRESO", "Progreso", "Comercio al por menor", -89.66, 21.28),
-                  ("PANADERÍA LA ESPAÑOLA", "Mérida", "Panificación", -89.61, 20.96)]
-        return [(lugares.normalizar(n).replace(" ", ""), tuple(lugares.normalizar(n).split()), n, m, a, x, y)
-                for n, m, a, x, y in crudas]
-
-    monkeypatch.setattr(lugares, "_cargar_negocios", filas)
-    monkeypatch.setitem(lugares._negocios_idx, "cargado", None)
-    lugares._coincidencias.cache_clear()
-    lugares._buscar.cache_clear()
+    lugares._consultar.cache_clear()
     with app.app_context():
-        for consulta in ("carwash anita", "CAR WASH ANITA", "anita carwash"):
-            r = client.get(f"/api/gis/lugares?q={consulta}").get_json()
-            negocio = next(x for x in r if x["clase"] == "negocio")
-            assert negocio["nombre"] == "Car Wash Anita" and negocio["municipio"] == "Progreso", (consulta, r)
-            assert negocio["actividad"].startswith("Lavado")
-        # Sin acentos también: «panaderia espanola».
-        r = client.get("/api/gis/lugares?q=panaderia espanola").get_json()
-        assert any(x["nombre"] == "Panadería La Española" for x in r), r
-        # Entre iguales, el más cercano a lo que se mira.
-        cerca_progreso = [x["municipio"] for x in client.get("/api/gis/lugares?q=oxxo&cerca=-89.66,21.28").get_json()
-                          if x["clase"] == "negocio"]
-        cerca_merida = [x["municipio"] for x in client.get("/api/gis/lugares?q=oxxo&cerca=-89.62,20.97").get_json()
-                        if x["clase"] == "negocio"]
-        assert cerca_progreso[0] == "Progreso" and cerca_merida[0] == "Mérida"
-        assert client.get("/api/gis/lugares?q=oxxo&cerca=abc").status_code == 400
-        assert client.get("/api/gis/lugares?q=oxxo&cerca=500,20").status_code == 400
-    lugares._negocios_idx["cargado"] = None
+        if not db.session.execute(text("SELECT count(*) FROM gis.denue_negocio")).scalar():
+            pytest.skip("gis.denue_negocio vacía")
+    for consulta in ("carwash anita", "CAR WASH ANITA", "anita carwash"):
+        r = client.get(f"/api/gis/lugares?q={consulta}").get_json()
+        negocio = next(x for x in r if x["clase"] == "negocio")
+        assert negocio["nombre"] == "Car Wash Anita" and negocio["municipio"] == "Progreso", (consulta, r)
+        assert negocio["actividad"].startswith("Lavado")
+    # Sin acentos también, y comodines de LIKE tratados como texto.
+    assert any(x["clase"] == "negocio" for x in client.get("/api/gis/lugares?q=panaderia").get_json())
+    assert client.get("/api/gis/lugares?q=%25%25%25").status_code == 200
+    # Entre iguales, el más cercano a lo que se mira.
+    cerca_progreso = [x["municipio"] for x in client.get("/api/gis/lugares?q=oxxo&cerca=-89.66,21.28").get_json()
+                      if x["clase"] == "negocio"]
+    cerca_merida = [x["municipio"] for x in client.get("/api/gis/lugares?q=oxxo&cerca=-89.62,20.97").get_json()
+                    if x["clase"] == "negocio"]
+    assert cerca_progreso[0] == "Progreso" and cerca_merida[0] == "Mérida"
+    assert client.get("/api/gis/lugares?q=oxxo&cerca=abc").status_code == 400
+    assert client.get("/api/gis/lugares?q=oxxo&cerca=500,20").status_code == 400
 
 
 def test_giro_de_los_negocios_del_denue():

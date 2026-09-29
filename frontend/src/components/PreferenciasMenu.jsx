@@ -223,13 +223,51 @@ const PreferenciasMenu = () => {
             if (m && m.swipeGesture !== v) m.swipeGesture = v;
         };
         let vetado = false;
+        // ── "Tirar para actualizar" no le gana a un arrastre de LADO ─────────
+        //
+        // Con la lista arriba del todo (lo normal al entrar a una página), el
+        // IonRefresher de AppLayout arma su gesto en cada toque con prioridad
+        // 31, y el del panel tiene 30. El del panel se decide a los 10 px, el
+        // del refresher a los 20: durante ese tramo el refresher sigue
+        // "pendiente" con más prioridad, el panel pierde la captura y ABORTA
+        // el gesto entero. Medido en Mis Parcelas con toques CDP: desde
+        // ningún punto de las tarjetas se abría; con la lista bajada 40 px
+        // (sin refresher armado), desde todos. Reportado: "no deja deslizar
+        // para abrir el menú… tengo que deslizar sobre espacios muy concretos".
+        //
+        // Un dedo que va claramente de lado no está tirando para actualizar:
+        // en cuanto se ve la intención (unos 6 px, antes de los 10 del panel)
+        // se desactivan los refresher —su propiedad `disabled`, que libera su
+        // turno en el árbitro de gestos de Ionic— y se reactivan al soltar.
+        let inicio = null;
+        let apagados = [];
+        const alMover = (e) => {
+            if (!inicio || apagados.length || e.touches?.length !== 1) return;
+            const t = e.touches[0];
+            const dx = Math.abs(t.clientX - inicio.x);
+            const dy = Math.abs(t.clientY - inicio.y);
+            if (dx * dx + dy * dy < 36) return;
+            if (dx > dy * 1.2) {
+                apagados = [...document.querySelectorAll('ion-refresher')].filter((r) => !r.disabled);
+                apagados.forEach((r) => { r.disabled = true; });
+            }
+            inicio = null; // decidido: ya no se vuelve a mirar en este toque
+        };
         const alTocar = (e) => {
             if (e.pointerType === 'mouse') return;
             const t = e.target;
             vetado = Boolean(t?.closest?.(PROPIOS)) || conDesplazamientoLateral(t);
             poner(baseRef.current && !vetado);
+            if (e.type === 'touchstart' && e.touches.length === 1) {
+                inicio = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }
         };
         const alSoltar = () => {
+            inicio = null;
+            if (apagados.length) {
+                apagados.forEach((r) => { r.disabled = false; });
+                apagados = [];
+            }
             if (!vetado) return;
             vetado = false;
             poner(baseRef.current);
@@ -237,6 +275,7 @@ const PreferenciasMenu = () => {
         const cap = { capture: true, passive: true };
         document.addEventListener('pointerdown', alTocar, cap);
         document.addEventListener('touchstart', alTocar, cap);
+        document.addEventListener('touchmove', alMover, cap);
         document.addEventListener('pointerup', alSoltar, cap);
         document.addEventListener('pointercancel', alSoltar, cap);
         document.addEventListener('touchend', alSoltar, cap);
@@ -244,6 +283,7 @@ const PreferenciasMenu = () => {
         return () => {
             document.removeEventListener('pointerdown', alTocar, cap);
             document.removeEventListener('touchstart', alTocar, cap);
+            document.removeEventListener('touchmove', alMover, cap);
             document.removeEventListener('pointerup', alSoltar, cap);
             document.removeEventListener('pointercancel', alSoltar, cap);
             document.removeEventListener('touchend', alSoltar, cap);

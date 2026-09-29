@@ -29,13 +29,25 @@
      · `manipulation` DENTRO del contenido (los hijos de ion-content) → true.
    Así que el `manipulation` baja a los hijos del contenido: se conserva lo
    que Ionic buscaba (sin zoom por doble toque en iOS) y los gestos propios
-   vuelven a poder decidir. El Dock no lo notaba: vive fuera del contenido. */
+   vuelven a poder decidir. El Dock no lo notaba: vive fuera del contenido.
+
+   ── Y en los hijos, `pan-y pinch-zoom`, no `manipulation` ──────────────────
+   `manipulation` (= pan-x pan-y pinch-zoom) deja al navegador desplazar en
+   los DOS ejes: un arrastre de lado lo reclamaba él como scroll —aunque no
+   hubiera nada que desplazar de lado— y los `touchmove` siguientes llegaban
+   no cancelables (medido con toques CDP). Con `pan-y` el vertical sigue
+   siendo del navegador (nativo, con inercia) y el horizontal queda para los
+   gestos de la app. Sigue sin zoom por doble toque (cualquier valor distinto
+   de `auto` lo quita). Las tiras que se desplazan de lado NO se ven
+   afectadas: son su propio contenedor de scroll y ahí se corta la herencia.
+   (Que el panel de Preferencias no abriera deslizando sobre las tarjetas era
+   OTRA cosa, el refresher: ver `alMover` en components/PreferenciasMenu.jsx.) */
 body {
   touch-action: auto;
 }
 
 ion-content > * {
-  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
 }
 
 /* Oculta la barra de scroll del navegador en el contenido para que se vea
