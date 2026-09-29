@@ -18,6 +18,7 @@ Uso (desde el host, con la base publicada en 127.0.0.1:5432 por el override):
 Lo llama también la tarea mensual `actualizar_denue` tras recargar la tabla.
 """
 import argparse
+import importlib.util
 import os
 import socket
 import subprocess
@@ -27,6 +28,14 @@ from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from osm_calles import a_mbtiles, a_pmtiles  # noqa: E402
+
+# denue.py por su ruta y no `from app.gis.denue import`: eso ejecutaría
+# app/__init__.py (Flask y todo) en el host, donde corre este script.
+_spec = importlib.util.spec_from_file_location(
+    "denue_giros", Path(__file__).resolve().parents[1] / "app" / "gis" / "denue.py")
+_denue = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_denue)
+sql_giro = _denue.sql_giro
 
 AQUI = Path(__file__).resolve().parent
 DATA_DIR = AQUI / "data"
@@ -58,7 +67,8 @@ def exportar(pg: str, geojson: Path) -> Path:
             "-nln", geojson.stem,
             "-sql",
             # Solo lo que el mapa pinta (nombre, icono); `muestra` decide el zoom.
-            "SELECT nombre, categoria, abs(hashtext(id_inegi)) % 16 AS muestra, punto "
+            # `giro`: la insignia fina (app/gis/denue.py::GIROS_DENUE).
+            f"SELECT nombre, categoria, {sql_giro()} AS giro, abs(hashtext(id_inegi)) % 16 AS muestra, punto "
             "FROM gis.denue_negocio",
         ],
         check=True,

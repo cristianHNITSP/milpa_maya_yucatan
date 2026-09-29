@@ -1,5 +1,5 @@
 // Estilo visual del equipo y la parcela en el mapa: 'natural' (el de
-// siempre, refinado) o 'endfield' (curiosidad pedida por el usuario: el
+// siempre, refinado) o 'endfield' (tema especial pedido por el usuario: el
 // lenguaje de Arknights: Endfield — "ciencia ficción industrial", cuerpos gris
 // claro, acentos amarillo ácido, franjas de peligro, cian holográfico,
 // sombreado por bandas y contorno negro).
@@ -10,7 +10,7 @@ const CLAVE = 'simdes.estilo-visual';
 
 export const ESTILOS_VISUALES = [
     { valor: 'natural', label: 'Natural', detalle: 'Equipo y cultivo con su aspecto real.' },
-    { valor: 'endfield', label: 'Endfield', detalle: 'Curiosidad: estilo industrial de Arknights: Endfield.' },
+    { valor: 'endfield', label: 'Endfield', detalle: 'Tema especial: estilo industrial inspirado en Arknights: Endfield.' },
 ];
 
 function leer() {

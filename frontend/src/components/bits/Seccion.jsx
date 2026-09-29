@@ -18,7 +18,7 @@
  * Un Renglon con `onClick` es un botón entero (y con `detail`, su flecha).
  * `lines="none"` quita la línea de debajo.
  */
-import { Children, Fragment, isValidElement, useId } from 'react';
+import { Children, Fragment, isValidElement, useId, useLayoutEffect, useRef } from 'react';
 import { IonIcon, useIonRouter } from '@ionic/react';
 import { chevronForward } from 'ionicons/icons';
 import './Seccion.css';
@@ -29,6 +29,39 @@ export function Seccion({ children, className = '', ...resto }) {
 
 export function SeccionTitulo({ children, className = '' }) {
     return <header className={`seccion__titulo ${className}`.trim()}>{children}</header>;
+}
+
+/**
+ * ¿La parte FINAL bajó a su propia línea? Entonces se alinea con el TEXTO
+ * (Seccion.css, `[data-fin-abajo]`) en vez de quedarse pegada a la derecha,
+ * y la flecha, si la hay, se queda arriba. CSS no sabe cuándo un elemento
+ * flexible salta de línea: se mide. Reportado en pantallas angostas: el
+ * correo de "Soporte" y el "Apagadas" de Notificaciones bajaban y se iban
+ * al borde derecho, lejos de lo que nombran.
+ */
+function useFinAbajo(conFin) {
+    const ref = useRef(null);
+    useLayoutEffect(() => {
+        const fila = ref.current;
+        if (!fila || !conFin) return undefined;
+        const medir = () => {
+            const cuerpo = fila.querySelector(':scope > .renglon__cuerpo');
+            const fin = fila.querySelector(':scope > .renglon__fin');
+            if (!cuerpo || !fin) return;
+            const c = cuerpo.getBoundingClientRect();
+            const abajo = fin.getBoundingClientRect().top >= c.bottom - 1;
+            if (abajo) {
+                const sangria = c.left - fila.getBoundingClientRect().left - parseFloat(getComputedStyle(fila).paddingInlineStart || '0');
+                fila.style.setProperty('--renglon-sangria', `${Math.max(0, Math.round(sangria))}px`);
+            }
+            fila.toggleAttribute('data-fin-abajo', abajo);
+        };
+        medir();
+        const ro = new ResizeObserver(medir);
+        ro.observe(fila);
+        return () => ro.disconnect();
+    }, [conFin]);
+    return ref;
 }
 
 export function Renglon({
@@ -58,6 +91,7 @@ export function Renglon({
         else if (c != null && c !== false) cuerpo.push(c);
     };
     Children.forEach(children, repartir);
+    const filaRef = useFinAbajo(fin.length > 0);
     const pulsable = Boolean(alTocar || button);
     const clases = [
         'renglon',
@@ -73,7 +107,7 @@ export function Renglon({
         // toma su nombre del texto (`aria-labelledby`); lo interactivo de
         // los lados o del propio texto (un enlace) va encima (Seccion.css).
         return (
-            <div className={clases} style={style}>
+            <div ref={filaRef} className={clases} style={style}>
                 <button
                     type="button"
                     className="renglon__boton"
@@ -90,7 +124,7 @@ export function Renglon({
         );
     }
     return (
-        <div className={clases} style={style} {...resto}>
+        <div ref={filaRef} className={clases} style={style} {...resto}>
             {inicio.length > 0 && <span className="renglon__inicio">{inicio}</span>}
             <span className="renglon__cuerpo">{cuerpo}</span>
             {fin.length > 0 && <span className="renglon__fin">{fin}</span>}

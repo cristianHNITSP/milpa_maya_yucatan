@@ -7,9 +7,14 @@
  * Solo se mueve en horizontal y poco: es un cambio de pestaña, no un cambio
  * de pantalla, y un desplazamiento largo se lee como que te fuiste a otro
  * sitio. */
+/* CORTA y sin partir de transparente: lo de antes se va de golpe (se
+   desmonta), así que con la entrada de siempre (`--lq-dur-in`, medio
+   segundo desde opacidad 0) había un rato con la página casi vacía y se
+   leía como un parpadeo (reportado con capturas, Mi Resumen → Proyectos).
+   Desde 0.4 y en 220 ms se sigue viendo de qué lado llega, sin hueco. */
 .seg-entra-der,
 .seg-entra-izq {
-    animation: seg-entra var(--lq-dur-in, 0.28s) var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
+    animation: seg-entra 220ms var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 .seg-entra-der { --seg-desde: 2.5%; }
@@ -17,7 +22,7 @@
 
 @keyframes seg-entra {
     from {
-        opacity: 0;
+        opacity: 0.4;
         transform: translate3d(var(--seg-desde), 0, 0);
     }
     to {
@@ -60,12 +65,18 @@
    El contenido de cada sección (PanelDeSegmento → `.pagina-columnas`) iba
    pegado a la barra de secciones: las tarjetas de Administración → Operación
    tocaban el segmento (reportado con captura). 16 px, el mismo hueco que hay
-   entre tarjetas; el primer hijo pierde su margen propio para no sumarlos. */
-.pagina-columnas {
+   entre tarjetas; el primer hijo pierde su margen propio para no sumarlos.
+
+   SOLO bajo la barra de secciones (`.panel-segmento`, PanelDeSegmento.jsx).
+   Iba en toda `.pagina-columnas`, que es también el envoltorio de CADA
+   página (AppLayout.jsx): lo que va a ras de la cabecera —la rejilla de
+   indicadores de Administración— se despegaba 16 px y se veía mal
+   (reportado). */
+.panel-segmento {
     padding-top: 16px;
 }
 
-.pagina-columnas > :first-child {
+.panel-segmento > :first-child {
     margin-top: 0;
 }
 
@@ -88,8 +99,18 @@
     display: contents;
 }
 
+/* Lo de antes, mientras llega lo nuevo (`esperando`, Filtrado.jsx): se queda
+   en su sitio, atenuado y sin atender toques, en vez de irse por un
+   esqueleto más corto. Sobre los HIJOS: con `display: contents` la caja del
+   envoltorio no pinta, así que su opacidad no haría nada. */
+.filtrado--esperando > * {
+    opacity: 0.55;
+    pointer-events: none;
+    transition: opacity 160ms ease;
+}
+
 .filtrado > * {
-    animation: seg-entra var(--lq-dur-in, 0.28s) var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
+    animation: seg-entra 220ms var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) both;
     --seg-desde: 0%;
 }
 

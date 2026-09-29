@@ -3182,17 +3182,27 @@ def buscar_lugares():
       parameters:
         - {in: query, name: q, required: true, schema: {type: string}}
         - {in: query, name: limite, schema: {type: integer, default: 10, maximum: 25}}
+        - {in: query, name: cerca, schema: {type: string}, description: "lng,lat: entre negocios iguales, primero el más cercano"}
       responses:
         '200':
-          description: '[{nombre, clase, municipio, lng, lat}]'
+          description: '[{nombre, clase, municipio, lng, lat}] (clase "negocio" trae además actividad)'
     """
     from app.gis.lugares import buscar
     try:
         limite = max(1, min(25, int(request.args.get("limite", 10))))
     except ValueError:
         return jsonify({"error": "limite debe ser un entero"}), 400
+    cerca = None
+    if request.args.get("cerca"):
+        try:
+            lng, lat = (float(v) for v in request.args["cerca"].split(","))
+        except ValueError:
+            return jsonify({"error": "cerca debe ser lng,lat"}), 400
+        if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+            return jsonify({"error": "cerca fuera de rango"}), 400
+        cerca = (lng, lat)
     consulta = (request.args.get("q") or "")[:80]
-    return jsonify(buscar(consulta, limite))
+    return jsonify(buscar(consulta, limite, cerca))
 
 
 @gis_bp.get("/municipios")

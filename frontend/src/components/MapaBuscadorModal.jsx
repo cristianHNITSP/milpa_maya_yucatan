@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { IonModal, IonIcon, IonContent, IonSearchbar } from '@ionic/react';
-import { close, locationOutline, businessOutline, starOutline, timeOutline, trashOutline } from 'ionicons/icons';
+import { close, locationOutline, businessOutline, starOutline, timeOutline, trashOutline, storefrontOutline } from 'ionicons/icons';
 import { buscarLugar } from '../utils/buscarLugar';
 import { obtenerRecientes, agregarReciente, borrarRecientes } from '../utils/busquedasRecientes';
 import LatticeLoader from './bits/LatticeLoader';
@@ -26,7 +26,7 @@ const DEBOUNCE_MS = 350;
  * decide qué hacer con eso (volar la cámara ahí); este componente no toca
  * el mapa directamente.
  */
-const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
+const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar, centro }) => {
     const [texto, setTexto] = useState('');
     const [resultados, setResultados] = useState([]);
     const [buscando, setBuscando] = useState(false);
@@ -103,6 +103,7 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
             // Lo local se enseña en cuanto está; lo de Photon se suma
             // después (tarda segundos, ver utils/buscarLugar.js).
             const lista = await buscarLugar(consulta, controlador.signal, undefined, {
+                cerca: centro?.(),
                 // Siempre, aunque venga vacía: si no, quedaría a la vista la
                 // lista de la consulta ANTERIOR mientras llega Photon.
                 alAvance: (locales) => {
@@ -145,7 +146,7 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                         ref={searchbarRef}
                         value={texto}
                         onIonInput={(e) => setTexto(e.detail.value ?? '')}
-                        placeholder="Municipio, pueblo, comisaría o coordenadas..."
+                        placeholder="Pueblo, colonia, negocio o coordenadas..."
                         debounce={0}
                     />
                 )}
@@ -210,7 +211,9 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                             >
                                 <IonIcon
                                     slot="start"
-                                    icon={r.capital ? starOutline : (r.tipo === 'municipio' ? businessOutline : locationOutline)}
+                                    icon={r.capital ? starOutline
+                                        : r.tipo === 'municipio' ? businessOutline
+                                            : r.tipo === 'negocio' ? storefrontOutline : locationOutline}
                                     color={r.capital ? 'primary' : 'medium'}
                                     aria-hidden="true"
                                 />
@@ -224,8 +227,15 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar }) => {
                                         <Nota className="prefs-hint">Capital del estado</Nota>
                                     ) : r.tipo === 'municipio' ? (
                                         <Nota className="prefs-hint">Municipio</Nota>
-                                    ) : r.tipo === 'coordenadas' && (
+                                    ) : r.tipo === 'coordenadas' ? (
                                         <Nota className="prefs-hint">Coordenadas</Nota>
+                                    ) : r.tipo === 'negocio' ? (
+                                        // Qué es y dónde: hay muchos "Car Wash".
+                                        <Nota className="prefs-hint">
+                                            {[r.actividad, r.municipio].filter(Boolean).join(' · ')}
+                                        </Nota>
+                                    ) : r.municipio && (
+                                        <Nota className="prefs-hint">{r.municipio}</Nota>
                                     )}
                                 </Rotulo>
                             </Renglon>

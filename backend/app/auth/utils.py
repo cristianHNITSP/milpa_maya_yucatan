@@ -26,6 +26,29 @@ def verify_password(plain: str, hashed: str) -> bool:
     return check_password_hash(hashed, plain)
 
 
+# Hash de RELLENO para cuando no hay cuenta que comprobar. Se genera una vez,
+# con los mismos parámetros que los reales (`hash_password`), de una clave
+# aleatoria que nadie conoce.
+_hash_relleno: str | None = None
+
+
+def verificar_sin_usuario(plain: str) -> bool:
+    """Gasta lo mismo que `verify_password` y devuelve siempre False.
+
+    Ataque de tiempo (OWASP A07, enumeración de cuentas): el login contestaba
+    "Credenciales inválidas" AL INSTANTE si el correo no existía, y tras
+    calcular el hash (decenas de ms) si existía. Con el mismo mensaje, el
+    cronómetro decía qué correos tienen cuenta. Pasando siempre por un hash
+    del mismo coste, las dos respuestas tardan lo mismo.
+    """
+    global _hash_relleno
+    if _hash_relleno is None:
+        import secrets
+        _hash_relleno = hash_password(secrets.token_urlsafe(32))
+    check_password_hash(_hash_relleno, plain)
+    return False
+
+
 def get_claims_usuario(usuario_id: int) -> dict:
     """
     Consulta el rol de mayor nivel vigente del usuario y lo convierte

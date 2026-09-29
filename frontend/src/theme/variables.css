@@ -59,6 +59,24 @@
   --map-sky: #7fa8cc;
   --map-horizon: #d6e4ee;
   --map-fog: #cfdae2;
+  /* Capa extra de cielo (utils/cieloCapa.js): cúmulo al sol, su panza y el
+     cielo de chubasco, y el trazo de las gotas. Mates, como los de arriba. */
+  --map-nube: #f4f6f7;
+  --map-tormenta: #6b7680;
+  --map-lluvia: #a9bccb;
+  /* Familias de negocios en el mapa (utils/poiIconos.js): el color dice la
+     familia de lejos, el glifo el giro de cerca. Mates y de la misma paleta
+     tierra que el resto del mapa; distinguibles entre sí y del verde de la
+     selva, sin rojo de alerta ni neón. */
+  --map-poi-comida: #c0692f;
+  --map-poi-tienda: #2f6886;
+  --map-poi-salud: #b3443e;
+  --map-poi-agro: #5c7a33;
+  --map-poi-auto: #56606a;
+  --map-poi-servicios: #8a6a38;
+  --map-poi-gobierno: #3b6c68;
+  --map-poi-educacion: #6a5896;
+  --map-poi-transporte: #2b7c95;
   /* Color del marcador. Va sobre imagen satelital, que es MAYORMENTE VERDE
      (vegetación): un marcador verde se camufla. Terracota mate — cálido, alto
      contraste contra el verde, sin ser rojo neón ni el `danger` semántico

@@ -44,8 +44,10 @@ export function agregarCirculo(mundo, x, y, r, h0, h1) {
     registrar(mundo, { t: 0, x, y, r, h0, h1, id: mundo.n }, x - r, y - r, x + r, y + r);
 }
 
-/** Polígono en planta (anillo [[x,y],…], abierto o cerrado) de 0 a `alto` m. */
-export function agregarPoligono(mundo, anillo, alto) {
+/** Polígono en planta (anillo [[x,y],…], abierto o cerrado) de `base` a
+ *  `alto` m. Con `base` > 0 es una losa (el tablero de un puente): por
+ *  debajo se pasa. */
+export function agregarPoligono(mundo, anillo, alto, base = 0) {
     const n = anillo.length - (anillo[0][0] === anillo.at(-1)[0] && anillo[0][1] === anillo.at(-1)[1] ? 1 : 0);
     if (n < 3) return;
     const pts = new Float64Array(n * 2);
@@ -56,7 +58,7 @@ export function agregarPoligono(mundo, anillo, alto) {
         if (x < x0) x0 = x; if (x > x1) x1 = x;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    registrar(mundo, { t: 1, pts, h0: 0, h1: alto, x0, y0, x1, y1, id: mundo.n }, x0, y0, x1, y1);
+    registrar(mundo, { t: 1, pts, h0: base, h1: alto, x0, y0, x1, y1, id: mundo.n }, x0, y0, x1, y1);
 }
 
 // Formas que pueden tocar el disco (x, y, r), sin repetidas.
@@ -104,6 +106,18 @@ function bordeMasCercano(pts, x, y) {
         if (d < mejor) { mejor = d; qx = px; qy = py; }
     }
     return [qx, qy, Math.sqrt(mejor)];
+}
+
+/** ¿El punto (x, y) a `h` m de altura está DENTRO de algo sólido? (Para que
+ *  la lluvia no se dibuje dentro de un edificio, ver utils/cieloCapa.js.) */
+export function ocupado(mundo, x, y, h) {
+    let si = false;
+    cercanos(mundo, x, y, 0, (o) => {
+        if (si || h < o.h0 || h > o.h1) return;
+        if (o.t === 0) { if ((x - o.x) ** 2 + (y - o.y) ** 2 < o.r * o.r) si = true; return; }
+        if (x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && dentro(o.pts, x, y)) si = true;
+    });
+    return si;
 }
 
 /** Saca el disco (p, radio), a `h` m de altura, de todo lo que pise.

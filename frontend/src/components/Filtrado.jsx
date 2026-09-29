@@ -15,7 +15,17 @@ import { useDireccionSegmento } from '../utils/direccionSegmento';
  * ese CSS evita para `lq-enter`. Estado derivado en el render (patrón de
  * React para "reaccionar a una prop"), igual que en ui/AvatarImg.jsx.
  */
-export default function Filtrado({ clave, orden = [], children }) {
+/*
+ * `esperando`: ya se pidió otro valor y todavía no llega. `clave` debe ser la
+ * de lo que SE ESTÁ VIENDO (no la de la pastilla recién tocada): así lo de
+ * antes se queda, atenuado, hasta que lo nuevo está listo y entra una sola
+ * vez. Cambiar la clave al tocar vaciaba el bloque y lo sustituía por un
+ * esqueleto más corto: la página se encogía bajo el dedo, el navegador
+ * recortaba el desplazamiento y, en Firefox, el scroll daba tirones y
+ * parpadeaba (medido: 3094 → 1415 px al cambiar de pastilla; reportado:
+ * "me vuelve loco el scroll… parpadeos").
+ */
+export default function Filtrado({ clave, orden = [], esperando = false, children }) {
     const [inicial] = useState(clave);
     const [animar, setAnimar] = useState(false);
     if (!animar && clave !== inicial) setAnimar(true);
@@ -24,7 +34,7 @@ export default function Filtrado({ clave, orden = [], children }) {
     const clase = !animar ? 'filtrado filtrado--quieto'
         : `filtrado ${lado === 'seg-entra-der' ? 'filtrado--der' : lado === 'seg-entra-izq' ? 'filtrado--izq' : ''}`;
     return (
-        <div key={clave} className={clase.trim()}>
+        <div key={clave} className={`${clase.trim()}${esperando ? ' filtrado--esperando' : ''}`} aria-busy={esperando || undefined}>
             {children}
         </div>
     );

@@ -23,6 +23,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { animacionesActivas } from '../../utils/movimiento';
+import { barraArriba } from '../../utils/anclaScroll';
 import { useMantenerYDeslizar } from '../../hooks/useMantenerYDeslizar';
 
 import Counter from './Counter';
@@ -206,6 +207,9 @@ export default function RubberSegment({
   const commit = i => {
     committed.current = i;
     if (i === hallado) return;
+    // Si la barra ya quedó por encima del borde, la página sube a dejarla
+    // arriba antes de cambiar el contenido (utils/anclaScroll.js).
+    barraArriba(trackRef.current);
     if (value === undefined) setInner(list[i].value);
     onChange?.(list[i].value, i);
   };

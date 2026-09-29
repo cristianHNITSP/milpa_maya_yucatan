@@ -53,8 +53,9 @@
     display: flex;
     align-items: center;
     /* Si las acciones del final no caben junto al texto (que pide 12rem),
-       bajan a su propia línea, a la derecha — nunca aprietan el texto a una
-       letra de ancho (reportado en Catálogo, Candidatos y Usuarios). */
+       bajan a su propia línea, alineadas con el texto (`[data-fin-abajo]`)
+       — nunca aprietan el texto a una letra de ancho (reportado en
+       Catálogo, Candidatos y Usuarios). */
     flex-wrap: wrap;
     gap: 8px 12px;
     width: 100%;
@@ -219,6 +220,19 @@
 
 .renglon__fin > .renglon__nota {
     text-align: end;
+}
+
+/* La parte final bajó a su propia línea (medido en Seccion.jsx,
+   `useFinAbajo`): se alinea con el TEXTO, no con el borde derecho, y va
+   después de la flecha para que esta se quede arriba, a la derecha. */
+.renglon[data-fin-abajo] > .renglon__fin {
+    order: 1;
+    margin-inline-start: var(--renglon-sangria, 0px);
+    justify-content: flex-start;
+}
+
+.renglon[data-fin-abajo] > .renglon__fin > .renglon__nota {
+    text-align: start;
 }
 
 .renglon__flecha {

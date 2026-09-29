@@ -1,0 +1,28 @@
+/* La barrera de la RAÍZ (main.jsx), pintada fuera de Ionic: pantalla entera
+   con el fondo de la app, respetando el área segura del teléfono, y la banda
+   de fallo como una tarjeta centrada en vez de pegada al borde. */
+.limite-raiz {
+    box-sizing: border-box;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: var(--ion-background-color);
+    font-family: var(--ion-font-family, system-ui, sans-serif);
+}
+
+.limite-raiz .aviso-ubicacion {
+    width: min(100%, 32rem);
+}
+
+.limite-raiz .aviso-ubicacion__banner {
+    border-radius: 16px;
+    border: 1px solid var(--border-light);
+}
+
+/* El mensaje técnico puede ser una sola palabra larguísima (una URL, una
+   pila): se parte en vez de desbordar la pantalla del teléfono. */
+.aviso-ubicacion--fallo .aviso-ubicacion__pie span {
+    overflow-wrap: anywhere;
+}

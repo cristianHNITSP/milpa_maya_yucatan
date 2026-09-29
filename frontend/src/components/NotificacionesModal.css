@@ -405,3 +405,9 @@ html.md .aviso__ic {
     font-weight: 700;
     color: var(--text-strong);
 }
+
+/* Con ratón, "Volver a generar" es un botón (bits/SlideCommit): a su ancho,
+   no estirado como la pista del deslizador. */
+.slide-commit-boton.aviso__deslizar {
+    flex: 0 0 auto;
+}

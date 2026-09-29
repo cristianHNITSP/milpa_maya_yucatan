@@ -149,7 +149,7 @@ createRoot(document.getElementById('root')).render(
         mensaje, sin un botón, sin nada que copiar para reportarlo. Y en el
         teléfono se manifiesta como "hay que refrescar dos veces para entrar".
         Esto no evita el fallo: evita que el fallo sea mudo. */}
-    <LimiteDeError donde="la aplicación">
+    <LimiteDeError donde="la aplicación" raiz cuerpo="Recarga para volver a entrar; tus datos guardados siguen a salvo.">
     <IonApp>
       <PlatformProvider>
         <ThemeProvider>

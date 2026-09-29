@@ -205,11 +205,14 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
             });
             cerrar();
         } catch (err) {
-            // 401 (actual incorrecta) y 400 (misma contraseña) traen un
+            // 403 (actual incorrecta) y 400 (misma contraseña) traen un
             // mensaje del backend ya listo para mostrar tal cual — ninguno
             // de los dos filtra nada sensible, son reglas de formato/
-            // identidad que el usuario ya ve en el propio formulario.
-            setError(err.data?.error || 'No se pudo cambiar la contraseña. Intenta de nuevo.');
+            // identidad que el usuario ya ve en el propio formulario. 423:
+            // demasiados intentos, bloqueada un rato (como en el login).
+            setError(err.status === 423
+                ? 'Demasiados intentos. Tu cuenta quedó bloqueada 15 minutos por seguridad.'
+                : err.data?.error || 'No se pudo cambiar la contraseña. Intenta de nuevo.');
         } finally {
             setGuardando(false);
         }
@@ -492,9 +495,13 @@ const ProfilePage = () => {
             });
         } catch (err) {
             presentToast({
-                message: err.status === 401
+                // 403: la contraseña de confirmación no es la de la cuenta
+                // (no 401: la sesión sigue válida). 423: demasiados intentos.
+                message: err.status === 403
                     ? 'Contraseña incorrecta.'
-                    : err.status === 409
+                    : err.status === 423
+                        ? 'Demasiados intentos. Tu cuenta quedó bloqueada 15 minutos por seguridad.'
+                        : err.status === 409
                         ? (err.data?.error ?? 'Ese usuario o correo ya está en uso.')
                         : 'No se pudo guardar. Intenta de nuevo.',
                 duration: 3000,

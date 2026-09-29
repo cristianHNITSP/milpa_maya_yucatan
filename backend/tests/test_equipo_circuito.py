@@ -109,3 +109,27 @@ def test_las_piezas_no_se_amontonan(app):
             "6 m reales de una instalación (ver SEPARACION_ARREGLO_M), ni "
             "encima del brocal ni a media parcela de distancia."
         )
+
+
+def test_el_controlador_va_en_linea_con_el_tronco(app):
+    """Su cable es un tramo recto del tronco, sin ramal que gire.
+
+    Iba 2 m a un lado y el ramal en ángulo recto se veía en diagonal con la
+    cámara inclinada (reportado con foto). Elegido: en línea.
+    """
+    with app.app_context():
+        p = Parcela.query.filter(Parcela.deleted_at.is_(None)).first()
+        if p is None:
+            return
+        fc = sprites_equipo(p, SELECCION, 2, PANEL)
+        cable = next(f for f in fc["features"] if f["properties"]["tipo"] == "cable_bomba")
+        assert len(cable["geometry"]["coordinates"]) == 2, "del controlador a la bomba, un solo tramo recto"
+        bomba = next(f for f in fc["features"] if f["properties"]["tipo"] == "bomba")["geometry"]["coordinates"]
+        ctrl = next(f for f in fc["features"] if f["properties"]["tipo"] == "controlador")["geometry"]["coordinates"]
+        # Y ese tramo sigue la MISMA recta que los cables de los paneles al
+        # llegar al controlador: sus dos últimos puntos, alineados con la bomba.
+        cc = next(f for f in fc["features"] if f["properties"]["tipo"] == "cable_cc")["geometry"]["coordinates"]
+        a, b = cc[-2], cc[-1]
+        assert b == ctrl, "los cables de los paneles terminan en el controlador"
+        cruz = (b[0] - a[0]) * (bomba[1] - b[1]) - (b[1] - a[1]) * (bomba[0] - b[0])
+        assert abs(cruz) < 1e-12, "bomba, controlador y tronco sobre una recta"

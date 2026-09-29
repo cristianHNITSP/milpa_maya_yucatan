@@ -58,3 +58,82 @@ def _grupo_icono(clase_actividad):
         if any(p in texto for p in palabras):
             return grupo
     return "servicios"  # respaldo: gobierno, culto, salones, gimnasios... lo genérico
+
+
+# ── Giro: el ícono FINO de cada negocio en el mapa ──────────────────────────
+#
+# Reportado: "los íconos se ven muy mal y no combinan con la app… anexa más
+# por contexto". Los 6 grupos de arriba daban seis insignias para 146 mil
+# negocios: una tortillería, una veterinaria y un taller se veían igual.
+# El giro es más fino (una insignia por tipo de negocio que de verdad se
+# busca en un pueblo de Yucatán: sacado de las actividades más frecuentes de
+# la tabla, ver la cuenta en el commit) y viaja en las teselas
+# (scripts/denue_pmtiles.py). Los ids son los MISMOS que
+# frontend/src/utils/poiIconos.js::GIROS. Lo que no case con ninguno se queda
+# sin giro y el mapa usa el grupo (`categoria`).
+#
+# Orden = prioridad: gana el primero ("medicamentos veterinarios" es
+# veterinaria, no farmacia; "hojalatería y pintura de automóviles" es
+# taller, no ferretería).
+GIROS_DENUE = [
+    ("tortilleria", ["tortilla", "nixtamal"]),
+    ("veterinaria", ["veterinari", "mascota"]),
+    ("agropecuario", ["fertiliz", "semilla", "forraje", "alimentos para animales", "agrícola",
+                      "agropecuari", "plaguicida", "ganado", "apícola", "avícola"]),
+    ("pesca", ["pesca y captura", "acuicultura"]),
+    ("farmacia", ["farmacia", "naturista"]),
+    ("consultorio", ["consultorio", "hospital", "clínic", "laboratorios médicos", "médic", "dental",
+                     "lentes", "óptic", "enfermer"]),
+    ("agua", ["embotellado de agua", "purificación", "hielo"]),
+    ("gasolinera", ["gasolina", "gas l.p", "gas licuado"]),
+    ("lavado", ["lavado y lubricado"]),
+    ("taller", ["automóviles y camiones", "hojalatería", "llantas", "motocicleta", "bicicleta"]),
+    ("refacciones", ["refacciones"]),
+    ("bar", ["bares", "cantina", "cerveza", "vinos y licores"]),
+    ("mariscos", ["pescados y mariscos"]),
+    ("cafe", ["cafeter", "nevería", "panifica", "pasteler", "repostería", "dulces", "paleter", "helados"]),
+    ("antojitos", ["antojitos", "tacos", "pizzas", "para llevar", "consumo inmediato", "autoservicio"]),
+    ("comida", ["restaurante"]),
+    ("frutas", ["frutas y verduras"]),
+    ("super", ["supermercado", "tiendas departamentales"]),
+    ("abarrotes", ["abarrotes", "minisuper", "misceláneas", "carnes", "carne de aves", "otros alimentos",
+                   "bebidas no alcohólicas", "leche", "huevo"]),
+    ("ropa", ["ropa", "calzado", "bisutería", "confección", "prendas de vestir", "joyería",
+              "perfumería", "textil", "sombrero"]),
+    ("ferreteria", ["ferreter", "tlapaler", "pintura", "vidrios", "cemento", "materiales para la construcción",
+                    "herrería", "madera"]),
+    ("papeleria", ["papelería", "impresión", "fotocopi"]),
+    ("electronica", ["teléfonos", "computadoras", "electrónic", "celular", "electrodomésticos", "línea blanca"]),
+    ("artesanias", ["cordelería", "hamaca", "artesanías", "regalos", "juguetes", "flores"]),
+    ("belleza", ["belleza", "peluquer", "estética", "barber"]),
+    ("lavanderia", ["lavandería", "tintorería"]),
+    ("banco", ["banca", "bancos", "empeño", "crédito", "cajeros", "divisas", "financier", "lotería"]),
+    ("gimnasio", ["acondicionamiento físico", "deportiv"]),
+    ("hotel", ["hotel", "hospedaje", "motel", "cabañas"]),
+    ("fiestas", ["fiestas", "mesas, sillas"]),
+    ("iglesia", ["religios"]),
+    ("gobierno", ["administración pública", "gobierno", "justicia", "seguridad pública", "orden público", "bienestar social"]),
+    ("escuela", ["escuela", "educación", "guardería"]),
+    ("transporte", ["transporte", "autobús", "taxi", "mensajería", "paquetería"]),
+]
+
+
+def giro_de(actividad):
+    """El giro de una actividad SCIAN (mismo criterio que `sql_giro`)."""
+    texto = (actividad or "").lower()
+    for giro, palabras in GIROS_DENUE:
+        if any(p in texto for p in palabras):
+            return giro
+    return None
+
+
+def sql_giro(columna="actividad"):
+    """`CASE` de PostgreSQL equivalente a `giro_de`, para la exportación a
+    teselas: el cálculo se hace en la base, una vez por negocio."""
+    ramas = []
+    for giro, palabras in GIROS_DENUE:
+        condicion = " OR ".join(
+            f"lower({columna}) LIKE '%{p.replace(chr(39), chr(39) * 2)}%'" for p in palabras
+        )
+        ramas.append(f"WHEN {condicion} THEN '{giro}'")
+    return "CASE " + " ".join(ramas) + " END"

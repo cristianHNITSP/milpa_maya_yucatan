@@ -7,37 +7,59 @@
  *     paletas sin tocar nada (§2);
  *   · movimiento solo escala + desenfoque + opacidad, CERO translate (§1.4,
  *     §11); con reducir movimiento, sin animación;
- *   · píldora SÓLIDA e INVERTIDA (ver abajo), radio 14 (AvisosTrabajo.jsx).
+ *   · píldora SÓLIDA con el color de su TIPO (ver abajo), radio 14
+ *     (AvisosTrabajo.jsx).
  */
 
 /* SIN tocar `--sileo-width`/`--sileo-height`: Sileo dibuja la píldora en un
  * SVG de 350 × 40 fijos en su JavaScript y coloca el texto contra la caja; con
  * otra medida el icono y el título quedaban fuera de la píldora (reportado
  * con captura: 384 px de caja contra 350 de dibujo, 17 px de desfase). */
-/* ── Sólida e invertida, con los colores de la app ───────────────────────
+/* ── Sólida y con el COLOR DE SU TIPO ────────────────────────────────────
  *
- * Era la superficie de las losetas (`--surface-raised`, #FAFBF6) sobre una
- * página casi del mismo tono (#F7F8F2): el aviso no se despegaba del fondo y
- * se perdía. Reportado: "mejora el contraste… son solid… no tan desapegado
- * de la app". Ahora es la "superficie inversa" de Material para avisos:
- * tinta oscura de la marca en claro y superficie clara en oscuro y deep.
+ * Éxito verde, atención amarillo, error rojo, información con el primario y
+ * "trabajando" neutro: los chips TINTADOS del sistema (`--tint-*` de fondo y
+ * `--tint-*-fg` de tinta, §1.2), que ya cambian solos con claro, oscuro,
+ * deep y alto contraste. Estuvo en una píldora invertida (tinta oscura de la
+ * marca en todos los tipos) y se leía NEGRA sin importar qué decía:
+ * reportado, "el toast es negro en vez de color según el tema y el tipo".
  *
- * Sin un bloque por tema: Ionic INTERCAMBIA `--ion-color-dark` y
- * `--ion-color-light` en las paletas oscuras (variables.css), así que
- * "fondo = dark, tinta = light" ya es la inversa en las tres. Los tonos de
- * estado se mezclan con la TINTA: más claros sobre el fondo oscuro, más
- * oscuros sobre el claro — siempre legibles, siempre de la paleta. */
+ * Las variables se ponen en el aviso (`[data-sileo-toast][data-state]`, el
+ * estado lo trae Sileo) y bajan a la píldora, el cuerpo, el texto, el chip
+ * del icono y el botón. Sólidas: se despegan de la página por el tono, el
+ * filo y la sombra, no por transparencia. */
 [data-sileo-viewport] {
-    --simdes-aviso-fondo: var(--ion-color-dark, #1E2A2E);
-    --simdes-aviso-tinta: var(--ion-color-light, #F1F2EC);
-    --simdes-aviso-tinta-2: color-mix(in srgb, var(--simdes-aviso-tinta) 74%, var(--simdes-aviso-fondo));
-    --simdes-aviso-filo: color-mix(in srgb, var(--simdes-aviso-tinta) 14%, transparent);
-    --simdes-aviso-sombra-drop: 0 8px 24px rgba(18, 26, 28, 0.28);
-    --simdes-aviso-ok: color-mix(in srgb, var(--ion-color-success) 58%, var(--simdes-aviso-tinta));
-    --simdes-aviso-error: color-mix(in srgb, var(--ion-color-danger) 58%, var(--simdes-aviso-tinta));
-    --simdes-aviso-atencion: color-mix(in srgb, var(--ion-color-warning) 58%, var(--simdes-aviso-tinta));
-    --simdes-aviso-info: color-mix(in srgb, var(--ion-color-primary) 52%, var(--simdes-aviso-tinta));
+    --simdes-aviso-sombra-drop: 0 8px 24px rgba(18, 26, 28, 0.18);
     font-family: var(--ion-font-family);
+}
+[data-sileo-viewport] [data-sileo-toast] {
+    --simdes-aviso-fondo: var(--surface-solid);
+    --simdes-aviso-tono: var(--text-strong);
+    --simdes-aviso-tinta: var(--text-strong);
+    --simdes-aviso-tinta-2: var(--text-secondary, var(--text-muted));
+    --simdes-aviso-filo: var(--border-light);
+}
+[data-sileo-viewport] [data-sileo-toast][data-state="success"] {
+    --simdes-aviso-fondo: var(--tint-success);
+    --simdes-aviso-tono: var(--tint-success-fg);
+}
+[data-sileo-viewport] [data-sileo-toast][data-state="warning"] {
+    --simdes-aviso-fondo: var(--tint-warning);
+    --simdes-aviso-tono: var(--tint-warning-fg);
+}
+[data-sileo-viewport] [data-sileo-toast][data-state="error"] {
+    --simdes-aviso-fondo: var(--tint-danger);
+    --simdes-aviso-tono: var(--tint-danger-fg);
+}
+[data-sileo-viewport] [data-sileo-toast][data-state="info"],
+[data-sileo-viewport] [data-sileo-toast][data-state="action"] {
+    --simdes-aviso-fondo: var(--tint-primary);
+    --simdes-aviso-tono: var(--tint-primary-fg);
+}
+/* Con color: título en el tono, texto en tinta normal y el filo del tono. */
+[data-sileo-viewport] [data-sileo-toast]:not([data-state="loading"]) {
+    --simdes-aviso-tinta: var(--simdes-aviso-tono);
+    --simdes-aviso-filo: color-mix(in srgb, var(--simdes-aviso-tono) 28%, transparent);
 }
 /* Con `:root` delante: Sileo inyecta su CSS en tiempo de ejecución, DESPUÉS de
  * esta hoja, con `z-index: 50` y el mismo selector, y a igual especificidad
@@ -104,29 +126,10 @@
     text-align: center;
 }
 
-/* Estados → el color vive en el chip del icono (§1.2), sobre la píldora
-   invertida: tono mezclado con la tinta y fondo del chip mezclado con el de
-   la píldora. */
-[data-sileo-viewport] [data-sileo-badge][data-state="loading"] {
-    --sileo-tone: var(--simdes-aviso-tinta-2);
-    --sileo-tone-bg: color-mix(in srgb, var(--simdes-aviso-tinta) 12%, var(--simdes-aviso-fondo));
-}
-[data-sileo-viewport] [data-sileo-badge][data-state="success"] {
-    --sileo-tone: var(--simdes-aviso-ok);
-    --sileo-tone-bg: color-mix(in srgb, var(--ion-color-success) 24%, var(--simdes-aviso-fondo));
-}
-[data-sileo-viewport] [data-sileo-badge][data-state="error"] {
-    --sileo-tone: var(--simdes-aviso-error);
-    --sileo-tone-bg: color-mix(in srgb, var(--ion-color-danger) 24%, var(--simdes-aviso-fondo));
-}
-[data-sileo-viewport] [data-sileo-badge][data-state="warning"] {
-    --sileo-tone: var(--simdes-aviso-atencion);
-    --sileo-tone-bg: color-mix(in srgb, var(--ion-color-warning) 24%, var(--simdes-aviso-fondo));
-}
-[data-sileo-viewport] [data-sileo-badge][data-state="info"],
-[data-sileo-viewport] [data-sileo-badge][data-state="action"] {
-    --sileo-tone: var(--simdes-aviso-info);
-    --sileo-tone-bg: color-mix(in srgb, var(--ion-color-primary) 26%, var(--simdes-aviso-fondo));
+/* El chip del icono, del tono de su aviso. */
+[data-sileo-viewport] [data-sileo-badge] {
+    --sileo-tone: var(--simdes-aviso-tono);
+    --sileo-tone-bg: color-mix(in srgb, var(--simdes-aviso-tono) 16%, var(--simdes-aviso-fondo));
 }
 /* Título con TACHITA para cerrar (utils/avisos.js). 28 px visibles con un
  * área táctil de 44 px por el margen negativo (§8, §12). Lleva
@@ -180,10 +183,12 @@
     outline: 2px solid var(--simdes-aviso-tinta);
     outline-offset: 2px;
 }
+/* La acción ("Deshacer"), rellena con el tono de su aviso: la única pieza
+   sólida de color, para que se vea que se toca. */
 [data-sileo-viewport] [data-sileo-button][data-state]:not(.aviso-cerrar) {
-    --sileo-btn-color: var(--simdes-aviso-info);
-    --sileo-btn-bg: color-mix(in srgb, var(--ion-color-primary) 26%, var(--simdes-aviso-fondo));
-    --sileo-btn-bg-hover: color-mix(in srgb, var(--ion-color-primary) 38%, var(--simdes-aviso-fondo));
+    --sileo-btn-color: var(--simdes-aviso-fondo);
+    --sileo-btn-bg: var(--simdes-aviso-tono);
+    --sileo-btn-bg-hover: color-mix(in srgb, var(--simdes-aviso-tono) 86%, var(--text-strong));
 }
 
 /* ── Entrada y salida SIN translate ─────────────────────────────────────── */
@@ -199,7 +204,7 @@
 }
 [data-sileo-viewport][data-position^="top"] [data-sileo-toast] { transform-origin: top center; }
 
-/* Oscuro: la píldora ya es clara; la sombra, negra y corta. */
+/* Oscuro: la sombra, negra y corta. */
 .ion-palette-dark [data-sileo-viewport] {
     --simdes-aviso-sombra-drop: 0 6px 18px rgba(0, 0, 0, 0.45);
 }

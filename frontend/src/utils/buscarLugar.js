@@ -209,12 +209,19 @@ const PHOTON_TOPE_MS = 5000;
 const cachePhoton = new Map(); // consulta normalizada -> resultados
 const CACHE_PHOTON_MAX = 60;
 
-async function buscarLugaresLocales(query, signal) {
+// Pueblos, colonias y NEGOCIOS del DENUE (backend/app/gis/lugares.py): lo
+// nuestro, antes que Photon. `cerca` ordena los negocios iguales ("oxxo")
+// del más cercano a lo que se mira al más lejano.
+async function buscarLugaresLocales(query, signal, cerca) {
     try {
-        const res = await fetch(`${GIS_BASE}/lugares?q=${encodeURIComponent(query)}`, { signal });
+        const params = new URLSearchParams({ q: query });
+        if (cerca) params.set('cerca', `${cerca.lng.toFixed(5)},${cerca.lat.toFixed(5)}`);
+        const res = await fetch(`${GIS_BASE}/lugares?${params}`, { signal });
         if (!res.ok) return [];
         return (await res.json()).map((l) => ({
-            tipo: 'lugar', nombre: l.nombre, municipio: l.municipio ?? null, lng: l.lng, lat: l.lat,
+            tipo: l.clase === 'negocio' ? 'negocio' : 'lugar',
+            nombre: l.nombre, municipio: l.municipio ?? null, actividad: l.actividad ?? null,
+            lng: l.lng, lat: l.lat,
         }));
     } catch {
         return []; // sin red o cancelada: quedan los municipios y Photon
@@ -308,7 +315,7 @@ function comoCoordenada(texto) {
  * están (municipios, instantáneos) — antes de esperar a Photon, que tarda
  * segundos. La promesa devuelve la lista completa.
  */
-export async function buscarLugar(query, signal, limite = 10, { alAvance } = {}) {
+export async function buscarLugar(query, signal, limite = 10, { alAvance, cerca } = {}) {
     const texto = query.trim();
     if (texto.length < 2) return [];
 
@@ -334,7 +341,7 @@ export async function buscarLugar(query, signal, limite = 10, { alAvance } = {})
     // los 3-8 s de Photon.
     const locales = [...municipios];
     const nombresYaVistos = new Set(municipios.map((m) => normalizar(m.nombre)));
-    for (const r of await buscarLugaresLocales(texto, signal)) {
+    for (const r of await buscarLugaresLocales(texto, signal, cerca)) {
         const n = normalizar(r.nombre);
         if (nombresYaVistos.has(n) && !r.municipio) continue;
         nombresYaVistos.add(n);

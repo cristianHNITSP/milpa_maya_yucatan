@@ -57,13 +57,14 @@ import { goterosAlineados } from '../utils/goterosAlineados';
 import { registrarIconoMecate, quitarIconosMecate } from '../utils/iconosMecate';
 import { registrarIconoParcela, quitarIconosParcela } from '../utils/iconoParcela';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
-import { onCambioCalidadVisual } from '../utils/calidadVisual';
+import { onCambioCalidadVisual, obtenerCalidadVisual, calidadEfectiva } from '../utils/calidadVisual';
 import { registrarProtocoloRasterColor, rasterColorTiles, muestraGrilla } from '../utils/rasterCapaColor';
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { colorEnRampa } from '../utils/rasterColorRampas';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import {
-    CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, registrarIconosPoi, manejarIconoPoiFaltante,
+    CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, GIROS_POI, GIRO_POR_CATEGORIA, FAMILIA_DE_GIRO,
+    registrarIconosPoi, manejarIconoPoiFaltante,
     CLASE_A_ICONO_HISTORICO, CLASES_CON_ICONO_HISTORICO, registrarIconosHistoricos, manejarIconoHistoricoFaltante,
     CLASE_A_ICONO_INFRAESTRUCTURA, CLASES_CON_ICONO_INFRAESTRUCTURA,
     registrarIconosInfraestructura, manejarIconoInfraestructuraFaltante,
@@ -73,8 +74,10 @@ import { ENTORNO } from '../utils/entorno';
 import { isMobile, isPlatform } from '../utils/platform';
 import { perf, perfEvento, iniciarPulso, PERF_ACTIVO, formatoBytes } from '../utils/perfLog';
 import { mapaVivo } from '../utils/mapaVivo';
-import { toparCuadros } from '../utils/topeCuadros';
-import { remuestreoPermitidoEnSuelo } from '../utils/camaraSuelo';
+import { toparCuadros, colocarCompletoEnReposo } from '../utils/topeCuadros';
+import { remuestreoPermitidoEnSuelo, solidoEnSuelo } from '../utils/camaraSuelo';
+import { crearCielo } from '../utils/cieloCapa';
+import { conCercania, seguirCercania } from '../utils/simbolosCercanos';
 import { capasPorClase, idsPorClase } from '../utils/anchoVias';
 import { remuestreoPermitidoAPie } from '../utils/modoSuelo';
 import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
@@ -85,7 +88,8 @@ import { estadoDelPool, resumenMemoriaWorkers } from '../utils/arbolesWorkerPool
 import { estadoCachePersistente } from '../utils/arbolesCachePersistente';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
-import { resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS } from '../utils/capacidadDispositivo';
+import { resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS, CAPACIDAD_GPU } from '../utils/capacidadDispositivo';
+import { seguirResolucion } from '../utils/resolucionDinamica';
 import LatticeLoader from './bits/LatticeLoader';
 import Boton from './bits/Boton';
 import FiltroCapasMenu from './FiltroCapasMenu';
@@ -178,6 +182,18 @@ const mapColors = () => ({
     sky: token('--map-sky', '#7fa8cc'),
     horizon: token('--map-horizon', '#d6e4ee'),
     fog: token('--map-fog', '#cfdae2'),
+    nube: token('--map-nube', '#f4f6f7'),
+    tormenta: token('--map-tormenta', '#6b7680'),
+    lluvia: token('--map-lluvia', '#a9bccb'),
+    poiComida: token('--map-poi-comida', '#c0692f'),
+    poiTienda: token('--map-poi-tienda', '#2f6886'),
+    poiSalud: token('--map-poi-salud', '#b3443e'),
+    poiAgro: token('--map-poi-agro', '#5c7a33'),
+    poiAuto: token('--map-poi-auto', '#56606a'),
+    poiServicios: token('--map-poi-servicios', '#8a6a38'),
+    poiGobierno: token('--map-poi-gobierno', '#3b6c68'),
+    poiEducacion: token('--map-poi-educacion', '#6a5896'),
+    poiTransporte: token('--map-poi-transporte', '#2b7c95'),
     // Trazado de parcela. Ámbar y no el terracota del marcador: el trazo se
     // dibuja SOBRE la foto satelital y sobre el tinte verde del dosel, y tiene
     // que leerse encima de los dos. El ámbar es el único de la paleta que
@@ -254,24 +270,29 @@ const PINTADO_HILLSHADE = {
 const aplicarCalidad = (map, calidad) => {
     const c = mapColors();
 
-    if (calidad === 'detallado') {
-        map.setSky({
-            'sky-color': c.sky,
-            'horizon-color': c.horizon,
-            'fog-color': c.fog,
-            // Dónde empieza la niebla a pegarse al suelo. Alto a propósito: en
-            // una planicie el horizonte queda lejísimos y sin esto el terreno
-            // termina en un canto duro contra el cielo.
-            'fog-ground-blend': 0.8,
-            'horizon-fog-blend': 0.5,
-            'sky-horizon-blend': 0.8,
-            'atmosphere-blend': 0.8,
-        });
-    } else {
-        // `null` quita el cielo y deja el fondo del estilo, que es como se veía
-        // antes de existir este ajuste.
+    // El cielo va en LAS DOS calidades. En 'plano' era `setSky(null)`, y el
+    // lienzo de MapLibre se limpia a transparente: al inclinar la cámara, por
+    // encima del horizonte se veía el fondo BLANCO de la página (reportado en
+    // Edge/Windows, una portátil que cae en 'plano'; en Firefox sí salía
+    // cielo porque ahí la misma máquina caía en 'detallado'). Pintarlo es un
+    // solo rectángulo por cuadro; la niebla solo actúa con relieve 3D, que
+    // está apagado. Lo que distingue las calidades es el sombreado.
+    // Con la capa de Cielo encendida (utils/cieloCapa.js) la bóveda la pinta
+    // su propio lienzo DETRÁS del mapa, y el cielo de MapLibre la taparía.
+    if (map.__cieloPropio) {
         map.setSky(null);
-    }
+    } else map.setSky({
+        'sky-color': c.sky,
+        'horizon-color': c.horizon,
+        'fog-color': c.fog,
+        // Dónde empieza la niebla a pegarse al suelo. Alto a propósito: en
+        // una planicie el horizonte queda lejísimos y sin esto el terreno
+        // termina en un canto duro contra el cielo.
+        'fog-ground-blend': 0.8,
+        'horizon-fog-blend': 0.5,
+        'sky-horizon-blend': 0.8,
+        'atmosphere-blend': 0.8,
+    });
 
     if (!map.getLayer('hillshade')) return;
     const paint = PINTADO_HILLSHADE[calidad] ?? PINTADO_HILLSHADE.plano;
@@ -538,12 +559,43 @@ const ICONO_POI_EXPR = [
 // Con un `match` de salidas LITERALES —el mismo patrón de ICONO_POI_EXPR,
 // que sí funciona— MapLibre conoce de antemano el conjunto de imágenes
 // posibles y las resuelve bien.
+//
+// Primero el GIRO (el ícono fino: tortillería, veterinaria, taller…, ver
+// gis/denue.py::GIROS_DENUE) y, si no trae, el grupo — que es lo que hay en
+// teselas generadas antes de que existiera el giro.
 const ICONO_DENUE_EXPR = [
     'match',
-    ['get', 'categoria'],
-    ...GRUPOS_CON_ICONO.flatMap((g) => [g, `poi-${g}`]),
-    'poi-servicios',
+    ['get', 'giro'],
+    ...GIROS_POI.flatMap((g) => [g, `poi-${g}`]),
+    [
+        'match',
+        ['get', 'categoria'],
+        ...GRUPOS_CON_ICONO.flatMap((g) => [g, `poi-${GIRO_POR_CATEGORIA[g]}`]),
+        'poi-servicios',
+    ],
 ];
+
+// Colores de las familias de insignias (utils/poiIconos.js).
+const paletaPoi = (c = mapColors()) => ({
+    familias: {
+        comida: c.poiComida, tienda: c.poiTienda, salud: c.poiSalud, agro: c.poiAgro, auto: c.poiAuto,
+        servicios: c.poiServicios, gobierno: c.poiGobierno, educacion: c.poiEducacion, transporte: c.poiTransporte,
+    },
+    borde: c.ciudadCalle,
+    sombra: c.shade,
+});
+
+// Color del RÓTULO de un negocio: el de la familia de su insignia.
+const colorFamiliaDenue = (c) => {
+    const familias = paletaPoi(c).familias;
+    return [
+        'match', ['get', 'giro'],
+        ...GIROS_POI.flatMap((g) => [g, familias[FAMILIA_DE_GIRO[g]]]),
+        ['match', ['get', 'categoria'],
+            ...GRUPOS_CON_ICONO.flatMap((g) => [g, familias[FAMILIA_DE_GIRO[GIRO_POR_CATEGORIA[g]]]]),
+            c.ciudadPoi],
+    ];
+};
 
 // Zonas arqueológicas, ruinas y monumentos — ver 'ciudad3d-historicos' más
 // abajo y utils/poiIconos.js::GRUPOS_HISTORICOS. Mismo patrón que
@@ -586,6 +638,23 @@ const RASTER_CAPA_APAGADA = { activo: false, dimension: 'aptitud', opacidad: 0 }
 //   · 'topo'     → OpenTopoMap (curvas de nivel + altitudes), keyless
 //   · 'ciudad3d' → vectorial (OpenFreeMap), edificios extruidos por altura real
 // Más (opcional) DEM para el relieve 3D y el hillshade.
+// Capas de ÍCONOS que se sueltan a lo lejos con la cámara al ras (ver
+// utils/simbolosCercanos.js). Los nombres de pueblos no: orientan justo ahí.
+// Id → niveles de margen. Los VOLÚMENES de edificio, igual que los árboles:
+// 3D cerca, y lejos solo su huella plana (que sigue dibujándose), en vez de
+// extruir hasta el horizonte. Los nombres de calle, que ahora van encima de
+// todo volumen, tampoco deben asomar a kilómetros.
+const CAPAS_CERCANIA = new Map([
+    ['ciudad3d-poi-iconos', 0], ['ciudad3d-poi-rotulos', 0],
+    ['ciudad3d-historicos-iconos', 0], ['ciudad3d-historicos-rotulos', 0],
+    ['ciudad3d-infraestructura-iconos', 0], ['ciudad3d-infraestructura-rotulos', 0],
+    ['denue-poi-iconos', 0], ['denue-poi-rotulos', 0],
+    ['ciudad3d-calles-rotulos', 0],
+    ['ciudad3d-edificios', 1], ['ciudad3d-historicos-volumen', 1],
+]);
+const conCercaniaEnCapas = (capas) => capas.map((c) => (CAPAS_CERCANIA.has(c.id)
+    ? { ...c, filter: conCercania(c.filter, CAPAS_CERCANIA.get(c.id)) } : c));
+
 const buildStyle = (
     withTerrain, baseLayer = BASE_LAYERS.SATELITE, mostrarDosel = false,
     estiloDosel = 'natural', rasterCapa = obtenerRasterCapa(), usarLocalCiudad3D = false,
@@ -710,7 +779,9 @@ const buildStyle = (
             // mapa" — es del mapa base, no de ninguna parcela en concreto.
             'municipios': { type: 'vector', url: fuentePmtilesRemota(limitesMunicipalesUrl()) },
         },
-        layers: [
+        // Los íconos lejanos se sueltan con la cámara al ras: ver
+        // utils/simbolosCercanos.js ("flotan en la nada").
+        layers: conCercaniaEnCapas([
             // ── Capas de CONSULTA: invisibles, pero siempre presentes ───────
             //
             // Existen para poder preguntar "¿este punto cae en agua o en
@@ -1185,12 +1256,17 @@ const buildStyle = (
                 type: 'fill-extrusion',
                 source: FUENTE_EDIFICIOS === 'overture' ? 'ciudad3d-edificios-overture' : 'ciudad3d',
                 'source-layer': FUENTE_EDIFICIOS === 'overture' ? 'edificios' : 'building',
-                minzoom: FUENTE_EDIFICIOS === 'overture' ? 12 : 13,
+                // Desde 13 y no 12: entre 12 y 13 el volumen crecía desde
+                // altura CERO, así que se extruía la ciudad entera (cientos
+                // de miles de cajas por vista) para dibujar casi nada. La
+                // huella plana ya cubre ese tramo, y el volumen BROTA de ella
+                // de 13 a 14 (la animación de entrada al acercarse).
+                minzoom: 13,
                 paint: {
                     'fill-extrusion-height': FUENTE_EDIFICIOS === 'overture'
                         ? ['interpolate', ['linear'], ['zoom'],
-                            12, 0,
-                            13, ['coalesce', ['get', 'height'], ['*', ['coalesce', ['get', 'num_floors'], 1], 3.2], 4]]
+                            13, 0,
+                            14, ['coalesce', ['get', 'height'], ['*', ['coalesce', ['get', 'num_floors'], 1], 3.2], 4]]
                         : ['interpolate', ['linear'], ['zoom'],
                             13, 0,
                             14, ['coalesce', ['get', 'render_height'], 5]],
@@ -1584,7 +1660,8 @@ const buildStyle = (
                     'text-optional': true,
                 },
                 paint: {
-                    'text-color': colors.ciudadPoi,
+                    // El nombre, del color de la familia de su insignia.
+                    'text-color': colorFamiliaDenue(colors),
                     'text-halo-color': colors.ciudadCalle,
                     'text-halo-width': 1.2,
                 },
@@ -1633,7 +1710,7 @@ const buildStyle = (
                 },
                 layout: { visibility: 'visible', 'line-join': 'round' },
             },
-        ],
+        ]),
         // SIN `terrain: {...}` aquí a propósito — ese campo del ESTILO es lo
         // que activa el mesh 3D en cuanto MapLibre lo carga. El relieve solo
         // alimenta el sombreado ('terrain-hillshade', arriba).
@@ -2446,6 +2523,10 @@ const MapView = ({
     // que se está mirando va aparte con todo lo suyo; aquí llegan las demás.
     // Ver `contornosDeParcelas` en utils/misParcelasEnMapa.js.
     contornosParcelas = null,
+    // El id de la parcela que se está MIRANDO (la tocada, ver MapPage). Al
+    // cambiar, su contorno se cubre con un esqueleto hasta que sus mecates y
+    // su riego aparecen (ver `esqueleto` más abajo). Su trazo es `dibujo`.
+    parcelaVistaId = null,
     // "Llévame a mis parcelas" (ver `ParcelasControl`): con un manejador se
     // monta el botón en la columna derecha; con null no hay botón.
     onIrAMisParcelas = null,
@@ -2871,6 +2952,63 @@ const MapView = ({
         capaLluviaRef.current?.establecerActivo(lluvia3dActiva);
     }, [lluvia3dActiva]);
     // ── Fin lluvia ────────────────────────────────────────────────────────
+
+    // ── Cielo, nubes y lluvia (utils/cieloCapa.js) ─────────────────────
+    //
+    // Capa EXTRA de ambiente, apagable en Ajustes avanzados. Solo en mapas
+    // que se manejan (no en miniaturas): es para quien inclina la cámara.
+    // La lluvia la decide la precipitación del mes en lo que se mira: la de
+    // la parcela si el padre la trae, si no la de la capa 'Precipitación'
+    // (la misma del menú de capas, pública y con copia sin conexión).
+    const cieloRef = useRef(null);
+    const resolucionRef = useRef(null);
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || controles === 'ninguno') return undefined;
+        // La lluvia no se dibuja dentro de edificios ni puentes (al ras).
+        const cielo = crearCielo(map, mapColors, {
+            solidoEn: (lng, lat, h) => solidoEnSuelo(map, lng, lat, h),
+            alCambiarFondo: (propio) => {
+                map.__cieloPropio = propio;
+                cuandoEstiloUsable(map, () => aplicarCalidad(map, calidadEfectiva()));
+            },
+        });
+        cieloRef.current = cielo;
+        let grilla = null;
+        const medir = () => {
+            if (precipitacionMmRef.current != null) { cielo.fijarPrecipitacion(precipitacionMmRef.current); return; }
+            if (!grilla) return;
+            const c = map.getCenter();
+            cielo.fijarPrecipitacion(muestraGrilla(grilla, c.lng, c.lat));
+        };
+        let vivo = true;
+        const quitarPref = onCambioPreferenciasMapa((p) => {
+            cielo.fijarActivo(p.cielo);
+            // El raster de precipitación SIEMPRE: el cielo lo usa como textura
+            // (tormentas donde el mes es lluvioso, casi nada donde es seco).
+            if (p.cielo && !grilla) {
+                obtenerCapaRaster('precipitacion').then((capa) => {
+                    if (!vivo || !capa?.grid) return;
+                    grilla = capa.grid;
+                    cielo.fijarGrilla(grilla);
+                    medir();
+                }).catch(() => { /* sin dato: el cielo usa una lluvia media */ });
+            }
+            medir();
+        });
+        map.on('moveend', medir);
+        return () => {
+            vivo = false;
+            quitarPref();
+            map.off('moveend', medir);
+            cielo.destruir();
+            map.__cieloPropio = false;
+            cieloRef.current = null;
+        };
+    }, [mapaMontado, controles]);
+    useEffect(() => {
+        if (precipitacionMm != null) cieloRef.current?.fijarPrecipitacion(precipitacionMm);
+    }, [precipitacionMm]);
     // Cuántas esquinas había en el pintado anterior, para saber si esta vez se
     // AÑADIÓ una (y entonces pulsar) o fue un repintado por otra causa.
     const verticesPreviosRef = useRef(0);
@@ -3029,6 +3167,21 @@ const MapView = ({
         // Hasta ~60-72 cuadros por segundo al moverse, no uno por refresco de
         // una pantalla de 120-144 Hz. Ver utils/topeCuadros.js.
         toparCuadros(map);
+        // Sin cascadas de cuadros en reposo (utils/topeCuadros.js).
+        colocarCompletoEnReposo(map);
+        // Resolución dinámica en los mapas que se manejan (no en miniaturas):
+        // menos píxeles cuando la GPU no da (utils/resolucionDinamica.js).
+        // Con la calidad "Detallada" elegida a mano, siempre la nativa.
+        if (controles !== 'ninguno') {
+            resolucionRef.current = seguirResolucion(map, {
+                gpu: CAPACIDAD_GPU,
+                tactil: esTactil(),
+                fija: () => obtenerCalidadVisual() === 'detallado',
+                alCambiar: (r) => perf(`[perf][resolución] ${r}x (${Math.round(map.getContainer().clientWidth * r)}×${Math.round(map.getContainer().clientHeight * r)} px)`),
+            });
+        }
+        // Íconos lejanos fuera con la cámara al ras (utils/simbolosCercanos.js).
+        seguirCercania(map);
         // Orden de capas: toda capa que se añade (árboles, riego, mecates,
         // malla, rótulos…) va al final por defecto, así que lo que tapaba a
         // qué dependía del orden en que corrían los efectos — los árboles
@@ -3480,9 +3633,9 @@ const MapView = ({
             // lo que se quiere sale más barato que confiar en la ausencia.
             if (terrain) map.setTerrain(null);
             agregarCapasCustom();
-            registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle); // ver utils/poiIconos.js — idempotente, seguro llamar de nuevo abajo
-            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle);
-            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
+            registrarIconosPoi(map, paletaPoi()); // ver utils/poiIconos.js — idempotente, seguro llamar de nuevo abajo
+            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle, mapColors().shade);
+            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle, mapColors().shade);
             onReadyRef.current?.(map);
         });
 
@@ -3498,9 +3651,9 @@ const MapView = ({
         // — MapLibre ya deduplica el propio evento por id, así que
         // suscribirse una vez basta).
         map.on('styleimagemissing', (e) => {
-            manejarIconoPoiFaltante(map, e.id, mapColors().ciudadPoi, mapColors().ciudadCalle);
-            manejarIconoHistoricoFaltante(map, e.id, mapColors().ciudadHistorico, mapColors().ciudadCalle);
-            manejarIconoInfraestructuraFaltante(map, e.id, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
+            manejarIconoPoiFaltante(map, e.id, paletaPoi());
+            manejarIconoHistoricoFaltante(map, e.id, mapColors().ciudadHistorico, mapColors().ciudadCalle, mapColors().shade);
+            manejarIconoInfraestructuraFaltante(map, e.id, mapColors().ciudadInfraestructura, mapColors().ciudadCalle, mapColors().shade);
         });
 
         // Ver el comentario de `estadoLienzo`. Se registra aquí y no en la
@@ -3549,9 +3702,9 @@ const MapView = ({
             // que la propia consola de MapLibre avisa que NO restaura. Se
             // llama de todos modos, por las dudas: es idempotente
             // (`hasImage`), así que si ya estaban no hace nada de más.
-            registrarIconosPoi(map, mapColors().ciudadPoi, mapColors().ciudadCalle);
-            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle);
-            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle);
+            registrarIconosPoi(map, paletaPoi());
+            registrarIconosHistoricos(map, mapColors().ciudadHistorico, mapColors().ciudadCalle, mapColors().shade);
+            registrarIconosInfraestructura(map, mapColors().ciudadInfraestructura, mapColors().ciudadCalle, mapColors().shade);
             capaTrazadoRef.current = null;
         };
 
@@ -3976,6 +4129,7 @@ const MapView = ({
             const map = mapRef.current;
             if (!map) return;
             cuandoEstiloUsable(map, () => aplicarCalidad(map, calidad));
+            resolucionRef.current?.reaplicar?.();
         });
     }, [terrain]);
 
@@ -4368,6 +4522,8 @@ const MapView = ({
 
 
     // Marcador: se crea/actualiza cuando cambia `marker`, y se elimina si es null.
+    // El alfiler NATIVO de MapLibre: en el mapa grande es solo para lo que se
+    // busca (MapPage); tocar el mapa ya no pone marca.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -6525,7 +6681,7 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'mis-parcelas-racimo', type: 'circle', source: ID_FUENTE,
-                filter: ['has', 'point_count'],
+                filter: conCercania(['has', 'point_count'], 1),
                 paint: {
                     'circle-color': c.parcelaCalculada,
                     // Grande de lejos, como la chincheta: a nivel estatal es
@@ -6540,7 +6696,7 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'mis-parcelas-racimo-n', type: 'symbol', source: ID_FUENTE,
-                filter: ['has', 'point_count'],
+                filter: conCercania(['has', 'point_count'], 1),
                 layout: {
                     'text-field': ['get', 'point_count_abbreviated'],
                     'text-font': ['Noto Sans Regular'],
@@ -6552,7 +6708,9 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'mis-parcelas-icono', type: 'symbol', source: ID_FUENTE,
-                filter: ['!', ['has', 'point_count']],
+                // Un nivel más lejos que los negocios: la gota es para
+                // encontrar la parcela. Ver utils/simbolosCercanos.js.
+                filter: conCercania(['!', ['has', 'point_count']], 1),
                 // A TODO zoom. Se apagaba en z16.5 ("de cerca la parcela se
                 // dibuja entera"), pero solo se dibuja entera la que la cámara
                 // abre; las demás quedaban en un contorno fino que en la
@@ -6588,7 +6746,7 @@ const MapView = ({
             });
             map.addLayer({
                 id: 'mis-parcelas-rotulo', type: 'symbol', source: ID_FUENTE,
-                filter: ['!', ['has', 'point_count']],
+                filter: conCercania(['!', ['has', 'point_count']], 1),
                 // Solo de cerca: el nombre de veinte parcelas a la vez en la
                 // vista de un municipio es ruido. La gota ya dice dónde. Y de
                 // cerca, a todo zoom, igual que la gota.
@@ -6753,6 +6911,9 @@ const MapView = ({
             if (map.getSource(ID)) map.removeSource(ID);
         };
         if (!contornosParcelas?.features?.length) { quitar(); return undefined; }
+        const lienzo = () => map.getCanvasContainer?.();
+        const manoSobre = () => { const l = lienzo(); if (l) l.style.cursor = 'pointer'; };
+        const manoFuera = () => { const l = lienzo(); if (l) l.style.cursor = ''; };
         const pintar = () => {
             if (!mapaVivo(map)) return;
             const c = mapColors();
@@ -6770,10 +6931,127 @@ const MapView = ({
                 id: `${ID}-linea`, type: 'line', source: ID, minzoom: 12,
                 paint: { 'line-color': color, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1, 17, 2.5], 'line-opacity': 0.9 },
             });
+            // Se cargan al TOCARLAS (MapPage.jsx::handleClick): la mano al
+            // pasar por encima lo dice en escritorio.
+            map.on('mouseenter', `${ID}-relleno`, manoSobre);
+            map.on('mouseleave', `${ID}-relleno`, manoFuera);
+        };
+        cuandoEstiloUsable(map, pintar);
+        return () => {
+            if (mapaVivo(map)) {
+                map.off('mouseenter', `${ID}-relleno`, manoSobre);
+                map.off('mouseleave', `${ID}-relleno`, manoFuera);
+                manoFuera();
+            }
+            quitar();
+        };
+    }, [contornosParcelas, mapaMontado]);
+
+    // ── Esqueleto de la parcela que se acaba de tocar ────────────────────
+    //
+    // Pedido: cargar la parcela al PRESIONARLA (ya no la elige la cámara) y,
+    // mientras aparecen sus mecates y su equipo, "un esqueleto dinámico que
+    // se vea bonito y no interrumpa los flujos". Sobre su propio trazo: un
+    // velo con un brillo que la recorre en diagonal y el borde latiendo, como
+    // los esqueletos de la app, pero en el mapa y en su sitio.
+    //
+    // Se va cuando los árboles terminaron de aplanarse (las capas de cultivo
+    // y riego esperan a eso para dibujarse, ver `_animandoAplastado`), con un
+    // mínimo para que no sea un parpadeo y un tope por si algo se atasca, y
+    // con un fundido que DESCUBRE lo cargado debajo. Encima de todo mientras
+    // dura, y sin atender toques: la cámara sigue libre.
+    const dibujoVistaRef = useRef(null);
+    dibujoVistaRef.current = dibujoSoloArea ? dibujo : null;
+    useEffect(() => {
+        const map = mapRef.current;
+        const anillo = dibujoVistaRef.current;
+        if (!map || parcelaVistaId == null || !(anillo?.length >= 3)) return undefined;
+        const ID = 'parcela-esqueleto';
+        const MINIMO_MS = 700;
+        const TOPE_MS = 4000;
+        const LADO = 96;
+        const animar = animacionesActivas();
+        const t0 = performance.now();
+        let raf = 0;
+        let fin = 0;
+        const quitar = () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(fin);
+            if (!mapaVivo(map)) return;
+            for (const id of [`${ID}-brillo`, `${ID}-velo`, `${ID}-linea`]) if (map.getLayer(id)) map.removeLayer(id);
+            if (map.getSource(ID)) map.removeSource(ID);
+            if (map.hasImage(`${ID}-brillo`)) map.removeImage(`${ID}-brillo`);
+        };
+        // Una banda de luz diagonal, suave, que se desplaza con la fase.
+        const lienzo = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(LADO, LADO) : null;
+        const ctx = lienzo?.getContext('2d');
+        const brillo = (fase) => {
+            ctx.clearRect(0, 0, LADO, LADO);
+            const x = -LADO + fase * 2 * LADO;
+            const g = ctx.createLinearGradient(x, 0, x + LADO, LADO);
+            g.addColorStop(0, 'rgba(255,255,255,0)');
+            g.addColorStop(0.5, 'rgba(255,255,255,0.55)');
+            g.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, LADO, LADO);
+            const { data } = ctx.getImageData(0, 0, LADO, LADO);
+            return { width: LADO, height: LADO, data: new Uint8Array(data.buffer) };
+        };
+        const listo = () => !map.getLayer('arboles-3d')?.implementation?._animandoAplastado?.();
+        const pintar = () => {
+            if (!mapaVivo(map) || map.getSource(ID)) return;
+            const c = mapColors();
+            map.addSource(ID, {
+                type: 'geojson',
+                data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...anillo, anillo[0]]] } },
+            });
+            map.addLayer({
+                id: `${ID}-velo`, type: 'fill', source: ID,
+                // El bloque claro de los esqueletos, casi opaco: tapa el brote
+                // de mecates y equipo mientras se asientan y lo descubre de
+                // una al irse. Translúcido no se leía como "cargando".
+                paint: { 'fill-color': c.dibujo, 'fill-opacity': 0.86, 'fill-opacity-transition': { duration: 320 } },
+            });
+            if (animar && ctx) {
+                map.addImage(`${ID}-brillo`, brillo(0));
+                map.addLayer({
+                    id: `${ID}-brillo`, type: 'fill', source: ID,
+                    paint: { 'fill-pattern': `${ID}-brillo`, 'fill-opacity': 1, 'fill-opacity-transition': { duration: 320 } },
+                });
+            }
+            map.addLayer({
+                id: `${ID}-linea`, type: 'line', source: ID, layout: { 'line-join': 'round' },
+                paint: { 'line-color': c.dibujoFilo, 'line-width': 2.5, 'line-opacity': 0.9, 'line-opacity-transition': { duration: 320 } },
+            });
+            const cuadro = (ahora) => {
+                if (!mapaVivo(map) || !map.getSource(ID)) return;
+                const t = ahora - t0;
+                if ((t >= MINIMO_MS && listo()) || t >= TOPE_MS) {
+                    // Fundido de salida y fuera.
+                    for (const [id, prop] of [[`${ID}-velo`, 'fill-opacity'], [`${ID}-brillo`, 'fill-opacity'], [`${ID}-linea`, 'line-opacity']]) {
+                        if (map.getLayer(id)) map.setPaintProperty(id, prop, 0);
+                    }
+                    fin = setTimeout(quitar, 360);
+                    return;
+                }
+                // Siempre ENCIMA: las capas de mecates y riego se crean
+                // después (al llegar la parcela) y quedaban por encima del
+                // velo, que así no tapaba nada (visto en captura).
+                const orden = map.getLayersOrder?.() ?? [];
+                if (orden[orden.length - 1] !== `${ID}-linea`) {
+                    for (const id of [`${ID}-velo`, `${ID}-brillo`, `${ID}-linea`]) if (map.getLayer(id)) map.moveLayer(id);
+                }
+                if (animar && ctx) {
+                    map.updateImage(`${ID}-brillo`, brillo((t % 1100) / 1100));
+                    map.setPaintProperty(`${ID}-linea`, 'line-opacity', 0.55 + 0.4 * Math.abs(Math.sin(t / 380)));
+                }
+                raf = requestAnimationFrame(cuadro);
+            };
+            raf = requestAnimationFrame(cuadro);
         };
         cuandoEstiloUsable(map, pintar);
         return quitar;
-    }, [contornosParcelas, mapaMontado]);
+    }, [parcelaVistaId, mapaMontado]);
 
     // ── El botón del filtro de capas, en la columna de capas ──────────────
     //
@@ -6975,6 +7253,7 @@ const MapView = ({
                 map.setPaintProperty('hillshade', 'hillshade-accent-color', c.shade);
             }
             baseCtrlRef.current?.update();
+            cieloRef.current?.recolorear();
             if (markerRef.current) {
                 const lngLat = markerRef.current.getLngLat();
                 markerRef.current.remove();

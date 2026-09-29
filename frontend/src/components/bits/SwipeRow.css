@@ -230,3 +230,12 @@
 .ion-palette-high-contrast .swipe-row__clip {
   border-color: var(--border-strong);
 }
+
+/* Dentro de una tarjeta de renglones (Administración → Usuarios): la fila ES
+   un renglón de la tarjeta, sin marco ni esquinas propias, o quedaría una
+   tarjeta dentro de otra. */
+.swipe-row--en-seccion .swipe-row__clip {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}

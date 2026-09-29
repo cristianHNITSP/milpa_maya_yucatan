@@ -416,7 +416,7 @@ const AppLayout = ({
             {/* Un fallo de render aquí dentro se come ESTA página y deja
                 las pestañas en pie. Sin él, React desmonta el árbol entero
                 y la pantalla se queda en blanco — que es lo que pasaba. */}
-            <LimiteDeError donde={`página: ${title ?? 'sin título'}`}>
+            <LimiteDeError donde={title ? `la sección ${title}` : 'esta sección'} cuerpo="Reintenta, o ve a otra sección desde el menú.">
                 <div className="pagina-columnas">
                     {children}
                 </div>

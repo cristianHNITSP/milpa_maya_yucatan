@@ -32,6 +32,7 @@ import {
     optionsOutline,
     addOutline,
     trashOutline,
+    createOutline,
     refreshOutline,
     eyeOutline,
     eyeOffOutline,
@@ -90,6 +91,8 @@ import {
 } from '../utils/catalogoAdmin';
 import GlideSelect, { Opcion } from '../components/bits/GlideSelect';
 import FuseButton from '../components/bits/FuseButton';
+import SwipeRow from '../components/bits/SwipeRow';
+import { punteroFino } from '../utils/puntero';
 import Pastilla from '../components/bits/Pastilla';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from '../components/bits/Seccion';
 import Boton from '../components/bits/Boton';
@@ -271,6 +274,8 @@ const rolColor = Object.fromEntries(
 
 
 const AdminResumenPage = () => {
+    // Ratón o pantalla táctil: decide si las filas de usuarios se deslizan.
+    const [conRaton] = useState(punteroFino);
     // La lista de usuarios es el estado autoritativo: los conteos se derivan de aquí.
     const [usuarios, setUsuarios] = useState([]);
     const [cargandoUsuarios, setCargandoUsuarios] = useState(true);
@@ -833,8 +838,19 @@ const AdminResumenPage = () => {
     const claveCatalogo = `${recursoActivo}|${verEliminadosCatalogo}|${filtroMaterial}|${paginaCatalogo}`;
     const listaCatalogo = catalogoCargado[claveCatalogo] ?? null;
     const cargandoCatalogo = listaCatalogo === null;
-    const catalogoItems = listaCatalogo?.items ?? [];
-    const metaCatalogo = listaCatalogo?.meta ?? null;
+    // Lo que se VE: la lista pedida, o la anterior mientras esa llega (ver
+    // `esperando` en components/Filtrado.jsx). Cambiar de recurso ya no
+    // vacía el bloque por un esqueleto más corto: eso encogía la página bajo
+    // el dedo y el scroll daba tirones (reportado). El bloque se dibuja con
+    // el recurso de lo que se ve (`recursoVisto`), o una lista de bombas
+    // saldría con los títulos de paneles durante la espera.
+    const [claveCatalogoVista, setClaveCatalogoVista] = useState(null);
+    if (listaCatalogo && claveCatalogoVista !== claveCatalogo) setClaveCatalogoVista(claveCatalogo);
+    const listaVista = listaCatalogo ?? (claveCatalogoVista ? catalogoCargado[claveCatalogoVista] ?? null : null);
+    const recursoVisto = listaCatalogo ? recursoActivo : (claveCatalogoVista?.split('|')[0] ?? recursoActivo);
+    const esperandoCatalogo = !listaCatalogo && Boolean(listaVista);
+    const catalogoItems = listaVista?.items ?? [];
+    const metaCatalogo = listaVista?.meta ?? null;
 
     const cargarCatalogo = (pagina = paginaCatalogo) => {
         const clave = `${recursoActivo}|${verEliminadosCatalogo}|${filtroMaterial}|${pagina}`;
@@ -1437,8 +1453,12 @@ const AdminResumenPage = () => {
                                 ]}
                             />
                         </div>
-                        <Filtrado clave={filtroTipoUsuarios} orden={['registrados', 'invitados', 'todos']}>
-                        <Cargado cargando={cargandoListaUsuarios} esqueleto={<SkeletonList title="Usuarios" rows={4} seleccionable chip acciones={2} />}>
+                        {/* La clave es la del tipo que SE VE (el de la lista
+                            cargada), y el esqueleto solo si nunca hubo lista:
+                            al cambiar de pastilla lo de antes se queda,
+                            atenuado, hasta que llega lo nuevo (Filtrado.jsx). */}
+                        <Filtrado clave={claveUsuariosCargada?.split('|')[0] ?? filtroTipoUsuarios} esperando={cargandoListaUsuarios && claveUsuariosCargada !== null} orden={['registrados', 'invitados', 'todos']}>
+                        <Cargado cargando={claveUsuariosCargada === null} esqueleto={<SkeletonList title="Usuarios" rows={4} seleccionable chip acciones={2} />}>
                         <Seccion>
                             <SeccionTitulo>
                                 <Rotulo>Usuarios</Rotulo>
@@ -1511,6 +1531,8 @@ const AdminResumenPage = () => {
                                 const editable = !esUnoMismo && !fueraDeAlcance && !filaInvitada;
                                 return (
                                     <Fragment key={u.id}>
+                                    {(() => {
+                                        const fila = (
                                     <Renglon
                                         className="lq-enter"
                                         style={retrasoEntrada(i)}
@@ -1590,6 +1612,26 @@ const AdminResumenPage = () => {
                                             <FuseButton soloIcono size="sm" slot="end" aria-label={`Eliminar a ${u.nombre || u.email}`} onCommit={() => eliminarUsuario(u)} />
                                         )}
                                     </Renglon>
+                                        );
+                                        // En pantalla táctil, deslizar (como en las
+                                        // listas de Mi Resumen: coherencia pedida). Con
+                                        // ratón, el menú ⋮ y la papelera del final.
+                                        if (conRaton || esUnoMismo || fueraDeAlcance) return fila;
+                                        return (
+                                            <SwipeRow
+                                                className="swipe-row--en-seccion"
+                                                label={`Usuario ${u.nombre || u.email || u.username}`}
+                                                height={56}
+                                                radius={0}
+                                                actions={[
+                                                    { id: 'papelera', label: 'Eliminar', icon: trashOutline, color: 'danger', onSelect: () => eliminarUsuario(u) },
+                                                    ...(editable ? [{ id: 'editar', label: 'Editar', icon: createOutline, color: 'primary', onSelect: () => { setErrorAlta(null); alternarUsuario(u.id); } }] : []),
+                                                ]}
+                                            >
+                                                {fila}
+                                            </SwipeRow>
+                                        );
+                                    })()}
                                     {/* El panel de edición vive DENTRO de la lista,
                                         justo bajo su fila: se despliega empujando lo
                                         de abajo en vez de tapar la pantalla. Ver
@@ -1681,7 +1723,7 @@ const AdminResumenPage = () => {
                                 }))}
                             />
                         </div>
-                        <Filtrado clave={recursoActivo} orden={recursosDe(ambitoRecursos).map(([clave]) => clave)}>
+                        <Filtrado clave={recursoVisto} esperando={esperandoCatalogo} orden={recursosDe(ambitoRecursos).map(([clave]) => clave)}>
 
                         {/* Filtro por material — SOLO en los recursos que lo
                             declaran (hoy, únicamente Accesorios: bombas,
@@ -1691,7 +1733,7 @@ const AdminResumenPage = () => {
                             server-side + paginado, no recortado en memoria:
                             `cambiarFiltroMaterial` vuelve a la página 1
                             porque el filtro cambia QUÉ hay, no dónde ir. */}
-                        {RECURSOS_CATALOGO[recursoActivo].filtroMaterial && (
+                        {RECURSOS_CATALOGO[recursoVisto].filtroMaterial && (
                             <Seccion>
                                 <Renglon lines="none">
                                     <GlideSelect
@@ -1702,7 +1744,7 @@ const AdminResumenPage = () => {
                                         onIonChange={(e) => cambiarFiltroMaterial(e.detail.value)}
                                     >
                                         <Opcion value="">Todos</Opcion>
-                                        {RECURSOS_CATALOGO[recursoActivo].filtroMaterial.map(({ valor, label }) => (
+                                        {RECURSOS_CATALOGO[recursoVisto].filtroMaterial.map(({ valor, label }) => (
                                             <Opcion key={valor} value={valor}>{label}</Opcion>
                                         ))}
                                     </GlideSelect>
@@ -1710,8 +1752,8 @@ const AdminResumenPage = () => {
                             </Seccion>
                         )}
 
-                        <Cargado cargando={cargandoCatalogo} esqueleto={<SkeletonList
-                                title={RECURSOS_CATALOGO[recursoActivo].titulo}
+                        <Cargado cargando={!listaVista} esqueleto={<SkeletonList
+                                title={RECURSOS_CATALOGO[recursoVisto].titulo}
                                 rows={4}
                                 seleccionable
                                 icono
@@ -1721,8 +1763,8 @@ const AdminResumenPage = () => {
 <Seccion className="admin-catalogo-lista">
                                 <SeccionTitulo>
                                     <Rotulo className="admin-seccion-titulo">
-                                        <IonIcon icon={iconoRecurso(recursoActivo)} aria-hidden="true" />
-                                        {RECURSOS_CATALOGO[recursoActivo].titulo}
+                                        <IonIcon icon={iconoRecurso(recursoVisto)} aria-hidden="true" />
+                                        {RECURSOS_CATALOGO[recursoVisto].titulo}
                                         {catalogo?.[catalogoRecurso] != null && (
                                             <span className="admin-seccion-cuenta mono">{catalogo[catalogoRecurso]}</span>
                                         )}
@@ -1748,7 +1790,7 @@ const AdminResumenPage = () => {
                                         
                                         {catalogoItems.length > 0 && selCatalogo.cantidad === catalogoItems.length ? 'Ninguno' : 'Todos'}
                                     </Boton>
-                                    {tieneCicloDeBaja(recursoActivo) && (
+                                    {tieneCicloDeBaja(recursoVisto) && (
                                         <Boton variante="claro" tam="sm" icono={verEliminadosCatalogo ? eyeOutline : eyeOffOutline} onClick={() => { setVerEliminadosCatalogo((v) => !v); setPaginaCatalogo(1); }}>
                                             
                                             {verEliminadosCatalogo ? 'Ver activos' : 'Eliminados'}
@@ -1776,8 +1818,8 @@ const AdminResumenPage = () => {
                                         Candidatos. Oculto en la papelera —
                                         buscar candidatos nuevos mientras se
                                         mira lo eliminado no tiene sentido. */}
-                                    {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoActivo].tipoProducto && (() => {
-                                        const claveEsta = claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto);
+                                    {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoVisto].tipoProducto && (() => {
+                                        const claveEsta = claveCategoria(RECURSOS_CATALOGO[recursoVisto].tipoProducto);
                                         const buscandoEsta = busquedaTiendas.buscando(claveEsta);
                                         // Cada clic hace UNA consulta y para; si el
                                         // servidor dijo que quedan más, el botón lo
@@ -1798,8 +1840,8 @@ const AdminResumenPage = () => {
                                                 // captura: "lo óptimo sería que diga Buscando...
                                                 // con animación y todo".
                                                 keepLabel
-                                                onClick={() => buscarCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto)}
-                                                aria-label={`Buscar candidatos nuevos de ${RECURSOS_CATALOGO[recursoActivo].titulo}`}
+                                                onClick={() => buscarCategoria(RECURSOS_CATALOGO[recursoVisto].tipoProducto)}
+                                                aria-label={`Buscar candidatos nuevos de ${RECURSOS_CATALOGO[recursoVisto].titulo}`}
                                             >
                                                 {buscandoEsta ? 'Buscando…' : (quedan > 0 ? 'Seguir buscando' : 'Buscar')}
                                             </LqBtn>
@@ -1812,14 +1854,14 @@ const AdminResumenPage = () => {
                                     para "Buscar más tiendas" — una nota
                                     colgada de lo que la disparó, no un
                                     elemento más de la cabecera. */}
-                                {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoActivo].tipoProducto && (
+                                {!verEliminadosCatalogo && RECURSOS_CATALOGO[recursoVisto].tipoProducto && (
                                     <EstadoBusquedaTiendas
                                         sustantivo="candidato"
                                         genero="m"
                                         {...(busquedaTiendas.estadoDe(
-                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto)) || {})}
+                                            claveCategoria(RECURSOS_CATALOGO[recursoVisto].tipoProducto)) || {})}
                                         onCerrar={() => busquedaTiendas.limpiar(
-                                            claveCategoria(RECURSOS_CATALOGO[recursoActivo].tipoProducto))}
+                                            claveCategoria(RECURSOS_CATALOGO[recursoVisto].tipoProducto))}
                                     />
                                 )}
                                 {/* Junto al botón que lo abre, no al final del
@@ -1840,14 +1882,14 @@ const AdminResumenPage = () => {
                                         // formulario a mano al cerrar/guardar, así
                                         // que no hace falta el remonte para partir
                                         // limpio la próxima vez.
-                                        key={`alta-${recursoActivo}`}
+                                        key={`alta-${recursoVisto}`}
                                         ref={altaPanelRef}
                                         abierto={altaCatalogoAbierta}
-                                        titulo={RECURSOS_CATALOGO[recursoActivo].nuevoTitulo}
+                                        titulo={RECURSOS_CATALOGO[recursoVisto].nuevoTitulo}
                                         // Solo el alta de Parámetros pide más campos que su
                                         // edición (clave/escenario/unidad, la identidad que
                                         // nace aquí) — ver catalogoCampos.data.js.
-                                        campos={RECURSOS_CATALOGO[recursoActivo].camposAlta ?? RECURSOS_CATALOGO[recursoActivo].campos}
+                                        campos={RECURSOS_CATALOGO[recursoVisto].camposAlta ?? RECURSOS_CATALOGO[recursoVisto].campos}
                                         item={null}
                                         onGuardar={(datos) => guardarItemCatalogo(datos, null)}
                                         onCerrar={() => setAltaCatalogoAbierta(false)}
@@ -1855,17 +1897,17 @@ const AdminResumenPage = () => {
                                 )}
                                 {catalogoItems.length === 0 && (
                                     <ListaVacia
-                                        icono={iconoRecurso(recursoActivo)}
+                                        icono={iconoRecurso(recursoVisto)}
                                         detalle={verEliminadosCatalogo || !sePuedeCrear(catalogoRecurso)
                                             ? null
                                             : 'Con "Nuevo", o dejando que "Buscar candidatos" los encuentre en la web.'}
                                     >
                                         {verEliminadosCatalogo
                                             ? 'Nada en la papelera.'
-                                            : `Todavía no hay ${RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}.`}
+                                            : `Todavía no hay ${RECURSOS_CATALOGO[recursoVisto].titulo.toLowerCase()}.`}
                                     </ListaVacia>
                                 )}
-                                <FilasAnimadas clave={`${recursoActivo}-${verEliminadosCatalogo}-${paginaCatalogo}`}>{catalogoItems.map((item, i) => (
+                                <FilasAnimadas clave={`${recursoVisto}-${verEliminadosCatalogo}-${paginaCatalogo}`}>{catalogoItems.map((item, i) => (
                                     <Fragment key={item.id}>
                                     <FilaAnimada
                                         className="lq-enter renglon--pie"
@@ -1885,7 +1927,7 @@ const AdminResumenPage = () => {
                                             checked={selCatalogo.estaMarcado(item.id)}
                                             onIonChange={(e) => { e.stopPropagation(); selCatalogo.alternar(item.id); }}
                                             onClick={(e) => e.stopPropagation()}
-                                            aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                            aria-label={`Seleccionar ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
                                         />
                                         {/* Círculo tintado con el icono del recurso
                                             (bomba/panel/cultivo…) — el mismo primitivo
@@ -1898,11 +1940,11 @@ const AdminResumenPage = () => {
                                             aria-hidden="true"
                                             className={`ident-ic${esAgronomico ? ' ident-ic--success' : esParametro ? ' ident-ic--secondary' : ''}`}
                                         >
-                                            <IonIcon icon={iconoRecurso(recursoActivo)} />
+                                            <IonIcon icon={iconoRecurso(recursoVisto)} />
                                         </span>
                                         <Rotulo>
                                             <h3 style={{ fontWeight: 600 }}>
-                                                {RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}
+                                                {RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}
                                             </h3>
                                             {/* Precio COMPARADO, no un número suelto: de
                                                 cuántas tiendas sale, cuánto se ahorra
@@ -1910,7 +1952,7 @@ const AdminResumenPage = () => {
                                                 descuento. Sin esto la tabla enseñaba un
                                                 precio sin decir de dónde salía. */}
                                             {esAgronomico || esParametro ? (
-                                                <ResumenAgronomico recurso={recursoActivo} item={item} />
+                                                <ResumenAgronomico recurso={recursoVisto} item={item} />
                                             ) : (
                                                 <ResumenPrecios item={item} />
                                             )}
@@ -1958,7 +2000,7 @@ const AdminResumenPage = () => {
                                                 <HoldButton
                                                     size="sm"
                                                     icon={<IonIcon icon={trashOutline} aria-hidden="true" />}
-                                                    aria-label={`Mantén pulsado para borrar para siempre ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                    aria-label={`Mantén pulsado para borrar para siempre ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
                                                     onHold={() => eliminarCatalogoItemPermanente(item)}
                                                 >
                                                     Mantén para borrar
@@ -1974,7 +2016,7 @@ const AdminResumenPage = () => {
                                             // no tiene ni ese paso ni papelera —el botón
                                             // de aquí ya es el borrado final, ver
                                             // `eliminarCatalogoItem`.
-                                            <FuseButton soloIcono size="sm" slot="end" aria-label={`Eliminar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`} onCommit={() => eliminarCatalogoItem(item)} />
+                                            <FuseButton soloIcono size="sm" slot="end" aria-label={`Eliminar ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`} onCommit={() => eliminarCatalogoItem(item)} />
                                         ) : (
                                             <>
                                                 {/* Contador DISTINTO de "Tiendas (N)" —
@@ -1998,13 +2040,13 @@ const AdminResumenPage = () => {
                                                         button
                                                         className="chip-tint chip-tint--warning"
                                                         onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }}
-                                                        aria-label={`${item.candidatos_pendientes} tienda${item.candidatos_pendientes === 1 ? '' : 's'} nueva${item.candidatos_pendientes === 1 ? '' : 's'} por aprobar, de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
+                                                        aria-label={`${item.candidatos_pendientes} tienda${item.candidatos_pendientes === 1 ? '' : 's'} nueva${item.candidatos_pendientes === 1 ? '' : 's'} por aprobar, de ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
                                                     >
                                                         <IonIcon icon={eyeOutline} aria-hidden="true" />
                                                         {item.candidatos_pendientes} por aprobar
                                                     </Pastilla>
                                                 )}
-                                                <Boton variante="claro" tam="sm" icono={storefrontOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }} aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}>
+                                                <Boton variante="claro" tam="sm" icono={storefrontOutline} slot="end" onClick={(e) => { e.stopPropagation(); alternarEnlaces(item.id); }} aria-label={`Tiendas de ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}>
                                                     
                                                     {/* Con palabra y no solo el número:
                                                         un "1" suelto junto a un icono no
@@ -2026,15 +2068,15 @@ const AdminResumenPage = () => {
                                                     fill="clear"
                                                     size="small"
                                                     icon={searchOutline}
-                                                    loading={busquedaTiendas.buscando(claveTiendas(recursoActivo, item.id))}
+                                                    loading={busquedaTiendas.buscando(claveTiendas(recursoVisto, item.id))}
                                                     keepLabel
                                                     disabled={!item.modelo}
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        buscarMasTiendasDeProducto(recursoActivo, item);
+                                                        buscarMasTiendasDeProducto(recursoVisto, item);
                                                     }}
-                                                    aria-label={`Buscar más tiendas de ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
-                                                    label={busquedaTiendas.buscando(claveTiendas(recursoActivo, item.id)) ? 'Buscando…' : 'Buscar más tiendas'}
+                                                    aria-label={`Buscar más tiendas de ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
+                                                    label={busquedaTiendas.buscando(claveTiendas(recursoVisto, item.id)) ? 'Buscando…' : 'Buscar más tiendas'}
                                                 />
                                                 <FuseButton soloIcono size="sm" slot="end" aria-label="Eliminar" onCommit={() => eliminarCatalogoItem(item)} />
                                             </>
@@ -2049,8 +2091,8 @@ const AdminResumenPage = () => {
                                         desvanece. Ver EstadoBusquedaTiendas. */}
                                     <EstadoBusquedaTiendas
                                         {...(busquedaTiendas.estadoDe(
-                                            claveTiendas(recursoActivo, item.id)) || {})}
-                                        onCerrar={() => busquedaTiendas.limpiar(claveTiendas(recursoActivo, item.id))}
+                                            claveTiendas(recursoVisto, item.id)) || {})}
+                                        onCerrar={() => busquedaTiendas.limpiar(claveTiendas(recursoVisto, item.id))}
                                     />
 
                                     {/* Tiendas donde comprarlo — se despliegan bajo
@@ -2068,7 +2110,7 @@ const AdminResumenPage = () => {
                                     {!verEliminadosCatalogo && enlacesAbiertos.has(item.id) && (
                                         <FilaDesplegable titulo="Tiendas" onCerrar={() => alternarEnlaces(item.id)}>
                                             <EnlacesProducto
-                                                recurso={recursoActivo}
+                                                recurso={recursoVisto}
                                                 producto={item}
                                                 onCambio={cargarCatalogo}
                                             />
@@ -2083,16 +2125,16 @@ const AdminResumenPage = () => {
                                         // Mismo motivo que el panel de alta más
                                         // arriba: sin el sufijo abierto/cerrado, para
                                         // que la animación de abrir/cerrar sí se vea.
-                                        key={`cat-${recursoActivo}-${item.id}`}
+                                        key={`cat-${recursoVisto}-${item.id}`}
                                         ref={(el) => {
                                             if (el) panelesCatalogoRef.current.set(item.id, el);
                                             else panelesCatalogoRef.current.delete(item.id);
                                         }}
                                         abierto={itemsCatalogoAbiertos.has(item.id)}
-                                        tituloEditar={`Editar ${RECURSOS_CATALOGO[recursoActivo].tituloItem(item)}`}
-                                        campos={RECURSOS_CATALOGO[recursoActivo].campos}
+                                        tituloEditar={`Editar ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
+                                        campos={RECURSOS_CATALOGO[recursoVisto].campos}
                                         item={item}
-                                        recurso={recursoActivo}
+                                        recurso={recursoVisto}
                                         onGuardar={(datos) => guardarItemCatalogo(datos, item)}
                                         onCerrar={() => cerrarItemCatalogo(item.id)}
                                         onRestaurado={cargarCatalogo}
@@ -2102,7 +2144,7 @@ const AdminResumenPage = () => {
                                 <Paginador
                                     meta={metaCatalogo}
                                     onPagina={setPaginaCatalogo}
-                                    etiqueta={RECURSOS_CATALOGO[recursoActivo].titulo.toLowerCase()}
+                                    etiqueta={RECURSOS_CATALOGO[recursoVisto].titulo.toLowerCase()}
                                 />
                             </Seccion>
 </Cargado>
@@ -2174,8 +2216,10 @@ const AdminResumenPage = () => {
                                     .filter((it) => it.cuenta > 0 || it.value === 'todo')}
                             />
                         </div>
-                        <Filtrado clave={ambitoAuditoria} orden={AMBITOS.map((am) => am.clave)}>
-                        <Cargado cargando={cargandoAuditoria} esqueleto={<SkeletonList title="Auditoría reciente" rows={6} icono chip />}>
+                        {/* Igual que Usuarios: el ámbito que SE VE, y lo de
+                            antes atenuado mientras llega la página nueva. */}
+                        <Filtrado clave={auditoriaPag ? audit.auditoria_ambito : ambitoAuditoria} esperando={cargandoAuditoria && Boolean(auditoriaPag)} orden={AMBITOS.map((am) => am.clave)}>
+                        <Cargado cargando={!auditoriaPag} esqueleto={<SkeletonList title="Auditoría reciente" rows={6} icono chip />}>
 
                         <Seccion>
                             <SeccionTitulo>

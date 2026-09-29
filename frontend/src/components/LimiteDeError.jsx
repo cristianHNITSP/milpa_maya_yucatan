@@ -1,6 +1,8 @@
 import { Component } from 'react';
 import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
 import BannerAviso from './BannerAviso';
+import { reportarFallo } from '../utils/reportarFallo';
+import './LimiteDeError.css';
 
 /**
  * Frena un fallo de render para que no se lleve la aplicación entera.
@@ -48,6 +50,8 @@ class LimiteDeError extends Component {
         // eslint-disable-next-line no-console
         console.error(`[fallo] ${this.props.donde ?? 'sin ubicar'}`,
                       error, info?.componentStack);
+        // Y al log del servidor: sin esto, en producción no quedaba nada.
+        reportarFallo(this.props.donde ?? 'sin ubicar', error, info?.componentStack);
         this.props.onError?.(error, info);
     }
 
@@ -76,22 +80,30 @@ class LimiteDeError extends Component {
         // El aviso de que falta una parte va donde van los avisos de esta
         // aplicación: arriba, en la misma banda que el resto. Mismo
         // componente, no una copia (components/BannerAviso.jsx).
-        return (
+        const banda = (
             <BannerAviso
                 tono="fallo"
                 titulo={`No se pudo mostrar ${this.props.donde || 'esta parte'}.`}
-                cuerpo="El resto de la pantalla sigue funcionando."
-                acciones={[{
-                    texto: 'Reintentar',
-                    icono: refreshOutline,
-                    onClick: this.reintentar,
-                }]}
+                cuerpo={this.props.cuerpo ?? 'El resto de la aplicación sigue funcionando.'}
+                // En la raíz no queda nada en pie que reintentar a medias:
+                // recargar es la salida que siempre funciona, y va primero.
+                acciones={this.props.raiz
+                    ? [{ texto: 'Recargar', icono: refreshOutline, onClick: () => window.location.reload() },
+                        { texto: 'Reintentar', onClick: this.reintentar }]
+                    : [{ texto: 'Reintentar', icono: refreshOutline, onClick: this.reintentar }]}
                 // El mensaje técnico, no escondido: quien reporta el fallo
                 // puede copiarlo, y sin él soporte empieza a ciegas.
                 pie={error?.message || 'Sin detalle.'}
                 iconoPie={alertCircleOutline}
             />
         );
+        // ── En la RAÍZ, una pantalla y no una banda suelta ──────────────
+        //
+        // Aquí se pinta FUERA de Ionic (el fallo tumbó `IonApp`): sin área
+        // segura quedaba bajo la hora y la muesca del iPhone, pegada arriba
+        // y con el resto de la pantalla vacía — reportado como "no
+        // responsiva y toda mala".
+        return this.props.raiz ? <div className="limite-raiz">{banda}</div> : banda;
     }
 }
 

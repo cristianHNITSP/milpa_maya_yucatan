@@ -34,3 +34,31 @@ export function toparCuadros(map, msMin = MS_ENTRE_CUADROS) {
         return original.call(this, ts);
     };
 }
+
+// ── Símbolos: colocación completa SOLO en el primer cuadro tras el reposo ──
+//
+// Reportado: picos de 20-34 % de CPU "sin hacer nada". Medido: con la cámara
+// quieta, CUALQUIER cosa que pida un cuadro (una tesela que llega, un
+// temporizador) desataba 7-59 cuadros seguidos del mapa entero. Es la
+// colocación de rótulos e íconos de MapLibre: la reparte en tramos de 2 ms
+// por cuadro, luego desvanece 300 ms, y luego la rehace una vez más.
+//
+// Sin desvanecido (`fadeDuration` 0) la coloca entera en un cuadro, PERO la
+// rehace entera en CADA cuadro. Una primera versión lo dejaba en 0 "en
+// reposo" (de moveend a movestart) y fue peor: tras soltar la cámara siguen
+// llegando cuadros (árboles naciendo, teselas), y en el centro de Mérida
+// cada uno pagaba ~50 ms de colocación (log del usuario: 2 456 ms de
+// colocación en 5 s, 5-13 fps).
+//
+// Así que 0 SOLO para el primer cuadro que sigue a 'idle' (el que dispara el
+// pico): coloca de una vez y no deja cola. En cuanto ese cuadro se dibuja,
+// vuelve el desvanecido normal, para cualquier animación que siga. Toca
+// `_fadeDuration`, interno de MapLibre 5; si desaparece, no hace nada.
+export function colocarCompletoEnReposo(map) {
+    if (!map || typeof map._fadeDuration !== 'number') return;
+    const fundido = map._fadeDuration;
+    map.on('idle', () => { map._fadeDuration = 0; });
+    const normal = () => { if (map._fadeDuration !== fundido) map._fadeDuration = fundido; };
+    map.on('render', normal);
+    map.on('movestart', normal);
+}

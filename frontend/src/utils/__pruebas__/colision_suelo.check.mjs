@@ -91,3 +91,17 @@ const R = RADIO_CAMARA_M;
     console.log(`OK: ${ms.toFixed(3)} ms por movimiento con 5 000 árboles y 300 edificios`);
 }
 console.log('colision_suelo.check.mjs: OK — sin túnel, por altura, desliza, esquinas, sale de dentro, < 1 ms');
+
+// Losa de puente (base > 0): por debajo se pasa, a su altura se choca.
+{
+    const { crearMundo: cm, agregarPoligono: ap, resolver: rs } = await import('../colisionSuelo.js');
+    const m = cm();
+    ap(m, [[-5, -3], [5, -3], [5, 3], [-5, 3]], 7, 5);
+    const abajo = { x: 0, y: 0 };
+    if (rs(m, abajo, 2)) throw new Error('FALLÓ: bajo el puente no debe chocar');
+    const enLosa = { x: 0, y: 0 };
+    if (!rs(m, enLosa, 6) || Math.abs(enLosa.y) < 3) throw new Error('FALLÓ: a la altura del tablero debe salir de la losa');
+    const encima = { x: 0, y: 0 };
+    if (rs(m, encima, 9)) throw new Error('FALLÓ: por encima del parapeto se pasa');
+    console.log('colision_suelo: losa de puente ok');
+}

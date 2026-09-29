@@ -29,7 +29,7 @@ from flask_jwt_extended import (
 from app import db
 from app.auth.models import Rol, Sesion, Usuario, UsuarioRol
 from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, CambiarPasswordSchema, LoginSchema, PerfilUpdateSchema, RegisterSchema
-from app.auth.utils import generate_tokens, hash_password, revocar_jti, verify_password
+from app.auth.utils import generate_tokens, hash_password, revocar_jti, verificar_sin_usuario, verify_password
 from app.common.audit import log_accion
 from app.common.eventos import DESTINO_TODOS, publicar
 from app.auth.geoip import ubicacion_de_ip
@@ -62,6 +62,41 @@ def _hash_token(token: str) -> str:
     entropía que haga falta encarecer contra fuerza bruta)."""
     import hashlib
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _confirmar_contrasena(usuario, password, *, mensaje="Contraseña incorrecta"):
+    """`None` si `password` es la de la cuenta; si no, la respuesta de error.
+
+    Las pantallas que piden la contraseña para confirmar (cambiarla, cambiar
+    correo o usuario) la comprobaban SIN contar fallos: con una sesión robada
+    se podía probar contraseñas sin freno y, acertada, quedarse con la
+    cuenta. Ahora cada fallo cuenta con el MISMO bloqueo que el login
+    (`MAX_INTENTOS_FALLIDOS` → `DURACION_BLOQUEO`) y, bloqueada, el hash se
+    calcula igual para que el tiempo no lo delate.
+    """
+    ahora = datetime.now(timezone.utc)
+    if usuario.bloqueado_hasta and usuario.bloqueado_hasta > ahora:
+        verify_password(password or "", usuario.password_hash)
+        return jsonify({"error": "Cuenta bloqueada temporalmente",
+                        "bloqueado_hasta": usuario.bloqueado_hasta.isoformat()}), 423
+    if password and verify_password(password, usuario.password_hash):
+        return None
+    usuario.intentos_fallidos = (usuario.intentos_fallidos or 0) + 1
+    bloqueo = usuario.intentos_fallidos >= MAX_INTENTOS_FALLIDOS
+    if bloqueo:
+        usuario.bloqueado_hasta = ahora + DURACION_BLOQUEO
+        usuario.intentos_fallidos = 0
+    log_accion(accion="CONFIRMAR_LOCK" if bloqueo else "CONFIRMAR_FAIL",
+               tabla_afectada="auth.usuario", registro_id=usuario.id, usuario_id=usuario.id)
+    db.session.commit()
+    if bloqueo:
+        return jsonify({"error": "Cuenta bloqueada temporalmente",
+                        "bloqueado_hasta": usuario.bloqueado_hasta.isoformat()}), 423
+    # 403 y NO 401: la sesión es válida, lo que falla es la confirmación. Con
+    # 401 el cliente lo tomaba por sesión vencida, renovaba y REPETÍA la
+    # petición (frontend/src/utils/apiCliente.js::conRefresco): cada error
+    # contaba doble y la cuenta se bloqueaba al tercer intento, no al quinto.
+    return jsonify({"error": mensaje}), 403
 
 
 def _username_desde_correo(email: str) -> str:
@@ -131,6 +166,11 @@ def register():
     password = data["password"]
     username = data.get("username", "").strip() or _username_desde_correo(email)
 
+    # El hash ANTES de mirar si la cuenta existe: calculado después, "ya
+    # registrado" salía al instante y "cuenta nueva" tras ~100 ms, y el
+    # cronómetro enumeraba correos (ataque de tiempo, OWASP A07). Hace falta
+    # igual para crearla, así que no cuesta nada de más.
+    hash_nuevo = hash_password(password)
     if Usuario.query.filter(
         (Usuario.email == email) | (Usuario.username == username)
     ).first():
@@ -156,7 +196,7 @@ def register():
         usuario.nombre = nombre
         usuario.apellido_paterno = apellido_paterno
         usuario.apellido_materno = apellido_materno
-        usuario.password_hash = hash_password(password)
+        usuario.password_hash = hash_nuevo
         usuario.consentimiento_en = datetime.now(timezone.utc)
         usuario.consentimiento_version = AVISO_DATOS_VERSION
         # Deja de ser temporal: ya no caduca y ya no se barre.
@@ -178,7 +218,7 @@ def register():
             nombre=nombre,
             apellido_paterno=apellido_paterno,
             apellido_materno=apellido_materno,
-            password_hash=hash_password(password),
+            password_hash=hash_nuevo,
             # Constancia del consentimiento: cuándo y a qué versión del
             # aviso. El esquema ya exigió que llegara en `true`
             # (RegisterSchema), así que llegar aquí significa que se aceptó.
@@ -294,12 +334,18 @@ def login():
         | (db.func.lower(Usuario.username) == identificador.lower())
     ).first()
 
-    # A07 — Respuesta genérica para no filtrar si el email existe
+    # A07 — Respuesta genérica para no filtrar si el email existe. Y en el
+    # MISMO tiempo: sin cuenta se verifica contra un hash de relleno, o el
+    # cronómetro delataba qué correos existen (ver `verificar_sin_usuario`).
     if not usuario or not usuario.activo:
+        verificar_sin_usuario(password)
         return jsonify({"error": "Credenciales inválidas"}), 401
 
-    # A07 — Verificar bloqueo temporal (brute-force mitigation)
+    # A07 — Verificar bloqueo temporal (brute-force mitigation). Con el hash
+    # calculado igual (y descartado): sin él, "bloqueada" salía más rápido
+    # que "contraseña mala".
     if usuario.bloqueado_hasta and usuario.bloqueado_hasta > datetime.now(timezone.utc):
+        verify_password(password, usuario.password_hash)
         return jsonify({
             "error": "Cuenta bloqueada temporalmente",
             "bloqueado_hasta": usuario.bloqueado_hasta.isoformat(),
@@ -634,8 +680,10 @@ def actualizar_perfil():
           description: OK
         '400':
           description: Datos inválidos
-        '401':
-          description: Contraseña incorrecta (requerida para cambiar el correo)
+        '403':
+          description: Contraseña incorrecta (requerida para cambiar el correo); la sesión sigue válida
+        '423':
+          description: Bloqueada por demasiados intentos (como el login)
         '409':
           description: Correo ya en uso
     """
@@ -660,9 +708,9 @@ def actualizar_perfil():
         # mismo username (el formulario manda solo lo que cambió, pero la
         # API no debe asumirlo) no es un cambio de identidad.
         if nuevo != usuario.username:
-            password = data.get("password") or ""
-            if not password or not verify_password(password, usuario.password_hash):
-                return jsonify({"error": "Contraseña incorrecta"}), 401
+            fallo = _confirmar_contrasena(usuario, data.get("password") or "")
+            if fallo:
+                return fallo
         if Usuario.query.filter(Usuario.username == nuevo, Usuario.id != usuario.id).first():
             return jsonify({"error": "Ese nombre de usuario ya está en uso"}), 409
         usuario.username = nuevo
@@ -680,9 +728,9 @@ def actualizar_perfil():
             # en falso (tampoco había reverificación antes de este cambio —
             # ver seed.py, se marca True a mano — así que no se pierde nada
             # que ya funcionara).
-            password = data.get("password") or ""
-            if not password or not verify_password(password, usuario.password_hash):
-                return jsonify({"error": "Contraseña incorrecta"}), 401
+            fallo = _confirmar_contrasena(usuario, data.get("password") or "")
+            if fallo:
+                return fallo
             current_app.logger.info(
                 "TODO: enviar correo de verificación a %s (usuario_id=%s) — "
                 "sistema de reverificación de correo aún no implementado",
@@ -753,8 +801,10 @@ def cambiar_password():
           description: OK
         '400':
           description: Datos inválidos, o la nueva contraseña es igual a la actual
-        '401':
-          description: Contraseña actual incorrecta
+        '403':
+          description: Contraseña actual incorrecta; la sesión sigue válida
+        '423':
+          description: Bloqueada por demasiados intentos (como el login)
     """
     identity = int(get_jwt_identity())
     usuario = db.session.get(Usuario, identity)
@@ -773,8 +823,9 @@ def cambiar_password():
     # tener el access token a mano (pudo quedarse abierto en un aparato
     # compartido). `verify_password` es timing-safe (scrypt vía Werkzeug,
     # ver auth/utils.py).
-    if not verify_password(actual, usuario.password_hash):
-        return jsonify({"error": "Contraseña actual incorrecta"}), 401
+    fallo = _confirmar_contrasena(usuario, actual, mensaje="Contraseña actual incorrecta")
+    if fallo:
+        return fallo
 
     # Se trae el hash YA guardado (usuario.password_hash, cargado con el
     # resto de la fila — no hace falta una consulta aparte) y se compara la
@@ -987,17 +1038,16 @@ def cerrar_sesion(sesion_id: int):
       responses:
         '200':
           description: OK
-        '403':
-          description: No es una sesión propia
         '404':
-          description: Sesión no encontrada
+          description: Sesión no encontrada (o de otra cuenta)
     """
     identity = int(get_jwt_identity())
     sesion = db.session.get(Sesion, sesion_id)
-    if not sesion:
+    # Ajena o inexistente, la MISMA respuesta: con 403 para la ajena y 404
+    # para la que no existe, probando ids se sabía cuáles eran sesiones
+    # vivas de otras cuentas.
+    if not sesion or sesion.usuario_id != identity:
         return jsonify({"error": "Sesión no encontrada"}), 404
-    if sesion.usuario_id != identity:
-        return jsonify({"error": "Sin permisos sobre esta sesión"}), 403
 
     sesion.revocada = True
     db.session.commit()

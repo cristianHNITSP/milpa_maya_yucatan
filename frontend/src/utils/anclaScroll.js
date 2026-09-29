@@ -38,6 +38,19 @@
  * del mismo contenedor lo dice con `pantallaNueva(contenido)`.
  */
 const REINICIAR = 'ancla-scroll:pantalla-nueva';
+const BARRA_ARRIBA = 'ancla-scroll:barra-arriba';
+
+/**
+ * Se cambió de pestaña desde `barra` (bits/RubberSegment). Si la barra ya
+ * quedó por ENCIMA del borde (se había bajado más allá), la página sube lo
+ * justo para dejarla arriba y lo nuevo empieza ahí: conservar la posición
+ * con una pestaña más corta dejaba la pantalla en blanco, solo espaciador
+ * (visto en vídeo en Mi Resumen → Proyectos). Si la barra se ve, no se
+ * mueve nada: es la misma pantalla con otro contenido.
+ */
+export function barraArriba(barra) {
+    barra?.closest('ion-content')?.dispatchEvent(new CustomEvent(BARRA_ARRIBA, { detail: barra }));
+}
 
 /** Lo que hay en `contenido` (un `ion-content`) es otra pantalla: quita el
  *  espaciador, olvida la posición y sube al principio. */
@@ -73,13 +86,27 @@ function anclar(contenido) {
         const topeNatural = () => caja.scrollHeight - altoEspaciador() - caja.clientHeight;
         let topeVisto = topeNatural();
 
+        // Que se pueda VOLVER a `ultimo`. Con el contenido más corto que la
+        // pantalla, `scrollHeight` vale el alto visible y no el real, así que
+        // el espaciador calculado con él se quedaba corto: no llegaba a haber
+        // scroll y la página se quedaba arriba ("me fuerza un scroll arriba",
+        // Mi Resumen → Proyectos con la cuenta vacía). Se agranda lo que falte.
+        const sostener = () => {
+            for (let i = 0; i < 3; i++) {
+                const alcance = caja.scrollHeight - caja.clientHeight;
+                if (alcance >= ultimo - 1) break;
+                poner(altoEspaciador() + (ultimo - alcance));
+            }
+            if (Math.abs(caja.scrollTop - ultimo) > 1) caja.scrollTop = ultimo;
+        };
+
         // El contenido cambió de tamaño (tras el layout, antes de pintar).
         const alCambiar = () => {
             if (!contenido.isConnected) { soltar(); return; }
             topeVisto = topeNatural();
             const falta = ultimo - topeVisto;
             poner(falta > 1 ? falta : 0);
-            if (falta > 1 && Math.abs(caja.scrollTop - ultimo) > 1) caja.scrollTop = ultimo;
+            if (falta > 1) sostener();
         };
         // Un desplazamiento. Puede ser tuyo… o el RECORTE del navegador, si
         // el contenido encogió en un layout forzado desde código (alguien
@@ -94,7 +121,7 @@ function anclar(contenido) {
             topeVisto = tope;
             if (recorte) {
                 poner(ultimo - tope);
-                caja.scrollTop = ultimo;
+                sostener();
                 return;
             }
             ultimo = caja.scrollTop;
@@ -112,6 +139,27 @@ function anclar(contenido) {
             topeVisto = topeNatural();
         };
         contenido.addEventListener(REINICIAR, reiniciar);
+
+        // La barra de pestañas ya pasada: se sube a dejarla arriba (ver
+        // `barraArriba`). Antes de que cambie el contenido, así el recorte
+        // posterior ya parte de la posición nueva.
+        const alCambiarPestana = (e) => {
+            const barra = e.detail;
+            if (!barra?.isConnected) return;
+            const margen = 8;
+            const y = Math.max(0, Math.round(caja.scrollTop + barra.getBoundingClientRect().top - caja.getBoundingClientRect().top - margen));
+            if (caja.scrollTop > y + 1) {
+                ultimo = y;
+                caja.scrollTop = y;
+            }
+            // Aire DE SOBRA antes de que cambie el contenido: por corto que
+            // llegue lo nuevo, el navegador no tiene qué recortar. En Firefox
+            // la corrección del ResizeObserver llega después de pintar y el
+            // recorte se veía un cuadro (el "parpadeo"). En cuanto lo nuevo se
+            // mide, `alCambiar` lo deja en lo justo.
+            poner(Math.max(altoEspaciador(), ultimo + caja.clientHeight));
+        };
+        contenido.addEventListener(BARRA_ARRIBA, alCambiarPestana);
 
         const ro = new ResizeObserver(alCambiar);
         const observar = () => {
@@ -133,6 +181,7 @@ function anclar(contenido) {
             mo.disconnect();
             caja.removeEventListener('scroll', alDesplazar);
             contenido.removeEventListener(REINICIAR, reiniciar);
+            contenido.removeEventListener(BARRA_ARRIBA, alCambiarPestana);
             espaciador?.remove();
             espaciador = null;
             anclados.delete(contenido);

@@ -787,12 +787,13 @@ def test_con_el_pozo_fuera_las_distancias_son_las_de_siempre(app):
     bx, by = por_tipo["bomba"]
     cx, cy = por_tipo["controlador"]
     distancia = math.hypot((cx - bx) * m_lng, (cy - by) * m_lat)
-    # 3 m adelante y 2 m de lado: la disposición REAL de la instalación
-    # (era 8 y 6, constantes infladas para sprites de pantalla; ver
-    # `SEPARACION_CONTROLADOR_M` en trazado.py). Si el empuje de "sacar el
-    # arreglo del trazo" se aplicara también aquí, este número crecería sin
-    # motivo y con él el cable y la tubería.
-    assert distancia == pytest.approx(3.6, abs=0.3), (
+    # 3 m adelante, EN LÍNEA con el tronco: la disposición REAL de la
+    # instalación (era 8 y 6, constantes infladas para sprites de pantalla, y
+    # después 3 m + 2 m de lado; ver `SEPARACION_CONTROLADOR_M` en
+    # trazado.py). Si el empuje de "sacar el arreglo del trazo" se aplicara
+    # también aquí, este número crecería sin motivo y con él el cable y la
+    # tubería.
+    assert distancia == pytest.approx(3.0, abs=0.3), (
         "con el pozo fuera del trazo no hay nada que empujar")
 
 

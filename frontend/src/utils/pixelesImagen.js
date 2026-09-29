@@ -15,10 +15,70 @@
 
 const OPCIONES_BITMAP = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
 
+// ── Lectura ALTERADA por el navegador ───────────────────────────────────────
+//
+// Las protecciones contra huellas digitales (Safari 26 las trae activas en
+// toda la navegación; Brave también) meten ruido en `getImageData`: ±1 en
+// algún canal. En una foto no se nota; en una tesela-dato es basura — en el
+// relieve (codificación mapbox) un ±1 en G son 25.6 m. Reportado desde un
+// iPhone: moteado de "cuadritos" sombreados sobre el mar y fuera del estado,
+// justo donde el relieve es Terrarium convertido aquí (utils/relieveHybrid.js).
+// Nuestras teselas del estado salían limpias porque esas las lee MapLibre, que
+// ya se defiende de esto.
+//
+// La misma defensa que MapLibre (`isOffscreenCanvasDistorted` +
+// `readImageUsingVideoFrame`): se pinta un patrón conocido y, si no vuelve
+// idéntico, los píxeles se leen con `VideoFrame.copyTo`, que no pasa por el
+// lienzo. Una prueba por hilo (cada worker tiene su módulo).
+let lecturaAlterada = null;
+function lienzoAlterado() {
+    if (lecturaAlterada !== null) return lecturaAlterada;
+    lecturaAlterada = false;
+    const lado = 5;
+    const ctx = new OffscreenCanvas(lado, lado).getContext('2d', { willReadFrequently: true });
+    if (!ctx) return lecturaAlterada;
+    for (let i = 0; i < lado * lado; i++) {
+        const b = i * 4;
+        ctx.fillStyle = `rgb(${b},${b + 1},${b + 2})`;
+        ctx.fillRect(i % lado, Math.floor(i / lado), 1, 1);
+    }
+    const { data } = ctx.getImageData(0, 0, lado, lado);
+    for (let i = 0; i < data.length; i++) {
+        if (i % 4 !== 3 && data[i] !== i) { lecturaAlterada = true; break; }
+    }
+    return lecturaAlterada;
+}
+
+/** RGBA exacto de un bitmap con `VideoFrame`, o null si no se puede. */
+async function leerConVideoFrame(bitmap) {
+    if (typeof VideoFrame === 'undefined') return null;
+    let cuadro;
+    try {
+        cuadro = new VideoFrame(bitmap, { timestamp: 0 });
+        const formato = cuadro.format ?? '';
+        if (!formato.startsWith('RGB') && !formato.startsWith('BGR')) return null;
+        const { width, height } = bitmap;
+        const rgba = new Uint8ClampedArray(width * height * 4);
+        await cuadro.copyTo(rgba, { rect: { x: 0, y: 0, width, height }, layout: [{ offset: 0, stride: width * 4 }] });
+        if (formato.startsWith('BGR')) {
+            for (let i = 0; i < rgba.length; i += 4) { const t = rgba[i]; rgba[i] = rgba[i + 2]; rgba[i + 2] = t; }
+        }
+        return new ImageData(rgba, width, height);
+    } catch {
+        return null;
+    } finally {
+        cuadro?.close();
+    }
+}
+
 /** Decodifica bytes de imagen (PNG/WebP) a `ImageData`. */
 export async function pixelesDeImagen(bytes) {
     const bitmap = await createImageBitmap(new Blob([bytes]), OPCIONES_BITMAP);
     const { width, height } = bitmap;
+    if (lienzoAlterado()) {
+        const exacto = await leerConVideoFrame(bitmap);
+        if (exacto) { bitmap.close(); return exacto; }
+    }
     const lienzo = new OffscreenCanvas(width, height);
     const ctx = lienzo.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(bitmap, 0, 0);

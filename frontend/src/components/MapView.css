@@ -970,3 +970,11 @@ html.ios .raster-cursor-valor {
 .mapa-sin-linderos .vertice-rotulo-ancla {
     display: none;
 }
+
+/* Marca HTML muy lejos de la cámara inclinada (utils/simbolosCercanos.js):
+   se desvanece en vez de flotar sobre el horizonte. */
+.maplibregl-marker.marcador-lejano {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 180ms ease-out;
+}

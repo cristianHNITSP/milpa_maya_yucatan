@@ -688,6 +688,11 @@ const MiParcelaPage = () => {
                                 color="medium"
                                 titulo={p.nombre}
                                 detalle={p.cultivo}
+                                // Deslizar RESTAURA (pantalla táctil); borrar
+                                // para siempre solo con su botón.
+                                acciones={[
+                                    { id: 'restaurar', label: 'Restaurar', icon: refreshOutline, color: 'success', onSelect: () => restaurar(p) },
+                                ]}
                                 inicio={(
                                     <SpringCheck
                                         checked={selElim.estaMarcado(p.id)}

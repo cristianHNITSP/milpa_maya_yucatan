@@ -32,7 +32,7 @@ import {
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
-import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaAutoVista, contornosDeParcelas } from '../utils/misParcelasEnMapa';
+import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { parcelaEncimada } from '../utils/traslapeParcelas';
 import { sueloDelTrazo } from '../utils/sueloParcela';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -551,9 +551,8 @@ const MapPage = () => {
     const [parcelaVista, setParcelaVista] = useState(null);
     // Cuándo ENCUADRAR la parcela vista (fitBounds instantáneo en MapView):
     // solo cuando se viene de otra pantalla con «Ver en el mapa». Antes se
-    // encuadraba con CUALQUIER cambio de `parcelaVista`, y la vista se elige
-    // sola desde la cámara en cada `moveend` (`elegirVistaDesdeCamara`) o al
-    // tocar una chincheta: la cámara se "teletransportaba" a la parcela en
+    // encuadraba con CUALQUIER cambio de `parcelaVista`, y la vista cambia
+    // al tocar una parcela o una chincheta: la cámara se "teletransportaba" a la parcela en
     // mitad del paneo, y al tocar la chincheta el `flyTo` se cortaba por el
     // salto. Reportado tal cual. Un contador y no un booleano: pedir ver la
     // MISMA parcela dos veces debe encuadrar las dos.
@@ -633,47 +632,39 @@ const MapPage = () => {
         [misParcelasLista, idParcelaVista, modoDibujo, idEnEdicion],
     );
 
-    // ── La parcela a la vista se elige SOLA desde la cámara ─────────────
+    // ── La parcela a la vista es la que se TOCA ─────────────────────────
     //
-    // Reportado: "la parcela sí o sí debe mostrarse en el mapa, no que salga
-    // ese indicador y tenga que presionarlo". Ver `parcelaAutoVista`: en cada
-    // `moveend`, de las que caen en el encuadre, la más cercana al centro; y
-    // ninguna por debajo del zoom en que manda la chincheta. La lista vive en
-    // una ref para que el escucha no se rehaga con cada recarga.
+    // Se elegía sola desde la cámara en cada `moveend` (la más cercana al
+    // centro). Reportado: con parcelas juntas, girar o acercar rápido la
+    // cambiaba o la soltaba a media carga. Pedido: que se cargue al
+    // PRESIONARLA (ver `handleClick`) y que, mientras, su contorno gris diga
+    // "aquí hay algo". La cámara ya solo la SUELTA al alejarse a escala de
+    // chincheta. La lista vive en una ref para que el escucha no se rehaga
+    // con cada recarga.
     const misParcelasRef = useRef(misParcelasLista);
     misParcelasRef.current = misParcelasLista;
-    const elegirVistaDesdeCamara = useCallback((map) => {
-        if (!mapaVivo(map)) return;
-        const b = map.getBounds();
-        const c = map.getCenter();
+    const refrescarVista = useCallback((map) => {
         const actual = parcelaVistaRef.current;
-        const actualId = actual ? Number(String(actual.id).replace(/^PRC-/, '')) : null;
-        const elegida = parcelaAutoVista(misParcelasRef.current, {
-            zoom: map.getZoom(), centro: [c.lng, c.lat],
-            limites: [[b.getWest(), b.getSouth()], [b.getEast(), b.getNorth()]],
-        }, actualId);
-        const elegidaId = elegida ? Number(String(elegida.id).replace(/^PRC-/, '')) : null;
-        if (elegidaId !== actualId) { setParcelaVista(elegida); return; }
+        if (!actual) return;
+        if (map && mapaVivo(map) && map.getZoom() < ZOOM_SOLTAR_VISTA) { setParcelaVista(null); return; }
+        const id = Number(String(actual.id).replace(/^PRC-/, ''));
+        const nueva = misParcelasRef.current.find((p) => Number(String(p.id).replace(/^PRC-/, '')) === id) ?? null;
+        // Se borró (o ya no es de esta cuenta): no queda nada que mirar.
+        if (!nueva) { setParcelaVista(null); return; }
         // ── La MISMA parcela, con contenido nuevo ────────────────────────
         //
         // Reportado: "en el mapa grande no se actualiza en tiempo real; solo
         // hasta que doy explícitamente guardar, no cuando se pre-guarda".
         // El precálculo SÍ recarga la lista (useCalculoParcela → recargar
-        // silencioso), pero aquí el id era el mismo y no se tocaba nada: el
-        // mapa seguía con el objeto viejo. Se compara la FIRMA (la misma de
-        // la miniatura: trazo, celdas, `actualizado_en` de la propuesta) y
-        // solo si cambió se sustituye — un objeto nuevo con lo mismo dentro
-        // rehacía capas para nada.
-        if (elegida && actual && elegida !== actual && firmaDeParcela(elegida) !== firmaDeParcela(actual)) {
-            setParcelaVista(elegida);
-        }
+        // silencioso), pero el id es el mismo: se compara la FIRMA (la misma
+        // de la miniatura) y solo si cambió se sustituye — un objeto nuevo con
+        // lo mismo dentro rehacía capas para nada.
+        if (nueva !== actual && firmaDeParcela(nueva) !== firmaDeParcela(actual)) setParcelaVista(nueva);
     }, []);
-    // Y también cuando cambia la LISTA (una parcela recién guardada o
-    // recalculada): la cámara no se movió, pero lo que hay que enseñar sí.
     useEffect(() => {
         const map = mapaRef.current;
-        if (map && !modoDibujo) elegirVistaDesdeCamara(map);
-    }, [misParcelasLista, modoDibujo, elegirVistaDesdeCamara]);
+        if (!modoDibujo) refrescarVista(map);
+    }, [misParcelasLista, modoDibujo, refrescarVista]);
 
     // Tocar una chincheta enseña ESA parcela con todo lo suyo, igual que
     // "Ver en el mapa" desde su tarjeta: mismo estado (`parcelaVista`), así
@@ -1357,9 +1348,9 @@ const MapPage = () => {
         // arrastre eso serían decenas de escrituras a sessionStorage por
         // segundo, y solo interesa dónde se quedó.
         map.on('moveend', () => guardarVista(map));
-        // La parcela a la vista, desde la cámara (ver `elegirVistaDesdeCamara`).
-        map.on('moveend', () => elegirVistaDesdeCamara(map));
-        elegirVistaDesdeCamara(map);
+        // Alejarse a escala de chincheta suelta la parcela a la vista (ver
+        // `refrescarVista`); elegirla es cosa de tocarla.
+        map.on('moveend', () => refrescarVista(map));
 
         // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
         // concedió la ubicación mientras el mapa se construía, este salto es el
@@ -1388,12 +1379,27 @@ const MapPage = () => {
                 .filter((id) => map.getLayer(id)),
         }).length) return;
 
-        // Tocar la parcela que se está mirando abre (o cierra) su tarjeta;
-        // tocar fuera la cierra. Solo mirando, no trazando.
-        if (!modoDibujo && parcelaVista?.vertices) {
-            const dentro = pointInRing(lng, lat, parcelaVista.vertices);
-            setTarjetaAbierta((v) => (dentro ? !v : false));
-            if (dentro) return;
+        // Tocar una parcela la CARGA (mecates, riego, equipo; mientras, el
+        // mapa pinta su esqueleto — ver `esqueleto` en MapView.jsx). Tocar la
+        // que ya se mira abre o cierra su tarjeta; tocar fuera la cierra y
+        // sigue con la lectura del punto. Solo mirando, no trazando.
+        if (!modoDibujo) {
+            const tocada = parcelaEnPunto(misParcelasLista, [lng, lat]);
+            if (tocada) {
+                const idTocada = Number(String(tocada.id).replace(/^PRC-/, ''));
+                if (idTocada === idParcelaVista) {
+                    setTarjetaAbierta((v) => !v);
+                } else {
+                    setParcelaVista(tocada);
+                    // Tocada de lejos (a escala de chincheta se soltaría en el
+                    // acto): se acerca a ella.
+                    if (map && mapaVivo(map) && map.getZoom() < ZOOM_SOLTAR_VISTA + 1 && Array.isArray(tocada.coords)) {
+                        map.flyTo({ center: tocada.coords, zoom: 16.5, duration: 700 });
+                    }
+                }
+                return;
+            }
+            setTarjetaAbierta(false);
         }
 
         // La elevación YA NO se pregunta aquí, síncrona, contra el mesh 3D
@@ -1418,7 +1424,6 @@ const MapPage = () => {
         // esté en territorio del estado.
         // 1) Fuera del estado: el polígono traza la frontera/costa con precisión.
         if (!pointInFeature(lng, lat, yucatanFrontera)) {
-            setMarker(null);
             setAviso('fueraDeYucatan');
             if (!modoDibujo) setReadout(null);
             return;
@@ -1441,7 +1446,6 @@ const MapPage = () => {
         // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
         const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
         if (impideMarcar(tipo)) {
-            setMarker(null);
             setAviso(tipo === 'manglar' ? 'manglar'
                 : tipo === 'cienaga' ? 'cienaga'
                     : 'agua');
@@ -1516,8 +1520,11 @@ const MapPage = () => {
             return;
         }
 
+        // Tocar el mapa SOLO enseña lo que hay ahí (la barra de arriba): sin
+        // marca en el punto. Probado con varias personas: al ver el alfiler
+        // intentaban apretarlo y no sabían qué hacer. El alfiler queda para lo
+        // que se BUSCA (handleSeleccionarLugar).
         setReadout({ x: lng, y: lat, elev: undefined, dosel: undefined, lugar: undefined, raster: undefined });
-        setMarker([lng, lat]);
 
         // Altura de dosel: consulta aparte (lee el pixel del PMTiles, ver
         // utils/dosel.js), no bloquea el resto del readout. `toqueIdRef`
@@ -2304,6 +2311,25 @@ const MapPage = () => {
     // = todavía buscando, no hay nada real que copiar; `null` = se buscó y
     // no hay dato. Ninguno de los dos suma una línea vacía o "undefined" al
     // texto copiado.
+    // ── La lectura y el alfiler de lo buscado, que no estorben ───────────
+    // La ✕ de la lectura quita las dos cosas. El alfiler, además, se va solo
+    // al salir de la vista: moverse lejos lo dejaba colgado en un sitio que
+    // ya no se estaba mirando.
+    const quitarPunto = () => { setReadout(null); setMarker(null); };
+    useEffect(() => {
+        const map = mapaListo;
+        if (!map || !marker) return undefined;
+        const alParar = () => {
+            const p = map.project(marker);
+            const lienzo = map.getCanvas();
+            const margen = 24;
+            const w = lienzo.clientWidth; const h = lienzo.clientHeight;
+            if (p.x < -margen || p.y < -margen || p.x > w + margen || p.y > h + margen) setMarker(null);
+        };
+        map.on('moveend', alParar);
+        return () => map.off('moveend', alParar);
+    }, [mapaListo, marker]);
+
     const handleCopiar = async () => {
         if (!readout) return;
         const lineas = [];
@@ -2440,8 +2466,15 @@ const MapPage = () => {
     // hacía zoom a mano (reportado: "uso el buscador... no carga nada de
     // vegetación hasta que muevo el zoom") — ahora ese umbral bajó a 13, por
     // debajo de este destino, así que ya no puede volver a pasar.
-    const handleSeleccionarLugar = ({ lng, lat }) => {
-        mapaRef.current?.flyTo({ center: [lng, lat], zoom: 14, essential: true });
+    // Un negocio se busca para llegar a SU puerta: z 17.5, donde ya se lee
+    // su nombre en el mapa (los rótulos del DENUE salen desde z 16).
+    // Y el alfiler en el punto exacto de lo que se buscó: entre cientos de
+    // negocios su rótulo puede perder la colisión con los vecinos y no verse
+    // (visto con «Car Wash Anita» en Progreso). Se quita con la ✕ de la
+    // lectura o al salir de la vista.
+    const handleSeleccionarLugar = ({ lng, lat, tipo }) => {
+        mapaRef.current?.flyTo({ center: [lng, lat], zoom: tipo === 'negocio' ? 17.5 : 14, essential: true });
+        setMarker([lng, lat]);
     };
 
     return (
@@ -2555,6 +2588,7 @@ const MapPage = () => {
                 trazadoRiego={!modoDibujo ? (parcelaVista?.trazadoVigente ?? null) : null}
                 misParcelas={misParcelasGeo}
                 contornosParcelas={contornosGeo}
+                parcelaVistaId={!modoDibujo ? idParcelaVista : null}
                 // "Mis parcelas" va en la columna DERECHA del mapa (con
                 // ubicación, capas, vegetación), no en el hub de abajo a la
                 // izquierda, que es solo para créditos. Solo si hay alguna y
@@ -2616,6 +2650,7 @@ const MapPage = () => {
                     readout={readout}
                     onCopiar={handleCopiar}
                     onCompartir={navigator.share ? handleCompartir : undefined}
+                    onCerrar={quitarPunto}
                 />
 
             {/* Marcar parcela: acción principal del mapa, así que va ARRIBA y
@@ -2638,10 +2673,8 @@ const MapPage = () => {
                 "Salir", había dos botones idénticos en pantalla a la vez —uno
                 arriba y otro abajo— haciendo lo mismo. */}
             {/* "Marcar parcela" se queda aunque haya una parcela a la vista:
-                desde que la vista la elige la cámara (`elegirVistaDesdeCamara`)
-                cerca de cualquier parcela SIEMPRE hay una, y esconderlo
-                dejaría sin poder trazar la parcela de al lado. La barra de la
-                que se mira va centrada arriba, no en este rincón. */}
+                esconderlo dejaría sin poder trazar la parcela de al lado. La
+                barra de la que se mira va centrada arriba, no en este rincón. */}
                 <PiezaFranja className="map-accion-crear-caja">
                     <Boton
                         className="map-accion-crear"
@@ -2893,6 +2926,7 @@ const MapPage = () => {
                 isOpen={buscadorAbierto}
                 onDidDismiss={() => setBuscadorAbierto(false)}
                 onSeleccionar={handleSeleccionarLugar}
+                centro={() => mapaRef.current?.getCenter()}
             />
 
             {aviso && <AvisoModal isOpen onDidDismiss={() => setAviso(null)} {...AVISOS[aviso]} />}

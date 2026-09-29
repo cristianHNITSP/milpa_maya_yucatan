@@ -1,6 +1,6 @@
-import { useRef } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { IonIcon } from '@ionic/react';
-import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline } from 'ionicons/icons';
+import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
 import { PiezaFranja } from './FranjaMapa';
 import './CoordinateChips.css';
 
@@ -8,11 +8,42 @@ import './CoordinateChips.css';
 const fmt = (v, digits) =>
     v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(digits);
 
+const menosMovimiento = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+// ── Números que RUEDAN hasta su valor ─────────────────────────────────────
+// Pedido: "que al presionar salga la info de la zona, de manera más dinámica
+// y divertida". Cada toque hace rodar la elevación y las coordenadas desde
+// las del toque anterior (como un contador), en ~0.45 s. Todo el cambio de
+// estado va dentro del cuadro de animación, nunca síncrono en el efecto.
+function useRodante(valor, ms = 450) {
+    const [visto, setVisto] = useState(valor);
+    const previo = useRef(valor);
+    useEffect(() => {
+        const desde = Number.isFinite(previo.current) ? previo.current : null;
+        previo.current = valor;
+        if (!Number.isFinite(valor)) return undefined;
+        const origen = desde ?? valor * 0.9;
+        let raf = 0;
+        const t0 = performance.now();
+        const paso = (t) => {
+            const q = menosMovimiento() ? 1 : Math.min(1, (t - t0) / ms);
+            setVisto(origen + (valor - origen) * (1 - (1 - q) ** 3));
+            if (q < 1) raf = requestAnimationFrame(paso);
+        };
+        raf = requestAnimationFrame(paso);
+        return () => cancelAnimationFrame(raf);
+    }, [valor, ms]);
+    return Number.isFinite(valor) ? visto : valor;
+}
+
 // Va DENTRO de la franja de arriba del mapa (`.map-hud-arriba`, MapPage):
 // crece para llenar la fila y nunca se encoge por debajo de lo que mide
 // (así "Marcar parcela" baja de fila solo cuando la lectura no cabe entera).
 // Chip de lectura: icono con el color semántico + valor mono + unidad muted.
-const ChipLectura = ({ icono, tono, valor, unidad }) => (
+const ChipLectura = ({ icono, tono, numero, digitos, unidad }) => {
+    const rodando = useRodante(numero);
+    const valor = fmt(rodando, digitos);
+    return (
     <span className="hud-dato">
         <IonIcon
             icon={icono}
@@ -28,7 +59,8 @@ const ChipLectura = ({ icono, tono, valor, unidad }) => (
                 </>
             )}
     </span>
-);
+    );
+};
 
 // Altura de dosel: undefined = todavía consultando (ver utils/dosel.js, es
 // async, aparte del resto del readout que ya está listo); 0 = sin copa de
@@ -159,7 +191,15 @@ const ChipCompartir = ({ onCompartir }) => (
     </button>
 );
 
-const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
+// Quitar la lectura y la cruceta del mapa. Antes no había forma: se quedaban
+// hasta tocar otro punto, aunque ya no sirvieran.
+const ChipCerrar = ({ onCerrar }) => (
+    <button type="button" className="hud-dato hud-dato--accion" onClick={onCerrar} aria-label="Quitar el punto">
+        <IonIcon icon={closeOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
+    </button>
+);
+
+const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
     const filaRef = useRef(null);
     // Sin detección de scroll: se quitó el degradado de "hay más a la derecha"
     // (ver CoordinateChips.css), así que ya no hay nada que encender y sobra
@@ -174,30 +214,36 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir }) => {
                 // datos son segmentos con un filete entre ellos y las
                 // acciones van al final, en la misma pieza.
                 <div className="hud-lectura chip-scroll-wrap">
-                    <div className="hud-lectura__fila" ref={filaRef}>
+                    {/* `key` por punto: cada toque nuevo vuelve a hacer
+                        entrar los datos, uno tras otro (CoordinateChips.css). */}
+                    <div className="hud-lectura__fila hud-lectura__fila--entra" ref={filaRef} key={`${readout.x},${readout.y}`}>
                         <ChipLugar lugar={readout.lugar} />
                         <ChipLectura
                             icono={earthOutline}
                             tono="tertiary"
-                            valor={fmt(readout.elev, 2)}
+                            numero={readout.elev}
+                            digitos={2}
                             unidad="m s.n.m."
                         />
                         <ChipLectura
                             icono={navigateOutline}
                             tono="primary"
-                            valor={fmt(readout.x, 6)}
+                            numero={readout.x}
+                            digitos={6}
                             unidad="° longitud"
                         />
                         <ChipLectura
                             icono={locationOutline}
                             tono="primary"
-                            valor={fmt(readout.y, 6)}
+                            numero={readout.y}
+                            digitos={6}
                             unidad="° latitud"
                         />
                         <ChipDosel altura={readout.dosel} />
                         {readout.raster !== false && <ChipRaster raster={readout.raster} />}
                         <ChipCopiar onCopiar={onCopiar} />
                         {onCompartir && <ChipCompartir onCompartir={onCompartir} />}
+                        {onCerrar && <ChipCerrar onCerrar={onCerrar} />}
                     </div>
                 </div>
             ) : (

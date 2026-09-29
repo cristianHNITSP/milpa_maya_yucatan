@@ -411,6 +411,7 @@ def create_app(env: str | None = None) -> Flask:
     from app.catalogo.routes import catalogo_bp
     from app.panel.routes import panel_bp
     from app.reportes.routes import reportes_bp
+    from app.diagnostico.routes import diagnostico_bp
 
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(gis_bp, url_prefix="/api/gis")
@@ -420,6 +421,7 @@ def create_app(env: str | None = None) -> Flask:
     app.register_blueprint(catalogo_bp, url_prefix="/api/catalogo")
     app.register_blueprint(panel_bp, url_prefix="/api/panel")
     app.register_blueprint(reportes_bp, url_prefix="/api/reportes")
+    app.register_blueprint(diagnostico_bp, url_prefix="/api/diagnostico")
 
     # Panel admin interno de respaldo (/admin) — ver app/admin_panel.py.
     # No expuesto públicamente por defecto: en prod, Nginx debe restringir
@@ -482,6 +484,11 @@ def create_app(env: str | None = None) -> Flask:
     if "auth.register" in app.view_functions:
         app.view_functions["auth.register"] = limiter.limit("5 per minute")(
             app.view_functions["auth.register"])
+    # Informes de fallos del cliente (app/diagnostico): pública, así que con
+    # tope propio por IP — un bucle de fallos no llena el log.
+    if "diagnostico.fallo_del_cliente" in app.view_functions:
+        app.view_functions["diagnostico.fallo_del_cliente"] = limiter.limit("30 per hour")(
+            app.view_functions["diagnostico.fallo_del_cliente"])
 
     # /api/relieve/ — exento del límite global (igual criterio que /api/health
     # abajo): son archivos estáticos de solo lectura (DEM/dosel), sin nada que

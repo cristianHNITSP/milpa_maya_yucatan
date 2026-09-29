@@ -31,7 +31,7 @@ const PanelDeSegmento = ({ valor, orden, children }) => {
     // Cambiar de pestaña no mueve la pantalla: de eso se encarga el ancla de
     // cada contenedor (utils/anclaScroll.js), para toda la app.
     return (
-        <div key={valor} className={`pagina-columnas${clase ? ` ${clase}` : ''}`}>
+        <div key={valor} className={`pagina-columnas panel-segmento${clase ? ` ${clase}` : ''}`}>
             {children}
         </div>
     );

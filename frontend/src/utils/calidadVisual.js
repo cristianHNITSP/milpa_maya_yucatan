@@ -3,8 +3,8 @@
 //
 // ── Qué es cada modo ────────────────────────────────────────────────────────
 //
-//   · 'plano'     → EXACTAMENTE lo que había antes de esto: sin cielo, sin
-//                   niebla y con el sombreado por defecto. Es la línea base
+//   · 'plano'     → el sombreado por defecto. El cielo SÍ va (ver
+//                   aplicarCalidad en MapView.jsx: sin él se veía blanco). Es la línea base
 //                   conocida, no una degradación inventada: si el modo rico
 //                   se ve mal o va lento en algún equipo, aquí se vuelve a
 //                   terreno firme.
@@ -34,7 +34,7 @@ export const CALIDADES = [
     {
         valor: 'plano',
         label: 'Ligera',
-        detalle: 'Sin cielo ni sombras. Menos vistosa, pero va fluida en cualquier equipo.',
+        detalle: 'Sin sombras del relieve. Menos vistosa, pero va fluida en cualquier equipo.',
     },
 ];
 

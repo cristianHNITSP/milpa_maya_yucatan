@@ -14,14 +14,16 @@
  * entrada solo la primera vez (no cada vez que se desplaza), tokens, y sin
  * scroll propio salvo que se pida `alto` (entonces con sus degradados).
  *
- * Una `Fila` con `acciones` es una SwipeRow: se desliza para descubrirlas y,
- * deslizada del todo, hace la primera (la de papelera, casi siempre).
+ * Una `Fila` con `acciones` es una SwipeRow EN PANTALLA TÁCTIL: se desliza
+ * para descubrirlas y, deslizada del todo, hace la primera (la de papelera,
+ * casi siempre). Con ratón no se desliza: sus controles ya están a la vista.
  */
 import { Children, isValidElement, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import SwipeRow from './SwipeRow';
 import { animacionesActivas } from '../../utils/movimiento';
+import { punteroFino } from '../../utils/puntero';
 import './Lista.css';
 
 function Entrada({ children, indice, elegida, onEncima }) {
@@ -109,6 +111,7 @@ export function Fila({
     icono, color = 'primary', titulo, detalle, meta, inicio, fin, onClick, acciones,
     etiqueta, desactivada = false, className = '', children,
 }) {
+    const [conRaton] = useState(punteroFino);
     const cuerpo = (
         <div className={`fila ${onClick ? 'fila--pulsable' : ''} ${className}`.trim()}>
             {inicio && <span className="fila__inicio" onClick={(e) => e.stopPropagation()}>{inicio}</span>}
@@ -124,7 +127,10 @@ export function Fila({
             {fin && <span className="fila__fin" onClick={(e) => e.stopPropagation()}>{fin}</span>}
         </div>
     );
-    if (!acciones?.length) return <div className="fila-caja">{cuerpo}</div>;
+    // Con RATÓN, sin deslizar: arrastrar una fila para descubrir sus acciones
+    // es un gesto de pantalla táctil (reportado: "en desktop no es común").
+    // Las filas ya llevan sus controles a la vista (`fin`, `onClick`).
+    if (!acciones?.length || conRaton) return <div className="fila-caja">{cuerpo}</div>;
     return (
         <SwipeRow actions={acciones} label={etiqueta ?? (typeof titulo === 'string' ? titulo : 'Fila')} disabled={desactivada} height={60}>
             {cuerpo}

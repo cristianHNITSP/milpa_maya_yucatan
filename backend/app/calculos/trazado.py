@@ -683,8 +683,8 @@ def _metros_para_liberar(parcela, lng: float, lat: float, ux: float, uy: float,
     m_lat, m_lng = metros_por_grado(lat)
     m_lat = m_lat or 111_320.0
 
-    # El bloque no es una línea: el controlador va desplazado a un costado
-    # (`LADO_CONTROLADOR_M`, 6 m) y el arreglo se abre en rejilla. Midiendo
+    # El bloque no es una línea: el arreglo se abre en rejilla (y el
+    # controlador llegó a ir desplazado a un costado). Midiendo
     # solo el eje, el controlador aterrizaba sobre la siembra aunque el
     # centro estuviera limpio — lo detectó la prueba
     # `test_con_el_pozo_en_medio_solo_la_bomba_se_queda_sobre_la_siembra`.
@@ -1729,18 +1729,19 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     INCLINACION_RAD = math.radians(21.0)
     fondo_fila_m = largo_panel_m * math.cos(INCLINACION_RAD)
 
-    # El controlador, a mano del pozo y a un LADO de la línea que va al
-    # arreglo, no encima: alineado, el cable de la bomba era un tramo más de
-    # la misma recta y no se distinguía; apartado, el recorrido gira para
-    # llegar a él y se ve que ES una pieza aparte con su entrada y su salida.
-    # 3 m adelante y 2 m de lado (3.6 m del pozo): dentro de lo que se monta
-    # de verdad —el controlador va en un poste a unos metros del brocal— y
-    # lo bastante lejos para que, con la bomba y el controlador dibujados a
-    # tamaño de sprite (42 px, no a escala: "son componentes que miden
-    # centímetros, ahí no importa"), los dos no se pisen a z20 (52 px entre
-    # centros). A 2 m se montaban uno encima del otro.
+    # El controlador, a mano del pozo y SOBRE la línea que va al arreglo: 3 m
+    # adelante, en el poste de siempre a unos metros del brocal.
+    #
+    # Iba 2 m a un lado, para que el recorrido girara y se leyera como pieza
+    # aparte. Pero ese ramal en ángulo recto, visto con la cámara inclinada
+    # (lo normal en el mapa), se proyecta en DIAGONAL respecto al tronco
+    # —medido: a unos 48° de inclinación un 90° del suelo se ve a ~240° en
+    # vez de 270°—. Reportado con foto ("está en diagonal en vez de en
+    # paralelo"); elegido por el usuario: en línea. Así su cable es un tramo
+    # recto más del tronco y se ve recto con cualquier cámara; las piezas ya
+    # se dibujan a escala, así que bomba y controlador no se pisan a 3 m.
     SEPARACION_CONTROLADOR_M = 3.0
-    LADO_CONTROLADOR_M = 2.0
+    LADO_CONTROLADOR_M = 0.0
     # El arreglo, donde no le haga sombra nada del pozo y se pueda rodear.
     SEPARACION_ARREGLO_M = 6.0
     # De módulo a módulo DENTRO de una fila: el ancho del módulo más la

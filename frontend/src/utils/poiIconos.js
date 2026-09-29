@@ -33,60 +33,95 @@
 // de línea para sus íconos de POI: una silueta sólida sigue siendo
 // reconocible aunque se reduzca mucho; una línea de un pixel deja de serlo.
 import {
-    storefront,
-    medkit,
-    school,
-    business,
-    restaurant,
-    bus,
-    library,
-    flag,
-    water,
-    cube,
-    radio,
+    storefront, medkit, medical, school, business, restaurant, fastFood, cafe, flame, fish, beer,
+    basket, cart, nutrition, bagHandle, hammer, pencil, phonePortrait, gift, leaf, paw, water, car,
+    speedometer, cog, construct, cut, shirt, cash, barbell, bed, musicalNotes, bus, shield,
+    library, flag, cube, radio,
 } from 'ionicons/icons';
 
-// Agrupa las clases del esquema OpenMapTiles (las mismas que ya filtra
-// CLASES_POI en MapView.jsx) en un puñado de categorías VISUALES. No es
-// 1-a-1 con cada clase — de eso se encarga que "policía", "correo", "banco"
-// e "iglesia" no ameritan cada una su propio glifo para un mapa de riego;
-// se agrupan bajo "servicios" (un edificio genérico), mismo criterio con el
-// que el comentario de CLASES_POI ya juntaba combustible con comida como
-// "referencia en carretera".
-const GRUPOS_POI = {
-    tienda: ['shop', 'supermarket', 'marketplace', 'convenience', 'grocery', 'bakery'],
-    salud: ['pharmacy', 'hospital', 'clinic', 'doctors'],
-    educacion: ['school', 'kindergarten', 'college', 'university'],
-    servicios: ['place_of_worship', 'town_hall', 'police', 'post', 'bank'],
-    comida: ['fuel', 'restaurant', 'fast_food', 'cafe'],
-    transporte: ['bus'],
+// Cruz latina: ionicons no trae un glifo de templo, y "asociaciones
+// religiosas" son 3 000 negocios del DENUE (iglesias y capillas de cada
+// pueblo), una de las referencias más usadas para orientarse en Yucatán.
+const CRUZ = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><path d='M222 40h68v92h92v64h-92v276h-68V196h-92v-64h92z'/></svg>";
+
+// ── Giros y familias ─────────────────────────────────────────────────────
+//
+// Reportado: "los íconos se ven muy mal y no combinan con la app… anexa
+// más por contexto". Antes: seis grupos, todos con el MISMO círculo
+// terracota, así que una tortillería, una veterinaria y un taller eran el
+// mismo punto. Ahora cada GIRO tiene su glifo y cada FAMILIA su color
+// (tokens --map-poi-*, variables.css), como leen los mapas de verdad: el
+// color dice "comida / salud / campo" de lejos, el glifo precisa de cerca.
+//
+// Los ids de giro son los MISMOS que backend/app/gis/denue.py::GIROS_DENUE
+// (el giro viaja en las teselas de negocios) y los que usan las clases de
+// OpenStreetMap de abajo.
+export const FAMILIAS_POI = ['comida', 'tienda', 'salud', 'agro', 'auto', 'servicios', 'gobierno', 'educacion', 'transporte'];
+
+const GIROS = {
+    comida: ['comida', restaurant],
+    antojitos: ['comida', fastFood],
+    cafe: ['comida', cafe],
+    tortilleria: ['comida', flame],
+    mariscos: ['comida', fish],
+    bar: ['comida', beer],
+    abarrotes: ['tienda', basket],
+    super: ['tienda', cart],
+    frutas: ['tienda', nutrition],
+    ropa: ['tienda', bagHandle],
+    ferreteria: ['tienda', hammer],
+    papeleria: ['tienda', pencil],
+    electronica: ['tienda', phonePortrait],
+    artesanias: ['tienda', gift],
+    tienda: ['tienda', storefront],
+    farmacia: ['salud', medkit],
+    consultorio: ['salud', medical],
+    agropecuario: ['agro', leaf],
+    veterinaria: ['agro', paw],
+    pesca: ['agro', fish],
+    agua: ['agro', water],
+    gasolinera: ['auto', speedometer],
+    taller: ['auto', construct],
+    lavado: ['auto', car],
+    refacciones: ['auto', cog],
+    belleza: ['servicios', cut],
+    lavanderia: ['servicios', shirt],
+    banco: ['servicios', cash],
+    gimnasio: ['servicios', barbell],
+    hotel: ['servicios', bed],
+    fiestas: ['servicios', musicalNotes],
+    servicios: ['servicios', business],
+    iglesia: ['gobierno', CRUZ],
+    gobierno: ['gobierno', business],
+    policia: ['gobierno', shield],
+    escuela: ['educacion', school],
+    transporte: ['transporte', bus],
+};
+export const GIROS_POI = Object.keys(GIROS);
+export const FAMILIA_DE_GIRO = Object.fromEntries(Object.entries(GIROS).map(([g, [f]]) => [g, f]));
+
+// Grupo del DENUE (`categoria`, gis/denue.py::_grupo_icono) → giro de
+// respaldo, para negocios sin giro y para teselas generadas antes de que
+// existiera el campo.
+export const GIRO_POR_CATEGORIA = {
+    tienda: 'tienda', salud: 'consultorio', educacion: 'escuela',
+    servicios: 'servicios', comida: 'comida', transporte: 'transporte',
+};
+export const GRUPOS_CON_ICONO = Object.keys(GIRO_POR_CATEGORIA);
+
+// Clase de OpenMapTiles (capa 'ciudad3d-poi-*') → giro.
+const GIRO_POR_CLASE_OSM = {
+    shop: 'tienda', supermarket: 'super', marketplace: 'super', convenience: 'abarrotes', grocery: 'abarrotes',
+    bakery: 'cafe', pharmacy: 'farmacia', hospital: 'consultorio', clinic: 'consultorio', doctors: 'consultorio',
+    school: 'escuela', kindergarten: 'escuela', college: 'escuela', university: 'escuela',
+    place_of_worship: 'iglesia', town_hall: 'gobierno', police: 'policia', post: 'servicios', bank: 'banco',
+    fuel: 'gasolinera', restaurant: 'comida', fast_food: 'antojitos', cafe: 'cafe', bus: 'transporte',
 };
 
-// Los 6 grupos que tienen insignia. Se exporta para que MapView arme el
-// `match` de DENUE con estos mismos ids y no pueda discrepar: una categoría
-// listada allá pero sin insignia aquí se quedaría sin ícono en silencio.
-export const GRUPOS_CON_ICONO = ['tienda', 'salud', 'educacion', 'servicios', 'comida', 'transporte'];
-
-const ICONO_POR_GRUPO = {
-    tienda: storefront,
-    salud: medkit,
-    educacion: school,
-    servicios: business,
-    comida: restaurant,
-    transporte: bus,
-};
-
-// clase OpenMapTiles → id de imagen registrada en el mapa ('poi-tienda',
-// 'poi-salud'...). Se arma una vez, no en cada render.
+// clase OpenMapTiles → id de imagen registrada en el mapa ('poi-farmacia'...).
 export const CLASE_A_ICONO_POI = Object.fromEntries(
-    Object.entries(GRUPOS_POI).flatMap(([grupo, clases]) =>
-        clases.map((clase) => [clase, `poi-${grupo}`])
-    )
+    Object.entries(GIRO_POR_CLASE_OSM).map(([clase, giro]) => [clase, `poi-${giro}`]),
 );
-
-// Todas las clases que sí tienen ícono — mismo conjunto que ya usa
-// CLASES_POI en MapView.jsx, derivado de aquí para que no puedan discrepar
-// (una clase filtrada ahí pero sin grupo aquí se quedaría sin ícono).
 export const CLASES_CON_ICONO_POI = Object.keys(CLASE_A_ICONO_POI);
 
 // ── Zonas arqueológicas, ruinas y monumentos ────────────────────────────────
@@ -149,10 +184,10 @@ function svgConEstilo(svgIonicon, atributosExtra) {
 // este lado). 128 para que quede nítido incluso ampliado en zoom/retina sin
 // pesar de más.
 const LADO_ICONO_PX = 128;
-// El glifo ocupa el 58% del lado de la insignia — deja aire alrededor
+// El glifo ocupa el 46% del lado de la insignia (≈60 % de su cuerpo de color) — deja aire alrededor
 // dentro del círculo (un glifo a bordo-a-bordo se ve apretado) sin quedar
 // tan chico que se pierda contra el color de fondo.
-const PROPORCION_GLIFO = 0.58;
+const PROPORCION_GLIFO = 0.46;
 
 // Construye y registra UNA insignia (círculo de `colorFondo`/borde
 // `colorBorde` + glifo blanco de `grupo`) bajo el id `poi-<grupo>`.
@@ -180,137 +215,139 @@ const PROPORCION_GLIFO = 0.58;
 // (exige mismas dimensiones): el símbolo ya colocado pasa a verse con icono.
 const MARCADOR = new Uint8Array(LADO_ICONO_PX * LADO_ICONO_PX * 4);
 
-function construirIcono(map, grupo, colorFondo, colorBorde, prefijo = 'poi', iconoPorGrupo = ICONO_POR_GRUPO) {
-    const id = `${prefijo}-${grupo}`;
+function construirIcono(map, id, glifo, colorFondo, colorBorde, colorSombra) {
     if (!map?.style || !map.hasImage || map.hasImage(id)) return;
     map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data: MARCADOR });
-    const uri = `data:image/svg+xml;utf8,${encodeURIComponent(
-        svgConEstilo(iconoPorGrupo[grupo], 'fill="#ffffff"')
-    )}`;
+    const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svgConEstilo(glifo, 'fill="#ffffff"'))}`;
     const imagen = new Image();
     imagen.onload = () => {
         // ── El mapa pudo IRSE mientras la imagen cargaba ────────────────
         //
         // Entre pedir el SVG y tenerlo pasan milisegundos, y en ese hueco el
-        // mapa puede haberse desmontado o haber perdido su contexto WebGL —
-        // que es lo que ocurre al cambiar de pantalla o al quedarse sin
-        // contextos—. Entonces `map.style` es `undefined` y `hasImage`
-        // revienta con "can't access property getImage": el error salía seis
-        // veces seguidas en el registro, justo detrás de cinco "WebGL
-        // context was lost".
-        //
-        // Es el mismo caso que ya estaba resuelto en `iconosMecate.js`;
-        // aquí faltaba.
+        // mapa puede haberse desmontado o haber perdido su contexto WebGL.
+        // Entonces `map.style` es `undefined` y `hasImage` revienta con
+        // "can't access property getImage" (salía seis veces seguidas en el
+        // registro, detrás de cinco "WebGL context was lost").
         if (!map?.style || !map.hasImage) return;
         const lienzo = document.createElement('canvas');
         lienzo.width = LADO_ICONO_PX;
         lienzo.height = LADO_ICONO_PX;
         const ctx = lienzo.getContext('2d', { willReadFrequently: true }); // se lee con getImageData
-        const centro = LADO_ICONO_PX / 2;
+        const c = LADO_ICONO_PX / 2;
+        const rAro = c - 10;
+        const rCuerpo = rAro - 7;
 
-        // Círculo de fondo — mismo aspecto que tenía la capa 'circle' que
-        // esto reemplaza (colorFondo relleno, colorBorde de borde).
+        // ── La insignia ──────────────────────────────────────────────────
         //
-        // Aro a 8px (antes 3px): reportado "los íconos son muy pequeños" —
-        // en el tamaño REAL en pantalla (14-30px, ver icon-size en
-        // MapView.jsx) un aro de 3px sobre un raster de 128px queda en
-        // menos de un pixel una vez escalado, prácticamente invisible — la
-        // insignia se leía como un círculo plano sin borde definido. 8px
-        // sigue siendo un aro fino a la escala del raster (128px) pero deja
-        // 1-2px reales visibles ya en pantalla.
+        // Antes: disco plano terracota con un aro, igual para todo. Se leía
+        // como "punto rojo", no como pieza de la app. Ahora, como las
+        // tarjetas y chips del resto de la interfaz: una pieza con cuerpo.
+        //   · sombra corta y difusa debajo: la despega del mapa sin halo;
+        //   · aro claro (el color de las calles): se lee sobre selva oscura
+        //     y sobre techo claro por igual;
+        //   · cuerpo del color de la FAMILIA con un brillo muy leve arriba:
+        //     volumen sin degradado chillón;
+        //   · glifo blanco al 52 %, con aire alrededor.
+        ctx.save();
+        ctx.filter = 'blur(3px)'; // sin soporte (Safari viejo) queda sombra dura: aceptable
+        ctx.globalAlpha = 0.35;
+        ctx.fillStyle = colorSombra;
         ctx.beginPath();
-        ctx.arc(centro, centro, centro - 4, 0, Math.PI * 2);
+        ctx.arc(c, c + 4, rAro, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(c, c, rAro, 0, Math.PI * 2);
+        ctx.fillStyle = colorBorde;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(c, c, rCuerpo, 0, Math.PI * 2);
         ctx.fillStyle = colorFondo;
         ctx.fill();
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = colorBorde;
-        ctx.stroke();
+        const brillo = ctx.createLinearGradient(0, c - rCuerpo, 0, c + rCuerpo);
+        brillo.addColorStop(0, 'rgba(255,255,255,0.22)');
+        brillo.addColorStop(0.55, 'rgba(255,255,255,0)');
+        brillo.addColorStop(1, 'rgba(0,0,0,0.12)');
+        ctx.fillStyle = brillo;
+        ctx.fill();
 
-        // Glifo blanco, centrado, más chico que el círculo (PROPORCION_GLIFO).
         const ladoGlifo = LADO_ICONO_PX * PROPORCION_GLIFO;
         const offset = (LADO_ICONO_PX - ladoGlifo) / 2;
         ctx.drawImage(imagen, offset, offset, ladoGlifo, ladoGlifo);
 
         const { data } = ctx.getImageData(0, 0, LADO_ICONO_PX, LADO_ICONO_PX);
-        // Y otra vez aquí: entre la comprobación de arriba y esta línea se
-        // dibuja el icono entero en un lienzo, y el contexto WebGL se puede
-        // perder en ese rato. `addImage` sobre un mapa sin estilo lanza
-        // igual que `hasImage`.
+        // Y otra vez aquí: el contexto WebGL se puede perder mientras se
+        // dibuja; `addImage` sobre un mapa sin estilo lanza igual.
         if (!map?.style) return;
         // El estilo pudo rehacerse (y perder el marcador) mientras se dibujaba.
         if (map.hasImage(id)) map.updateImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
         else map.addImage(id, { width: LADO_ICONO_PX, height: LADO_ICONO_PX, data });
     };
-    // Sin red, o el data URI de algún ícono resultó inválido: esa categoría
-    // se queda sin insignia — no es motivo para que fallen las demás.
+    // Sin red, o el data URI de algún ícono resultó inválido: esa insignia
+    // se queda vacía — no es motivo para que fallen las demás.
     imagen.onerror = () => {};
     imagen.src = uri;
 }
 
 /**
- * Registro ANTICIPADO de las 6 insignias — el camino rápido de siempre,
- * pensado para que ya estén listas antes de que haga falta pintar el primer
- * POI. Idempotente (`hasImage`), seguro llamar de nuevo en 'load' y en
- * 'webglcontextrestored'.
+ * Registro ANTICIPADO de las insignias de negocios (una por giro), para que
+ * estén listas antes del primer POI. Idempotente (`hasImage`), seguro llamar
+ * de nuevo en 'load' y en 'webglcontextrestored'.
  *
- * NO basta por sí solo — ver `manejarIconoPoiFaltante` más abajo para la
- * condición de carrera real que este registro anticipado NO cubre.
+ * `paleta` = { familias: { comida: color, … }, borde, sombra } — tokens del
+ * tema que solo MapView sabe leer (--map-poi-*, --map-ciudad-calle,
+ * --map-shade).
+ *
+ * NO basta por sí solo — ver `manejarIconoPoiFaltante`.
  */
-export function registrarIconosPoi(map, colorFondo, colorBorde) {
-    Object.keys(ICONO_POR_GRUPO).forEach((grupo) => construirIcono(map, grupo, colorFondo, colorBorde));
+export function registrarIconosPoi(map, paleta) {
+    GIROS_POI.forEach((giro) => construirIconoPoi(map, giro, paleta));
+}
+
+function construirIconoPoi(map, giro, paleta) {
+    const [familia, glifo] = GIROS[giro];
+    construirIcono(map, `poi-${giro}`, glifo, paleta.familias[familia], paleta.borde, paleta.sombra);
 }
 
 /**
  * Respaldo contra una condición de carrera real, encontrada en vivo
- * (reportado: rótulos de texto aparecían siempre, pero la insignia de al
- * lado solo A VECES — inconsistente, sin patrón claro).
- *
- * `registrarIconosPoi` arriba dibuja cada insignia de forma ASÍNCRONA
- * (cargar el SVG, dibujarlo en un canvas) — mientras tanto, MapLibre ya
- * empezó a procesar en un worker los tiles visibles. Si el worker procesa
- * un tile ANTES de que `map.addImage` para su ícono haya corrido, MapLibre
- * NO reintenta solo más tarde — simplemente pinta ese POI sin ícono, para
- * siempre, hasta que ese tile en particular se vuelva a pedir de cero (zoom
- * fuera de su rango de caché, o el propio 'webglcontextrestored').
- *
- * El propio MapLibre expone el evento pensado exactamente para esto:
- * 'styleimagemissing' se dispara cuando un símbolo necesita una imagen que
- * todavía no existe, y SÍ reintenta el layout de ese símbolo en cuanto la
- * imagen aparece por esta vía — a diferencia de un `addImage` "a ciegas"
- * (el de arriba), que puede llegar tarde para tiles ya procesados.
- * Suscrita una sola vez en MapView.jsx (`map.on('styleimagemissing', ...)`).
+ * (rótulos siempre, insignias solo A VECES). `registrarIconosPoi` dibuja
+ * cada insignia de forma ASÍNCRONA; si el worker de MapLibre maqueta una
+ * tesela antes, ese POI queda sin ícono para siempre. 'styleimagemissing'
+ * es el evento pensado para esto: MapLibre SÍ reintenta el símbolo cuando la
+ * imagen llega por aquí. Suscrita una vez en MapView.jsx.
  */
-export function manejarIconoPoiFaltante(map, id, colorFondo, colorBorde) {
-    const grupo = id.startsWith('poi-') ? id.slice(4) : null;
-    if (grupo && ICONO_POR_GRUPO[grupo]) construirIcono(map, grupo, colorFondo, colorBorde);
+export function manejarIconoPoiFaltante(map, id, paleta) {
+    const giro = id.startsWith('poi-') ? id.slice(4) : null;
+    if (giro && GIROS[giro]) construirIconoPoi(map, giro, paleta);
 }
 
-/** Mismas dos funciones que arriba, para las 2 insignias de históricos —
- *  ver la nota junto a `GRUPOS_HISTORICOS`. */
-export function registrarIconosHistoricos(map, colorFondo, colorBorde) {
-    Object.keys(ICONO_POR_GRUPO_HISTORICO).forEach(
-        (grupo) => construirIcono(map, grupo, colorFondo, colorBorde, 'historico', ICONO_POR_GRUPO_HISTORICO)
-    );
+/** Mismas dos funciones, para las 2 insignias de históricos — ver la nota
+ *  junto a `GRUPOS_HISTORICOS`. */
+export function registrarIconosHistoricos(map, colorFondo, colorBorde, colorSombra = colorFondo) {
+    Object.keys(ICONO_POR_GRUPO_HISTORICO).forEach((grupo) => construirIcono(
+        map, `historico-${grupo}`, ICONO_POR_GRUPO_HISTORICO[grupo], colorFondo, colorBorde, colorSombra));
 }
 
-export function manejarIconoHistoricoFaltante(map, id, colorFondo, colorBorde) {
+export function manejarIconoHistoricoFaltante(map, id, colorFondo, colorBorde, colorSombra = colorFondo) {
     const grupo = id.startsWith('historico-') ? id.slice(10) : null;
     if (grupo && ICONO_POR_GRUPO_HISTORICO[grupo]) {
-        construirIcono(map, grupo, colorFondo, colorBorde, 'historico', ICONO_POR_GRUPO_HISTORICO);
+        construirIcono(map, id, ICONO_POR_GRUPO_HISTORICO[grupo], colorFondo, colorBorde, colorSombra);
     }
 }
 
 /** Mismas dos funciones, para las 3 insignias de infraestructura — ver la
  *  nota junto a `GRUPOS_INFRAESTRUCTURA`. */
-export function registrarIconosInfraestructura(map, colorFondo, colorBorde) {
-    Object.keys(ICONO_POR_GRUPO_INFRAESTRUCTURA).forEach(
-        (grupo) => construirIcono(map, grupo, colorFondo, colorBorde, 'infraestructura', ICONO_POR_GRUPO_INFRAESTRUCTURA)
-    );
+export function registrarIconosInfraestructura(map, colorFondo, colorBorde, colorSombra = colorFondo) {
+    Object.keys(ICONO_POR_GRUPO_INFRAESTRUCTURA).forEach((grupo) => construirIcono(
+        map, `infraestructura-${grupo}`, ICONO_POR_GRUPO_INFRAESTRUCTURA[grupo], colorFondo, colorBorde, colorSombra));
 }
 
-export function manejarIconoInfraestructuraFaltante(map, id, colorFondo, colorBorde) {
+export function manejarIconoInfraestructuraFaltante(map, id, colorFondo, colorBorde, colorSombra = colorFondo) {
     const grupo = id.startsWith('infraestructura-') ? id.slice(16) : null;
     if (grupo && ICONO_POR_GRUPO_INFRAESTRUCTURA[grupo]) {
-        construirIcono(map, grupo, colorFondo, colorBorde, 'infraestructura', ICONO_POR_GRUPO_INFRAESTRUCTURA);
+        construirIcono(map, id, ICONO_POR_GRUPO_INFRAESTRUCTURA[grupo], colorFondo, colorBorde, colorSombra);
     }
 }

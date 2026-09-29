@@ -1,6 +1,14 @@
+import sys
+
 from app import create_app
 
 app = create_app()
+
+# Cada proceso de gunicorn arma el índice del buscador (lugares + negocios
+# del DENUE) al arrancar, no en la primera búsqueda. Ver gis/lugares.py.
+if "gunicorn" in sys.modules:
+    from app.gis.lugares import calentar
+    calentar(app)
 
 if __name__ == "__main__":
     # threaded=True: el servidor de desarrollo de Werkzeug, por defecto,

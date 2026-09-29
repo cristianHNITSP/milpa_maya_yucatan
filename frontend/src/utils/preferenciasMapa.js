@@ -55,6 +55,9 @@ const POR_DEFECTO = {
     // `doselEfectivo` abajo): se deriva al pintar, así que nunca pierde lo
     // que el usuario eligió.
     dosel: true,
+    // Cielo, nubes y lluvia (utils/cieloCapa.js): una capa EXTRA de
+    // ambiente, encendida por omisión y apagable en Ajustes avanzados.
+    cielo: true,
 };
 
 function leer() {
@@ -66,6 +69,8 @@ function leer() {
                 ? crudo.baseLayer : POR_DEFECTO.baseLayer,
             dosel: typeof crudo.dosel === 'boolean'
                 ? crudo.dosel : POR_DEFECTO.dosel,
+            cielo: typeof crudo.cielo === 'boolean'
+                ? crudo.cielo : POR_DEFECTO.cielo,
         };
     } catch {
         // Almacenamiento bloqueado o valor corrupto: se usan los de
@@ -108,7 +113,8 @@ export const motivoDoselApagado = (prefs = actual) =>
 export function guardarPreferenciaMapa(parcial) {
     const nuevo = { ...actual, ...parcial };
     if (nuevo.baseLayer === actual.baseLayer
-        && nuevo.dosel === actual.dosel) {
+        && nuevo.dosel === actual.dosel
+        && nuevo.cielo === actual.cielo) {
         return;
     }
     actual = nuevo;

@@ -12,12 +12,19 @@
  * (el original lo pedía en píxeles fijos). El desplazamiento del pomo es un
  * gesto (sigue al dedo): excepción de §1.4. Con reducir movimiento o gama
  * baja, sin rebotes.
+ *
+ * Con RATÓN es un botón (`ConfirmarConBoton`, abajo): deslizar es un gesto de
+ * pantalla táctil y en escritorio nadie arrastra para confirmar (reportado).
+ * El mismo contrato: gira mientras dura `onConfirm`, y dice `doneLabel` o
+ * `errorLabel`.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { arrowForward, checkmark } from 'ionicons/icons';
 import { animacionesActivas } from '../../utils/movimiento';
+import { punteroFino } from '../../utils/puntero';
+import Boton from './Boton';
 
 import './SlideCommit.css';
 
@@ -36,8 +43,7 @@ const velocityOf = hist => {
   const [t1, x1] = hist[hist.length - 1];
   return ((x1 - x0) / Math.max(1, t1 - t0)) * 1000;
 };
-const finePointer = () =>
-  typeof window !== 'undefined' && !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+const finePointer = punteroFino;
 
 const Spinner = ({ size }) => (
   <svg className="slide-commit__spinner" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -46,7 +52,56 @@ const Spinner = ({ size }) => (
   </svg>
 );
 
-export default function SlideCommit({
+/** "Desliza para volver a generar" → "Volver a generar". */
+const textoDeBoton = (label) => {
+  const t = String(label ?? '').replace(/^desliza para\s+/i, '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+function ConfirmarConBoton({ label, textoBoton, doneLabel, errorLabel, onConfirm, onDone, onError, holdMs, disabled, icon, className }) {
+  const [fase, setFase] = useState('idle');
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const volver = (ms) => { clearTimeout(timer.current); timer.current = setTimeout(() => setFase('idle'), ms); };
+  const pulsar = async () => {
+    setFase('pending');
+    try {
+      await onConfirm?.();
+      setFase('done');
+      onDone?.();
+      if (holdMs > 0) volver(holdMs);
+    } catch (e) {
+      setFase('error');
+      onError?.(e);
+      volver(Math.max(holdMs, 1500));
+    }
+  };
+  const texto = fase === 'done' ? doneLabel : fase === 'error' ? errorLabel : (textoBoton ?? textoDeBoton(label));
+  return (
+    <Boton
+      className={`slide-commit-boton${className ? ` ${className}` : ''}`}
+      variante={fase === 'error' ? 'peligro' : 'principal'}
+      icono={fase === 'done' ? checkmark : (icon ?? arrowForward)}
+      cargando={fase === 'pending'}
+      disabled={disabled || fase !== 'idle'}
+      onClick={pulsar}
+    >
+      {texto}
+    </Boton>
+  );
+}
+
+export default function SlideCommit(props) {
+  // Una vez al montar: el tipo de puntero no cambia a media pantalla.
+  const [conRaton] = useState(punteroFino);
+  if (conRaton) {
+    const { holdMs = 1500, doneLabel = 'Hecho', errorLabel = 'No se pudo', label = 'Desliza para confirmar', ...resto } = props;
+    return <ConfirmarConBoton {...resto} label={label} holdMs={holdMs} doneLabel={doneLabel} errorLabel={errorLabel} />;
+  }
+  return <DeslizarParaConfirmar {...props} />;
+}
+
+function DeslizarParaConfirmar({
   label = 'Desliza para confirmar',
   doneLabel = 'Hecho',
   errorLabel = 'No se pudo',

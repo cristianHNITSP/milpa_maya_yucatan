@@ -123,3 +123,26 @@
 .chip-scroll-wrap {
     position: relative;
 }
+
+/* ── Cada toque, los datos ENTRAN uno tras otro ─────────────────────────
+   (CoordinateChips.jsx remonta la fila por punto). Escala, desenfoque y
+   opacidad; sin `translate` (sistema de diseño). Los números, además,
+   ruedan hasta su valor (useRodante). */
+.hud-lectura__fila--entra > .hud-dato {
+    animation: hud-dato-entra 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.hud-lectura__fila--entra > .hud-dato:nth-child(2) { animation-delay: 45ms; }
+.hud-lectura__fila--entra > .hud-dato:nth-child(3) { animation-delay: 90ms; }
+.hud-lectura__fila--entra > .hud-dato:nth-child(4) { animation-delay: 135ms; }
+.hud-lectura__fila--entra > .hud-dato:nth-child(5) { animation-delay: 180ms; }
+.hud-lectura__fila--entra > .hud-dato:nth-child(6) { animation-delay: 225ms; }
+.hud-lectura__fila--entra > .hud-dato:nth-child(n + 7) { animation-delay: 270ms; }
+
+@keyframes hud-dato-entra {
+    from { opacity: 0; filter: blur(4px); scale: 0.9; }
+    to { opacity: 1; filter: blur(0); scale: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hud-lectura__fila--entra > .hud-dato { animation: none; }
+}

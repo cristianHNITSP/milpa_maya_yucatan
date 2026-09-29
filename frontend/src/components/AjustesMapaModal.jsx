@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import Cabecera from './bits/Cabecera';
 import { IonModal, IonContent, IonIcon } from '@ionic/react';
 import SquishSwitch from './bits/SquishSwitch';
-import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline } from 'ionicons/icons';
+import { leafOutline, layersOutline, optionsOutline, checkmarkOutline, rainyOutline, partlySunnyOutline } from 'ionicons/icons';
 import { ESTILOS_DOSEL } from '../utils/doselEstilo';
 import { ESTILOS_VISUALES, estiloVisual, establecerEstiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import {
@@ -14,6 +14,7 @@ import {
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, establecerLluviaActiva, onCambioLluviaActiva } from '../utils/lluviaEstilo';
 import { MODOS_LLUVIA, obtenerLluviaModo, establecerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
 import { doselEstaCaido, onCapaCaida } from '../utils/avisoCapaCaida';
+import { preferenciasMapa, guardarPreferenciaMapa, onCambioPreferenciasMapa } from '../utils/preferenciasMapa';
 import './PreferenciasMenu.css';
 import WakeSlider from './bits/WakeSlider';
 import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
@@ -72,6 +73,9 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     // déjalas disabled [...] y que no se puedan forzar".
     const [estiloVis, setEstiloVis] = useState(estiloVisual);
     useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
+
+    const [cielo, setCielo] = useState(() => preferenciasMapa().cielo);
+    useEffect(() => onCambioPreferenciasMapa((p) => setCielo(p.cielo)), []);
 
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
@@ -192,6 +196,28 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                                 </Renglon>
                         </div>
                     </div>
+                </Seccion>
+
+                {/* ── Cielo y clima (utils/cieloCapa.js) ──────────────── */}
+                <Seccion>
+                    <SeccionTitulo>
+                        <Rotulo>Cielo</Rotulo>
+                    </SeccionTitulo>
+                    <Renglon lines="none">
+                        <IonIcon slot="start" icon={partlySunnyOutline} color="medium" aria-hidden="true" />
+                        <SquishSwitch
+                            checked={cielo}
+                            onIonChange={(e) => guardarPreferenciaMapa({ cielo: e.detail.checked })}
+                        >
+                            <Rotulo className="ion-text-wrap">
+                                Cielo, nubes y lluvia
+                                <Nota className="prefs-hint">
+                                    Nubes al inclinar la cámara y desde lo alto; de vez en cuando un
+                                    chubasco, más seguido donde el mes es más lluvioso.
+                                </Nota>
+                            </Rotulo>
+                        </SquishSwitch>
+                    </Renglon>
                 </Seccion>
 
                 {/* ── Lluvia animada (mapa) ───────────────────────────── */}

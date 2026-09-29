@@ -1,3 +1,4 @@
+import { pointInRing } from './geo';
 // Dónde están MIS parcelas, en el mapa grande.
 //
 // Reportado: "no veo ningún icono especial para ubicar mis parcelas que están
@@ -136,64 +137,34 @@ export function distanciaLegible(metros) {
     return `a ${Math.round(metros / 1000)} km`;
 }
 
-// ── La parcela que se está MIRANDO, sin tener que tocar nada ────────────
+// ── La parcela que se está MIRANDO: la que se TOCA ──────────────────────
 //
-// Reportado: "la parcela sí o sí debe mostrarse en el mapa, no que salga ese
-// indicador y tenga que presionarlo para que se renderice; ese icono es para
-// cuando me alejo mucho y pueda ubicarla visualmente".
+// Antes se elegía sola desde la cámara (la más cercana al centro en cada
+// `moveend`). Reportado después: con parcelas juntas, girar o hacer zoom
+// rápido la cambiaba o la soltaba a media carga, y "es algo molesto". Pedido
+// explícito: que no dependa del ángulo ni del centroide, que se cargue al
+// PRESIONARLA; mientras tanto su contorno gris dice "aquí hay algo".
 //
-// Así que la parcela a la vista se elige SOLA a partir de la cámara: de
-// entre las que caen en el encuadre, la más cercana al centro. Con una en
-// Mérida y otra en Progreso nunca hay dos a la vez; con dos vecinas gana la
-// que se está mirando y la otra conserva su contorno (ver
-// `contornosDeParcelas`). Por debajo del zoom mínimo no se elige ninguna: a
-// esa escala manda la chincheta.
-export const ZOOM_PARCELA_VISTA = 15;
-// Un nivel de holgura para soltarla: sin histéresis, al borde del zoom la
-// parcela aparecía y desaparecía a cada rueda.
+// Por debajo de este zoom manda la chincheta y la parcela a la vista se
+// suelta (a esa escala sus mecates ni se distinguen).
 export const ZOOM_SOLTAR_VISTA = 14;
 
 /**
+ * La parcela bajo el punto tocado, o null. Si dos se encimaran, la de caja
+ * más chica: la que está dentro de la otra es la que se quiso tocar.
  * @param parcelas  la lista normalizada
- * @param {{ zoom:number, centro:[lng,lat], limites:[[w,s],[e,n]] }} vista
- * @param actualId  la que ya está a la vista (para la histéresis), o null
- * @returns la parcela a mostrar, o null
+ * @param {[number, number]} punto  [lng, lat]
  */
-export function parcelaAutoVista(parcelas, vista, actualId = null) {
-    if (!vista || !Number.isFinite(vista.zoom)) return null;
-    const umbral = actualId != null ? ZOOM_SOLTAR_VISTA : ZOOM_PARCELA_VISTA;
-    if (vista.zoom < umbral) return null;
-    const [[w, s], [e, n]] = vista.limites;
-    // ── Con HOLGURA, y por la caja de la parcela, no por su centro ────────
-    //
-    // Reportado: "solo por salirme de la vista de ese chunk por un muy poco
-    // desaparece por completo". Era esto: se exigía el CENTROIDE dentro del
-    // encuadre, así que con la mitad de la parcela aún en pantalla ya se
-    // soltaba y quedaba solo su contorno. Ahora entra mientras su caja toque
-    // el encuadre ensanchado media pantalla por cada lado.
-    const hx = (e - w) * 0.5;
-    const hy = (n - s) * 0.5;
-    const toca = (p) => {
-        const caja = cajaDe(p);
-        return caja && caja[2] >= w - hx && caja[0] <= e + hx && caja[3] >= s - hy && caja[1] <= n + hy;
-    };
-    const dentro = (parcelas ?? []).filter(toca);
-    if (!dentro.length) return null;
-    const porCercania = parcelasPorCercania(dentro, vista.centro);
-    // Histéresis: la que ya se mira se conserva mientras siga tocando el
-    // encuadre, salvo que OTRA tenga su centro dentro de la pantalla y la
-    // actual ya no — que es pasar de una parcela a su vecina.
-    const actual = actualId != null
-        ? porCercania.find((p) => Number(String(p.id).replace(/^PRC-/, '')) === Number(actualId))
-        : null;
-    if (actual) {
-        const centroEn = (p) => Array.isArray(p.coords)
-            && p.coords[0] >= w && p.coords[0] <= e && p.coords[1] >= s && p.coords[1] <= n;
-        const rival = porCercania.find((p) => p !== actual && centroEn(p));
-        if (!rival || centroEn(actual)) return actual;
-        return rival;
+export function parcelaEnPunto(parcelas, [lng, lat]) {
+    let mejor = null;
+    let areaMejor = Infinity;
+    for (const p of parcelas ?? []) {
+        if (!(p?.vertices?.length >= 3) || !pointInRing(lng, lat, p.vertices)) continue;
+        const [w, s, e, n] = cajaDe(p);
+        const area = (e - w) * (n - s);
+        if (area < areaMejor) { mejor = p; areaMejor = area; }
     }
-    return porCercania[0] ?? null;
+    return mejor;
 }
 
 /** [w, s, e, n] de los vértices de una parcela, o de su centro si no tiene

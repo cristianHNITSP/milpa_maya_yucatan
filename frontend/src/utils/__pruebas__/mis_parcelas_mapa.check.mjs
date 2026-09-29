@@ -82,53 +82,27 @@ assert.equal(distanciaLegible(NaN), null);
 
 console.log('mis_parcelas_mapa: OK — y ubicables por cercanía, con Mérida y Progreso a la vez');
 
-// ── 8. La parcela a la vista se elige SOLA desde la cámara ─────────────
-import { parcelaAutoVista, contornosDeParcelas, ZOOM_PARCELA_VISTA, ZOOM_SOLTAR_VISTA } from '../misParcelasEnMapa.js';
+// ── 8. La parcela a la vista es la que se TOCA ─────────────────────────
+import { parcelaEnPunto, contornosDeParcelas } from '../misParcelasEnMapa.js';
 
-const cuadro = (centro, medioLado) => ({
-    zoom: 16, centro,
-    limites: [[centro[0] - medioLado, centro[1] - medioLado], [centro[0] + medioLado, centro[1] + medioLado]],
-});
 const dosVecinas = [
-    { id: 'PRC-1', nombre: 'A', coords: [-89.600, 21.000], vertices: [[-89.601, 20.999], [-89.599, 20.999], [-89.599, 21.001]] },
-    { id: 'PRC-2', nombre: 'B', coords: [-89.604, 21.000], vertices: [[-89.605, 20.999], [-89.603, 20.999], [-89.603, 21.001]] },
+    { id: 'PRC-1', nombre: 'A', coords: [-89.600, 21.000], vertices: [[-89.601, 20.999], [-89.599, 20.999], [-89.599, 21.001], [-89.601, 21.001]] },
+    { id: 'PRC-2', nombre: 'B', coords: [-89.604, 21.000], vertices: [[-89.605, 20.999], [-89.603, 20.999], [-89.603, 21.001], [-89.605, 21.001]] },
     { id: 'PRC-3', nombre: 'Progreso', coords: progreso, vertices: null },
+    // Una chica DENTRO de A: tocarla elige la chica, no la que la rodea.
+    { id: 'PRC-4', nombre: 'Dentro de A', coords: [-89.6, 21.0], vertices: [[-89.6002, 20.9998], [-89.5998, 20.9998], [-89.5998, 21.0002], [-89.6002, 21.0002]] },
 ];
-
-// Cerca de A con las dos en cuadro: gana la más cercana al centro.
-assert.equal(parcelaAutoVista(dosVecinas, cuadro([-89.6005, 21.0], 0.01))?.nombre, 'A');
-assert.equal(parcelaAutoVista(dosVecinas, cuadro([-89.6035, 21.0], 0.01))?.nombre, 'B');
-// Progreso NO está en el cuadro: no se elige aunque exista.
-assert.notEqual(parcelaAutoVista(dosVecinas, cuadro([-89.6, 21.0], 0.01))?.nombre, 'Progreso');
-// Lejos de todas: nada.
-assert.equal(parcelaAutoVista(dosVecinas, cuadro([-89.7, 21.1], 0.001)), null);
-
-// ── La parcela NO se suelta por asomarse fuera un poco ────────────────
-// Reportado: "solo por salirme de la vista tantito desaparece por completo".
-// Un cuadro de 1 mm de lado cuyo centro está a 1.5 mm del centro de A: el
-// centroide de A queda FUERA, pero su caja toca el encuadre ensanchado.
-const asomada = cuadro([-89.6015, 21.0], 0.0005);
-assert.equal(parcelaAutoVista(dosVecinas, asomada, 1)?.nombre, 'A', 'sigue a la vista con el centro fuera');
-// Y sin estar ya a la vista, también entra: la caja toca el cuadro con holgura.
-assert.equal(parcelaAutoVista(dosVecinas, asomada)?.nombre, 'A');
-// Pasar de A a B: con el centro de B DENTRO y el de A fuera, cambia.
-const sobreB = cuadro([-89.604, 21.0], 0.0015);
-assert.equal(parcelaAutoVista(dosVecinas, sobreB, 1)?.nombre, 'B', 'la vecina con el centro en pantalla gana');
-// Pero con las dos dentro, se queda con la actual (no salta a cada gesto).
-const ambas = cuadro([-89.602, 21.0], 0.01);
-assert.equal(parcelaAutoVista(dosVecinas, ambas, 2)?.nombre, 'B', 'histéresis: se conserva la que ya se mira');
-
-// Por debajo del zoom mínimo manda la chincheta.
-assert.equal(parcelaAutoVista(dosVecinas, { ...cuadro([-89.6, 21.0], 0.01), zoom: ZOOM_PARCELA_VISTA - 0.1 }), null);
-// ...pero con una ya a la vista aguanta un nivel más (histéresis).
-assert.equal(parcelaAutoVista(dosVecinas, { ...cuadro([-89.6, 21.0], 0.01), zoom: ZOOM_SOLTAR_VISTA + 0.2 }, 1)?.nombre, 'A');
-assert.equal(parcelaAutoVista(dosVecinas, { ...cuadro([-89.6, 21.0], 0.01), zoom: ZOOM_SOLTAR_VISTA - 0.2 }, 1), null);
-assert.equal(parcelaAutoVista(dosVecinas, null), null, 'sin vista, sin error');
+assert.equal(parcelaEnPunto(dosVecinas, [-89.6008, 21.0008])?.nombre, 'A');
+assert.equal(parcelaEnPunto(dosVecinas, [-89.604, 21.0])?.nombre, 'B');
+assert.equal(parcelaEnPunto(dosVecinas, [-89.6, 21.0])?.nombre, 'Dentro de A', 'encimadas: la de caja más chica');
+assert.equal(parcelaEnPunto(dosVecinas, [-89.602, 21.0]), null, 'entre las dos: ninguna');
+assert.equal(parcelaEnPunto(dosVecinas, progreso), null, 'sin trazo no se puede tocar');
+assert.equal(parcelaEnPunto(null, [-89.6, 21.0]), null, 'sin lista, sin error');
 
 // Los contornos: todas las que tienen trazo, menos la que ya se mira.
 const cont = contornosDeParcelas(dosVecinas, 1);
-assert.deepEqual(cont.features.map((f) => f.properties.nombre), ['B'], 'A se omite (ya se dibuja entera), Progreso no tiene trazo');
-assert.equal(cont.features[0].geometry.coordinates[0].length, 4, 'anillo cerrado');
-assert.equal(contornosDeParcelas(dosVecinas).features.length, 2);
+assert.deepEqual(cont.features.map((f) => f.properties.nombre), ['B', 'Dentro de A'], 'A se omite (ya se dibuja entera), Progreso no tiene trazo');
+assert.equal(cont.features[0].geometry.coordinates[0].length, 5, 'anillo cerrado');
+assert.equal(contornosDeParcelas(dosVecinas).features.length, 3);
 
-console.log('mis_parcelas_mapa: OK — la parcela a la vista se elige sola, y todas conservan su contorno');
+console.log('mis_parcelas_mapa: OK — la parcela a la vista es la que se toca, y todas conservan su contorno');

@@ -1525,6 +1525,13 @@ const MiResumenPage = () => {
                                                     detalle={relativo(p.created_at)}
                                                     etiqueta={`Ver el dimensionamiento de ${p.nombre_proyecto}`}
                                                     onClick={() => abrirProyectoPorId(p)}
+                                                    // En pantalla táctil, deslizar: como en
+                                                    // Documentos (coherencia pedida). Con ratón,
+                                                    // los botones del final.
+                                                    acciones={[
+                                                        { id: 'papelera', label: 'A la papelera', icon: trashOutline, color: 'danger', onSelect: () => eliminarProyectoAccion(p) },
+                                                        { id: 'documento', label: 'Documento', icon: downloadOutline, color: 'primary', onSelect: () => generarDocumento(p) },
+                                                    ]}
                                                     inicio={(
                                                         <SpringCheck
                                                             checked={selProyectos.estaMarcado(p.id)}
@@ -1621,6 +1628,11 @@ const MiResumenPage = () => {
                                         color="medium"
                                         titulo={p.nombre_proyecto}
                                         detalle={relativo(p.created_at)}
+                                        // Deslizar RESTAURA; borrar para siempre
+                                        // nunca va en un gesto (botón del final).
+                                        acciones={[
+                                            { id: 'restaurar', label: 'Restaurar', icon: refreshOutline, color: 'success', onSelect: () => restaurarProyectoAccion(p) },
+                                        ]}
                                         inicio={(
                                             <SpringCheck
                                                 checked={selProyectosElim.estaMarcado(p.id)}

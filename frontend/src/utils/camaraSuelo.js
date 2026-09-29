@@ -32,7 +32,9 @@
 import * as THREE from 'three';
 import { configurarSuelo } from './arbolesDatos';
 import { medidasTronco } from './arbolesModelos';
-import { crearMundo, agregarCirculo, agregarPoligono, mover, resolver } from './colisionSuelo';
+import { crearMundo, agregarCirculo, agregarPoligono, mover, resolver, ocupado } from './colisionSuelo';
+import { decodificarEje, anchoVisualM } from './puentesGeometria';
+import { FUENTE_PUENTES } from './puentesCapa3d';
 
 // ── Cuándo está "al ras" ────────────────────────────────────────────────
 // Con histéresis para no entrar y salir en el borde.
@@ -51,6 +53,17 @@ const M_POR_PX_MIN = 0.03;
 // Desde qué inclinación el arrastre va acotado (con histéresis).
 const PITCH_ACOTAR = 45;
 const PITCH_ACOTAR_SALIR = 42;
+// ── Sensibilidad del ZOOM según la inclinación ──────────────────────────
+// Reportado: "con la ruedita del mouse, al ras, de la nada se pega, rompe y
+// se hipersensibiliza; con zoom in y out, táctil y escritorio". Medido a
+// pitch 84: cada paso de rueda movía la cámara 20-45 m con ella a 60 m del
+// suelo. Acercar hacia el centro mueve la cámara en proporción a la
+// distancia AL CENTRO, que inclinada es ~altura/cos(pitch) (10× a 84°), y
+// luego la colisión corregía de golpe. Con este factor el paso queda en
+// proporción a la altura: 1 hasta ~66°, 0.26 a 84°.
+export const factorZoomInclinado = (pitch) => Math.min(1, Math.max(0.2, 2.5 * Math.cos((pitch * Math.PI) / 180)));
+const TASA_RUEDA = 1 / 450; // las de fábrica de MapLibre
+const TASA_TRACKPAD = 1 / 100;
 
 // ── Colisión ────────────────────────────────────────────────────────────
 // Un salto de cámara mayor que esto no se barre (un "ir a" del buscador): la
@@ -95,6 +108,11 @@ export function remuestreoPermitidoEnSuelo(map) {
     return !c?.alRas || c.pideRemuestreo();
 }
 
+/** ¿Hay algo sólido en (lng, lat) a `h` m? Solo sabe con la cámara al ras. */
+export function solidoEnSuelo(map, lng, lat, h) {
+    return camaras.get(map)?.solidoEn(lng, lat, h) ?? false;
+}
+
 export function crearCamaraSuelo(map) {
     const contenedor = map.getContainer();
     const lienzos = map.getCanvasContainer();
@@ -111,6 +129,9 @@ export function crearCamaraSuelo(map) {
     let ultimaCamara = null; // { lng, lat } ya corregida
     let ultimoRemuestreo = null;
     let arrastre = null; // { id, x, y }
+    let dedos = 0; // dedos sobre el lienzo (pellizco = 2)
+    let factorZoom = 1;
+    let zInicioPellizco = null;
 
     const fijarOrigen = (lng, lat) => {
         origen = { lng, lat, kx: 111_320 * Math.cos((lat * Math.PI) / 180), ky: 110_574 };
@@ -153,10 +174,10 @@ export function crearCamaraSuelo(map) {
             agregarCirculo(mundo, x, y, Math.max(0.12, m.pie * Math.min(p.radio, TRONCO_POR_ALTO * p.alto)), 0, yCopa);
             agregarCirculo(mundo, x, y, p.radio * NUCLEO_COPA, yCopa, p.alto);
         }
-        for (const { anillo, alto } of edificios) {
+        for (const { anillo, alto, base = 0 } of edificios) {
             const local = anillo.map(([a, b]) => aLocal(a, b));
             if (local.every(([x, y]) => Math.abs(x) > R + 30 || Math.abs(y) > R + 30)) continue;
-            agregarPoligono(mundo, local, alto);
+            agregarPoligono(mundo, local, alto, base);
         }
         // Equipo del riego: la huella girada de su caja, en su propio marco
         // (x al este, z al sur).
@@ -225,18 +246,68 @@ export function crearCamaraSuelo(map) {
                 for (const pol of poligonos) lista.push({ anillo: pol[0], alto });
             }
         }
+        // ── Puentes ──────────────────────────────────────────────────────
+        // Reportado: "los puentes no tienen colisión". Cada tramo del eje es
+        // una losa del ancho del tablero, de su canto (trabe) a lo alto del
+        // parapeto: se pasa POR DEBAJO de un paso a desnivel, no a través.
+        if (map.getSource(FUENTE_PUENTES) && map.getLayer('ciudad3d-puentes-3d')
+            && map.getLayoutProperty('ciudad3d-puentes-3d', 'visibility') !== 'none') {
+            let rasgos;
+            try { rasgos = map.querySourceFeatures(FUENTE_PUENTES, { sourceLayer: 'puentes3d' }); } catch { rasgos = []; }
+            const vistos = new Set();
+            for (const r of rasgos) {
+                const p = r.properties ?? {};
+                if (!p.eje || vistos.has(p.eje)) continue; // el mismo puente llega en varias teselas
+                vistos.add(p.eje);
+                const eje = decodificarEje(p.eje);
+                if (!eje.length || Math.abs((eje[0].lng - lng) * kx) > RADIO_EDIFICIOS_M
+                    || Math.abs((eje[0].lat - lat) * 110_574) > RADIO_EDIFICIOS_M) continue;
+                const medio = (p.tipo === 'ferroviario' ? Number(p.ancho) || 5 : anchoVisualM(p.highway)) / 2;
+                const canto = Number(p.trabe) || 1.5;
+                for (let i = 1; i < eje.length; i++) {
+                    const a = eje[i - 1]; const b = eje[i];
+                    const alto = Math.max(a.h, b.h) + 1;
+                    if (alto < 1.5) continue; // rampa a ras: es la calle
+                    const dx = (b.lng - a.lng) * kx; const dy = (b.lat - a.lat) * 110_574;
+                    const l = Math.hypot(dx, dy) || 1;
+                    const ox = (-dy / l) * medio / kx; const oy = (dx / l) * medio / 110_574;
+                    lista.push({
+                        anillo: [[a.lng + ox, a.lat + oy], [b.lng + ox, b.lat + oy], [b.lng - ox, b.lat - oy], [a.lng - ox, a.lat - oy]],
+                        alto, base: Math.max(0, Math.min(a.h, b.h) - canto),
+                    });
+                }
+            }
+        }
         edificios = lista;
         centroEdificios = { lng, lat };
         edificiosSucios = false;
     }
     const alLlegarDatos = (e) => {
-        if (alRas && e.isSourceLoaded && FUENTES_EDIFICIOS.some((f) => f.fuente === e.sourceId)) edificiosSucios = true;
+        if (alRas && e.isSourceLoaded && (e.sourceId === FUENTE_PUENTES || FUENTES_EDIFICIOS.some((f) => f.fuente === e.sourceId))) edificiosSucios = true;
     };
 
     // ── El gancho: toda cámara propuesta pasa por aquí ────────────────
     const anterior = map.transformCameraUpdate;
     map.transformCameraUpdate = (sig) => {
-        const previo = anterior ? { ...sig, ...anterior(sig) } : sig;
+        let previo = anterior ? { ...sig, ...anterior(sig) } : sig;
+        // Pellizco inclinado: el mismo freno que la rueda (ver
+        // factorZoomInclinado). Sobre el ACUMULADO desde que empezó el
+        // pellizco: con este gancho, MapLibre guarda el estado pedido sin
+        // corregir y el gesto sigue sumando sobre él, así que frenar cada
+        // paso no frenaba nada (medido: 15→16.35 igual que sin freno).
+        const pellizco = dedos >= 2 || map.touchZoomRotate.isActive?.();
+        // Delta del estado PEDIDO desde el primer paso, aplicado sobre el zoom
+        // que había: el pedido puede venir desfasado de un gesto anterior.
+        if (!pellizco) zInicioPellizco = null;
+        else if (factorZoom < 1 && Number.isFinite(previo.zoom)) {
+            if (zInicioPellizco === null) zInicioPellizco = { pedido: previo.zoom, real: map.transform.zoom };
+            // Objeto explícito: el transform de MapLibre expone center/pitch/…
+            // como getters, que un `{ ...previo }` perdería.
+            previo = {
+                center: previo.center, pitch: previo.pitch, bearing: previo.bearing, elevation: previo.elevation,
+                zoom: zInicioPellizco.real + (previo.zoom - zInicioPellizco.pedido) * factorZoom,
+            };
+        }
         if (!alRas) { ultimaCamara = null; return previo; }
         const cam = camaraDe(previo);
         mundoAlDia(cam.lng, cam.lat);
@@ -255,14 +326,39 @@ export function crearCamaraSuelo(map) {
                 mover(mundo, p, nx - ux, ny - uy, cam.h);
             }
         }
-        ultimaCamara = aLngLat(p.x, p.y);
         const dx = p.x - nx; const dy = p.y - ny;
-        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return previo;
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) { ultimaCamara = aLngLat(p.x, p.y); return previo; }
+        // ── Chocó. ¿Deslizar o DETENERSE? ─────────────────────────────────
+        // Reportado: "la rueda se buggea, hay sitios donde atrás se vuelve
+        // adelante… y se mueve hiper mega sensible". Medido pegado a un
+        // árbol: al alejar, la cámara entraba en el tronco y la corrección la
+        // sacaba por la normal más corta —hacia DELANTE o de lado—, 2.3-2.8 m
+        // de golpe con la cámara a 3.7 m del suelo. Regla de juego: con la
+        // ruedita o el pellizco (cambia el zoom) no se desliza nunca: la
+        // cámara se detiene ahí. Y al arrastrar solo se desliza si la
+        // corrección no pasa de lo que de verdad se movió; si no, se detiene.
+        const tr = map.transform;
+        const cambiaZoom = Number.isFinite(previo.zoom) && Math.abs(previo.zoom - tr.zoom) > 1e-6;
+        const [ux0, uy0] = ultimaCamara ? aLocal(ultimaCamara.lng, ultimaCamara.lat) : [nx, ny];
+        // Si la cámara YA estaba dentro de algo (acercó el zoom hasta un
+        // tronco), se la deja salir libre: bloquearla la dejaría atrapada.
+        const dentro = { x: ux0, y: uy0 };
+        const atrapada = resolver(mundo, dentro, cam.h);
+        if (cambiaZoom || atrapada) {
+            // Zoom: sin corrección (lo que roza la cámara ya se desvanece).
+            ultimaCamara = aLngLat(nx, ny);
+            return previo;
+        }
+        const movido = Math.hypot(nx - ux0, ny - uy0);
+        if (ultimaCamara && Math.hypot(dx, dy) > movido + 0.05) {
+            return { center: tr.center, zoom: tr.zoom, pitch: tr.pitch, bearing: tr.bearing };
+        }
+        ultimaCamara = aLngLat(p.x, p.y);
         // La cámara se corrige moviendo el CENTRO lo mismo: la vista se
         // traslada sin cambiar de ángulo ni de zoom.
         return {
-            ...previo,
             center: new previo.center.constructor(previo.center.lng + dx / origen.kx, previo.center.lat + dy / origen.ky),
+            zoom: previo.zoom, pitch: previo.pitch, bearing: previo.bearing,
         };
     };
 
@@ -281,6 +377,14 @@ export function crearCamaraSuelo(map) {
     const alMover = () => {
         const alt = map.transform.getCameraAltitude?.() ?? Infinity;
         const pitch = map.getPitch();
+        // Tasa de la rueda y del trackpad según la inclinación (sin tocar
+        // nada si no cambió en una centésima: esto corre en cada 'move').
+        const f = Math.round(factorZoomInclinado(pitch) * 100) / 100;
+        if (f !== factorZoom) {
+            factorZoom = f;
+            map.scrollZoom.setWheelZoomRate?.(TASA_RUEDA * f);
+            map.scrollZoom.setZoomRate?.(TASA_TRACKPAD * f);
+        }
         const incl = inclinada ? pitch >= PITCH_ACOTAR_SALIR : pitch >= PITCH_ACOTAR;
         if (incl !== inclinada) {
             inclinada = incl;
@@ -331,7 +435,17 @@ export function crearCamaraSuelo(map) {
         }
         e.stopPropagation();
     };
+    // Dedos apoyados, por eventos `pointer` (llegan ANTES que los `touch`).
+    // Con dos o más el gesto es de MapLibre (pellizco, inclinar, girar) y el
+    // arrastre acotado se retira al instante: si alcanzaba a mover con el
+    // primer dedo, su `jumpTo` llama a `map.stop()`, que reinicia los gestos
+    // de MapLibre justo cuando nace el de dos dedos — reportado en móvil:
+    // "no responde bien dos dedos para inclinar, pellizco para zoom".
     const alBajar = (e) => {
+        if (e.pointerType === 'touch' && deLienzo(e)) {
+            dedos++;
+            if (dedos > 1) { arrastre = null; return; }
+        }
         if (!inclinada || !deLienzo(e) || arrastre || !map.dragPan.isEnabled()) return;
         if (e.pointerType === 'mouse' && (e.button !== 0 || e.ctrlKey)) return;
         arrastre = { id: e.pointerId, x: e.clientX, y: e.clientY, movido: 0 };
@@ -363,6 +477,7 @@ export function crearCamaraSuelo(map) {
     // arrastre, no (MapLibre no vio el movimiento y lo tomaría por clic).
     let movidoUltimo = 0;
     const alSubir = (e) => {
+        if (e.pointerType === 'touch') dedos = Math.max(0, dedos - 1);
         if (!arrastre || e.pointerId !== arrastre.id) return;
         movidoUltimo = arrastre.movido;
         arrastre = null;
@@ -378,6 +493,11 @@ export function crearCamaraSuelo(map) {
     window.addEventListener('pointercancel', alSubir, true);
     window.addEventListener('mousemove', cortarMovimiento, true);
     contenedor.addEventListener('touchmove', cortarMovimiento, { capture: true, passive: false });
+    // Red de seguridad del conteo de dedos: si se pierde un pointerup (el
+    // dedo sale de la ventana), sin dedos en pantalla vuelve a cero.
+    const sinDedos = (e) => { if (!e.touches?.length) dedos = 0; };
+    window.addEventListener('touchend', sinDedos, true);
+    window.addEventListener('touchcancel', sinDedos, true);
     contenedor.addEventListener('click', alClic, true);
     map.on('move', alMover);
     map.on('sourcedata', alLlegarDatos);
@@ -385,6 +505,13 @@ export function crearCamaraSuelo(map) {
 
     const camara = {
         get alRas() { return alRas; },
+        // Lo que la cámara ya conoce del suelo (edificios, troncos, equipo,
+        // puentes) al ras; fuera de ese modo no hay mundo y dice que no.
+        solidoEn(lng, lat, h) {
+            if (!alRas || !origen) return false;
+            const [x, y] = aLocal(lng, lat);
+            return ocupado(mundo, x, y, h);
+        },
         pideRemuestreo() {
             const c = map.getCenter(); const b = map.getBearing();
             if (!ultimoRemuestreo) { ultimoRemuestreo = { lng: c.lng, lat: c.lat, b }; return true; }
@@ -396,6 +523,8 @@ export function crearCamaraSuelo(map) {
             return true;
         },
         destruir() {
+            map.scrollZoom.setWheelZoomRate?.(TASA_RUEDA);
+            map.scrollZoom.setZoomRate?.(TASA_TRACKPAD);
             if (inclinada) {
                 if (map.scrollZoom.isEnabled()) map.scrollZoom.enable();
                 if (map.touchZoomRotate.isEnabled()) map.touchZoomRotate.enable();
@@ -414,6 +543,8 @@ export function crearCamaraSuelo(map) {
             window.removeEventListener('pointerup', alSubir, true);
             window.removeEventListener('pointercancel', alSubir, true);
             contenedor.removeEventListener('click', alClic, true);
+            window.removeEventListener('touchend', sinDedos, true);
+            window.removeEventListener('touchcancel', sinDedos, true);
             map.off('move', alMover);
             map.off('sourcedata', alLlegarDatos);
             camaras.delete(map);

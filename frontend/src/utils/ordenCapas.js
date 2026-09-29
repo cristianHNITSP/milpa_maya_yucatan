@@ -62,10 +62,18 @@ export function rangoCapa(id) {
     if (id === 'riego-tuberia-flujo') return 2.6;
     if (VOLUMEN.has(id)) return 2;
     if (TRAZO.has(id)) return 3;
+    // Los NOMBRES DE CALLE, encima de edificios y puentes 3D. Reportado: "los
+    // puentes no dicen qué calle es, se lo comen porque se ponen arriba".
+    // Estaban con el estilo base, debajo de todo volumen.
+    if (id === 'ciudad3d-calles-rotulos') return 3.2;
     // Las insignias de cada mecate van DEBAJO del equipo y los emisores: con
     // el mismo rango, se añadían después y quedaban encima de los paneles y
     // la bomba, dibujadas sobre ellos aunque estuvieran detrás.
     if (id === 'etiquetas-celdas-icono') return 3.5;
+    // Sombras y nubes vistas desde arriba (utils/cieloCapa.js): sobre el
+    // suelo y los volúmenes, pero DEBAJO de los iconos — una nube no puede
+    // esconder la parcela ni el negocio que se busca.
+    if (id === 'cielo-nubes') return 3.8;
     if (ICONOS.has(id)) return 4;
     return 0;
 }
