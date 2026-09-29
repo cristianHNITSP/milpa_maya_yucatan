@@ -203,6 +203,25 @@ def _like(fragmento):
     return fragmento.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# Consulta ESTÁTICA (sin f-strings: bandit B608). La palabra más larga filtra
+# con el índice trigram (un GIN no acelera `LIKE ALL` con un arreglo); las
+# demás se comprueban sobre lo que ese ya encontró. Entre iguales, el más
+# cercano a `cerca` o, sin él, por nombre.
+_SQL_NEGOCIOS = """
+    SELECT nombre, municipio, actividad, ST_X(punto), ST_Y(punto),
+           CASE WHEN nombre_busqueda = :compacta THEN 0
+                WHEN nombre_busqueda LIKE :compacta_ini THEN 0.5
+                WHEN ' ' || nombre_norm LIKE :palabra0 THEN 0.8
+                ELSE 1 END AS puntuacion
+    FROM gis.denue_negocio
+    WHERE nombre_busqueda LIKE :larga AND nombre_busqueda LIKE ALL (:patrones)
+    ORDER BY puntuacion, {orden}
+    LIMIT :limite
+"""
+SQL_NEGOCIOS_CERCA = text(_SQL_NEGOCIOS.replace("{orden}", "punto <-> ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)"))
+SQL_NEGOCIOS_NOMBRE = text(_SQL_NEGOCIOS.replace("{orden}", "nombre"))
+
+
 @lru_cache(maxsize=512)
 def _consultar(q, limite, cerca):
     palabras = q.split()
@@ -210,30 +229,18 @@ def _consultar(q, limite, cerca):
         return ()
     compacta = q.replace(" ", "")
     # Cada palabra tiene que estar en el nombre (sin espacios, así "carwash"
-    # casa con "CAR WASH"), en cualquier orden. Las de 3+ letras usan el
-    # índice trigram; las más cortas solo filtran lo que ese ya encontró.
-    condiciones = []
-    params = {"compacta": compacta, "compacta_ini": _like(compacta) + "%",
-              "palabra0": "% " + _like(palabras[0]) + "%", "limite": limite}
-    for k, p in enumerate(palabras):
-        condiciones.append(f"nombre_busqueda LIKE :p{k}")
-        params[f"p{k}"] = "%" + _like(p) + "%"
-    # Misma escala que los lugares: exacto 0, empieza por 0.5, alguna palabra
-    # empieza por 0.8, contiene 1. Entre iguales, el más cercano a `cerca`.
-    orden_dist = "punto <-> ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)" if cerca else "nombre"
+    # casa con "CAR WASH"), en cualquier orden. Misma escala que los lugares:
+    # exacto 0, empieza por 0.5, alguna palabra empieza por 0.8, contiene 1.
+    params = {
+        "compacta": compacta, "compacta_ini": _like(compacta) + "%",
+        "palabra0": "% " + _like(palabras[0]) + "%",
+        "larga": "%" + _like(max(palabras, key=len)) + "%",
+        "patrones": ["%" + _like(p) + "%" for p in palabras],
+        "limite": limite,
+    }
     if cerca:
         params["lng"], params["lat"] = cerca
-    filas = db.session.execute(text(f"""
-        SELECT nombre, municipio, actividad, ST_X(punto), ST_Y(punto),
-               CASE WHEN nombre_busqueda = :compacta THEN 0
-                    WHEN nombre_busqueda LIKE :compacta_ini THEN 0.5
-                    WHEN ' ' || nombre_norm LIKE :palabra0 THEN 0.8
-                    ELSE 1 END AS puntuacion
-        FROM gis.denue_negocio
-        WHERE {' AND '.join(condiciones)}
-        ORDER BY puntuacion, {orden_dist}
-        LIMIT :limite
-    """), params).all()
+    filas = db.session.execute(SQL_NEGOCIOS_CERCA if cerca else SQL_NEGOCIOS_NOMBRE, params).all()
     return tuple((float(s), {"nombre": _titulo(n), "clase": "negocio", "municipio": m,
                              "actividad": a, "lng": round(x, 6), "lat": round(y, 6)})
                  for n, m, a, x, y, s in filas)
