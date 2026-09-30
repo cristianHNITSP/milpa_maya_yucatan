@@ -72,6 +72,10 @@ export const PISO_ALTO = 7500;
 const ENCOGE = 0.035;
 // La lluvia de gotas llega hasta la lámina más baja.
 const BASE_NUBES_M = LAMINAS[0];
+// Cobertura máxima: desde abajo el cielo puede cerrarse; vista desde arriba,
+// como mucho ~55 %: un temporal no esconde el mapa de quien trabaja en él.
+const TOPE_COB_CIELO = 0.95;
+const TOPE_COB_ARRIBA = 0.62;
 const PERIODO_MS = 6 * 60 * 1000;
 const SIN_LLUVIA_AL_ENTRAR_MS = 60 * 1000;
 // Rampas largas: el chubasco llega y se va poco a poco.
@@ -79,10 +83,102 @@ const RAMPA_LLUVIA_MS = 45 * 1000;
 const RAMPA_NUBES_MS = 45 * 1000;
 const FPS_CIELO = 24;
 const FPS_LLUVIA = 30;
-const TOPE_GOTAS = 520;
 // Viento (m/s, x al este, y al SUR — el marco de Mercator).
 const VIENTO = [7, 2.5];
-const CAIDA_M_S = 9; // velocidad terminal de una gota de lluvia
+
+// ── Lluvia: cajas de gotas en CASCADA, como en los juegos ──────────────────
+// Cada capa es una caja de gotas alrededor de la cámara que cubre una BANDA
+// de distancia (≈ 0.15-0.5 × su lado), igual que las cascadas de sombra.
+// La caída es por capa: 9 m/s reales solo en la de al lado; cuanto más
+// lejos, más rápida, para que en PANTALLA siempre se vea caer. Reportado:
+// "cuando estoy alto la lluvia se queda suspendida, al ras sí tiene
+// animación" — a 2 km, 9 m/s son ~4 px por segundo. Con esto, de 2 600
+// px/s (al lado) a ~180 px/s (a kilómetros). El viento, en la misma
+// proporción: la inclinación de la lluvia es igual en todas las capas.
+export const CAPAS_LLUVIA = [
+    { lado: 12, caida: 9, alfa: 0.55, ancho: 1.8, n: 2400 },
+    { lado: 36, caida: 11, alfa: 0.5, ancho: 1.5, n: 2400 },
+    { lado: 110, caida: 20, alfa: 0.45, ancho: 1.3, n: 2000 },
+    { lado: 330, caida: 40, alfa: 0.42, ancho: 1.2, n: 1400 },
+    { lado: 1000, caida: 85, alfa: 0.4, ancho: 1.1, n: 1600 },
+    { lado: 3000, caida: 190, alfa: 0.38, ancho: 1.1, n: 2400 },
+    { lado: 9000, caida: 450, alfa: 0.36, ancho: 1.1, n: 4000 },
+    { lado: 27000, caida: 1100, alfa: 0.36, ancho: 1.1, n: 4000 },
+];
+export const PARTICULAS_MAX = 4000;
+// Tiempo de "exposición" de la estela (s): cuánto recorre la gota en la raya.
+const EXPO_LLUVIA = 0.045;
+// Por encima de esto no hay gotas (desde tan alto manda el radar de nubes).
+const ALT_MAX_LLUVIA = 14000;
+const VISIBILIDAD_LLUVIA_M = 2500;
+
+const modPos = (a, m) => ((a % m) + m) % m;
+
+/**
+ * Las capas de lluvia activas para una cámara. Puro (pruebas de mesa).
+ *   altSuelo: altura de la cámara sobre el suelo (m); pitch (°);
+ *   foco [x, y]: lo que se mira, relativo a la cámara (m, y al sur);
+ *   camX, camY: la cámara en el marco del cielo (m, doble precisión);
+ *   tanV: tan(fov/2) vertical; aspecto: ancho/alto; t: reloj de la lluvia (s).
+ * Por capa: la caja (lado xy, alto, base z RELATIVA a la cámara), su centro
+ * (relativo a la cámara) y el desfase que la ANCLA al mundo: la gota i está
+ * en `centro + mod(semilla·lado + desfase, lado) − lado/2`, y como el desfase
+ * resta la posición de la cámara en doble precisión, al moverse la cámara la
+ * gota se queda en su sitio del mundo (sale por un borde y entra por el
+ * opuesto, lejos y desvanecida). Nada de "nacer" en la pantalla: eso era la
+ * lluvia que seguía a la cámara.
+ */
+export function capasLluvia({ altSuelo, pitch, foco, camX, camY, tanV, aspecto, t }) {
+    const techo = BASE_NUBES_M;
+    if (!(altSuelo < ALT_MAX_LLUVIA)) return [];
+    const encima = altSuelo > techo;
+    const cosP = Math.max(0.2, Math.cos((pitch * Math.PI) / 180));
+    // Distancias a las que hay lluvia que ver: desde la base de las nubes (o
+    // la cámara, si está dentro) hasta el suelo que se ve. Dentro de la
+    // lluvia, como mucho 2.5 km: bajo un chubasco no se ve más lejos.
+    const dMin = Math.max(0, altSuelo - techo);
+    const dMax = encima ? (altSuelo / cosP) * 1.6 : VISIBILIDAD_LLUVIA_M;
+    const lf = Math.hypot(foco[0], foco[1]);
+    const adelante = lf > 1 ? [foco[0] / lf, foco[1] / lf] : [0, 0];
+    const out = [];
+    CAPAS_LLUVIA.forEach((c, k) => {
+        const L = c.lado;
+        const bandaMin = k === 0 ? 0 : 0.15 * L;
+        if (0.5 * L <= dMin || bandaMin >= dMax) return;
+        // Alto: la columna de lluvia (suelo → base de las nubes) o la caja.
+        const Z = Math.min(L, techo);
+        const zc = Math.min(Math.max(altSuelo, Z / 2), techo - Z / 2);
+        const zBase = zc - Z / 2 - altSuelo;
+        // Planta: dentro de la lluvia, la caja de la banda, corrida hacia
+        // donde se mira (lo de atrás no se ve). Desde encima, la huella de
+        // lo que se ve alrededor del punto mirado: con la caja entera de la
+        // banda, 4 000 gotas en 9 km dejaban ~90 en pantalla.
+        const B = encima ? Math.min(L, Math.max(600, 3.2 * (altSuelo / cosP) * tanV * Math.max(1, aspecto))) : L;
+        const centro = encima ? [foco[0], foco[1]] : [adelante[0] * 0.3 * L, adelante[1] * 0.3 * L];
+        const r = c.caida / 9;
+        const vel = [VIENTO[0] * 0.5 * r, VIENTO[1] * 0.5 * r, -c.caida];
+        out.push({
+            k, lado: L, caja: B, alto: Z, zBase, centro, vel,
+            desfase: [
+                modPos(vel[0] * t - (camX + centro[0]) + B / 2, B),
+                modPos(vel[1] * t - (camY + centro[1]) + B / 2, B),
+                modPos(vel[2] * t - (altSuelo + zBase), Z),
+            ],
+            dentro: bandaMin, alfa: c.alfa, ancho: c.ancho, n: Math.min(PARTICULAS_MAX, c.n),
+        });
+    });
+    return out;
+}
+
+/** Dónde está (relativo a la cámara) la gota de semilla `s` [0..1)³ de una
+ *  capa de `capasLluvia` — lo mismo que hace el sombreador (pruebas). */
+export function gotaDeCapa(capa, s) {
+    return [
+        modPos(s[0] * capa.caja + capa.desfase[0], capa.caja) - capa.caja / 2 + capa.centro[0],
+        modPos(s[1] * capa.caja + capa.desfase[1], capa.caja) - capa.caja / 2 + capa.centro[1],
+        capa.zBase + modPos(s[2] * capa.alto + capa.desfase[2], capa.alto),
+    ];
+}
 
 // Octavas del ruido: [escala en m, giro en rad].
 //   0 · 90 km: dónde hay sistemas de nubes y dónde cielo despejado;
@@ -184,26 +280,16 @@ void main() {
 
 // Sin acentos ni comentarios con caracteres raros: GLSL ES 1.0 solo admite
 // ASCII (y de todos modos se quitan los comentarios antes de compilar).
-const FRAG = `
-precision highp float;
-varying vec2 vNdc;
-uniform mat4 uInv;
-uniform float uAlt;
+// El campo de nubes y la precipitacion, COMPARTIDOS por las nubes (FRAG) y
+// la lluvia (VERT_LLUVIA): la lluvia cae justo bajo las nubes que se ven.
+// Sin acentos: GLSL ES 1.0 solo admite ASCII.
+const GLSL_CAMPO = `
 uniform vec2 uO[5];
 uniform vec2 uEvol;
 uniform float uFino;
 uniform float uCob;
 uniform float uTopeCob;
 uniform float uTorm;
-uniform float uTormCielo;
-uniform float uModo;
-uniform float uSombra;
-uniform vec3 uCenit;
-uniform vec3 uHorizonte;
-uniform vec3 uNiebla;
-uniform vec3 uNube;
-uniform vec3 uPanza;
-uniform vec3 uTormenta;
 uniform sampler2D uRuido;
 uniform sampler2D uPrecip;
 uniform float uHayPrecip;
@@ -211,19 +297,6 @@ uniform float uPrecipMezcla;
 uniform vec4 uPrecipCaja;
 uniform vec2 uCamMerc;
 uniform float uMercPorMetro;
-uniform vec2 uFoco;
-uniform float uHueco;
-uniform float uRayo;
-uniform vec2 uRayoPos;
-const float BASE = ${LAMINAS[0].toFixed(1)};
-const float PASO = ${(LAMINAS[1] - LAMINAS[0]).toFixed(1)};
-const float ENCOGE = ${ENCOGE.toFixed(3)};
-const float PISO_ALTO = ${PISO_ALTO.toFixed(1)};
-const float PISO_MEDIO = ${PISO_MEDIO.toFixed(1)};
-const float TOPE = ${TOPE_CUMULOS.toFixed(1)};
-const int PASOS = 7;
-// Sol del noroeste, alto: direccion horizontal de las sombras (y al sur).
-const vec2 SOL_H = vec2(-0.82, -0.57);
 
 // Precipitacion del mes (0..1 = 0..250 mm) en un punto, del raster; y
 // "region": 1 sobre la peninsula y bajando POCO A POCO hasta 0 a ~450 km,
@@ -259,7 +332,37 @@ float campo(vec2 p, vec2 semilla, float pr, float region) {
     float cob = uCob * (0.55 + 1.3 * sistema) * (0.6 + 1.0 * pr) + uTorm * pr * 0.35;
     return n - (0.635 - 0.30 * clamp(cob, 0.0, uTopeCob)) - (1.0 - region) * 0.3;
 }
+`;
 
+const FRAG = `
+precision highp float;
+varying vec2 vNdc;
+uniform mat4 uInv;
+uniform float uAlt;
+uniform float uTormCielo;
+uniform float uModo;
+uniform float uSombra;
+uniform vec3 uCenit;
+uniform vec3 uHorizonte;
+uniform vec3 uNiebla;
+uniform vec3 uNube;
+uniform vec3 uPanza;
+uniform vec3 uTormenta;
+uniform vec2 uFoco;
+uniform float uHueco;
+uniform float uRayo;
+uniform vec2 uRayoPos;
+const float BASE = ${LAMINAS[0].toFixed(1)};
+const float PASO = ${(LAMINAS[1] - LAMINAS[0]).toFixed(1)};
+const float ENCOGE = ${ENCOGE.toFixed(3)};
+const float PISO_ALTO = ${PISO_ALTO.toFixed(1)};
+const float PISO_MEDIO = ${PISO_MEDIO.toFixed(1)};
+const float TOPE = ${TOPE_CUMULOS.toFixed(1)};
+const int PASOS = 7;
+// Sol del noroeste, alto: direccion horizontal de las sombras (y al sur).
+const vec2 SOL_H = vec2(-0.82, -0.57);
+
+${GLSL_CAMPO}
 // Borde suave que nunca es mas fino que un pixel: sin esto, a lo lejos los
 // bordes median menos de un pixel y al mover la camara "brillaban".
 float cubre(float e, float umbral, float borde) {
@@ -411,70 +514,113 @@ const aRgb = (color) => {
     return [0.8, 0.85, 0.9];
 };
 
+// ── Lo que comparten los pintores (cielo y lluvia) ──────────────────────
+const NOMBRES_CAMPO = ['uO', 'uEvol', 'uFino', 'uCob', 'uTopeCob', 'uTorm', 'uRuido', 'uPrecip', 'uHayPrecip',
+    'uPrecipCaja', 'uPrecipMezcla', 'uCamMerc', 'uMercPorMetro'];
+
+function compilar(gl, vert, frag) {
+    const sh = (tipo, fuente) => {
+        const s = gl.createShader(tipo);
+        let src = fuente.replace(/\/\/[^\n]*/g, '');
+        // Bordes al tamaño de un píxel (fwidth): WebGL 1 lo trae como extensión.
+        if (tipo === gl.FRAGMENT_SHADER && gl.getExtension('OES_standard_derivatives')) {
+            src = `#extension GL_OES_standard_derivatives : enable\n#define AA 1\n${src}`;
+        }
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vert));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, frag));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+}
+
+/** La textura de ruido y la de precipitación de un contexto. */
+function texturasCampo(gl) {
+    const { datos, lado } = ruidoTileable();
+    const ruido = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, ruido);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, lado, lado, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, datos);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const precip = gl.createTexture();
+    let precipDe = null;
+    return {
+        ruido,
+        precip,
+        subirPrecip(g) {
+            if (!g || precipDe === g) return;
+            gl.bindTexture(gl.TEXTURE_2D, precip);
+            gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, g.ancho, g.alto, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, g.bytes);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            precipDe = g;
+        },
+        destruir() { gl.deleteTexture(ruido); gl.deleteTexture(precip); },
+    };
+}
+
+/** Los uniforms del campo de nubes (GLSL_CAMPO), iguales para todos. Deja el
+ *  ruido en la unidad 0 y la precipitación en la 1. */
+function fijarCampo(gl, U, tex, est, cam, topeCob) {
+    gl.uniform2fv(U.uO, est.desfases(cam));
+    gl.uniform2f(U.uEvol, est.evol, est.evol * 0.61);
+    gl.uniform1f(U.uFino, 1 - suave(6000, 30000, cam.alt));
+    gl.uniform1f(U.uCob, est.clima.cobertura);
+    gl.uniform1f(U.uTopeCob, topeCob);
+    gl.uniform1f(U.uTorm, est.clima.lluvia);
+    gl.uniform2f(U.uCamMerc, cam.mcX, cam.mcY);
+    gl.uniform1f(U.uMercPorMetro, cam.u);
+    const g = est.precip;
+    tex.subirPrecip(g);
+    gl.uniform1f(U.uHayPrecip, g ? 1 : 0);
+    // El raster llega tarde: sus nubes aparecen en 2.5 s, no de golpe
+    // (en la primera carga el cielo "parpadeaba" al llegar).
+    gl.uniform1f(U.uPrecipMezcla, g ? suave(0, 2500, performance.now() - (est.precipDesde ?? 0)) : 0);
+    if (g) gl.uniform4f(U.uPrecipCaja, g.lonMin, g.latMin, g.lonMax, g.latMax);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex.ruido);
+    gl.uniform1i(U.uRuido, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, g ? tex.precip : tex.ruido);
+    gl.uniform1i(U.uPrecip, 1);
+}
+
 /** El que pinta el cielo en un contexto WebGL propio (fondo o frente). */
 class PintorCielo {
     constructor(gl) {
         this.gl = gl;
-        const sh = (tipo, fuente) => {
-            const s = gl.createShader(tipo);
-            let src = fuente.replace(/\/\/[^\n]*/g, '');
-            // Bordes al tamaño de un píxel (fwidth): WebGL 1 lo trae como extensión.
-            if (tipo === gl.FRAGMENT_SHADER && gl.getExtension('OES_standard_derivatives')) {
-                src = `#extension GL_OES_standard_derivatives : enable\n#define AA 1\n${src}`;
-            }
-            gl.shaderSource(s, src);
-            gl.compileShader(s);
-            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-            return s;
-        };
-        const p = gl.createProgram();
-        gl.attachShader(p, sh(gl.VERTEX_SHADER, VERT));
-        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG));
-        gl.linkProgram(p);
+        const p = compilar(gl, VERT, FRAG);
         this._prog = p;
         this._u = {};
-        for (const n of ['uInv', 'uAlt', 'uO', 'uEvol', 'uFino', 'uCob', 'uTopeCob', 'uTorm', 'uTormCielo', 'uModo', 'uSombra',
-            'uCenit', 'uHorizonte', 'uNiebla', 'uNube', 'uPanza', 'uTormenta', 'uRuido', 'uPrecip', 'uHayPrecip',
-            'uPrecipCaja', 'uPrecipMezcla', 'uCamMerc', 'uMercPorMetro', 'uFoco', 'uHueco', 'uRayo', 'uRayoPos']) {
+        for (const n of [...NOMBRES_CAMPO, 'uInv', 'uAlt', 'uTormCielo', 'uModo', 'uSombra',
+            'uCenit', 'uHorizonte', 'uNiebla', 'uNube', 'uPanza', 'uTormenta', 'uFoco', 'uHueco', 'uRayo', 'uRayoPos']) {
             this._u[n] = gl.getUniformLocation(p, n);
         }
         this._aPos = gl.getAttribLocation(p, 'aPos');
         this._buf = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, this._buf);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-        const { datos, lado } = ruidoTileable();
-        this._tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, this._tex);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, lado, lado, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, datos);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        this._texPrecip = gl.createTexture();
-        this._precipDe = null;
-    }
-
-    _subirPrecip(g) {
-        const { gl } = this;
-        gl.bindTexture(gl.TEXTURE_2D, this._texPrecip);
-        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, g.ancho, g.alto, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, g.bytes);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        this._precipDe = g;
+        this._tex = texturasCampo(gl);
     }
 
     destruir() {
         const { gl } = this;
         gl.deleteProgram(this._prog);
         gl.deleteBuffer(this._buf);
-        gl.deleteTexture(this._tex);
-        gl.deleteTexture(this._texPrecip);
+        this._tex.destruir();
     }
 
     dibujar(est, cam, modo, sombra) {
@@ -484,14 +630,9 @@ class PintorCielo {
         gl.useProgram(this._prog);
         gl.uniformMatrix4fv(U.uInv, false, cam.inv);
         gl.uniform1f(U.uAlt, cam.alt);
-        gl.uniform2fv(U.uO, est.desfases(cam));
-        gl.uniform2f(U.uEvol, est.evol, est.evol * 0.61);
-        gl.uniform1f(U.uFino, 1 - suave(6000, 30000, cam.alt));
-        gl.uniform1f(U.uCob, est.clima.cobertura);
         // Vistas desde arriba, como mucho ~55 % de cielo tapado: un temporal
         // no puede esconder el mapa entero de quien trabaja en él.
-        gl.uniform1f(U.uTopeCob, modo === 0 ? 0.95 : 0.62);
-        gl.uniform1f(U.uTorm, est.clima.lluvia);
+        fijarCampo(gl, U, this._tex, est, cam, modo === 0 ? TOPE_COB_CIELO : TOPE_COB_ARRIBA);
         gl.uniform1f(U.uTormCielo, est.lluviaLocal);
         gl.uniform1f(U.uModo, modo);
         gl.uniform1f(U.uSombra, sombra);
@@ -501,8 +642,6 @@ class PintorCielo {
         gl.uniform3fv(U.uNube, c.nube);
         gl.uniform3fv(U.uPanza, c.panza);
         gl.uniform3fv(U.uTormenta, c.tormenta);
-        gl.uniform2f(U.uCamMerc, cam.mcX, cam.mcY);
-        gl.uniform1f(U.uMercPorMetro, cam.u);
         gl.uniform2f(U.uFoco, cam.foco[0], cam.foco[1]);
         // El claro alrededor de lo que se mira: a zooms de trabajo; desde muy
         // alto (vista de la península) ya no hay parcela que proteger.
@@ -510,19 +649,6 @@ class PintorCielo {
         gl.uniform1f(U.uHueco, 1 - suave(15000, 40000, cam.alt));
         gl.uniform1f(U.uRayo, est.rayo.intensidad);
         gl.uniform2f(U.uRayoPos, est.rayo.x - cam.camX, est.rayo.y - cam.camY);
-        const g = est.precip;
-        if (g && this._precipDe !== g) this._subirPrecip(g);
-        gl.uniform1f(U.uHayPrecip, g ? 1 : 0);
-        // El raster llega tarde: sus nubes aparecen en 2.5 s, no de golpe
-        // (en la primera carga el cielo "parpadeaba" al llegar).
-        gl.uniform1f(U.uPrecipMezcla, g ? suave(0, 2500, performance.now() - (est.precipDesde ?? 0)) : 0);
-        if (g) gl.uniform4f(U.uPrecipCaja, g.lonMin, g.latMin, g.lonMax, g.latMax);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this._tex);
-        gl.uniform1i(U.uRuido, 0);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, g ? this._texPrecip : this._tex);
-        gl.uniform1i(U.uPrecip, 1);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._buf);
         gl.enableVertexAttribArray(this._aPos);
         gl.vertexAttribPointer(this._aPos, 2, gl.FLOAT, false, 0, 0);
@@ -597,196 +723,388 @@ class CapaCamara {
 }
 
 /**
- * La lluvia: gotas EN EL MUNDO, dibujadas en un lienzo 2D sobre el mapa.
+ * La lluvia: partículas SIN ESTADO en la GPU, en cajas en cascada alrededor
+ * de la cámara (capasLluvia), como la lluvia de los juegos. Reportado, con
+ * capturas, sobre la versión anterior (gotas en un canvas 2D):
  *
- * Reportado con captura: la primera versión era la "lluvia de GTA Trilogy"
- * — rayas y un velo gris PEGADOS a la cámara, que llovían igual estando
- * encima de las nubes que bajo un cielo despejado. Ahora, como en un juego:
+ *   · "se mueve con la cámara": las gotas NACÍAN en puntos al azar de la
+ *     pantalla cada vez que salían de ella. Ahora cada gota es un punto fijo
+ *     del mundo que cae (anclado en doble precisión, ver capasLluvia).
+ *   · "desde lo alto se queda suspendida": caía a 9 m/s reales, y a 2 km
+ *     eso son ~4 px por segundo. Ahora cada banda de distancia cae a su
+ *     ritmo: siempre se ve caer.
+ *   · "llueve por encima de las nubes": el lienzo de la lluvia iba ENCIMA
+ *     del de las nubes vistas desde arriba. Ahora va debajo, y solo hay
+ *     gotas entre el suelo y la base de las nubes.
+ *   · "gotas 3D, opacas": ahora son rayas de ~1 px con la cabeza marcada y
+ *     la cola que se desvanece, translúcidas (alfa 0.2-0.34).
+ *   · Estela de CÁMARA (el "efecto relativista" de los juegos): la cola se
+ *     proyecta también con la cámara del cuadro anterior, así que al girar o
+ *     avanzar las rayas se estiran en la dirección del movimiento, y se
+ *     aclaran lo que se alargan (la misma agua repartida en más píxeles).
+ *   · Dónde llueve: bajo las nubes de tormenta del MISMO campo que pinta las
+ *     nubes (GLSL_CAMPO) y según el raster de precipitación: se ve llover
+ *     justo bajo los núcleos oscuros, y en zona seca, no.
+ *   · Al ras, no atraviesa techos, copas ni puentes: un mapa de alturas de lo
+ *     sólido horneado desde arriba (colisionSuelo.hornearColumnas), y cada
+ *     gota comprueba el tramo gota→cámara en 14 muestras.
  *
- *   · cada gota es un punto 3D (metros) en una caja alrededor de la cámara,
- *     que cae a 9 m/s con el viento de las nubes y se proyecta con la MISMA
- *     matriz que el mapa: al girar, inclinar o avanzar, la lluvia se queda
- *     en su sitio del mundo y da profundidad (cerca gruesa, lejos fina);
- *   · la caja va del suelo a la base de las nubes: con la cámara POR
- *     ENCIMA de las nubes no hay gotas;
- *   · llueve durante el chubasco del ciclo y según la precipitación del mes
- *     BAJO la cámara (el raster): zona seca, apenas; zona lluviosa, fuerte;
- *   · la lluvia arranca y para poco a poco: rampas de 45 s del chubasco, y
- *     al bajar la intensidad las gotas no se borran, terminan de caer;
- *   · al ras, una gota dentro de un edificio, un tronco o un puente no se
- *     dibuja (el mundo de colisión de utils/camaraSuelo.js).
- *
- * Sigue en un lienzo aparte, no en el mapa: animarla dentro obligaría a
- * redibujar el mapa entero 30 veces por segundo.
+ * Costo: la CPU solo pone uniforms (nada por gota); la GPU mueve ≤ 16 000
+ * vértices a 30 cps en su propio lienzo, sin redibujar el mapa.
  */
-function crearLluvia(map, estado) {
+const VERT_LLUVIA = `
+precision highp float;
+attribute vec4 aSem;
+attribute vec2 aEsq;
+uniform mat4 uVP;
+uniform mat4 uVPPrev;
+uniform vec3 uDeltaCam;
+uniform float uMezclaPrev;
+uniform vec3 uCaja;
+uniform vec2 uCentro;
+uniform vec3 uOff;
+uniform vec3 uSemCapa;
+uniform vec3 uVel;
+uniform float uExpo;
+uniform float uDentro;
+uniform float uLado;
+uniform float uAlfa;
+uniform float uAncho;
+uniform vec2 uPantalla;
+uniform float uAltSuelo;
+uniform float uLluvia;
+uniform sampler2D uCol;
+uniform vec4 uColCaja;
+varying float vAlfa;
+varying vec2 vEsq;
+${GLSL_CAMPO}
+
+void fuera() {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    vAlfa = 0.0;
+    vEsq = aEsq;
+}
+
+void main() {
+    // Donde esta la gota (m, relativa a la camara): ver capasLluvia.
+    vec3 s = fract(aSem.xyz + uSemCapa);
+    vec2 enCaja = mod(s.xy * uCaja.x + uOff.xy, uCaja.x);
+    float zCaja = mod(s.z * uCaja.y + uOff.z, uCaja.y);
+    vec3 p = vec3(enCaja - 0.5 * uCaja.x + uCentro, uCaja.z + zCaja);
+    float d = length(p);
+    // Se desvanece al acercarse a los bordes de su caja (por donde da la
+    // vuelta), al nacer bajo la nube, y fuera de su banda de distancia.
+    vec2 b = abs(enCaja / uCaja.x - 0.5) * 2.0;
+    float fz = zCaja / uCaja.y;
+    float a = uAlfa
+        * (1.0 - smoothstep(0.7, 1.0, max(b.x, b.y)))
+        * smoothstep(0.0, 0.03, fz) * (1.0 - smoothstep(0.92, 1.0, fz))
+        * smoothstep(uDentro * 0.6, uDentro + 0.001, d)
+        * (1.0 - smoothstep(0.42 * uLado, 0.6 * uLado, d));
+    if (a < 0.002) { fuera(); return; }
+
+    // Donde llueve: bajo las nubes de tormenta (el mismo campo que se ve) y
+    // segun la precipitacion. aSem.w: el umbral de esta gota, para que la
+    // lluvia se espese y se aclare gota a gota, sin parpadeos.
+    float region;
+    float pr = precipEn(p.xy, region);
+    float e = campo(p.xy, vec2(0.0), pr, region);
+    // Durante el chubasco llueve en toda la zona lluviosa, mas fuerte bajo
+    // los nucleos (sin nubes encima, una lluvia fina; nunca un corte seco).
+    float dens = uLluvia * smoothstep(0.15, 0.5, pr) * mix(0.3, 1.0, smoothstep(-0.05, 0.12, e));
+    a *= smoothstep(aSem.w - 0.06, aSem.w, dens) * (0.6 + 0.4 * dens);
+    if (a < 0.002) { fuera(); return; }
+
+    // Tapada por lo solido entre ella y la camara (o metida en ello).
+    if (uColCaja.w > 0.5) {
+        for (int i = 1; i <= 14; i++) {
+            float f = float(i) / 14.0;
+            vec3 q = p * (f * f);
+            vec2 uv = (q.xy - uColCaja.xy) / uColCaja.z;
+            if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
+            vec2 c = texture2D(uCol, uv).rg * 127.5;
+            float z = q.z + uAltSuelo;
+            if (c.y > 0.0 && z >= c.x - 0.3 && z <= c.y + 0.3) { fuera(); return; }
+        }
+    }
+
+    // La raya: cabeza = la gota ahora; cola = donde estaba hace uExpo s,
+    // vista con la camara de entonces (estela de camara).
+    vec3 t = p - uVel * uExpo;
+    vec4 h = uVP * vec4(p, 1.0);
+    if (h.w < 0.1) { fuera(); return; }
+    vec4 c1 = uVP * vec4(t, 1.0);
+    vec4 c0 = uVPPrev * vec4(t + uDeltaCam, 1.0);
+    vec4 tc = mix(c1, c0, uMezclaPrev);
+    if (tc.w < 0.1) tc = c1.w < 0.1 ? h : c1;
+    vec2 ph = h.xy / h.w * 0.5 * uPantalla;
+    vec2 dv = tc.xy / tc.w * 0.5 * uPantalla - ph;
+    float L = length(dv);
+    vec2 dir = L > 0.001 ? dv / L : vec2(0.0, 1.0);
+    // La misma agua repartida en una raya mas larga se ve mas tenue.
+    a *= clamp(sqrt(36.0 * uAncho / max(L, 1.0)), 0.45, 1.0);
+    L = clamp(L, uAncho * 2.0, 0.22 * uPantalla.y);
+    vec2 n = vec2(-dir.y, dir.x);
+    // 1.8x de ancho: el borde se desvanece dentro del fragmento.
+    vec2 pos = ph + dir * (L * aEsq.x) + n * (aEsq.y * uAncho * 0.9);
+    gl_Position = vec4(pos / (0.5 * uPantalla), 0.0, 1.0);
+    vAlfa = a;
+    vEsq = aEsq;
+}`;
+
+const FRAG_LLUVIA = `
+precision mediump float;
+uniform vec3 uColor;
+varying float vAlfa;
+varying vec2 vEsq;
+void main() {
+    float lado = 1.0 - abs(vEsq.y);
+    float a = vAlfa * lado * mix(1.0, 0.2, vEsq.x) * smoothstep(0.0, 0.06, vEsq.x + 0.02);
+    gl_FragColor = vec4(uColor * a, a);
+}`;
+
+/** Pinta la lluvia en su propio contexto WebGL. */
+class PintorLluvia {
+    constructor(gl) {
+        this.gl = gl;
+        this._prog = compilar(gl, VERT_LLUVIA, FRAG_LLUVIA);
+        this._u = {};
+        for (const n of [...NOMBRES_CAMPO, 'uVP', 'uVPPrev', 'uDeltaCam', 'uMezclaPrev', 'uCaja', 'uCentro', 'uOff',
+            'uSemCapa', 'uVel', 'uExpo', 'uDentro', 'uLado', 'uAlfa', 'uAncho', 'uPantalla', 'uAltSuelo', 'uLluvia',
+            'uCol', 'uColCaja', 'uColor']) {
+            this._u[n] = gl.getUniformLocation(this._prog, n);
+        }
+        this._aSem = gl.getAttribLocation(this._prog, 'aSem');
+        this._aEsq = gl.getAttribLocation(this._prog, 'aEsq');
+        // Cuatro esquinas por gota: [semilla xyz, umbral] + [a lo largo, de lado].
+        const N = PARTICULAS_MAX;
+        const datos = new Float32Array(N * 4 * 6);
+        const indices = new Uint16Array(N * 6);
+        for (let i = 0; i < N; i += 1) {
+            const sem = [hash(i * 4 + 1), hash(i * 4 + 2), hash(i * 4 + 3), hash(i * 4 + 4)];
+            [[0, -1], [0, 1], [1, -1], [1, 1]].forEach(([al, la], v) => {
+                datos.set([...sem, al, la], (i * 4 + v) * 6);
+            });
+            indices.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+        }
+        this._buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._buf);
+        gl.bufferData(gl.ARRAY_BUFFER, datos, gl.STATIC_DRAW);
+        this._ind = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._ind);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+        this._tex = texturasCampo(gl);
+        this._col = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this._col);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+
+    subirColumnas(bytes, n) {
+        const { gl } = this;
+        gl.bindTexture(gl.TEXTURE_2D, this._col);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    }
+
+    destruir() {
+        const { gl } = this;
+        gl.deleteProgram(this._prog);
+        gl.deleteBuffer(this._buf);
+        gl.deleteBuffer(this._ind);
+        gl.deleteTexture(this._col);
+        this._tex.destruir();
+    }
+
+    /** `c`: { est, cam, capas, previa, mezcla, delta, altSuelo, color,
+     *  colCaja, escala, w, h }. */
+    dibujar(c) {
+        const { gl } = this;
+        const U = this._u;
+        gl.useProgram(this._prog);
+        fijarCampo(gl, U, this._tex, c.est, c.cam, c.altSuelo > BASE_NUBES_M ? TOPE_COB_ARRIBA : TOPE_COB_CIELO);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this._col);
+        gl.uniform1i(U.uCol, 2);
+        gl.uniform4fv(U.uColCaja, c.colCaja);
+        gl.uniformMatrix4fv(U.uVP, false, Float32Array.from(c.cam.directa));
+        gl.uniformMatrix4fv(U.uVPPrev, false, Float32Array.from(c.previa));
+        gl.uniform3fv(U.uDeltaCam, c.delta);
+        gl.uniform1f(U.uMezclaPrev, c.mezcla);
+        gl.uniform1f(U.uExpo, EXPO_LLUVIA);
+        gl.uniform2f(U.uPantalla, c.w, c.h);
+        gl.uniform1f(U.uAltSuelo, c.altSuelo);
+        gl.uniform1f(U.uLluvia, c.est.lluviaCiclo);
+        gl.uniform3fv(U.uColor, c.color);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._buf);
+        gl.enableVertexAttribArray(this._aSem);
+        gl.vertexAttribPointer(this._aSem, 4, gl.FLOAT, false, 24, 0);
+        gl.enableVertexAttribArray(this._aEsq);
+        gl.vertexAttribPointer(this._aEsq, 2, gl.FLOAT, false, 24, 16);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._ind);
+        for (const k of c.capas) {
+            gl.uniform3f(U.uCaja, k.caja, k.alto, k.zBase);
+            gl.uniform2f(U.uCentro, k.centro[0], k.centro[1]);
+            gl.uniform3f(U.uOff, k.desfase[0], k.desfase[1], k.desfase[2]);
+            gl.uniform3f(U.uSemCapa, hash(k.k * 7 + 1), hash(k.k * 7 + 2), hash(k.k * 7 + 3));
+            gl.uniform3f(U.uVel, k.vel[0], k.vel[1], k.vel[2]);
+            gl.uniform1f(U.uDentro, k.dentro);
+            gl.uniform1f(U.uLado, k.lado);
+            gl.uniform1f(U.uAlfa, k.alfa * c.alfaGlobal);
+            gl.uniform1f(U.uAncho, k.ancho * c.escala);
+            gl.drawElements(gl.TRIANGLES, k.n * 6, gl.UNSIGNED_SHORT, 0);
+        }
+    }
+}
+
+// El mapa de alturas de lo sólido para la lluvia: 256 m alrededor de la
+// cámara en celdas de 1 m (lo que cubre el mundo de colisión al ras).
+const LADO_COLUMNAS_M = 256;
+const N_COLUMNAS = 256;
+
+function crearLluvia(map, estado, opciones) {
     const lienzo = document.createElement('canvas');
     lienzo.className = 'cielo-lluvia';
     lienzo.setAttribute('aria-hidden', 'true');
     Object.assign(lienzo.style, {
-        position: 'absolute', inset: '0', width: '100%', height: '100%',
-        pointerEvents: 'none', zIndex: '1',
+        position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none',
     });
-    map.getCanvasContainer().after(lienzo);
-    const ctx = lienzo.getContext('2d');
-    // Gotas en metros del marco del cielo (x al este, y al sur) y z sobre el
-    // suelo.
-    const gotas = [];
+    // Justo encima del mapa y DEBAJO de las nubes vistas desde arriba (ya
+    // montadas: `after` la deja entre las dos) y de los marcadores.
+    map.getCanvas().after(lienzo);
+    const gl = lienzo.getContext('webgl', {
+        alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+        powerPreference: 'low-power',
+    });
+    let pintor = null;
+    try {
+        // El sombreador lee texturas en los VÉRTICES (nubes, precipitación,
+        // alturas): toda GPU con WebGL 2 —la que MapLibre 5 exige— lo tiene.
+        if (gl && gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) >= 3) pintor = new PintorLluvia(gl);
+    } catch (e) {
+        console.warn('[cielo] no se pudo compilar la lluvia:', e?.message);
+    }
+    const perdido = (e) => { e.preventDefault(); pintor = null; };
+    lienzo.addEventListener('webglcontextlost', perdido);
+
     let raf = 0;
     let ultimo = 0;
+    let reloj = 0; // s de lluvia (quieto con "reducir movimiento")
+    let previa = null; // la cámara del cuadro anterior
+    let pintado = false;
+    let col = null; // { firma, lng, lat, ts }
+
+    const limpiar = () => {
+        if (!pintado || !pintor) return;
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        pintado = false;
+    };
+
+    // El mapa de alturas: se hornea al entrar al ras, al alejarse la cámara
+    // un cuarto de su lado y cuando el mundo de colisión se rehace.
+    const columnasAlDia = (cam, ts) => {
+        const firma = opciones.firmaSuelo?.() ?? null;
+        if (!firma) { col = null; return; }
+        const kx = 111_320 * Math.cos((cam.lngLat.lat * Math.PI) / 180);
+        const lejos = !col || Math.hypot((cam.lngLat.lng - col.lng) * kx, (cam.lngLat.lat - col.lat) * 110_574) > LADO_COLUMNAS_M / 4;
+        if (col && col.firma === firma && !lejos) return;
+        if (col && ts - col.ts < 250) return;
+        const r = opciones.columnas?.(cam.lngLat.lng, cam.lngLat.lat, LADO_COLUMNAS_M, N_COLUMNAS);
+        if (!r) { col = null; return; }
+        pintor.subirColumnas(r.bytes, N_COLUMNAS);
+        col = { firma: r.firma, lng: cam.lngLat.lng, lat: cam.lngLat.lat, ts };
+    };
+    const cajaColumnas = (cam) => {
+        if (!col) return [0, 0, 1, 0];
+        // Metros del mundo de colisión (reales) → metros del marco del cielo.
+        const lado = LADO_COLUMNAS_M * (Math.cos((20.8 * Math.PI) / 180) / Math.cos((col.lat * Math.PI) / 180));
+        const m = mercator(col.lng, col.lat, 0);
+        const cx = (m.x - cam.mcX) / cam.u; const cy = (m.y - cam.mcY) / cam.u;
+        return [cx - lado / 2, cy - lado / 2, lado, 1];
+    };
 
     const cuadro = (ts) => {
         raf = 0;
         const cam = estado.camaraActual();
-        const intensidad = estado.lluviaLocal;
-        const hayGotas = gotas.length > 0;
-        if (!estado.activo || document.hidden || !cam || (!hayGotas && intensidad <= 0.01)) {
-            ctx.clearRect(0, 0, lienzo.width, lienzo.height);
-            gotas.length = 0;
-            return;
-        }
-        // Con "reducir movimiento" del sistema: la lluvia se PINTA, quieta.
+        const hay = estado.activo && !document.hidden && cam && pintor && estado.lluviaCiclo > 0.004;
+        const tr = map.transform;
+        const capas = hay ? capasLluvia({
+            altSuelo: cam.altSuelo, pitch: cam.pitch, foco: cam.foco, camX: cam.camX, camY: cam.camY,
+            tanV: Math.tan(((tr.fov ?? 36.87) * Math.PI) / 360), aspecto: cam.ancho / Math.max(1, cam.alto), t: reloj,
+        }) : [];
+        estado.lluviaCapas = capas.map((c) => c.lado);
+        if (!capas.length) { limpiar(); previa = null; ultimo = 0; return; }
         const animar = !menosMovimiento();
         if (animar) raf = requestAnimationFrame(cuadro);
-        if (animar && ts - ultimo < 1000 / FPS_LLUVIA - 2) return;
-        const dt = animar ? Math.min(0.1, ultimo ? (ts - ultimo) / 1000 : 0.016) : 0;
+        if (animar && ultimo && ts - ultimo < 1000 / FPS_LLUVIA - 2) return;
+        const dt = ultimo ? (ts - ultimo) / 1000 : 0;
         ultimo = ts;
-        const W = cam.ancho; const H = cam.alto;
-        if (lienzo.width !== W) lienzo.width = W;
-        if (lienzo.height !== H) lienzo.height = H;
+        if (animar) reloj += Math.min(dt, 0.1);
 
-        // ── Dónde hay lluvia que ver ──────────────────────────────────────
-        // Entre el suelo y la base de las nubes. Al ras, alrededor de la
-        // cámara (35-140 m); desde arriba, la columna de lluvia de ABAJO, a
-        // la distancia del suelo: así se ve igual que se ve la lluvia desde
-        // un avión, rayas cortas y lentas que caen hacia el suelo, y al ras
-        // rayas largas y rápidas que pasan por delante.
-        const cerca = cam.alt < 150;
-        const bajoNubes = cam.alt < BASE_NUBES_M;
-        const dSuelo = cam.alt / Math.max(0.2, Math.cos((cam.pitch * Math.PI) / 180));
-        const dMin = cerca ? 5 : Math.max(20, (cam.alt - BASE_NUBES_M) * 0.95);
-        const dMax = cerca ? Math.min(140, Math.max(35, cam.alt * 1.2)) : dSuelo * 1.05;
-        // Desde arriba la lluvia se reparte en toda la columna hasta el suelo:
-        // hacen falta más gotas para que se lea (trazar 900 líneas cuesta poco).
-        const meta = cerca
-            ? Math.round(Math.min(TOPE_GOTAS, 40 + 480 * intensidad))
-            : Math.round(Math.min(900, 80 + 820 * intensidad));
-        const inv = cam.inv;
-        const punto = (x, y, z) => {
-            const w = inv[3] * x + inv[7] * y + inv[11] * z + inv[15];
-            return [(inv[0] * x + inv[4] * y + inv[8] * z + inv[12]) / w,
-                (inv[1] * x + inv[5] * y + inv[9] * z + inv[13]) / w,
-                (inv[2] * x + inv[6] * y + inv[10] * z + inv[14]) / w];
-        };
-        // Las gotas NACEN dentro de lo que se ve: un punto de pantalla al azar,
-        // llevado hacia atrás a una distancia al azar (más densas cerca).
-        const nueva = (g) => {
-            const nx = Math.random() * 2.2 - 1.1; const ny = Math.random() * 2.3 - 1.1;
-            const a = punto(nx, ny, -1); const f = punto(nx, ny, 1);
-            let dx = f[0] - a[0]; let dy = f[1] - a[1]; let dz = f[2] - a[2];
-            const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
-            let d = dMin + (dMax - dMin) * Math.random() ** (cerca ? 1.6 : 1);
-            // Sin pasar del suelo ni de la base de las nubes.
-            if (dz < 0) d = Math.min(d, (-cam.alt - a[2]) / dz);
-            if (dz > 0) d = Math.min(d, (BASE_NUBES_M - cam.alt - a[2]) / dz);
-            g.x = cam.camX + a[0] + dx * d; g.y = cam.camY + a[1] + dy * d;
-            g.z = Math.min(BASE_NUBES_M, Math.max(0, cam.alt + a[2] + dz * d));
-            g.d = d;
-            return g;
-        };
-        while (gotas.length < meta) gotas.push(nueva({}));
-        const e = cam.directa;
-        const kx = 111_320 * Math.cos((cam.lngLat.lat * Math.PI) / 180);
-        const vx = VIENTO[0] * 0.5; const vy = VIENTO[1] * 0.5;
-        const buckets = [[], [], [], []]; // cerca, medio, lejos, vista desde arriba
-        const descarte = { detras: 0, fuera: 0, solido: 0 };
-        let pruebas = 0;
-        const aLngLat = (x, y) => [cam.lngLat.lng + x / kx, cam.lngLat.lat - y / 110_574];
-        for (let i = gotas.length - 1; i >= 0; i -= 1) {
-            const g = gotas[i];
-            g.x += vx * dt; g.y += vy * dt; g.z -= CAIDA_M_S * dt;
-            // Llegó al suelo o se quedó lejos: si sobran gotas porque la lluvia
-            // amaina, se retira —así para poco a poco—; si no, renace.
-            if (g.z < 0 || Math.hypot(g.x - cam.camX, g.y - cam.camY) > dMax * 1.5) {
-                if (gotas.length > meta) { gotas.splice(i, 1); continue; }
-                nueva(g);
-            }
-            const x = g.x - cam.camX; const y = g.y - cam.camY; const z = g.z - cam.alt;
-            const w1 = e[3] * x + e[7] * y + e[11] * z + e[15];
-            if (w1 <= 0.5) { descarte.detras += 1; continue; }
-            const dist = Math.hypot(x, y, z);
-            // Estela = lo recorrido en la "exposición" de la vista: de cerca,
-            // 70 ms (raya larga y rápida); de lejos, más, para que siga
-            // leyéndose como lluvia y no como polvo.
-            // Desde arriba, estela aún más larga: a un kilómetro la gota recorre
-            // pocos píxeles y se leía como puntitos (la "lluvia lenta" que se
-            // ve desde lo alto).
-            const expo = cerca ? 0.07 * Math.max(1, Math.sqrt(dist / 20)) : 0.07 * Math.max(1, dist / 40);
-            const x2 = x - vx * expo; const y2 = y - vy * expo; const z2 = z + CAIDA_M_S * expo;
-            const w2 = e[3] * x2 + e[7] * y2 + e[11] * z2 + e[15];
-            if (w2 <= 0.5) continue;
-            const sx1 = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / w1 + 1) * 0.5 * W;
-            const sy1 = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / w1) * 0.5 * H;
-            if (sx1 < -20 || sx1 > W + 20 || sy1 < -40 || sy1 > H + 40) {
-                descarte.fuera += 1;
-                if (gotas.length <= meta) nueva(g); else gotas.splice(i, 1);
-                continue;
-            }
-            const sx2 = ((e[0] * x2 + e[4] * y2 + e[8] * z2 + e[12]) / w2 + 1) * 0.5 * W;
-            const sy2 = (1 - (e[1] * x2 + e[5] * y2 + e[9] * z2 + e[13]) / w2) * 0.5 * H;
-            // PROFUNDIDAD: la gota no se ve si está dentro de algo sólido o si
-            // hay un tronco, una copa, un edificio o un puente ENTRE ella y la
-            // cámara (el problema 3 de la "lluvia de GTA": atravesaba techos).
-            // Se prueba el tramo cámara→gota cada ~4 m, con tope por cuadro.
-            if (estado.solidoEn && cerca && bajoNubes && dist < 90 && pruebas < 5000) {
-                const n = Math.max(1, Math.ceil(dist / 4));
-                let tapa = false;
-                for (let k = 1; k <= n && !tapa; k += 1) {
-                    const f = k / n;
-                    const [lng, lat] = aLngLat(x * f, y * f);
-                    tapa = estado.solidoEn(lng, lat, cam.alt + z * f);
-                    pruebas += 1;
-                }
-                if (tapa) { descarte.solido += 1; continue; }
-            }
-            buckets[cerca ? (dist < 12 ? 0 : dist < 45 ? 1 : 2) : 3].push(sx1, sy1, sx2, sy2);
-        }
-        estado.gotasDibujadas = buckets.reduce((n, b) => n + b.length / 4, 0);
-        estado.gotasTotal = gotas.length;
-        estado.descarte = descarte;
-        ctx.clearRect(0, 0, W, H);
-        ctx.strokeStyle = estado.colores.gota;
-        ctx.lineCap = 'round';
-        // Translúcidas y finas: el agua deja ver lo de detrás. Blancas y
-        // opacas es justo la "lluvia de leche" de GTA Trilogy.
-        const GROSOR = [1.3, 0.9, 0.6];
-        const ALFA = [0.34, 0.24, 0.16];
-        const fuerza = 0.45 + 0.55 * Math.min(1, intensidad * 1.5);
-        buckets.forEach((b, k) => {
-            if (!b.length) return;
-            ctx.beginPath();
-            for (let i = 0; i < b.length; i += 4) { ctx.moveTo(b[i], b[i + 1]); ctx.lineTo(b[i + 2], b[i + 3]); }
-            // Desde arriba la lluvia se ve contra el suelo claro: gris
-            // pizarra y no el blanco azulado, que ahí desaparecía.
-            ctx.strokeStyle = k === 3 ? estado.colores.gotaLejos : estado.colores.gota;
-            ctx.lineWidth = k === 3 ? 1.4 : GROSOR[k];
-            ctx.globalAlpha = (k === 3 ? 0.6 : ALFA[k]) * fuerza;
-            ctx.stroke();
+        // Media resolución de más no: rayas de 1 px necesitan su píxel, pero
+        // más de 1.5 por píxel CSS no se nota y cuesta.
+        const escala = Math.min(1.5, map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1);
+        const w = Math.max(1, Math.round(lienzo.clientWidth * escala));
+        const h = Math.max(1, Math.round(lienzo.clientHeight * escala));
+        if (lienzo.width !== w) lienzo.width = w;
+        if (lienzo.height !== h) lienzo.height = h;
+        gl.viewport(0, 0, w, h);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        columnasAlDia(cam, ts);
+
+        // Estela de cámara solo entre cuadros seguidos (tras una pausa o un
+        // salto, la cámara de antes ya no dice nada).
+        const seguido = animar && previa && dt > 0 && dt < 0.15;
+        const delta = seguido
+            ? [(cam.mcX - previa.mcX) / cam.u, (cam.mcY - previa.mcY) / cam.u, cam.alt - previa.alt]
+            : [0, 0, 0];
+        // Un tono MEDIO entre la lluvia y la tormenta: se lee como raya clara
+        // sobre los árboles y como raya gris sobre el suelo claro de la
+        // ciudad (la lluvia clara sola desaparecía ahí). Desde arriba, contra
+        // el suelo, algo más oscura.
+        const arriba = suave(150, 1500, cam.altSuelo);
+        const c0 = estado.colores.gotaRgb; const c1 = estado.colores.tormenta;
+        const color = c0.map((v, i) => v + (c1[i] - v) * (0.45 + 0.3 * arriba));
+        pintor.dibujar({
+            est: estado, cam, capas,
+            previa: seguido ? previa.directa : cam.directa,
+            mezcla: seguido ? Math.min(1, EXPO_LLUVIA / dt) : 0,
+            delta, altSuelo: cam.altSuelo, color, escala, w, h,
+            colCaja: cajaColumnas(cam),
+            alfaGlobal: 1 - suave(9000, ALT_MAX_LLUVIA, cam.altSuelo),
         });
-        ctx.globalAlpha = 1;
+        pintado = true;
+        previa = { directa: cam.directa, mcX: cam.mcX, mcY: cam.mcY, alt: cam.alt };
     };
 
     return {
-        despertar() { if (!raf) { ultimo = 0; raf = requestAnimationFrame(cuadro); } },
-        destruir() { cancelAnimationFrame(raf); lienzo.remove(); },
+        despertar() { if (!raf) raf = requestAnimationFrame(cuadro); },
+        /** Si hay mapa de alturas (pruebas del arnés). */
+        columnas: () => Boolean(col),
+        destruir() {
+            cancelAnimationFrame(raf);
+            lienzo.removeEventListener('webglcontextlost', perdido);
+            try { pintor?.destruir(); } catch { /* contexto ya perdido */ }
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+            lienzo.remove();
+        },
     };
 }
 
 /**
  * Monta el cielo en `map`. `colores()` devuelve los tokens del tema
  * (--map-sky/-horizon/-fog/-nube/-tormenta/-lluvia). `opciones`:
- *   · solidoEn(lng, lat, h): si hay algo sólido ahí (la lluvia no se pinta
- *     dentro de edificios), ver utils/camaraSuelo.js;
+ *   · columnas(lng, lat, lado, n) / firmaSuelo(): lo sólido alrededor de la
+ *     cámara al ras, para que la lluvia no atraviese techos ni copas (ver
+ *     utils/camaraSuelo.js::columnasEnSuelo);
  *   · alCambiarFondo(propio): el cielo lo pinta este módulo (sobra el de
  *     MapLibre) o no.
  */
@@ -800,9 +1118,12 @@ export function crearCielo(map, colores, opciones = {}) {
         mm: null,
         // Precipitación BAJO la cámara (0..1), del raster.
         precipAqui: null,
-        // Intensidad de la lluvia de gotas donde está la cámara (0..1).
+        // Lo que llueve donde se mira (0..1): oscurece el cielo y trae rayos.
         lluviaLocal: 0,
-        solidoEn: opciones.solidoEn ?? null,
+        // El chubasco del ciclo, suavizado (0..1): la lluvia de gotas cae
+        // con esto bajo las nubes de tormenta (ver VERT_LLUVIA).
+        lluviaCiclo: 0,
+        lluviaCapas: [],
         colores: null,
         // El raster de precipitación como textura: bytes 0..255 = 0..250 mm.
         precip: null,
@@ -861,8 +1182,13 @@ export function crearCielo(map, colores, opciones = {}) {
                 return d[2] / Math.hypot(...d);
             };
             const cen = mercator(tr.center.lng, tr.center.lat, 0);
+            // Altura sobre el SUELO (con relieve, getCameraAltitude es sobre el
+            // mar): la lluvia llega al suelo y los sólidos miden desde él.
+            let suelo;
+            try { suelo = m.queryTerrainElevation?.(ll, { exaggerated: true }) ?? 0; } catch { suelo = 0; }
             const valor = {
                 inv: new Float32Array(e), directa: Float64Array.from(directa.elements), alt: altM,
+                altSuelo: Math.max(0.5, altM - suelo),
                 camX: mc.x / u, camY: mc.y / u, mcX: mc.x, mcY: mc.y, u, lngLat: ll,
                 foco: [(cen.x - mc.x) / u, (cen.y - mc.y) / u],
                 pitch: tr.pitch,
@@ -881,14 +1207,14 @@ export function crearCielo(map, colores, opciones = {}) {
         estado.colores = {
             cenit: aRgb(c.sky), horizonte: aRgb(c.horizon), niebla: aRgb(c.fog),
             nube, panza: nube.map((v, i) => v * [0.7, 0.74, 0.82][i]), tormenta: aRgb(c.tormenta),
-            gota: c.lluvia, gotaLejos: c.tormenta,
+            gotaRgb: aRgb(c.lluvia),
         };
     };
     leerColores();
 
     const fondo = crearLienzo(map, true);
     const frente = crearLienzo(map, false);
-    const lluvia = crearLluvia(map, estado);
+    const lluvia = crearLluvia(map, estado, opciones);
 
     // ── Pintar: al dibujarse el mapa (misma cámara, sin desfase) y solo, a
     // FPS_CIELO, para que las nubes se muevan con el mapa quieto. ──────────
@@ -929,6 +1255,7 @@ export function crearCielo(map, colores, opciones = {}) {
         estado.camara(map, options);
         pintar();
         despertar();
+        if (estado.lluviaCiclo > 0.004) lluvia.despertar();
     });
 
     // ── Relámpagos: en chubasco, cada 3-9 s un destello doble cerca de lo
@@ -985,7 +1312,9 @@ export function crearCielo(map, colores, opciones = {}) {
         const meta = estado.clima.lluvia * suave(0.1, 0.5, estado.precipAqui ?? (estado.mm ?? 50) / 250);
         estado.lluviaLocal += (meta - estado.lluviaLocal) * 0.15;
         if (estado.lluviaLocal < 0.005 && meta === 0) estado.lluviaLocal = 0;
-        if (estado.lluviaLocal > 0.01) lluvia.despertar();
+        estado.lluviaCiclo += (estado.clima.lluvia - estado.lluviaCiclo) * 0.15;
+        if (estado.lluviaCiclo < 0.004 && estado.clima.lluvia === 0) estado.lluviaCiclo = 0;
+        if (estado.lluviaCiclo > 0.004) lluvia.despertar();
         despertar();
     };
     const reloj = setInterval(tic, 1000);
@@ -1030,7 +1359,7 @@ export function crearCielo(map, colores, opciones = {}) {
         /** Para el pulso de rendimiento y las pruebas del arnés. */
         estado: () => ({
             ...estado.clima, local: estado.lluviaLocal, precipAqui: estado.precipAqui, mm: estado.mm,
-            gotas: [estado.gotasDibujadas, estado.gotasTotal], activo: estado.activo,
+            ciclo: estado.lluviaCiclo, capasLluvia: estado.lluviaCapas, columnas: lluvia.columnas(), activo: estado.activo,
             montadoMs: performance.now() - montado, deriva: [...estado.deriva],
             precipCaja: estado.precip && [estado.precip.lonMin, estado.precip.latMin, estado.precip.lonMax, estado.precip.latMax, estado.precip.ancho, estado.precip.alto],
         }),

@@ -32,7 +32,7 @@
 import * as THREE from 'three';
 import { configurarSuelo } from './arbolesDatos';
 import { medidasTronco } from './arbolesModelos';
-import { crearMundo, agregarCirculo, agregarPoligono, mover, resolver, ocupado } from './colisionSuelo';
+import { crearMundo, agregarCirculo, agregarPoligono, mover, resolver, hornearColumnas } from './colisionSuelo';
 import { decodificarEje, anchoVisualM } from './puentesGeometria';
 import { FUENTE_PUENTES } from './puentesCapa3d';
 
@@ -108,9 +108,16 @@ export function remuestreoPermitidoEnSuelo(map) {
     return !c?.alRas || c.pideRemuestreo();
 }
 
-/** ¿Hay algo sólido en (lng, lat) a `h` m? Solo sabe con la cámara al ras. */
-export function solidoEnSuelo(map, lng, lat, h) {
-    return camaras.get(map)?.solidoEn(lng, lat, h) ?? false;
+/** Lo sólido alrededor de (lng, lat) visto desde arriba, para la lluvia
+ *  (colisionSuelo.hornearColumnas): `{ bytes, firma }`, o null si la cámara
+ *  no está al ras (no hay mundo). `firma` cambia cuando el mundo se rehace. */
+export function columnasEnSuelo(map, lng, lat, lado, n) {
+    return camaras.get(map)?.columnas(lng, lat, lado, n) ?? null;
+}
+
+/** La firma del mundo de colisión actual (null fuera del modo al ras). */
+export function firmaMundoSuelo(map) {
+    return camaras.get(map)?.firma() ?? null;
 }
 
 export function crearCamaraSuelo(map) {
@@ -507,11 +514,15 @@ export function crearCamaraSuelo(map) {
         get alRas() { return alRas; },
         // Lo que la cámara ya conoce del suelo (edificios, troncos, equipo,
         // puentes) al ras; fuera de ese modo no hay mundo y dice que no.
-        solidoEn(lng, lat, h) {
-            if (!alRas || !origen) return false;
+        // Al ras aunque la cámara no se haya movido desde que llegó (con un
+        // salto, el mundo aún no se había armado): se arma aquí, igual.
+        columnas(lng, lat, lado, n) {
+            if (!alRas) return null;
+            mundoAlDia(lng, lat);
             const [x, y] = aLocal(lng, lat);
-            return ocupado(mundo, x, y, h);
+            return { bytes: hornearColumnas(mundo, x, y, lado, n), firma: mundo };
         },
+        firma: () => (alRas ? mundo : null),
         pideRemuestreo() {
             const c = map.getCenter(); const b = map.getBearing();
             if (!ultimoRemuestreo) { ultimoRemuestreo = { lng: c.lng, lat: c.lat, b }; return true; }

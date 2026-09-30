@@ -75,7 +75,7 @@ import { isMobile, isPlatform } from '../utils/platform';
 import { perf, perfEvento, iniciarPulso, PERF_ACTIVO, formatoBytes } from '../utils/perfLog';
 import { mapaVivo } from '../utils/mapaVivo';
 import { toparCuadros, colocarCompletoEnReposo } from '../utils/topeCuadros';
-import { remuestreoPermitidoEnSuelo, solidoEnSuelo } from '../utils/camaraSuelo';
+import { remuestreoPermitidoEnSuelo, columnasEnSuelo, firmaMundoSuelo } from '../utils/camaraSuelo';
 import { crearCielo } from '../utils/cieloCapa';
 import { conCercania, seguirCercania } from '../utils/simbolosCercanos';
 import { capasPorClase, idsPorClase } from '../utils/anchoVias';
@@ -2967,7 +2967,8 @@ const MapView = ({
         if (!map || controles === 'ninguno') return undefined;
         // La lluvia no se dibuja dentro de edificios ni puentes (al ras).
         const cielo = crearCielo(map, mapColors, {
-            solidoEn: (lng, lat, h) => solidoEnSuelo(map, lng, lat, h),
+            columnas: (lng, lat, lado, n) => columnasEnSuelo(map, lng, lat, lado, n),
+            firmaSuelo: () => firmaMundoSuelo(map),
             alCambiarFondo: (propio) => {
                 map.__cieloPropio = propio;
                 cuandoEstiloUsable(map, () => aplicarCalidad(map, calidadEfectiva()));

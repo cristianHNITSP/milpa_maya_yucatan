@@ -108,16 +108,50 @@ function bordeMasCercano(pts, x, y) {
     return [qx, qy, Math.sqrt(mejor)];
 }
 
-/** ¿El punto (x, y) a `h` m de altura está DENTRO de algo sólido? (Para que
- *  la lluvia no se dibuje dentro de un edificio, ver utils/cieloCapa.js.) */
-export function ocupado(mundo, x, y, h) {
-    let si = false;
-    cercanos(mundo, x, y, 0, (o) => {
-        if (si || h < o.h0 || h > o.h1) return;
-        if (o.t === 0) { if ((x - o.x) ** 2 + (y - o.y) ** 2 < o.r * o.r) si = true; return; }
-        if (x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && dentro(o.pts, x, y)) si = true;
+/** Lo sólido alrededor de (cx, cy) visto DESDE ARRIBA: `n`×`n` celdas de
+ *  `lado`/`n` m, fila 0 al NORTE. Por celda (RGBA): R = base y G = tope de lo
+ *  que la ocupa, en medios metros (G = 0: nada). Es el "mapa de oclusión de
+ *  lluvia" de los juegos: la lluvia (utils/cieloCapa.js) no cae bajo un techo
+ *  ni una copa, y lo que hay entre ella y la cámara la tapa. Un tronco más
+ *  fino que la celda la marca igual: si no, se colaba entre muestras. */
+export function hornearColumnas(mundo, cx, cy, lado, n) {
+    const out = new Uint8Array(n * n * 4);
+    const cel = lado / n;
+    const x0 = cx - lado / 2; const yN = cy + lado / 2;
+    const holgura = cel * 0.35;
+    const marcar = (i, j, h0, h1) => {
+        const k = (j * n + i) * 4;
+        const b = Math.min(255, Math.max(0, Math.round(h0 * 2)));
+        const t = Math.min(255, Math.max(1, Math.round(h1 * 2)));
+        if (out[k + 1] === 0) { out[k] = b; out[k + 1] = t; return; }
+        if (b < out[k]) out[k] = b;
+        if (t > out[k + 1]) out[k + 1] = t;
+    };
+    const rango = (a, b, n0) => [Math.max(0, Math.floor(a)), Math.min(n0 - 1, Math.floor(b))];
+    cercanos(mundo, cx, cy, lado / 2, (o) => {
+        if (o.t === 0) {
+            const r = o.r + holgura;
+            const [i0, i1] = rango((o.x - r - x0) / cel, (o.x + r - x0) / cel, n);
+            const [j0, j1] = rango((yN - o.y - r) / cel, (yN - o.y + r) / cel, n);
+            for (let j = j0; j <= j1; j++) {
+                const y = yN - (j + 0.5) * cel;
+                for (let i = i0; i <= i1; i++) {
+                    const x = x0 + (i + 0.5) * cel;
+                    if ((x - o.x) ** 2 + (y - o.y) ** 2 <= r * r) marcar(i, j, o.h0, o.h1);
+                }
+            }
+            return;
+        }
+        const [i0, i1] = rango((o.x0 - x0) / cel, (o.x1 - x0) / cel, n);
+        const [j0, j1] = rango((yN - o.y1) / cel, (yN - o.y0) / cel, n);
+        for (let j = j0; j <= j1; j++) {
+            const y = yN - (j + 0.5) * cel;
+            for (let i = i0; i <= i1; i++) {
+                if (dentro(o.pts, x0 + (i + 0.5) * cel, y)) marcar(i, j, o.h0, o.h1);
+            }
+        }
     });
-    return si;
+    return out;
 }
 
 /** Saca el disco (p, radio), a `h` m de altura, de todo lo que pise.
