@@ -330,8 +330,14 @@ export function modeloBomba(tema = 'natural') {
     const holo = tema === 'endfield' ? holograma(0.7, 1.25) : null;
     if (holo) g.add(holo);
     g.userData.anchoM = 1.0;
-    g.userData.animar = (t) => {
-        ventilador.rotation.x = t * 22;   // gira rápido: el motor está en marcha
+    // `encendido` 0..1: con la lluvia el riego se pausa y el motor FRENA
+    // hasta parar (no se congela de golpe). Por eso el giro se acumula en
+    // vez de salir de `t` directo.
+    let giro = 0; let tAntes = null;
+    g.userData.animar = (t, encendido = 1) => {
+        if (tAntes !== null) giro += Math.max(0, Math.min(0.1, t - tAntes)) * 22 * encendido;
+        tAntes = t;
+        ventilador.rotation.x = giro;   // gira rápido: el motor está en marcha
         holo?.userData.giro(t);
     };
     return g;
@@ -378,8 +384,11 @@ export function modeloControlador(tema = 'natural') {
     const colorLed = leds[0].material.color.clone();
     // Después de marcar el LED como animado: si no, se fundiría con el resto.
     hornear(g);
-    g.userData.animar = (t) => {
-        leds[0].material.color.copy(colorLed).multiplyScalar(0.55 + 0.45 * Math.sin(t * 5.5));
+    // En pausa por lluvia el verde deja de latir y se queda tenue: el
+    // controlador está vivo pero no bombea.
+    g.userData.animar = (t, encendido = 1) => {
+        const latido = 0.55 + 0.45 * Math.sin(t * 5.5);
+        leds[0].material.color.copy(colorLed).multiplyScalar(0.3 + (latido - 0.3) * encendido);
         holo?.userData.giro(t);
     };
     return g;

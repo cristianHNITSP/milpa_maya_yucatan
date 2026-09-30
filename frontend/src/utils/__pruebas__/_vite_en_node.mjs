@@ -6,14 +6,26 @@
 // Hace en Node las dos cosas que Vite hace al servir el código y que Node no:
 //   · resolver imports sin extensión (`'./relieveConfig'` → `relieveConfig.js`)
 //   · dar un `import.meta.env` (modo prueba: DEV, no PROD)
-import { registerHooks } from 'node:module';
+import { registerHooks, createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 globalThis.__VITE_ENV__ = { DEV: true, PROD: false, MODE: 'test', BASE_URL: '/' };
 
+// maplibre-gl es UMD: Node no ve sus exportaciones con nombre
+// (`import { MercatorCoordinate } from 'maplibre-gl'` falla). Se sirve un
+// puente que lo carga con `require` y las re-exporta.
+const requerir = createRequire(import.meta.url);
+const PUENTE_MAPLIBRE = `data:text/javascript,${encodeURIComponent(`
+import { createRequire } from 'node:module';
+const m = createRequire(${JSON.stringify(import.meta.url)})('maplibre-gl');
+export default m;
+export const { ${Object.keys(requerir('maplibre-gl')).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k)).join(', ')} } = m;
+`)}`;
+
 registerHooks({
     resolve(especificador, contexto, siguiente) {
+        if (especificador === 'maplibre-gl') return { url: PUENTE_MAPLIBRE, shortCircuit: true };
         const relativo = especificador.startsWith('./') || especificador.startsWith('../');
         if (relativo && contexto.parentURL && !/\.[cm]?[jt]sx?(\?.*)?$/.test(especificador)) {
             const base = fileURLToPath(new URL(especificador, contexto.parentURL));

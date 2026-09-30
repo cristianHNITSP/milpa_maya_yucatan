@@ -20,6 +20,7 @@ import {
     calculatorOutline,
     navigateOutline,
     mapOutline,
+    personAddOutline,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import useFirmaVista from '../hooks/useFirmaVista';
@@ -577,6 +578,20 @@ const MecateCard = ({
             </header>
 
             <div className="mc-cuerpo">
+                {/* Sin cuenta, SIEMPRE y en todos los estados (sin calcular,
+                    calculada, con documento): guardar la parcela pide una
+                    cuenta. Reportado: la tarjeta solo decía "en «Ver más
+                    información»" y, ya con el documento, nada — y dentro no
+                    hay ningún "guardar", porque sin cuenta no se puede. */}
+                {esInvitado && (
+                    <Nota icono={personAddOutline} color="primary" titulo="Crea una cuenta para guardar esta parcela">
+                        Sin cuenta se borra cuando caduca tu sesión. Al crearla se queda todo
+                        tal como está: no hay que volver a trazar ni a calcular.
+                        <span className="mc-nota__accion">
+                            <Boton variante="claro" tam="sm" onClick={(e) => { e.stopPropagation(); pedirRegistro(); }}>Crear mi cuenta</Boton>
+                        </span>
+                    </Nota>
+                )}
                 {/* La propuesta puede NO existir: una parcela recién trazada
                     nace medida pero sin dimensionar. Leer `propuesta.*` a
                     pelo dejaba la pantalla ENTERA en blanco. */}
@@ -585,11 +600,6 @@ const MecateCard = ({
                         {esInvitado ? (
                             <Nota icono={calculatorOutline} color="primary" titulo="Tu cálculo está listo">
                                 {fechaPre && `Del ${fechaPre}. `}Genera tu documento en «Ver más información».
-                                Para guardarlo y volver a él cuando quieras, crea una cuenta: se queda
-                                todo tal como está.
-                                <span className="mc-nota__accion">
-                                    <Boton variante="claro" tam="sm" onClick={(e) => { e.stopPropagation(); pedirRegistro(); }}>Crear mi cuenta</Boton>
-                                </span>
                             </Nota>
                         ) : (
                             <Nota icono={calculatorOutline} color="warning" titulo="Cálculo sin guardar">

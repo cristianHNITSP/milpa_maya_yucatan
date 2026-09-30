@@ -36,9 +36,27 @@ const METODOS_QUE_MUTAN = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // demás) sino la propia del refresh token (`csrf_refresh_token`) — son dos
 // cookies distintas y flask-jwt-extended rechaza la petición si se manda la
 // que no toca.
+// ── Ninguna petición espera para siempre ──────────────────────────────────
+//
+// Reportado en iPhone (Safari, iOS 26): cerrar sesión, irse a otras apps un
+// rato, volver —iOS "refresca" la página desde memoria, con sus conexiones
+// viejas— y "Entrar sin cuenta" se quedaba en "Entrando…" sin fin. En el
+// log de producción: `POST /api/auth/invitado 201` en 0.17 s y sus cookies
+// SÍ llegaron (tras recargar a mano, `/me` dio 200), pero la respuesta no
+// terminó de llegar al teléfono y `fetch` no tenía límite. Ahora sí: el
+// límite cubre también leer el cuerpo, y el error lo dice (`sinRespuesta`).
+// Lo más lento medido en producción en una semana: 1.3 s.
+const LIMITE_MS = 30_000;
+const LIMITE_SESION_MS = 12_000;
+const LIMITE_SUBIDA_MS = 120_000;
+
 async function crudo(ruta, opciones = {}, nombreCookieCsrf = 'csrf_access_token') {
     const metodo = (opciones.method || 'GET').toUpperCase();
     const headers = { ...opciones.headers };
+    const limite = opciones.body instanceof FormData ? LIMITE_SUBIDA_MS
+        : ruta.startsWith('/api/auth/') ? LIMITE_SESION_MS : LIMITE_MS;
+    const control = new AbortController();
+    const reloj = setTimeout(() => control.abort(), limite);
     if (opciones.body != null && !(opciones.body instanceof FormData)) {
         headers['Content-Type'] = 'application/json';
     }
@@ -47,15 +65,28 @@ async function crudo(ruta, opciones = {}, nombreCookieCsrf = 'csrf_access_token'
         if (csrf) headers['X-CSRF-TOKEN'] = csrf;
     }
 
-    const res = await fetch(`${API_BASE}${ruta}`, {
-        ...opciones,
-        method: metodo,
-        credentials: 'include',
-        headers,
-    });
-
+    let res;
     let data = null;
-    try { data = await res.json(); } catch { /* respuesta sin cuerpo (204, etc.) — no es un fallo */ }
+    try {
+        res = await fetch(`${API_BASE}${ruta}`, {
+            ...opciones,
+            method: metodo,
+            credentials: 'include',
+            headers,
+            signal: control.signal,
+        });
+        try { data = await res.json(); } catch (e) {
+            // Sin cuerpo (204, etc.) no es un fallo; quedarse sin respuesta, sí.
+            if (control.signal.aborted) throw e;
+        }
+    } catch (e) {
+        if (!control.signal.aborted) throw e;
+        const error = new Error('El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.');
+        error.sinRespuesta = true;
+        throw error;
+    } finally {
+        clearTimeout(reloj);
+    }
 
     if (!res.ok) {
         const error = new Error(data?.error || `Error ${res.status}`);

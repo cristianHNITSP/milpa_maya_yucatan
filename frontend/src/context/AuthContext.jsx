@@ -394,9 +394,19 @@ export const AuthProvider = ({ children }) => {
             const datos = await apiFetch('/api/auth/invitado', { method: 'POST' });
             perfil = datos?.user ?? null;
             puedeDimensionar = true;
-        } catch {
-            // El servicio de invitados no está disponible: se sigue en modo
-            // mirar, que es lo que esta pantalla hacía hasta ahora.
+        } catch (error) {
+            // Con el servicio de invitados caído se sigue en modo mirar, que
+            // es lo que esta pantalla hacía hasta ahora. Pero si la respuesta
+            // no LLEGÓ (iPhone al volver de otra app, ver apiCliente.js::
+            // LIMITE_MS), puede que el invitado sí se haya creado y sus
+            // cookies llegado: se pregunta antes de abrir otro, y si tampoco
+            // hay respuesta, que lo diga el botón.
+            if (error?.sinRespuesta) {
+                const yo = await apiFetch('/api/auth/me').catch(() => null);
+                if (!yo?.user?.es_invitado) throw error;
+                perfil = yo.user;
+                puedeDimensionar = true;
+            }
         }
         try {
             localStorage.setItem(CLAVE_INVITADO, '1');

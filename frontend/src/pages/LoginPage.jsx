@@ -74,6 +74,10 @@ const LoginPage = ({ onRegistro }) => {
                     + 'calcular sin cuenta no está disponible. Inténtalo más '
                     + 'tarde o entra con tu cuenta.');
             }
+        } catch (err) {
+            // Sin respuesta del servidor (ver apiCliente.js::LIMITE_MS): el
+            // botón vuelve y se dice qué pasó, en vez de "Entrando…" eterno.
+            setError(err?.message || 'No se pudo entrar. Inténtalo de nuevo.');
         } finally {
             setEnviando(false);
         }

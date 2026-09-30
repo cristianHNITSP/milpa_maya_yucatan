@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Hueso } from './LoadingSkeletons';
 import { IonModal, IonToolbar, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
+import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
@@ -399,6 +400,11 @@ const NuevaParcelaModal = ({
     const [municipio, setMunicipio] = useState(null); // null = aún buscando
 
     const [presentAlert] = useIonAlert();
+    // Sin cuenta la parcela no se "guarda": vive mientras dure la sesión, y
+    // guardarla es justo lo que pide crear una cuenta. Decirle "Guardar" aquí
+    // y "necesitas una cuenta para guardar" después era contradecirse
+    // (reportado). Para el invitado, este paso solo TERMINA el trazo.
+    const { esInvitado } = useAuth() ?? {};
     // Marca de "esta salida ya está confirmada" (ver `confirmarSalida`). En
     // ref y no en estado: se lee dentro de una promesa que corre entre dos
     // renders, y un `useState` daría el valor viejo justo ahí.
@@ -845,10 +851,10 @@ const NuevaParcelaModal = ({
         presentAlert({
             header: 'Quedan mecates sin repartir',
             message: `${sinTocar} mecates de tu parcela no tienen cultivo ni "Sin usar" asignado. `
-                + 'Puedes guardar así y repartirlos más tarde.',
+                + (esInvitado ? 'Puedes seguir así y repartirlos más tarde.' : 'Puedes guardar así y repartirlos más tarde.'),
             buttons: [
                 { text: 'Seguir pintando', role: 'cancel' },
-                { text: 'Guardar así', handler: guardarDeVerdad },
+                { text: esInvitado ? 'Seguir así' : 'Guardar así', handler: guardarDeVerdad },
             ],
         });
     };
@@ -1031,7 +1037,8 @@ const NuevaParcelaModal = ({
         setSentido('adelante');
         setPaso(paso + 1);
     };
-    const textoAccion = esUltimo ? 'Guardar' : 'Continuar';
+    const textoAccion = esUltimo ? (esInvitado ? 'Terminar' : 'Guardar') : 'Continuar';
+    const textoTrabajando = esInvitado ? 'Terminando…' : 'Guardando…';
     // Por qué está bloqueado. Un botón inerte sin explicación es de los estados
     // más frustrantes que hay, así que el motivo se dice siempre.
     const motivoBloqueo = (!Array.isArray(vertices) || vertices.length < 3)
@@ -1139,7 +1146,7 @@ const NuevaParcelaModal = ({
                         la forma. */
                 fin={esModoIOS() && (
                     <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir} onClick={avanzar} data-chispa>
-                        {esUltimo && guardando ? 'Guardando…' : textoAccion}
+                        {esUltimo && guardando ? textoTrabajando : textoAccion}
                     </Boton>
                 )}
             >
@@ -1537,7 +1544,7 @@ const NuevaParcelaModal = ({
                                 onClick={avanzar}
                                 data-chispa
                             >
-                                {esUltimo && guardando ? 'Guardando…' : textoAccion}
+                                {esUltimo && guardando ? textoTrabajando : textoAccion}
                             </Boton>
                         </div>
                         {!puedeSeguir && (

@@ -138,8 +138,13 @@ html {
 
 /* ── MapLibre: quitarle su piel de fábrica ───────────────────────────────── */
 
+/* El gris de los iconos, para TODOS los botones de la columna: el de "Mis
+   parcelas" y el de buscar no ponían color y heredaban el negro del mapa
+   (blanco en oscuro), distintos de sus vecinos. Los que cambian con su
+   estado lo pisan en línea (`ctrlActive`/`ctrlInactive`, MapView.jsx). */
 .maplibregl-ctrl-group button {
     background-color: transparent;
+    color: var(--text-muted);
 }
 
 /* ── Mismo comportamiento que el botón de referencia ─────────────────────────
@@ -192,20 +197,69 @@ html {
     background-color: transparent;
 }
 
-/* Los glifos de MapLibre son SVG negros incrustados como background-image, no
-   iconos con `color`: en superficie oscura desaparecían. No hay forma de
-   recolorearlos desde fuera, así que se invierten. Acotado a la paleta oscura
-   — en clara ya se ven bien. */
-html.ion-palette-dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
-    filter: invert(1);
+/* ── Acercar, alejar y "Encontrar mi ubicación": el mismo trazo que el resto ─
+   Eran los glifos de fábrica de MapLibre: SVG negros incrustados como
+   `background-image`, más gruesos que los demás iconos de la columna (trazo 2,
+   extremos redondos, en `--text-muted`), y en el tema oscuro se
+   invertían con un filtro. Se veían de otra aplicación (reportado: "que no
+   tenga un diseño legacy"). Ahora el dibujo es una MÁSCARA y el color, el del
+   botón: se adapta al tema sin filtros y cambia con el estado.
+
+   `!important` solo en `background-image`: MapLibre pone un glifo distinto
+   por cada estado de la ubicación con selectores de cuatro clases, y
+   ganarles a todos por especificidad sería más ruido que esto. */
+.maplibregl-ctrl-group button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon {
+    background-image: none !important;
+    background-color: currentColor;
+    mask: var(--glifo-ctrl) center / 1.15rem no-repeat;
+    -webkit-mask: var(--glifo-ctrl) center / 1.15rem no-repeat;
+    forced-color-adjust: none;
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-zoom-in {
+    --glifo-ctrl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-zoom-out {
+    --glifo-ctrl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate {
+    --glifo-ctrl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='7'/%3E%3Ccircle cx='12' cy='12' r='2.5' fill='black'/%3E%3Cpath d='M12 2v3M12 19v3M2 12h3M19 12h3'/%3E%3C/svg%3E");
+}
+
+/* Los estados de la ubicación, con los colores del tema: siguiéndote en el
+   primario, ubicada pero sin seguir en el primario atenuado, y el fallo en
+   peligro. Esperando, el giro de MapLibre se queda. */
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active {
+    color: var(--ion-color-primary);
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background {
+    color: color-mix(in srgb, var(--ion-color-primary) 60%, var(--text-muted));
+}
+
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active-error,
+.maplibregl-ctrl-group button.maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-background-error {
+    color: var(--ion-color-danger);
+}
+
+@media (forced-colors: active) {
+    .maplibregl-ctrl-group button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon,
+    .maplibregl-ctrl-group button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon,
+    .maplibregl-ctrl-group button.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon {
+        background-color: ButtonText;
+    }
 }
 
 /* ── Brújula (MapView.jsx::NavegacionControl) ───────────────────────────────
    Dibujo propio en vez del glifo de fábrica: norte en el rojo del tema, sur
    en tinta, sobre un disco que es el suelo. El disco gira con el rumbo y se
    inclina con perspectiva (topado a 50° en el JS): lo lejano se achica, que
-   es lo que hace la cámara. `html` delante para ganarle al `invert(1)` del
-   tema oscuro de arriba: estos colores ya son tokens y se adaptan solos. */
+   es lo que hace la cámara. Sus colores son tokens y se adaptan solos al
+   tema. */
 html .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
     display: grid;
     place-items: center;
@@ -871,65 +925,161 @@ html.ios .raster-cursor-valor {
 
 /* El globo que nombra una pieza del riego al pasar por encima o al tocarla.
  *
- * Pequeño y sin pico de diálogo: es una etiqueta, no una conversación. Y sin
- * eventos de puntero, para que no se interponga entre el ratón y la pieza que
- * está nombrando — si no, entrar en el globo cuenta como salir de la pieza y
- * parpadea. */
+ * Con el lenguaje del HUD del mapa (el de la tarjeta de la parcela,
+ * MapPage.css): superficie mate, filo claro, radio 14 y sombra corta. Era un
+ * recuadro blanco con texto suelto y se leía como un menú flotante ajeno a la
+ * aplicación (reportado). Ahora lleva el dibujo de la pieza en un chip
+ * tintado (agua en el primario, energía en advertencia), el nombre y el
+ * modelo, y debajo sus números.
+ *
+ * El de PASO (ratón por encima) no atrapa el puntero: si no, entrar en el
+ * globo contaría como salir de la pieza y parpadearía. El FIJO (tocado o con
+ * clic) sí, porque lleva su botón de cerrar. */
 .globo-pieza {
     pointer-events: none;
+    /* Por encima de las leyendas del mapa (900, MapPage.css) y por debajo
+       de la tarjeta de la parcela y los paneles (1000): la pieza que se
+       pregunta manda sobre la leyenda, que se puede leer después. Con 5
+       quedaba debajo de la de vegetación y su botón de cerrar no se podía
+       tocar (medido en el arnés). */
+    z-index: 950;
+}
+
+.globo-pieza--fijo {
+    pointer-events: auto;
 }
 
 .globo-pieza .maplibregl-popup-content {
-    padding: 5px 10px;
-    border-radius: var(--radius-sm, 6px);
-    background: var(--surface-solid, #ffffff);
-    color: var(--text-strong, #171a19);
-    font-size: 0.78rem;
-    font-weight: 600;
-    line-height: 1.3;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
-    /* Envuelve en vez de desbordarse: con el nombre y la etiqueta juntos
-       (ver `nombrar()` en MapView.jsx) una sola línea sin quiebre se salía
-       del mapa por el borde. El ancho lo acota `maxWidth` del propio
-       Popup; aquí solo se deja que el texto rompa dentro de eso. */
+    padding: 0;
+    border-radius: 14px;
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
+    color: var(--text-strong);
+    /* Envuelve en vez de desbordarse; el ancho lo acota `maxWidth` del
+       propio Popup (MapView.jsx). */
     white-space: normal;
-}
-
-/* El nombre y la etiqueta van en renglones separados, distinguidos por
-   PESO Y TAMAÑO — no por un carácter separador (§3.1 del sistema de
-   diseño: el punto medio es el último recurso, y aquí ya sobra con la
-   tipografía). */
-.globo-pieza__nombre {
-    display: block;
-}
-
-.globo-pieza__etiqueta {
-    display: block;
-    margin-top: 1px;
-    font-size: 0.72rem;
-    font-weight: 400;
-    color: var(--text-secondary, #55605e);
-}
-
-/* Los números del cálculo que le tocan a la pieza, uno por renglón: el
-   primero separado de la etiqueta por espacio, no por una raya. Cifras en
-   tabulares para que se lean en columna. */
-.globo-pieza__dato {
-    display: block;
-    font-size: 0.72rem;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-primary, #2a3432);
-}
-
-.globo-pieza__etiqueta + .globo-pieza__dato,
-.globo-pieza__nombre + .globo-pieza__dato {
-    margin-top: 4px;
 }
 
 .globo-pieza .maplibregl-popup-tip {
     display: none;
 }
+
+.globo-pieza__caja {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 11rem;
+}
+
+.globo-pieza__cabecera {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.55rem 0.65rem;
+}
+
+.globo-pieza--fijo .globo-pieza__cabecera {
+    padding-inline-end: 0.3rem;
+}
+
+.globo-pieza__icono {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border-radius: var(--radius-md);
+    font-size: 1.05rem;
+}
+
+.globo-pieza__icono--agua {
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+}
+
+.globo-pieza__icono--energia {
+    background: var(--tint-warning);
+    color: var(--tint-warning-fg);
+}
+
+.globo-pieza__textos {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+}
+
+/* El nombre y el modelo, distinguidos por PESO Y TAMAÑO — no por un
+   carácter separador (§3.1 del sistema de diseño). */
+.globo-pieza__nombre {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.3;
+    text-wrap: balance;
+}
+
+.globo-pieza__etiqueta {
+    font-size: 0.75rem;
+    line-height: 1.3;
+    color: var(--text-secondary);
+}
+
+.globo-pieza__cerrar {
+    display: grid;
+    place-items: center;
+    flex: none;
+    align-self: flex-start;
+    /* 36 px de blanco táctil aunque el dibujo sea pequeño. */
+    inline-size: 36px;
+    block-size: 36px;
+    margin: -0.2rem 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-muted);
+    font-size: 1.15rem;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.globo-pieza__cerrar:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .globo-pieza__cerrar:hover {
+        background: var(--surface-sunken);
+        color: var(--text-strong);
+    }
+}
+
+/* Los números del cálculo que le tocan a la pieza, uno por renglón, bajo un
+   filo como los renglones de una sección. Tabulares para que se lean en
+   columna. */
+.globo-pieza__datos {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0.45rem 0.65rem 0.55rem;
+    border-top: 1px solid var(--border-light);
+    list-style: none;
+}
+
+.globo-pieza__dato {
+    font-size: 0.75rem;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.ion-palette-high-contrast .globo-pieza .maplibregl-popup-content {
+    border-color: var(--border-strong);
+}
+
 
 /* ── Insignia de cultivo sobre su mancha ────────────────────────────────
    El nombre del cultivo con su emoji, flotando sobre los mecates donde

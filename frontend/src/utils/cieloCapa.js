@@ -656,38 +656,96 @@ class PintorCielo {
     }
 }
 
+// Tras perder el contexto, cuánto esperar para volver a crear el lienzo.
+const REINTENTO_CONTEXTO_MS = 2000;
+
+/**
+ * Un lienzo WebGL que SOBREVIVE a perder su contexto. Reportado: "al
+ * calcular y trazar, las nubes y la lluvia desaparecen para siempre y hay
+ * que recargar". Medido: el navegador tiene un tope de contextos WebGL
+ * (~16) y, al abrir más (los mini-mapas de Mis Parcelas, el del detalle),
+ * mata los más viejos — los del cielo — y NO los devuelve nunca, aunque
+ * esos mapas se cierren. Antes el pintor quedaba en null para siempre.
+ * Ahora, al siguiente cuadro que lo necesite (y no antes de 2 s, para no
+ * pelear por el tope), se cambia el lienzo muerto por uno nuevo en el mismo
+ * sitio del DOM, con su propio pintor.
+ *   · colocar(lienzo): lo mete en el DOM la primera vez;
+ *   · crearPintor(gl): el pintor para ese contexto (puede lanzar).
+ * `vivo()` → { lienzo, gl, pintor } o null (sin contexto ahora mismo).
+ */
+function lienzoRecuperable({ clase, estilo, opcionesGl, colocar, crearPintor }) {
+    let lienzo = null; let gl = null; let pintor = null;
+    let muerto = false; let desde = 0;
+    const alPerder = (e) => {
+        e.preventDefault();
+        pintor = null; muerto = true; desde = performance.now();
+    };
+    const crear = () => {
+        const nuevo = document.createElement('canvas');
+        nuevo.className = clase;
+        nuevo.setAttribute('aria-hidden', 'true');
+        Object.assign(nuevo.style, estilo);
+        if (lienzo) {
+            nuevo.style.opacity = lienzo.style.opacity;
+            lienzo.removeEventListener('webglcontextlost', alPerder);
+            lienzo.replaceWith(nuevo);
+        } else {
+            colocar(nuevo);
+        }
+        lienzo = nuevo;
+        lienzo.addEventListener('webglcontextlost', alPerder);
+        gl = lienzo.getContext('webgl', opcionesGl);
+        muerto = false;
+        try { pintor = gl ? crearPintor(gl) : null; } catch (e) {
+            console.warn(`[cielo] no se pudo compilar el sombreador (${clase}):`, e?.message);
+            pintor = null;
+        }
+    };
+    crear();
+    return {
+        lienzo: () => lienzo,
+        /** El pintor listo, reviviendo el lienzo si murió hace rato. */
+        vivo() {
+            if (muerto && performance.now() - desde > REINTENTO_CONTEXTO_MS) crear();
+            return pintor ? { lienzo, gl, pintor } : null;
+        },
+        disponible: () => Boolean(pintor) || muerto,
+        destruir() {
+            lienzo.removeEventListener('webglcontextlost', alPerder);
+            try { pintor?.destruir(); } catch { /* contexto ya perdido */ }
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+            lienzo.remove();
+        },
+    };
+}
+
 /** Un lienzo WebGL propio a media resolución. `detras`: el cielo, detrás
  *  del mapa; si no, las nubes vistas desde arriba, delante (bajo los
  *  marcadores). */
 function crearLienzo(map, detras) {
-    const lienzo = document.createElement('canvas');
-    lienzo.className = detras ? 'cielo-fondo' : 'cielo-frente';
-    lienzo.setAttribute('aria-hidden', 'true');
-    Object.assign(lienzo.style, {
-        position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', opacity: '0',
-        transition: 'opacity 400ms ease-out',
+    const base = lienzoRecuperable({
+        clase: detras ? 'cielo-fondo' : 'cielo-frente',
+        estilo: {
+            position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none', opacity: '0',
+            transition: 'opacity 400ms ease-out',
+        },
+        opcionesGl: {
+            alpha: !detras, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+            powerPreference: 'low-power',
+        },
+        colocar: (l) => (detras ? map.getContainer().prepend(l) : map.getCanvas().after(l)),
+        crearPintor: (gl) => new PintorCielo(gl),
     });
-    if (detras) map.getContainer().prepend(lienzo);
-    else map.getCanvas().after(lienzo);
-    const gl = lienzo.getContext('webgl', {
-        alpha: !detras, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
-        powerPreference: 'low-power',
-    });
-    let pintor = null;
-    try { pintor = gl ? new PintorCielo(gl) : null; } catch (e) {
-        // Sin cielo propio el mapa sigue con el de MapLibre; se deja dicho.
-        console.warn('[cielo] no se pudo compilar el sombreador:', e?.message);
-        pintor = null;
-    }
-    const perdido = (e) => { e.preventDefault(); pintor = null; };
-    lienzo.addEventListener('webglcontextlost', perdido);
     return {
-        disponible: () => Boolean(pintor),
+        disponible: base.disponible,
         pintar(est, cam, visible, sombra = 0) {
+            const v = visible ? base.vivo() : null;
+            const lienzo = base.lienzo();
             // Aparece y se va fundiéndose: el encendido seco era un parpadeo.
-            const op = visible && pintor ? '1' : '0';
+            const op = v ? '1' : '0';
             if (lienzo.style.opacity !== op) lienzo.style.opacity = op;
-            if (!visible || !pintor) return;
+            if (!v) return;
+            const { gl, pintor } = v;
             // Media resolución de lo que dibuja el mapa (resolución dinámica
             // incluida): las nubes son suaves y así cuestan la cuarta parte.
             const r = (map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1) * 0.5;
@@ -699,12 +757,7 @@ function crearLienzo(map, detras) {
             if (!detras) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
             pintor.dibujar(est, cam, detras ? 0 : 1, sombra);
         },
-        destruir() {
-            lienzo.removeEventListener('webglcontextlost', perdido);
-            try { pintor?.destruir(); } catch { /* contexto ya perdido */ }
-            gl?.getExtension('WEBGL_lose_context')?.loseContext();
-            lienzo.remove();
-        },
+        destruir: base.destruir,
     };
 }
 
@@ -967,29 +1020,21 @@ const LADO_COLUMNAS_M = 256;
 const N_COLUMNAS = 256;
 
 function crearLluvia(map, estado, opciones) {
-    const lienzo = document.createElement('canvas');
-    lienzo.className = 'cielo-lluvia';
-    lienzo.setAttribute('aria-hidden', 'true');
-    Object.assign(lienzo.style, {
-        position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none',
-    });
-    // Justo encima del mapa y DEBAJO de las nubes vistas desde arriba (ya
-    // montadas: `after` la deja entre las dos) y de los marcadores.
-    map.getCanvas().after(lienzo);
-    const gl = lienzo.getContext('webgl', {
-        alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
-        powerPreference: 'low-power',
-    });
-    let pintor = null;
-    try {
+    const base = lienzoRecuperable({
+        clase: 'cielo-lluvia',
+        estilo: { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' },
+        opcionesGl: {
+            alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
+            powerPreference: 'low-power',
+        },
+        // Justo encima del mapa y DEBAJO de las nubes vistas desde arriba (ya
+        // montadas: `after` la deja entre las dos) y de los marcadores.
+        colocar: (l) => map.getCanvas().after(l),
         // El sombreador lee texturas en los VÉRTICES (nubes, precipitación,
         // alturas): toda GPU con WebGL 2 —la que MapLibre 5 exige— lo tiene.
-        if (gl && gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) >= 3) pintor = new PintorLluvia(gl);
-    } catch (e) {
-        console.warn('[cielo] no se pudo compilar la lluvia:', e?.message);
-    }
-    const perdido = (e) => { e.preventDefault(); pintor = null; };
-    lienzo.addEventListener('webglcontextlost', perdido);
+        crearPintor: (gl) => (gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) >= 3 ? new PintorLluvia(gl) : null),
+    });
+    let pintor = null; let gl = null; let lienzo = null;
 
     let raf = 0;
     let ultimo = 0;
@@ -999,10 +1044,11 @@ function crearLluvia(map, estado, opciones) {
     let col = null; // { firma, lng, lat, ts }
 
     const limpiar = () => {
-        if (!pintado || !pintor) return;
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        const v = pintado ? base.vivo() : null;
         pintado = false;
+        if (!v) return;
+        v.gl.clearColor(0, 0, 0, 0);
+        v.gl.clear(v.gl.COLOR_BUFFER_BIT);
     };
 
     // El mapa de alturas: se hornea al entrar al ras, al alejarse la cámara
@@ -1031,7 +1077,13 @@ function crearLluvia(map, estado, opciones) {
     const cuadro = (ts) => {
         raf = 0;
         const cam = estado.camaraActual();
-        const hay = estado.activo && !document.hidden && cam && pintor && estado.lluviaCiclo > 0.004;
+        const quiere = estado.activo && !document.hidden && cam && estado.lluviaCiclo > 0.004;
+        const v = quiere ? base.vivo() : null;
+        // Contexto nuevo (el anterior se perdió): su textura de alturas
+        // está vacía, hay que volver a hornearla.
+        if (v && v.pintor !== pintor) col = null;
+        pintor = v?.pintor ?? null; gl = v?.gl ?? null; lienzo = v?.lienzo ?? null;
+        const hay = quiere && pintor;
         const tr = map.transform;
         const capas = hay ? capasLluvia({
             altSuelo: cam.altSuelo, pitch: cam.pitch, foco: cam.foco, camX: cam.camX, camY: cam.camY,
@@ -1091,10 +1143,7 @@ function crearLluvia(map, estado, opciones) {
         columnas: () => Boolean(col),
         destruir() {
             cancelAnimationFrame(raf);
-            lienzo.removeEventListener('webglcontextlost', perdido);
-            try { pintor?.destruir(); } catch { /* contexto ya perdido */ }
-            gl?.getExtension('WEBGL_lose_context')?.loseContext();
-            lienzo.remove();
+            base.destruir();
         },
     };
 }
@@ -1286,6 +1335,10 @@ export function crearCielo(map, colores, opciones = {}) {
         if (!map.getLayer(ID_NUBES)) map.addLayer(tap);
     };
     const desmontar = () => { if (map.getLayer(ID_NUBES)) map.removeLayer(ID_NUBES); };
+    // Si el MAPA pierde su contexto y lo recupera, MapLibre no restaura las
+    // capas custom ("cannot be restored after WebGL context loss"): sin
+    // volver a montarla, el cielo se quedaba sin cámara y congelado.
+    const alRecuperarMapa = () => { if (!estado.activo) return; desmontar(); montar(); };
 
     // La precipitación BAJO la cámara, del raster (para la lluvia y los rayos).
     const precipEn = (lng, lat) => {
@@ -1297,6 +1350,15 @@ export function crearCielo(map, colores, opciones = {}) {
         const x = Math.min(g.ancho - 1, Math.round(fx * g.ancho - 0.5));
         const y = Math.min(g.alto - 1, Math.round(fy * g.alto - 0.5));
         return g.bytes[y * g.ancho + x] / 255;
+    };
+
+    /** Lo que llueve en (lng, lat), 0..1: el chubasco por la precipitación
+     *  del lugar — donde VERT_LLUVIA dibuja al menos su lluvia fina. Con el
+     *  cielo apagado no llueve (no se ve llover). */
+    const lluviaEn = (lng, lat) => {
+        if (!estado.activo) return 0;
+        const pr = precipEn(lng, lat) ?? (estado.mm ?? 50) / 250;
+        return estado.lluviaCiclo * suave(0.15, 0.5, pr);
     };
 
     // El reloj del clima: cada segundo, aritmética barata.
@@ -1315,18 +1377,24 @@ export function crearCielo(map, colores, opciones = {}) {
         estado.lluviaCiclo += (estado.clima.lluvia - estado.lluviaCiclo) * 0.15;
         if (estado.lluviaCiclo < 0.004 && estado.clima.lluvia === 0) estado.lluviaCiclo = 0;
         if (estado.lluviaCiclo > 0.004) lluvia.despertar();
+        opciones.alLatir?.(lluviaEn);
         despertar();
     };
     const reloj = setInterval(tic, 1000);
     const alVisibilidad = () => { if (!document.hidden) despertar(); };
     document.addEventListener('visibilitychange', alVisibilidad);
     map.on('style.load', montar);
+    map.on('webglcontextrestored', alRecuperarMapa);
 
     return {
         fijarActivo(v) {
             if (v === estado.activo) return;
             estado.activo = v;
-            if (v) { tic(); montar(); } else { desmontar(); estado.clima = { cobertura: 0, lluvia: 0 }; pintar(); }
+            if (v) { tic(); montar(); } else {
+                desmontar(); estado.clima = { cobertura: 0, lluvia: 0 }; pintar();
+                // Sin cielo no llueve: lo que estaba en pausa vuelve a regar.
+                opciones.alLatir?.(lluviaEn);
+            }
             // Con cielo propio, MapView quita el de MapLibre (lo taparía).
             opciones.alCambiarFondo?.(v && fondo.disponible());
             lluvia.despertar();
@@ -1353,6 +1421,7 @@ export function crearCielo(map, colores, opciones = {}) {
             tic();
         },
         recolorear() { leerColores(); pintar(); },
+        lluviaEn,
         usaFondoPropio: () => estado.activo && fondo.disponible(),
         /** La cámara del último cuadro (pruebas del arnés). */
         camara: () => estado.camaraActual(),
@@ -1368,6 +1437,7 @@ export function crearCielo(map, colores, opciones = {}) {
             cancelAnimationFrame(raf);
             document.removeEventListener('visibilitychange', alVisibilidad);
             map.off('style.load', montar);
+            map.off('webglcontextrestored', alRecuperarMapa);
             lluvia.destruir();
             fondo.destruir();
             frente.destruir();

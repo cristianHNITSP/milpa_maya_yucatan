@@ -6,10 +6,11 @@
   --ll-color: currentColor;
   --ll-mark: var(--ion-color-success);
   --ll-idle: 0.15;
-  --ll-glow: currentColor;
-  --ll-mark-glow: var(--ion-color-success);
-  --ll-peak: 1;
-  --ll-cycle: 864ms;
+  --ll-mark-tinta: var(--ion-color-success-contrast);
+  /* El lado de la hoja: lo que medía la rejilla de puntos que había antes,
+     para que en cada botón y cada pantalla ocupe el mismo sitio. */
+  --ll-lado: calc(var(--ll-n) * var(--ll-cell) + (var(--ll-n) - 1) * var(--ll-gap));
+  --ll-ciclo: 1800ms;
   --ll-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ll-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
@@ -22,97 +23,91 @@
   line-height: 1;
 }
 
-.lattice-loader__grid {
-  display: grid;
+.lattice-loader__hoja {
   flex: none;
+  inline-size: calc(var(--ll-lado) * 1.1);
+  block-size: calc(var(--ll-lado) * 1.1);
+  overflow: visible;
 }
 
-.lattice-loader__layer {
-  grid-area: 1 / 1;
-  display: grid;
-  grid-template-columns: repeat(var(--ll-n), var(--ll-cell));
-  gap: var(--ll-gap);
-}
-
-.lattice-loader__cell {
-  width: var(--ll-cell);
-  height: var(--ll-cell);
-  border-radius: max(1px, calc(var(--ll-cell) * 0.25));
-  background: var(--ll-color);
+/* El hueco de la hoja, apenas insinuado; el agua que sube, en el color de la
+   app; el lleno de "listo"/"falló", que entra al terminar. */
+.lattice-loader__fondo {
+  fill: var(--ll-color);
   opacity: var(--ll-idle);
 }
 
-.lattice-loader[data-shape='round'] .lattice-loader__cell {
-  border-radius: 50%;
+.lattice-loader__ola {
+  fill: var(--ll-color);
+  animation: ll-ola calc(var(--ll-ciclo) / 2) linear infinite;
 }
 
-.lattice-loader[data-glow] .lattice-loader__run .lattice-loader__cell:not([data-hole]) {
-  box-shadow: 0 0 calc(var(--ll-cell) * 1.2) calc(var(--ll-cell) * 0.12) var(--ll-glow);
+/* Sube de vacía (la cresta bajo el rabillo, y = 24) a llena (sobre la
+   punta, y = 2) y se vacía de golpe con un fundido, en bucle. */
+.lattice-loader__agua {
+  animation: ll-sube var(--ll-ciclo) cubic-bezier(0.45, 0, 0.35, 1) infinite;
 }
 
-.lattice-loader[data-glow] .lattice-loader__mark .lattice-loader__cell[data-on] {
-  box-shadow: 0 0 calc(var(--ll-cell) * 1.2) calc(var(--ll-cell) * 0.12) var(--ll-mark-glow);
-}
-
-.lattice-loader__run {
-  transition: opacity 200ms ease;
-}
-
-.lattice-loader__run .lattice-loader__cell {
-  animation: lattice-on var(--ll-cycle) var(--ll-ease-in-out) infinite;
-}
-
-.lattice-loader__run .lattice-loader__cell[data-lit='45'] {
-  animation-name: lattice-on-45;
-}
-
-.lattice-loader__run .lattice-loader__cell[data-lit='35'] {
-  animation-name: lattice-on-35;
-}
-
-.lattice-loader__run .lattice-loader__cell[data-lit='25'] {
-  animation-name: lattice-on-25;
-}
-
-.lattice-loader__run .lattice-loader__cell[data-hole] {
-  animation: none;
-  opacity: calc(var(--ll-idle) * 0.47);
-}
-
-.lattice-loader__mark {
+.lattice-loader__lleno {
+  fill: var(--ll-mark);
   opacity: 0;
-  transform: scale(0.9);
+  transition: opacity 200ms ease, fill 200ms ease;
+}
+
+.lattice-loader__borde,
+.lattice-loader__nervio {
+  fill: none;
+  stroke: var(--ll-color);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 200ms ease;
+}
+
+.lattice-loader__borde {
+  stroke-width: 1.8;
+}
+
+.lattice-loader__nervio {
+  stroke-width: 1.4;
+  opacity: 0.55;
+}
+
+.lattice-loader__marca {
+  fill: none;
+  stroke: var(--ll-mark-tinta);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: scale(0.6);
+  transform-box: fill-box;
   transform-origin: center;
-  transition:
-    opacity 160ms var(--ll-ease-out),
-    transform 160ms var(--ll-ease-out);
+  transition: opacity 160ms ease, transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.lattice-loader__mark .lattice-loader__cell {
-  transition:
-    opacity 200ms ease,
-    background-color 200ms ease;
-}
-
-.lattice-loader__mark .lattice-loader__cell[data-on] {
-  background: var(--ll-mark);
-  opacity: var(--ll-peak);
-}
-
-.lattice-loader:not([data-status='working']) .lattice-loader__run {
+/* ── Al terminar: llena del color de la marca, con palomita o cruz ── */
+/* `animation: none` y no en pausa: una animación en pausa sigue imponiendo
+   la opacidad de su cuadro y el agua no se iría. */
+.lattice-loader:not([data-status='working']) .lattice-loader__agua {
+  animation: none;
   opacity: 0;
 }
 
-.lattice-loader:not([data-status='working']) .lattice-loader__run .lattice-loader__cell {
-  animation-play-state: paused;
+.lattice-loader:not([data-status='working']) .lattice-loader__lleno {
+  opacity: 1;
 }
 
-.lattice-loader:not([data-status='working']) .lattice-loader__mark {
+.lattice-loader:not([data-status='working']) .lattice-loader__borde {
+  stroke: var(--ll-mark);
+}
+
+.lattice-loader:not([data-status='working']) .lattice-loader__nervio {
+  opacity: 0;
+}
+
+.lattice-loader:not([data-status='working']) .lattice-loader__marca {
   opacity: 1;
   transform: none;
-  transition:
-    opacity 200ms ease,
-    transform 200ms var(--ll-ease-out);
 }
 
 .lattice-loader__label {
@@ -158,81 +153,58 @@
   white-space: nowrap;
 }
 
-@keyframes lattice-on {
-  0%,
+@keyframes ll-sube {
+  0% {
+    transform: translateY(22px);
+    opacity: 1;
+  }
+
+  72% {
+    transform: translateY(1px);
+    opacity: 1;
+  }
+
+  88% {
+    transform: translateY(1px);
+    opacity: 0;
+  }
+
   100% {
-    opacity: var(--ll-idle);
-  }
-
-  18%,
-  42% {
-    opacity: var(--ll-peak);
-  }
-
-  62% {
-    opacity: var(--ll-idle);
+    transform: translateY(22px);
+    opacity: 0;
   }
 }
 
-@keyframes lattice-on-45 {
-  0%,
-  100% {
-    opacity: var(--ll-idle);
-  }
-
-  13%,
-  31% {
-    opacity: var(--ll-peak);
-  }
-
-  45% {
-    opacity: var(--ll-idle);
+@keyframes ll-ola {
+  to {
+    transform: translateX(-12px);
   }
 }
 
-@keyframes lattice-on-35 {
+/* Reducir movimiento y gama baja: el agua no sube ni ondea; se queda a media
+   hoja y respira. */
+@keyframes ll-respira {
   0%,
   100% {
-    opacity: var(--ll-idle);
+    opacity: 0.45;
   }
 
-  10%,
-  24% {
-    opacity: var(--ll-peak);
-  }
-
-  35% {
-    opacity: var(--ll-idle);
-  }
-}
-
-@keyframes lattice-on-25 {
-  0%,
-  100% {
-    opacity: var(--ll-idle);
-  }
-
-  7%,
-  17% {
-    opacity: var(--ll-peak);
-  }
-
-  25% {
-    opacity: var(--ll-idle);
+  50% {
+    opacity: 0.9;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lattice-loader__run {
-    --ll-peak: 0.7;
+  .lattice-loader__agua {
+    transform: translateY(10px);
+    animation: ll-respira 1400ms ease-in-out infinite;
   }
 
-  .lattice-loader__run .lattice-loader__cell {
-    animation-delay: 0ms !important;
-    animation-duration: 1400ms !important;
+  .lattice-loader__ola {
+    animation: none;
   }
 
-  .lattice-loader .lattice-loader__mark {
+  .lattice-loader .lattice-loader__marca {
     transform: none;
   }
 
@@ -241,14 +213,15 @@
   }
 }
 
-.ax-reduce-motion .lattice-loader__run,
-.bits-gama-baja .lattice-loader__run {
-  --ll-peak: 0.7;
+.ax-reduce-motion .lattice-loader__agua,
+.bits-gama-baja .lattice-loader__agua {
+  transform: translateY(10px);
+  animation: ll-respira 1400ms ease-in-out infinite;
 }
-.ax-reduce-motion .lattice-loader__run .lattice-loader__cell,
-.bits-gama-baja .lattice-loader__run .lattice-loader__cell {
-  animation-delay: 0ms !important;
-  animation-duration: 1400ms !important;
+
+.ax-reduce-motion .lattice-loader__ola,
+.bits-gama-baja .lattice-loader__ola {
+  animation: none;
 }
 
 .lattice-loader__label {

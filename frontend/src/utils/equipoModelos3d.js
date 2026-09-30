@@ -160,12 +160,15 @@ uniform float uPx;
 // Lo que sube el cabezal cuando el modelo crece hasta su mínimo en píxeles
 // (ver \`ajustarAlZoom\`): sin esto el agua salía del vástago, no de arriba.
 uniform float uAlza;
+// 1 = regando; 0 = en pausa (llueve, ver riegoCapa3d.js::fijarLluvia). Al
+// bajar, el chorro pierde presion: llega menos lejos y se desvanece.
+uniform float uCaudal;
 attribute vec3 aCentro;     // x, altura de la cabeza, z
 attribute vec4 aDatos;      // radio, altura donde cae, fase del aspersor, s0
 attribute float aChorro;    // 0 | 1: los dos chorros opuestos
 varying float vAlfa;
 void main() {
-    float R = aDatos.x;
+    float R = aDatos.x * (0.15 + 0.85 * uCaudal);
     float s = fract(uTiempo / ${VUELO_S.toFixed(3)} + aDatos.w);
     // La dirección es la que tenía la cabeza cuando la gota SALIÓ: así el
     // chorro deja una estela curva, como uno de verdad que va girando.
@@ -176,7 +179,7 @@ void main() {
     vec3 p = vec3(aCentro.x + cos(ang) * R * s, y, aCentro.z + sin(ang) * R * s);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uPx * (1.15 - 0.45 * s);
-    vAlfa = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.82, 1.0, s));
+    vAlfa = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.82, 1.0, s)) * smoothstep(0.0, 0.35, uCaudal);
 }`;
 
 const FRAG_CHORRO = /* glsl */ `
@@ -228,6 +231,7 @@ export function chorros(lista) {
             uTiempo: { value: 0 },
             uPx: { value: 5 },
             uAlza: { value: 0 },
+            uCaudal: { value: 1 },
             uColor: { value: new THREE.Color(RIEGO_MOJADO) },
         },
         transparent: true,

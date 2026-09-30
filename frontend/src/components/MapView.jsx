@@ -14,7 +14,10 @@ import {
 } from '../utils/spritesRiego';
 import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
 import { IonIcon } from '@ionic/react';
-import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
+import {
+    alertCircleOutline, closeOutline, cubeOutline, flashOutline, gitCommitOutline, gridOutline,
+    hardwareChipOutline, rainyOutline, refreshOutline, sunnyOutline, waterOutline,
+} from 'ionicons/icons';
 import {
     webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
 } from '../utils/webglDisponible';
@@ -2159,6 +2162,7 @@ const NOMBRE_PIEZA = {
     panel: 'Panel solar',
     estructura: 'Estructura',
     cinta: 'Gotero',
+    gotero: 'Gotero',
     aspersor: 'Aspersor',
     cable_cc: 'Cable de los paneles al controlador',
     cable_bomba: 'Cable del controlador a la bomba',
@@ -2180,6 +2184,17 @@ const RASGOS_ROTULO = new Set(['tuberia_total', 'tuberia_ramal', 'cultivo']);
 // Qué pieza gana cuando el cursor cae sobre varias a la vez (ver `piezaBajo`):
 // la más grande primero. Lo que no está aquí (tubería, cables, cintas) va al
 // final.
+// El dibujo y el tono del globo de cada pieza: agua (bomba, tubería,
+// emisores) en el primario; energía (paneles, controlador, cables) en el
+// tinte de advertencia, el mismo reparto que la leyenda del riego.
+const ICONO_PIEZA = {
+    bomba: waterOutline, tuberia: gitCommitOutline, aspersor: rainyOutline,
+    cinta: waterOutline, gotero: waterOutline,
+    panel: sunnyOutline, estructura: gridOutline, controlador: hardwareChipOutline,
+    cable_cc: flashOutline, cable_bomba: flashOutline, zona_equipo: cubeOutline,
+};
+const PIEZA_DE_ENERGIA = new Set(['panel', 'estructura', 'controlador', 'cable_cc', 'cable_bomba']);
+
 const PRIORIDAD_PIEZA = {
     bomba: 0, controlador: 0, estructura: 0, panel: 0,
     aspersor: 1,
@@ -2778,6 +2793,11 @@ const MapView = ({
 
     // Refs para que el handler registrado una sola vez use siempre la última versión.
     const onClickRef = useRef(onClick);
+    // Qué pieza del riego hay bajo un punto (la pone el efecto del globo).
+    // El `click` del mapa la anota en el evento ANTES de pasárselo a
+    // `onClick`: un toque en una pieza abre su globo y nada más, no abre
+    // ni cierra además la tarjeta de la parcela (MapPage.jsx).
+    const piezaEnRef = useRef(null);
     onClickRef.current = onClick;
     const onVegetacionListaRef = useRef(onVegetacionLista);
     onVegetacionListaRef.current = onVegetacionLista;
@@ -2969,6 +2989,13 @@ const MapView = ({
         const cielo = crearCielo(map, mapColors, {
             columnas: (lng, lat, lado, n) => columnasEnSuelo(map, lng, lat, lado, n),
             firmaSuelo: () => firmaMundoSuelo(map),
+            // Con lluvia sobre el equipo, el riego se pone en pausa (y
+            // vuelve al escampar): utils/riegoCapa3d.js::fijarLluvia.
+            alLatir: (lluviaEn) => {
+                const capa = capaRiegoRef.current;
+                const c = capa?.centro?.();
+                if (c) capa.fijarLluvia(lluviaEn(c.lng, c.lat));
+            },
             alCambiarFondo: (propio) => {
                 map.__cieloPropio = propio;
                 cuandoEstiloUsable(map, () => aplicarCalidad(map, calidadEfectiva()));
@@ -3798,7 +3825,10 @@ const MapView = ({
         map.on('load', alInclinar);
         map.on('move', alInclinar);
 
-        map.on('click', (e) => onClickRef.current?.(e, map));
+        map.on('click', (e) => {
+            e.pieza = piezaEnRef.current?.(e.point) ?? null;
+            onClickRef.current?.(e, map);
+        });
 
         return () => {
             cancelAnimationFrame(volAnim);
@@ -6337,10 +6367,6 @@ const MapView = ({
             maxWidth: '260px',
         });
 
-        const escapado = (s) => String(s).replace(/[&<>"']/g, (c) => (
-            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-        ));
-
         // Lo que se sabe de un emisor sin `detalle` del backend: el aspersor
         // dice hasta dónde moja y de dónde sale ese número; la cinta, cada
         // cuánto va un gotero. Son los datos que el agricultor verifica en
@@ -6366,43 +6392,117 @@ const MapView = ({
         };
 
         let abierto = null; // clave del rasgo cuyo globo está abierto
-        const mostrar = (props, lngLat) => {
+        // ── Pasar por encima enseña; tocar FIJA ────────────────────────
+        //
+        // Reportado en el teléfono: el globo "se abre y se cierra solo" y
+        // "no tiene cómo cerrarse". Un toque trae detrás los eventos de
+        // ratón de compatibilidad (`mousemove`, y tras el `click` un
+        // `mouseout`, medido en el arnés): el `mouseout` lo cerraba en el
+        // mismo instante en que se abría, y arrastrar el mapa también lo
+        // cerraba. Ahora el que se abre al tocar o al hacer clic se queda
+        // quieto sobre su pieza (el globo va anclado a ella y la sigue al
+        // mover la cámara) hasta que se cierra con su botón, con Escape,
+        // tocando otra cosa del mapa o tocando la misma pieza otra vez. El
+        // de pasar el ratón por encima sigue siendo de paso: sin botón y
+        // sin atrapar el puntero.
+        let fijo = false;
+        const alTecla = (e) => { if (e.key === 'Escape') soltar(); };
+
+        const contenido = (tipo, nombre, etiqueta, detalle) => {
+            const caja = document.createElement('div');
+            caja.className = 'globo-pieza__caja';
+            const cabecera = document.createElement('div');
+            cabecera.className = 'globo-pieza__cabecera';
+            const icono = document.createElement('span');
+            icono.className = `globo-pieza__icono globo-pieza__icono--${PIEZA_DE_ENERGIA.has(tipo) ? 'energia' : 'agua'}`;
+            const glifo = document.createElement('ion-icon');
+            glifo.icon = ICONO_PIEZA[tipo] ?? cubeOutline;
+            glifo.setAttribute('aria-hidden', 'true');
+            icono.append(glifo);
+            const textos = document.createElement('div');
+            textos.className = 'globo-pieza__textos';
+            const n = document.createElement('strong');
+            n.className = 'globo-pieza__nombre';
+            n.textContent = nombre;
+            textos.append(n);
+            // El modelo concreto cuando lo hay, en su propio renglón y más
+            // claro: por TIPOGRAFÍA, no con "·" (§3.1 del sistema de diseño).
+            if (etiqueta && etiqueta !== nombre) {
+                const et = document.createElement('span');
+                et.className = 'globo-pieza__etiqueta';
+                et.textContent = etiqueta;
+                textos.append(et);
+            }
+            cabecera.append(icono, textos);
+            if (fijo) {
+                const cerrar = document.createElement('button');
+                cerrar.type = 'button';
+                cerrar.className = 'globo-pieza__cerrar';
+                cerrar.setAttribute('aria-label', 'Cerrar');
+                const x = document.createElement('ion-icon');
+                x.icon = closeOutline;
+                x.setAttribute('aria-hidden', 'true');
+                cerrar.append(x);
+                cerrar.addEventListener('click', soltar);
+                cabecera.append(cerrar);
+            }
+            caja.append(cabecera);
+            // Los NÚMEROS del cálculo que le tocan a esta pieza, uno por
+            // renglón, en tabulares para que se lean en columna.
+            if (detalle.length) {
+                const datos = document.createElement('ul');
+                datos.className = 'globo-pieza__datos';
+                for (const r of detalle) {
+                    const li = document.createElement('li');
+                    li.className = 'globo-pieza__dato';
+                    li.textContent = r;
+                    datos.append(li);
+                }
+                caja.append(datos);
+            }
+            // Lo que se toca DENTRO del globo fijo no llega al mapa: sin
+            // esto, pulsar su botón contaba también como tocar el mapa.
+            if (fijo) {
+                for (const tipoEv of ['click', 'dblclick', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'wheel']) {
+                    caja.addEventListener(tipoEv, (e) => e.stopPropagation());
+                }
+            }
+            return caja;
+        };
+
+        const mostrar = (props, lngLat, fijar = false) => {
             const tipo = props?.tipo;
             const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
             if (!nombre) return false;
-            // El modelo concreto cuando lo hay: en dos renglones, por
-            // TIPOGRAFÍA (nombre en negrita, etiqueta más clara debajo) y
-            // no separados por "·" — el punto medio es el último recurso
-            // del sistema de diseño (§3.1). Ver
-            // docs/SISTEMA-DE-DISENO-REFERENCIA.md.
             const etiqueta = props.etiqueta;
-            // Los NÚMEROS del cálculo que le tocan a esta pieza (kWp y
-            // energía del arreglo, caudal y carga de la bomba…), en
-            // renglones. Los pone el backend (`por_zona.detallar_equipo`);
-            // los emisores los completan aquí (`detalleEmisor`).
+            // Los pone el backend (`por_zona.detallar_equipo`); los emisores
+            // los completan aquí (`detalleEmisor`).
             const detalle = typeof props.detalle === 'string'
                 ? props.detalle.split('\n').filter(Boolean) : detalleEmisor(props);
-            const renglones = detalle
-                .map((r) => `<span class="globo-pieza__dato">${escapado(r)}</span>`).join('');
-            const html = (etiqueta && etiqueta !== nombre
-                ? `<strong class="globo-pieza__nombre">${escapado(nombre)}</strong>`
-                  + `<span class="globo-pieza__etiqueta">${escapado(etiqueta)}</span>`
-                : (renglones ? `<strong class="globo-pieza__nombre">${escapado(nombre)}</strong>` : escapado(nombre)))
-                + renglones;
             const clave = `${tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${etiqueta ?? ''}`;
-            if (clave !== abierto) {
-                globo.setLngLat(lngLat).setHTML(html).addTo(map);
+            if (clave !== abierto || fijar !== fijo) {
+                fijo = fijar;
+                globo.setLngLat(lngLat).setDOMContent(contenido(tipo, nombre, etiqueta, detalle)).addTo(map);
+                if (fijo) {
+                    globo.addClassName('globo-pieza--fijo');
+                    window.addEventListener('keydown', alTecla);
+                } else {
+                    globo.removeClassName('globo-pieza--fijo');
+                    window.removeEventListener('keydown', alTecla);
+                }
                 abierto = clave;
             }
-            map.getCanvas().style.cursor = 'pointer';
+            if (!fijo) map.getCanvas().style.cursor = 'pointer';
             return true;
         };
-        const soltar = () => {
+        function soltar() {
             if (abierto === null) return;
             globo.remove();
             abierto = null;
+            fijo = false;
+            window.removeEventListener('keydown', alTecla);
             map.getCanvas().style.cursor = '';
-        };
+        }
 
         // Lo que hay bajo un punto de la pantalla: primero lo 3D (lo que se
         // ve), luego las capas planas con un margen de `holgura` px.
@@ -6460,7 +6560,7 @@ const MapView = ({
             ultima = performance.now();
             const ev = pendiente;
             pendiente = null;
-            if (!ev || !mapaVivo(map)) return;
+            if (!ev || !mapaVivo(map) || fijo) return;
             const hallada = piezaBajo(ev.point, 6);
             if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [ev.lngLat.lng, ev.lngLat.lat])) soltar();
         };
@@ -6470,9 +6570,13 @@ const MapView = ({
             reloj = setTimeout(atender, Math.max(0, MS_GLOBO - (performance.now() - ultima)));
         };
         const alTocar = (e) => {
-            // Al tocar, margen de dedo; y tocar donde no hay nada lo cierra.
-            const hallada = piezaBajo(e.point, 14);
-            if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat])) soltar();
+            // Al tocar, margen de dedo (ya medido en el `click` del mapa, ver
+            // `piezaEnRef`); tocar donde no hay nada, o la misma pieza que ya
+            // está fija, lo cierra.
+            const hallada = e.pieza !== undefined ? e.pieza : piezaBajo(e.point, 14);
+            const lngLat = hallada ? (hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat]) : null;
+            const clave = hallada && `${hallada.props?.tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${hallada.props?.etiqueta ?? ''}`;
+            if (!hallada || (fijo && clave === abierto) || !mostrar(hallada.props, lngLat, true)) soltar();
         };
         // Moverse o girar la cámara con el globo abierto lo dejaba colgado
         // en su sitio mientras la pieza se iba; con el ratón se reabre solo
@@ -6480,17 +6584,18 @@ const MapView = ({
         // una rueda, un botón de zoom o un encuadre por programa también
         // cambian lo que hay bajo el cursor (visto en el arnés: el globo de
         // un gotero seguía abierto tras inclinar la cámara a 85°).
-        const alArrastrar = () => soltar();
+        const alArrastrar = () => { if (!fijo) soltar(); };
         // Salir del lienzo cancela también la pregunta en cola: si no, el
         // temporizador reabría el globo con el cursor ya fuera del mapa.
         const alSalir = () => {
             clearTimeout(reloj);
             reloj = null;
             pendiente = null;
-            soltar();
+            if (!fijo) soltar();
         };
 
         const conCapas = () => {
+            piezaEnRef.current = (punto) => piezaBajo(punto, 14);
             map.on('mousemove', alMover);
             map.on('mouseout', alSalir);
             map.on('click', alTocar);
@@ -6503,6 +6608,7 @@ const MapView = ({
             map.off('mouseout', alSalir);
             map.off('click', alTocar);
             map.off('movestart', alArrastrar);
+            if (piezaEnRef.current) piezaEnRef.current = null;
             soltar();
         };
 

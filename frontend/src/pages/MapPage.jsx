@@ -1134,7 +1134,10 @@ const MapPage = () => {
                 // que leer, y se puede ignorar: quien quiera marcar tres
                 // parcelas seguidas sigue donde está.
                 presentToast({
-                    message: `${datos.nombre} guardada en Mis Parcelas`,
+                    // Sin cuenta no está "guardada": vive mientras dure la
+                    // sesión (guardarla pide cuenta, y eso se dice en su
+                    // tarjeta). Decir "guardada" aquí era la contradicción.
+                    message: esInvitado ? `${datos.nombre} está en Mis Parcelas` : `${datos.nombre} guardada en Mis Parcelas`,
                     duration: idCreada ? 6000 : 2600,
                     position: 'top',
                     color: 'success',
@@ -1368,6 +1371,12 @@ const MapPage = () => {
 
     const handleClick = (e, map) => {
         const { lng, lat } = e.lngLat;
+
+        // Un toque en una pieza del riego abre su globo (MapView.jsx) y nada
+        // más. Antes también abría o cerraba la tarjeta de la parcela, así
+        // que cada pieza que se tocaba hacía aparecer o desaparecer la
+        // tarjeta de abajo (reportado).
+        if (!modoDibujo && e.pieza) return;
 
         // Un toque sobre una chincheta o un racimo de "Mis parcelas" ya lo
         // atendió MapView (abre la parcela / acerca el racimo): aquí no se
@@ -1785,7 +1794,24 @@ const MapPage = () => {
         };
 
         const alBajar = (ev) => {
-            if (gesto) return;
+            // ── Un segundo dedo es la CÁMARA, no el trazo ─────────────────
+            // Reportado: al girar la cámara con dos dedos el trazo se movía
+            // con ella. El primer dedo, dentro del área, ya había agarrado el
+            // trazo, y como su píxel apunta a otro sitio del suelo mientras
+            // el mapa gira (o se acerca), el trazo lo seguía. Si llega otro
+            // dedo, el trazo vuelve a donde estaba y el gesto es de la
+            // cámara; y un toque que no es el primero, o un botón que no es
+            // el principal (el derecho gira la cámara), nunca lo agarra.
+            if (gesto) {
+                if (ev.pointerId === gesto.pointerId) return;
+                lienzo.releasePointerCapture?.(gesto.pointerId);
+                setVertices(gesto.verticesBase);
+                setPilaDeshacerTrazo((p) => p.slice(0, -1));
+                gesto = null;
+                setArrastrandoTrazo(false);
+                return;
+            }
+            if (!ev.isPrimary || ev.button !== 0) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
             // Arranca si el toque cae DENTRO del trazo actual, o si cayó en
@@ -1975,7 +2001,19 @@ const MapPage = () => {
         };
 
         const alBajar = (ev) => {
-            if (gesto) return;
+            // Segundo dedo = cámara: el trazo vuelve a donde estaba (ver el
+            // porqué en "Mover").
+            if (gesto) {
+                if (ev.pointerId === gesto.pointerId) return;
+                lienzo.releasePointerCapture?.(gesto.pointerId);
+                setVertices(gesto.verticesBase);
+                setAnguloRejillaTrazo(gesto.anguloRejillaBase);
+                setPilaDeshacerTrazo((p) => p.slice(0, -1));
+                gesto = null;
+                setArrastrandoTrazo(false);
+                return;
+            }
+            if (!ev.isPrimary || ev.button !== 0) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
             // Mismo bypass que "Mover" (ver el porqué largo ahí): también
@@ -2241,7 +2279,19 @@ const MapPage = () => {
         };
 
         const alBajar = (ev) => {
-            if (gesto) return;
+            // Segundo dedo = cámara: la rejilla vuelve a su ángulo (ver el
+            // porqué en "Mover").
+            if (gesto) {
+                if (ev.pointerId === gesto.pointerId) return;
+                lienzo.releasePointerCapture?.(gesto.pointerId);
+                setAnguloRejillaTrazo(gesto.anguloBase);
+                quitarChip();
+                setPilaDeshacerTrazo((p) => p.slice(0, -1));
+                gesto = null;
+                setArrastrandoTrazo(false);
+                return;
+            }
+            if (!ev.isPrimary || ev.button !== 0) return;
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
             if (!pointInRing(lng, lat, verticesRef.current)) return;

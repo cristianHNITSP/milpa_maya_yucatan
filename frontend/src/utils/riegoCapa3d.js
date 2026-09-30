@@ -122,6 +122,28 @@ export class CapaRiego3D {
         // Qué grupos se ven (el filtro del hub, ver MapView.jsx). Ausente =
         // visible: el filtro solo APAGA lo que se le pide.
         this._visibles = {};
+        // Pausa por lluvia: 1 = regando, 0 = parado. `_encendido` sigue a
+        // la meta poco a poco (el chorro pierde presión, la bomba frena).
+        this._encendido = 1;
+        this._metaEncendido = 1;
+        this._tEncendido = null;
+    }
+
+    /** Lo que llueve sobre el equipo (0..1, del cielo: utils/cieloCapa.js::
+     *  lluviaEn). Con lluvia de verdad, el riego se pone en PAUSA —como un
+     *  controlador con sensor de lluvia— y vuelve al escampar. */
+    fijarLluvia(lluvia) {
+        // Histéresis: ni se apaga con una llovizna que va y viene, ni vuelve
+        // a arrancar a media lluvia.
+        const meta = this._metaEncendido === 1 ? (lluvia > 0.2 ? 0 : 1) : (lluvia < 0.08 ? 1 : 0);
+        if (meta === this._metaEncendido) return;
+        this._metaEncendido = meta;
+        this.map?.triggerRepaint();
+    }
+
+    /** Dónde está el equipo (lng, lat), o null sin trazado. */
+    centro() {
+        return this._origen ? this._origen.toLngLat() : null;
     }
 
     /** `{ tuberia, cable, cinta, equipo, aspersores, goteros }` en `false`
@@ -526,11 +548,25 @@ export class CapaRiego3D {
         // Lo que se mueve en los MODELOS (ventilador de la bomba, LED del
         // controlador, anillo holográfico de Endfield): mismo reloj y misma
         // regla — sin latido no hay cuadros, y sin cuadros no gasta.
+        // Pausa por lluvia (ver `fijarLluvia`): ~1.5 s de apagado o de
+        // arranque. Mientras cambia pide cuadros aunque nadie toque el mapa
+        // (si no, con el mapa quieto el agua se cortaba de golpe al mover).
+        {
+            const ahora = performance.now();
+            const dt = this._tEncendido === null ? 0 : Math.min(0.1, (ahora - this._tEncendido) / 1000);
+            this._tEncendido = ahora;
+            const antes = this._encendido;
+            const paso = dt / 1.5;
+            this._encendido = this._metaEncendido > antes ? Math.min(1, antes + paso) : Math.max(0, antes - paso);
+            if (this._encendido !== this._metaEncendido) this.map?.triggerRepaint();
+            else this._tEncendido = null;
+        }
+        const encendido = this._encendido;
         {
             const quietoModelos = document.hidden
                 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
             const tModelos = quietoModelos ? 0 : performance.now() / 1000;
-            for (const obj of this._piezas3d ?? []) obj.userData.animar?.(tModelos);
+            for (const obj of this._piezas3d ?? []) obj.userData.animar?.(tModelos, encendido);
         }
         if (this._chorros) {
             const quieto = document.hidden
@@ -538,6 +574,8 @@ export class CapaRiego3D {
             const t = quieto ? 0.6 : performance.now() / 1000;
             const u = this._chorros.material.uniforms;
             u.uTiempo.value = t;
+            u.uCaudal.value = encendido;
+            this._chorros.visible = this._chorros.visible && encendido > 0.001;
             u.uPx.value = Math.max(3, Math.min(7, (zoom - 14) * 1.2)) * razon;
             // Todos los aspersores crecen igual (mismo ancho y mismo mínimo en
             // píxeles), así que basta con mirar uno.
@@ -545,6 +583,13 @@ export class CapaRiego3D {
             u.uAlza.value = c ? (c.userData.altoCabezalM ?? 0) * (c.scale.y - 1) : 0;
             for (const obj of this._piezas3d) {
                 if (obj.userData.tipo !== 'barrido') continue;
+                // Sin agua no hay franja que se moje "ahora".
+                obj.traverse((m) => {
+                    if (!m.material) return;
+                    m.material.userData.opacidad ??= m.material.opacity;
+                    m.material.opacity = m.material.userData.opacidad * encendido;
+                });
+                obj.visible = obj.visible && encendido > 0.001;
                 // Mismo ángulo que las gotas que están cayendo AHORA (salieron
                 // hace un vuelo): ver `VERT_CHORRO`. El sector, en el plano
                 // XZ tumbado, avanza al revés que el ángulo del shader.

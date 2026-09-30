@@ -964,7 +964,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             setGuardado(false);
             // Y DECIRLO, con lo que cambió: el cálculo ya no se pierde al
             // cerrar, pero sigue sin ser una propuesta guardada.
-            avisoOk('Cálculo listo. Se conserva aunque cierres; guárdalo como propuesta para quedártelo.');
+            // Sin cuenta no hay propuesta que guardar: lo que tiene es su
+            // documento (y guardar la parcela pide cuenta, ver arriba).
+            avisoOk(esInvitado
+                ? 'Cálculo listo. Genera tu documento abajo; para guardar tu parcela, crea una cuenta.'
+                : 'Cálculo listo. Se conserva aunque cierres; guárdalo como propuesta para quedártelo.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
         }
@@ -1304,8 +1308,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             // aquí para que la espera tenga explicación: guardar es
             // instantáneo y el PDF tarda unos segundos.
             if (esInvitado) {
-                avisoOk('Tu documento se está generando. Podrás descargarlo '
-                    + 'en unos segundos.');
                 // ── El momento de ofrecer la cuenta ─────────────────────
                 //
                 // Aquí y no antes: acaba de terminar el trabajo, así que
@@ -1316,12 +1318,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 // Con las dos salidas de verdad, no una sola: quien quiere
                 // seguir mirando puede, y el aviso de la campana sigue ahí
                 // para cuando decida (`PASOS_INVITADO`).
+                // Un solo mensaje (antes, además, un aviso aparte del
+                // documento): qué pasa ahora y qué hace falta para guardar.
                 presentAlert({
-                    header: 'Guarda lo que acabas de hacer',
-                    message: 'Sin cuenta, tu parcela y este cálculo se '
-                        + 'pierden cuando caduque la sesión. Si creas una '
-                        + 'cuenta ahora, se queda todo tal como está: no '
-                        + 'hay que volver a trazar ni a calcular.',
+                    header: 'Tu documento se está generando',
+                    message: 'Podrás descargarlo en unos segundos. Para '
+                        + 'guardar tu parcela necesitas una cuenta: sin ella, '
+                        + 'la parcela y su cálculo se borran cuando caduca tu '
+                        + 'sesión. Si la creas ahora, se queda todo tal como '
+                        + 'está, sin volver a trazar ni a calcular.',
                     buttons: [
                         { text: 'Ahora no', role: 'cancel' },
                         { text: 'Crear mi cuenta', handler: () => pedirRegistro() },
@@ -2255,7 +2260,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     <Nota>
                                         {` ${new Date(calculo.resumen.calculado_en).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}`}
                                         {esInvitado
-                                            ? '. Para conservarlo después de esta sesión, crea una cuenta'
+                                            ? '. Crea una cuenta para guardar tu parcela: sin ella se borra cuando caduca tu sesión'
                                             : (hayPrecalculo && ', se conserva aunque cierres. Guárdalo para quedártelo')}
                                     </Nota>
                                 </Rotulo>
@@ -3204,7 +3209,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     disabled={guardado}
                                     onClick={guardar}
                                 >
-                                    {guardando ? 'Guardando…'
+                                    {guardando ? (esInvitado ? 'Generando…' : 'Guardando…')
                                         : (guardado
                                             ? (esInvitado ? 'Documento listo' : 'Propuesta guardada')
                                             : (esInvitado
