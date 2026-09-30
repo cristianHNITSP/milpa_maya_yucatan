@@ -235,6 +235,22 @@
     text-align: start;
 }
 
+/* La campana que bajó a su línea tiene la fila entera para ella: la ocupa,
+   como un botón de ancho completo, en vez de quedarse del tamaño de su
+   palabra en una esquina (pedido). */
+.renglon[data-fin-abajo] > .renglon__fin:has(> .bell-toggle) {
+    flex-grow: 1;
+}
+
+.renglon[data-fin-abajo] > .renglon__fin > .bell-toggle {
+    flex: 1 1 auto;
+    grid-template-columns: 1fr;
+}
+
+.renglon[data-fin-abajo] > .renglon__fin > .bell-toggle > .bell-toggle__button {
+    justify-content: center;
+}
+
 .renglon__flecha {
     flex: none;
     font-size: 1.1rem;

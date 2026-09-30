@@ -2,8 +2,7 @@
  * Pastilla de "avísame" con campana que suena. Adaptado de React Bits
  * (BellToggle). En Preferencias → Notificaciones (decidido con el usuario:
  * "pills Bell Toggle"). Al encenderla, la campana oscila con ondas y el
- * texto cambia fundiéndose; la pastilla se ensancha o encoge al ancho del
- * texto nuevo.
+ * texto cambia fundiéndose, sin cambiar el ancho de la pastilla.
  *
  * Frente al original: colores por tokens (apagada = hundida, encendida =
  * tinte de marca), textos en español, la campana dibujada aquí (sin
@@ -11,11 +10,10 @@
  * gama baja, sin oscilación.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { animate, motion, useMotionValue, useTransform } from 'motion/react';
+import { motion } from 'motion/react';
 import { animacionesActivas } from '../../utils/movimiento';
 import './BellToggle.css';
 
-const SPRING_UI = { type: 'spring', duration: 0.3, bounce: 0 };
 const SEG_EASE = 'cubic-bezier(0.77, 0, 0.175, 1)';
 const WARP = 0.6;
 // En px de diseño; se pintan en `rem` (abajo) para que sigan la escala de
@@ -54,7 +52,6 @@ export default function BellToggle({
   ringDuration = 820,
   ringPivot = 16,
   crossfadeMs = 200,
-  revealBounce = 0,
   count = 0,
   badge = true,
   waves = true,
@@ -78,28 +75,14 @@ export default function BellToggle({
   const onRef = useRef(null);
   const lastInput = useRef('pointer');
   const pending = useRef(null);
-  const spring = useRef(null);
   const prevCount = useRef(count);
   const [h, fs, iconSize, px, gap] = SIZES[size] ?? SIZES.md;
 
-  const t = useMotionValue(on ? 1 : 0);
-  const wOff = useMotionValue(0);
-  const wOn = useMotionValue(0);
-  const clip = useTransform([t, wOff, wOn], ([v, a, b]) => `${Math.max(a, b) - (a + (b - a) * v)}px`);
-
-  useLayoutEffect(() => {
-    const measure = () => {
-      if (offRef.current) wOff.set(offRef.current.offsetWidth);
-      if (onRef.current) wOn.set(onRef.current.offsetWidth);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    if (offRef.current) observer.observe(offRef.current);
-    if (onRef.current) observer.observe(onRef.current);
-    document.fonts?.ready.then(measure);
-    return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offLabel, onLabel, size]);
+  // Mismo ancho encendida y apagada: el de la palabra más larga (las dos
+  // caras van apiladas en la misma celda, BellToggle.css). El original de
+  // React Bits encogía la pastilla al ancho del texto nuevo recortando su
+  // fondo; "Activas" quedaba 16 px más corta que "Apagadas" y los dos
+  // estados se veían de distinto tamaño (reportado).
 
   const swing = (amplitude, passes, duration) => {
     const el = glyphRef.current;
@@ -134,13 +117,9 @@ export default function BellToggle({
   useLayoutEffect(() => {
     const pointer = pending.current === 'pointer' && !reduce;
     pending.current = null;
-    spring.current?.stop();
-    if (pointer) spring.current = animate(t, on ? 1 : 0, { ...SPRING_UI, bounce: revealBounce });
-    else t.jump(on ? 1 : 0);
     if (on && pointer) swing(ringAmplitude, ringPasses, ringDuration);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on]);
-  useLayoutEffect(() => () => spring.current?.stop(), []);
 
   useEffect(() => {
     const was = prevCount.current;
@@ -175,7 +154,6 @@ export default function BellToggle({
       data-on={on ? 'true' : 'false'}
       data-disabled={disabled ? '' : undefined}
       style={{
-        '--bt-clip': clip,
         '--bt-fade': `${crossfadeMs}ms`,
         '--bt-pivot': `${ringPivot}%`,
         '--bt-h': `max(${h}px, ${rem(h)})`,

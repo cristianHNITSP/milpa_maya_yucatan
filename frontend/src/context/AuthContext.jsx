@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Network } from '@capacitor/network';
 import { detenerHub, hubConSesion } from '../utils/hubSocket';
-import { apiFetch, alTerminarSesion, sesionRecuperada } from '../utils/apiCliente';
+import { apiFetch, alTerminarSesion, sesionRecuperada, reanudarInvitado } from '../utils/apiCliente';
 import { avisoOk, avisoError, avisoInfo } from '../utils/avisos';
 import { cargarCatalogos } from '../utils/catalogos';
 import { cargarPrimerosPasos } from '../utils/primerosPasos';
@@ -20,6 +20,22 @@ const CLAVE_INVITADO = 'sesion-invitado';
 function olvidarInvitado() {
     try { localStorage.removeItem(CLAVE_INVITADO); } catch { /* modo privado */ }
 }
+
+// ── Qué decirle a un invitado cuya sesión anterior no se pudo reanudar ────
+// Reportado: "me dice que mi sesión caducó hace 30 días, pero la app no lleva
+// ni semanas". El aviso era el mismo para todo. El backend dice el motivo
+// (`/invitado/resume` → `motivo`, auth/routes.py::_resume_con_motivo) y solo
+// se avisa cuando hay algo cierto y útil que decir:
+//   · caducada   → sí, pasaron sus 30 días;
+//   · adjudicada → ese invitado ya es una cuenta: que entre con ella;
+//   · no_existe  → se borró por no haber guardado nada (al día siguiente):
+//                  no se perdió trabajo, así que se sigue sin decir nada;
+//   · sin_cookie → este navegador no la tiene (otra dirección, cookies
+//                  borradas): se sigue con un invitado nuevo, sin alarma.
+const AVISO_FIN_INVITADO = {
+    caducada: 'Tu sesión sin cuenta cumplió sus 30 días. Seguimos con una nueva; lo que no se guardó con una cuenta ya no se conserva.',
+    adjudicada: 'Esa sesión sin cuenta ya se convirtió en una cuenta. Entra con tu correo para verla.',
+};
 
 // Roles con acceso al panel de Administración — ROLES_ADMIN se importa de
 // pages/data/perfil.data.js (derivado de ROLES[clave].administra), no se
@@ -140,6 +156,31 @@ export const AuthProvider = ({ children }) => {
      *     instante) → NO se toca nada. Un parpadeo de conexión no cierra
      *     sesión de nadie.
      */
+    // El invitado anterior no se pudo reanudar: según el motivo, a la
+    // pantalla de acceso (ya es una cuenta) o un invitado NUEVO, avisando
+    // solo si hay algo cierto que contar (AVISO_FIN_INVITADO). Lo llaman la
+    // revalidación y cualquier petición que se topó con el 401 (al recargar
+    // salen varias a la vez: `/me`, `/gis/parcelas`, `/reportes/sin-leer`),
+    // así que hay UNO en vuelo: antes cada una avisaba por su cuenta, una
+    // mandaba al login y otra abría el invitado nuevo.
+    const sustitucionRef = useRef(null);
+    const sustituirInvitado = useCallback((motivo) => {
+        if (sustitucionRef.current) return sustitucionRef.current;
+        detenerHub();
+        if (motivo === 'adjudicada') {
+            olvidarInvitado();
+            avisoInfo(AVISO_FIN_INVITADO.adjudicada);
+            setSesion(null);
+            return Promise.resolve();
+        }
+        if (AVISO_FIN_INVITADO[motivo]) avisoInfo(AVISO_FIN_INVITADO[motivo]);
+        sustitucionRef.current = apiFetch('/api/auth/invitado', { method: 'POST' })
+            .then(({ user }) => setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true }))
+            .catch(() => setSesion({ tipo: 'invitado', perfil: null, puedeDimensionar: false }))
+            .finally(() => { sustitucionRef.current = null; });
+        return sustitucionRef.current;
+    }, []);
+
     const revalidarSesion = useCallback(({ inicial = false } = {}) => {
         const actual = sesionRef.current;
         // Sin sesión que revalidar: solo el arranque tiene que resolver
@@ -171,16 +212,17 @@ export const AuthProvider = ({ children }) => {
                 if (actual?.tipo === 'invitado') {
                     // Reanudar el MISMO invitado con la cookie de larga vida
                     // (`/invitado/resume`, auth/routes.py) — reengancha su
-                    // fila y su trazo. Solo si eso también falla (cookie
-                    // borrada, fila adjudicada o caducada) se abre uno NUEVO.
-                    return apiFetch('/api/auth/invitado/resume', { method: 'POST' })
-                        .catch(() => apiFetch('/api/auth/invitado', { method: 'POST' }))
-                        .then(({ user }) => {
+                    // fila y su trazo. Solo si eso también falla se abre uno
+                    // NUEVO, y se avisa según el motivo real (ver arriba).
+                    // `apiFetch('/me')` ya lo intentó si trae `motivoInvitado`.
+                    const reanudado = error.motivoInvitado
+                        ? Promise.reject(error.motivoInvitado)
+                        : reanudarInvitado().then(({ user }) => user);
+                    return reanudado
+                        .then((user) => {
                             if (vigente()) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true });
                         })
-                        .catch(() => {
-                            if (vigente()) setSesion({ tipo: 'invitado', perfil: null, puedeDimensionar: false });
-                        });
+                        .catch((fallo) => sustituirInvitado(typeof fallo === 'string' ? fallo : fallo?.data?.motivo));
                 }
                 // Cuenta: 401 real = sesión terminada. A la pantalla de
                 // acceso. (En el arranque sin sesión, `/me` da 401 y esto es
@@ -194,7 +236,7 @@ export const AuthProvider = ({ children }) => {
                     if (inicial) setCargandoSesion(false);
                 }
             });
-    }, []);
+    }, [sustituirInvitado]);
 
     // Al montar: una sola vez. El invitado que restauró `eraInvitado()` de
     // forma optimista se confirma aquí igual que una cuenta — no validarlo
@@ -455,17 +497,19 @@ export const AuthProvider = ({ children }) => {
     // decirlo y mandar al login. Sin `cerrarSesion()`, que llamaría a
     // /logout con una cookie que ya no vale para revocar un token que ya
     // está revocado.
-    useEffect(() => alTerminarSesion(({ revocada }) => {
+    useEffect(() => alTerminarSesion(({ revocada, invitado, motivo }) => {
+        // Un invitado llega aquí SOLO si tampoco se pudo reanudar (apiCliente
+        // ya intentó `/invitado/resume`): lo resuelve `sustituirInvitado` con
+        // el motivo REAL — antes decía "caducó (30 días)" a todos.
+        if (invitado && !revocada) {
+            sustituirInvitado(motivo);
+            return;
+        }
         detenerHub();
-        // Un invitado llega aquí SOLO si tampoco se pudo reanudar
-        // (apiCliente ya intentó `/invitado/resume`): su cookie de 30 días
-        // venció o su fila caducó. No tiene cuenta a la que "volver a
-        // entrar": se le dice lo que pasó y que puede seguir sin cuenta.
-        const eraInvitadoAhora = sesionRef.current?.tipo === 'invitado';
         avisoInfo(revocada
             ? 'Tu sesión se cerró desde otro dispositivo. Vuelve a entrar.'
-            : eraInvitadoAhora
-                ? 'Tu sesión de invitado caducó (30 días). Puedes volver a entrar sin cuenta; lo que no se guardó con una cuenta ya no se conserva.'
+            : sesionRef.current?.tipo === 'invitado'
+                ? 'Tu sesión sin cuenta ya no está disponible. Puedes entrar de nuevo sin cuenta.'
                 : 'Tu sesión terminó. Vuelve a entrar para continuar.');
         try {
             window.history.replaceState(null, '', '/');
@@ -474,7 +518,7 @@ export const AuthProvider = ({ children }) => {
             // entrar en la ruta anterior.
         }
         setSesion(null);
-    }), []);
+    }), [sustituirInvitado]);
 
     const value = useMemo(() => ({
         sesion,

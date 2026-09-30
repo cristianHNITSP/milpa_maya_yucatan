@@ -1780,34 +1780,45 @@ def _emitir_cookie_resume(response, usuario_id: int) -> None:
     )
 
 
-def _usuario_de_cookie_resume():
-    """El invitado que la cookie de resumen identifica, si sigue siendo
-    resumible: existe, es invitado, activo, sin adjudicar y sin caducar.
-    `None` en cualquier otro caso (sin cookie, token roto/vencido, fila que
-    ya no aplica). Nunca levanta."""
+def _resume_con_motivo():
+    """(usuario, motivo) de la cookie de resumen. `usuario` solo si sigue
+    siendo resumible; si no, `motivo` dice POR QUÉ, para que la app no le
+    diga a todo el mundo "caducó a los 30 días" (reportado: salía a quien
+    llevaba días, no semanas):
+
+      · sin_cookie  — el navegador no la trae (borrada, otro navegador u
+                      otra dirección, bloqueo de cookies);
+      · no_existe   — la fila ya no está: `purgar_invitados_vacios` borra al
+                      día siguiente a los invitados que no guardaron nada;
+      · adjudicada  — ese invitado ya se convirtió en una cuenta;
+      · caducada    — pasaron sus 30 días (o se desactivó).
+    Nunca levanta."""
     from flask_jwt_extended import decode_token
 
     crudo = request.cookies.get(NOMBRE_COOKIE_RESUME)
     if not crudo:
-        return None
+        return None, "sin_cookie"
     try:
         claims = decode_token(crudo)
-    except Exception:  # noqa: BLE001 — cookie ilegible/vencida: no resume, sin ruido
-        return None
+    except Exception:  # noqa: BLE001 — la firma de 30 días venció o es ilegible
+        return None, "caducada"
     if claims.get("proposito") != "invitado_resume":
-        return None
+        return None, "sin_cookie"
     usuario = db.session.get(Usuario, int(claims.get("sub", 0)))
+    if usuario is None:
+        return None, "no_existe"
+    if usuario.adjudicado_en is not None or not usuario.es_invitado:
+        return None, "adjudicada"
     ahora = datetime.now(timezone.utc)
-    if (
-        usuario is None
-        or not usuario.es_invitado
-        or not usuario.activo
-        or usuario.adjudicado_en is not None
-        or usuario.invitado_expira_en is None
-        or usuario.invitado_expira_en <= ahora
-    ):
-        return None
-    return usuario
+    if not usuario.activo or usuario.invitado_expira_en is None or usuario.invitado_expira_en <= ahora:
+        return None, "caducada"
+    return usuario, None
+
+
+def _usuario_de_cookie_resume():
+    """El invitado que la cookie de resumen identifica, si sigue siendo
+    resumible; `None` en cualquier otro caso (ver `_resume_con_motivo`)."""
+    return _resume_con_motivo()[0]
 
 
 def _tokens_invitado(usuario_id: int) -> dict:
@@ -1908,9 +1919,9 @@ def resumir_invitado():
     no crea un invitado nuevo y no toca su trazo. 401 si la cookie no vale o
     la fila ya no es resumible (adjudicada, caducada, desactivada) — ahí el
     cliente pide un invitado nuevo (`POST /invitado`)."""
-    usuario = _usuario_de_cookie_resume()
+    usuario, motivo = _resume_con_motivo()
     if usuario is None:
-        return jsonify({"error": "No hay sesión de invitado que reanudar"}), 401
+        return jsonify({"error": "No hay sesión de invitado que reanudar", "motivo": motivo}), 401
 
     log_accion(
         accion="SESION_INVITADO_RESUME",

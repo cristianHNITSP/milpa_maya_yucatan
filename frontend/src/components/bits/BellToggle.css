@@ -1,12 +1,11 @@
 .bell-toggle {
-  --bt-clip: 0px;
   --bt-color: var(--text-secondary);
   --bt-bg: var(--surface-sunken);
   --bt-on-color: var(--tint-primary-fg);
   --bt-on-bg: var(--tint-primary);
   --bt-badge: var(--ion-color-danger);
   --bt-badge-ink: var(--ion-color-danger-contrast);
-  --bt-radius: 999px;
+  --bt-radius: var(--radius-md);
   --bt-fade: 200ms;
   --bt-pivot: 16%;
   --bt-h: 44px;
@@ -61,7 +60,6 @@
   outline: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  clip-path: inset(0 var(--bt-clip) 0 0 round var(--bt-radius));
   transition:
     background-color var(--bt-fade) ease,
     color var(--bt-fade) ease;

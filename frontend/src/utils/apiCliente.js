@@ -106,7 +106,10 @@ function refrescarSesion() {
 const CLAVE_INVITADO = 'sesion-invitado';
 const esInvitadoLocal = () => { try { return localStorage.getItem(CLAVE_INVITADO) === '1'; } catch { return false; } };
 let resumeEnCurso = null;
-function reanudarInvitado() {
+/** Reanuda al invitado con su cookie de resumen. UNA sola petición en vuelo
+ *  para toda la app (la usa también AuthContext al revalidar): en la
+ *  reproducción salían tres `/invitado/resume` seguidos para el mismo 401. */
+export function reanudarInvitado() {
     if (!resumeEnCurso) {
         resumeEnCurso = crudo('/api/auth/invitado/resume', { method: 'POST' })
             .finally(() => { resumeEnCurso = null; });
@@ -155,7 +158,7 @@ function avisarSesionTerminada(error) {
     // distingue "te cerraron la sesión" de "se te venció", que para quien
     // está delante no son lo mismo.
     const revocada = error?.data?.codigo === 'sesion_revocada';
-    for (const oyente of oyentes) oyente({ revocada, error });
+    for (const oyente of oyentes) oyente({ revocada, error, invitado: error?.invitado, motivo: error?.motivo });
 }
 
 // ── Mantenimiento ───────────────────────────────────────────────────────────
@@ -275,8 +278,17 @@ async function conRefresco(ruta, opciones) {
                 try {
                     await reanudarInvitado();
                     return crudo(ruta, opciones);
-                } catch {
-                    // Ni resume: el invitado ya no existe como tal.
+                } catch (sinResume) {
+                    // Ni resume: el invitado ya no existe como tal. El motivo
+                    // (auth/routes.py::_resume_con_motivo) viaja en el error
+                    // para que AuthContext decida UNA vez qué hacer, sin
+                    // volver a pedir `/invitado/resume`. `/me` lo resuelve
+                    // revalidarSesion; cualquier otra petición avisa.
+                    error.motivoInvitado = sinResume?.data?.motivo ?? 'desconocido';
+                    if (ruta !== '/api/auth/me') {
+                        avisarSesionTerminada({ ...error, invitado: true, motivo: error.motivoInvitado });
+                    }
+                    throw error;
                 }
             }
             // El refresh también falló: esta sesión se acabó de verdad. Se

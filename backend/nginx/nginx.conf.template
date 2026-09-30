@@ -47,6 +47,11 @@ http {
     # ── Optimización básica ───────────────────────────────────────────────────
     sendfile        on;
     keepalive_timeout 65;
+    # nginx cierra una conexión HTTP/2 a las 1000 peticiones (GOAWAY) y lo que
+    # iba en vuelo falla. El mapa pide cientos de rangos de PMTiles por la
+    # misma conexión en una sesión larga. Ver nginx.dev.conf (allí rompía el
+    # arranque de la app en ~1 de cada 5 recargas).
+    keepalive_requests 100000;
     client_max_body_size 10M;
 
     # ── Compresión — sin esto, cada respuesta JSON viaja completa ────────────

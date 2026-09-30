@@ -29,14 +29,20 @@
  * del icono y el botón. Sólidas: se despegan de la página por el tono, el
  * filo y la sombra, no por transparencia. */
 [data-sileo-viewport] {
-    --simdes-aviso-sombra-drop: 0 8px 24px rgba(18, 26, 28, 0.18);
+    /* Dos capas, como una tarjeta elevada de la app: una corta y definida
+       que dibuja el borde, y una amplia que la despega. La difusa sola
+       (0 8px 24px) dejaba el contorno borroso sobre fondos claros. */
+    --simdes-aviso-sombra-borde: 0 1px 2px rgba(18, 26, 28, 0.22);
+    --simdes-aviso-sombra-drop: 0 8px 20px rgba(18, 26, 28, 0.16);
     font-family: var(--ion-font-family);
 }
 [data-sileo-viewport] [data-sileo-toast] {
     --simdes-aviso-fondo: var(--surface-solid);
     --simdes-aviso-tono: var(--text-strong);
     --simdes-aviso-tinta: var(--text-strong);
-    --simdes-aviso-tinta-2: var(--text-secondary, var(--text-muted));
+    /* El texto en tinta FUERTE: en gris sobre el tono pálido se veía
+       lavado, parte de lo que lo hacía parecer una película encima. */
+    --simdes-aviso-tinta-2: var(--text-strong);
     --simdes-aviso-filo: var(--border-light);
 }
 [data-sileo-viewport] [data-sileo-toast][data-state="success"] {
@@ -81,11 +87,11 @@
 [data-sileo-viewport] [data-sileo-pill],
 [data-sileo-viewport] [data-sileo-body] {
     fill: var(--simdes-aviso-fondo);
-    /* Filo fino del color de la tinta: remata el borde contra fondos del
-       mismo tono (una hoja oscura en el tema oscuro). */
-    stroke: var(--simdes-aviso-filo);
-    stroke-width: 1px;
-    paint-order: stroke;
+    /* SIN filo. Sin el filtro gooey (abajo) la píldora y el cuerpo son dos
+       rectángulos, y el filo de cada uno dejaba una raya justo en la unión,
+       cruzando el cuello: se leía como dos láminas encimadas, "translúcido"
+       (reportado). Una sola forma, recortada por su sombra. */
+    stroke: none;
 }
 
 /* ── Fuera el filtro *gooey* de fábrica ──────────────────────────────────
@@ -108,7 +114,7 @@
     filter: none !important;
 }
 [data-sileo-viewport] [data-sileo-toast] {
-    filter: drop-shadow(var(--simdes-aviso-sombra-drop, 0 6px 14px rgba(18, 26, 28, 0.14)));
+    filter: drop-shadow(var(--simdes-aviso-sombra-borde)) drop-shadow(var(--simdes-aviso-sombra-drop));
 }
 
 /* Texto: tipografía y tinta de la app, sin mayúscula forzada. */
@@ -206,6 +212,7 @@
 
 /* Oscuro: la sombra, negra y corta. */
 .ion-palette-dark [data-sileo-viewport] {
+    --simdes-aviso-sombra-borde: 0 1px 2px rgba(0, 0, 0, 0.6);
     --simdes-aviso-sombra-drop: 0 6px 18px rgba(0, 0, 0, 0.45);
 }
 
