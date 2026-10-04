@@ -209,3 +209,31 @@
     opacity: 1;
   }
 }
+
+
+/* ── Aparece al llegar (utils/revelar.js) ────────────────────────────────────
+   Filas y tarjetas que estaban más abajo se funden al entrar en pantalla, con
+   un poco de escala y desenfoque — sin translate, sin cambiar el tamaño de
+   nada: no mueve el scroll. El atributo lo pone y lo quita el script. */
+/* Con la clase delante para ganarle a las transiciones propias de cada pieza
+   (SwipeRow trae la suya de 0.2 s y se carga después). */
+:is(.renglon, .guia-tarjeta, .swipe-row)[data-revelar="oculto"] {
+  opacity: 0;
+  transform: scale(0.97);
+  filter: blur(4px);
+}
+
+:is(.renglon, .guia-tarjeta, .swipe-row)[data-revelar="visto"] {
+  transition:
+    opacity 420ms var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) var(--revelar-retraso, 0ms),
+    transform 420ms var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) var(--revelar-retraso, 0ms),
+    filter 420ms var(--lq-in, cubic-bezier(0.2, 0, 0, 1)) var(--revelar-retraso, 0ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.renglon, .guia-tarjeta, .swipe-row)[data-revelar] {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}

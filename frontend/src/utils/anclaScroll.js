@@ -71,6 +71,16 @@ const esperado = new WeakMap();
 // Tras cambiar de pestaña, cuánto tiempo se vigila que la posición no se
 // mueva sola (ver `alDesplazar`).
 const GUARDIA_MS = 1500;
+// La última vez que la PERSONA desplazó esta caja (dedo que se mueve, rueda,
+// o la inercia que sigue: eventos de scroll encadenados a uno suyo).
+const desplazadoPorPersona = new WeakMap();
+const ENCADENA_MS = 300;
+/** ¿La persona está desplazando ahora mismo? Entonces el ancla no escribe
+ *  la posición NUNCA: hacerlo cortaba su gesto (reportado: "si hago un gesto
+ *  para bajar me sube un poquito y no permite bajar hasta pasadas
+ *  milésimas"; medido: un paso de −24 px y 250 ms congelado). */
+const personaDesplaza = (caja) =>
+    performance.now() - (desplazadoPorPersona.get(caja) ?? -Infinity) < ENCADENA_MS;
 
 /**
  * Lleva `caja` hasta `y` con una curva suave (sale rápido y frena), en vez
@@ -111,6 +121,7 @@ function deslizarA(caja, y, alPaso) {
     caja.addEventListener('wheel', soltar, { once: true, passive: true });
     const cuadro = () => {
         if (suelto) return;
+        if (personaDesplaza(caja)) { soltar(); return; }
         // `performance.now()` y no la marca que pasa requestAnimationFrame:
         // tras una tarea larga Chrome entrega la de un cuadro que ya quedó
         // atrás, y el segundo cuadro "llegaba" al 95 % (2423 → 745 px).
@@ -165,6 +176,12 @@ function anclar(contenido) {
         for (const ev of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) {
             caja.addEventListener(ev, alTocarCaja, { passive: true });
         }
+        const alDesplazarPersona = () => desplazadoPorPersona.set(caja, performance.now());
+        // Apoyar el dedo ya es tomar el control (antes de moverlo, el ancla
+        // aún "sostenía" la posición y daba dos pasos hacia arriba).
+        for (const ev of ['touchstart', 'touchmove', 'wheel']) {
+            caja.addEventListener(ev, alDesplazarPersona, { passive: true });
+        }
 
         const altoEspaciador = () => espaciador?.offsetHeight ?? 0;
         // El espaciador NUNCA mueve la vista. En WebKit (Safari, iPhone),
@@ -193,7 +210,7 @@ function anclar(contenido) {
                 }
                 espaciador.style.height = `${Math.ceil(alto)}px`;
             }
-            if (Math.abs(caja.scrollTop - antes) > 1) caja.scrollTop = antes;
+            if (!personaDesplaza(caja) && Math.abs(caja.scrollTop - antes) > 1) caja.scrollTop = antes;
         };
         // Tope de desplazamiento SIN el espaciador.
         const topeNatural = () => caja.scrollHeight - altoEspaciador() - caja.clientHeight;
@@ -210,12 +227,18 @@ function anclar(contenido) {
                 if (alcance >= ultimo - 1) break;
                 poner(altoEspaciador() + (ultimo - alcance));
             }
-            if (Math.abs(caja.scrollTop - ultimo) > 1) caja.scrollTop = ultimo;
+            if (!personaDesplaza(caja) && Math.abs(caja.scrollTop - ultimo) > 1) caja.scrollTop = ultimo;
         };
 
         // El contenido cambió de tamaño (tras el layout, antes de pintar).
         const alCambiar = () => {
             if (!contenido.isConnected) { soltar(); return; }
+            if (personaDesplaza(caja)) {
+                // Solo que no falte sitio bajo su dedo; mover, nada.
+                const sitio = caja.scrollTop - topeNatural();
+                if (sitio > altoEspaciador()) poner(sitio);
+                return;
+            }
             topeVisto = topeNatural();
             const falta = ultimo - topeVisto;
             poner(falta > 1 ? falta : 0);
@@ -228,7 +251,23 @@ function anclar(contenido) {
         // posición baja Y el tope también bajó; tú, al subir, no cambias el
         // tope. Este evento se atiende antes de pintar, así que el recorte
         // tampoco llega a verse.
+        // Al soltar del todo (sin más scroll de la persona), el espaciador se
+        // deja en lo justo para donde quedó.
+        let relojPersona = 0;
         const alDesplazar = () => {
+            if (personaDesplaza(caja)) {
+                // Encadena la inercia: mientras sigan llegando avisos, manda ella.
+                desplazadoPorPersona.set(caja, performance.now());
+                ultimo = caja.scrollTop;
+                topeVisto = topeNatural();
+                clearTimeout(relojPersona);
+                relojPersona = setTimeout(() => {
+                    if (personaDesplaza(caja)) return;
+                    const falta = ultimo - topeNatural();
+                    poner(falta > 1 ? falta : 0);
+                }, ENCADENA_MS + 50);
+                return;
+            }
             // Justo tras cambiar de pestaña, una posición que cambia SOLA (sin
             // toque, rueda ni teclado, y sin ser la subida suave del ancla) es
             // el navegador reacomodando la vista mientras se reemplaza la
@@ -295,6 +334,9 @@ function anclar(contenido) {
         const alCambiarPestana = (e) => {
             const barra = e.detail;
             if (!barra?.isConnected) return;
+            // El toque que ELIGIÓ la pestaña no es un desplazamiento: se olvida,
+            // o la subida que sigue se cancelaría sola.
+            desplazadoPorPersona.delete(caja);
             const margen = 8;
             const y = Math.max(0, Math.round(caja.scrollTop + barra.getBoundingClientRect().top - caja.getBoundingClientRect().top - margen));
             // Aire DE SOBRA antes de que cambie el contenido, medido desde
@@ -360,6 +402,8 @@ function anclar(contenido) {
             for (const ev of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) {
                 caja.removeEventListener(ev, alTocarCaja);
             }
+            for (const ev of ['touchstart', 'touchmove', 'wheel']) caja.removeEventListener(ev, alDesplazarPersona);
+            clearTimeout(relojPersona);
             espaciador?.remove();
             espaciador = null;
             anclados.delete(contenido);

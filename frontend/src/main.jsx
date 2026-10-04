@@ -78,6 +78,7 @@ import './theme/ios-controls.css'
 import './theme/identidad.css'
 
 import { vigilarAnclaScroll } from './utils/anclaScroll';
+import { vigilarRevelado } from './utils/revelar';
 import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
@@ -135,6 +136,8 @@ vigilarArmazon()
 // por debajo de donde estás mirando, se compensa antes de pintar. Ver
 // utils/anclaScroll.js.
 vigilarAnclaScroll()
+// Lo de más abajo aparece al llegar a ello (utils/revelar.js).
+vigilarRevelado()
 
 // Se van las claves que la aplicación dejó de usar. Ver el módulo.
 limpiarClavesRetiradas();
