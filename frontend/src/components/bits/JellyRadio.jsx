@@ -19,6 +19,7 @@ import { createContext, forwardRef, useContext, useEffect, useLayoutEffect, useM
 import { animate, motion, motionValue, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { animacionesActivas } from '../../utils/movimiento';
+import { barraArriba } from '../../utils/anclaScroll';
 import { cajaQueDesliza, useMantenerYDeslizar } from '../../hooks/useMantenerYDeslizar';
 import './JellyRadio.css';
 
@@ -121,6 +122,10 @@ export default function JellyRadio({
         aplicado.current = i;
         setAt(i);
         aplicar(i, inmediato);
+        // Igual que las pestañas (bits/RubberSegment): si estas pastillas ya
+        // quedaron por encima del borde, la página sube —suave— a dejarlas
+        // arriba antes de que cambie lo de abajo (utils/anclaScroll.js).
+        barraArriba(grupoRef.current);
         onChange?.(items[i].value, i);
     };
     const paso = (i, dir) => {

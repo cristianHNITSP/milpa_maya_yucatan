@@ -413,10 +413,43 @@
    botones cayendo a la derecha en dos o tres líneas (reportado: "catálogo se
    ve muy apachurrado, debe distribuirse como candidatos"). */
 @container (max-width: 40rem) {
-    .renglon--pie .renglon__fin {
-        flex: 1 0 100%;
-        justify-content: flex-start;
+    /* "Letra capital": la casilla de selección (y el icono, en Catálogo) va
+       FLOTANDO al inicio del título, y el texto la rodea y recupera el ancho
+       entero en cuanto la pasa. En fila flexible la casilla se quedaba una
+       columna propia de arriba abajo y el texto, en 216 de 375 px (pedido:
+       "el check debería ser como una letra capital"). */
+    /* La clase va en la fila (Candidatos) o en su envoltura animada
+       (Catálogo, `FilaAnimada`): las dos formas. */
+    .renglon.renglon--pie,
+    .renglon--pie > .renglon {
+        display: block;
+    }
+
+    .renglon.renglon--pie > .renglon__inicio,
+    .renglon--pie > .renglon > .renglon__inicio {
+        float: inline-start;
+        margin: 0 10px 4px 0;
+    }
+
+    .renglon.renglon--pie > .renglon__cuerpo,
+    .renglon--pie > .renglon > .renglon__cuerpo {
+        display: block;
+        min-width: 0;
+    }
+
+    /* El pie a todo lo ancho y SIN la sangría de `[data-fin-abajo]`: con las
+       dos, medía el 100 % más la sangría y "Revisar y aprobar" o "Tiendas"
+       quedaban fuera de la tarjeta (reportado con captura). */
+    .renglon.renglon--pie > .renglon__fin,
+    .renglon--pie > .renglon > .renglon__fin,
+    .renglon.renglon--pie[data-fin-abajo] > .renglon__fin,
+    .renglon--pie > .renglon[data-fin-abajo] > .renglon__fin {
+        display: flex;
+        clear: both;
+        width: 100%;
         margin-inline-start: 0;
+        margin-top: 8px;
+        justify-content: flex-start;
         padding-top: 8px;
         border-top: 1px solid var(--border-light);
     }

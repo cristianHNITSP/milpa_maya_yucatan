@@ -13,7 +13,7 @@
  * manda ya calculados los números que deriva de varios a la vez
  * (`derivados`). Nada de lo que se lee aquí está escrito en el código.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { IonIcon } from '@ionic/react';
 import { trendingUpOutline } from 'ionicons/icons';
 import { ETIQUETA_ESCENARIO } from '../../utils/escenarios';
@@ -22,7 +22,7 @@ import { PALETA_CLARA, PALETA_OSCURA } from '../graficas/paleta';
 import Pastilla from '../bits/Pastilla';
 import SpotlightCard from '../bits/SpotlightCard';
 import CountUp from '../bits/CountUp';
-import { motion } from 'motion/react';
+import { motion, useInView } from 'motion/react';
 import { animacionesActivas } from '../../utils/movimiento';
 import { Nota } from '../bits/Seccion';
 import { PERDIDAS_PANEL, esFraccion, n, valorLegible } from './formato';
@@ -51,6 +51,13 @@ function CifraViva({ v, unidad }) {
 
 /** Dónde caen los dos escenarios respecto de lo que dice la fuente. */
 function RangoMini({ p, colores }) {
+    // "¿Ya se ve?" se pregunta a un contenedor HTML, no a cada pieza del SVG:
+    // en el iPhone (Safari) un <rect>/<circle> suelto no avisaba nunca de que
+    // entraba en pantalla, y la banda y los puntos se quedaban en escala 0,
+    // invisibles (reportado con captura). `CountUp`, que observa un <span>,
+    // sí funcionaba allí.
+    const caja = useRef(null);
+    const visto = useInView(caja, { once: true, amount: 0.2 });
     const f = p.ficha ?? {};
     const k = esFraccion(p.unidad) ? 100 : 1;
     const v = ESCENARIOS.map((e) => p.escenarios[e]?.valor).filter((x) => x != null).map((x) => x * k);
@@ -74,14 +81,16 @@ function RangoMini({ p, colores }) {
         ...ESCENARIOS.map((e) => (p.escenarios[e] ? `${ETIQUETA_ESCENARIO[e]} ${fmt(p.escenarios[e].valor * k)}.` : null)),
     ].filter(Boolean).join(' ');
 
+    const ver = visto || !animar;
     return (
+        <div ref={caja} className="guia-rango-caja">
         <svg className="guia-rango" viewBox={`0 0 ${W} 46`} role="img" aria-label={desc}>
             <line className="guia-rango__eje" x1={8} x2={W - 8} y1={23} y2={23} />
             {hayRango && (
                 <>
                     <motion.rect className="guia-rango__banda" x={x(r[0])} y={15} width={Math.max(2, x(r[1]) - x(r[0]))} height={16} rx={3}
                         style={{ transformBox: 'fill-box', transformOrigin: 'left center' }}
-                        initial={animar ? { scaleX: 0 } : false} whileInView={{ scaleX: 1 }} viewport={{ once: true }}
+                        initial={animar ? { scaleX: 0 } : false} animate={{ scaleX: ver ? 1 : 0 }}
                         transition={{ duration: 0.6, ease: 'easeOut' }} />
                     <text className="guia-rango__texto" x={x(r[0])} y={44} textAnchor="middle">{fmt(r[0])}</text>
                     <text className="guia-rango__texto" x={x(r[1])} y={44} textAnchor="middle">{fmt(r[1])}</text>
@@ -94,7 +103,7 @@ function RangoMini({ p, colores }) {
                     <g key={e}>
                         <motion.circle cx={x(val * k)} cy={23} r={6} fill={colores[e]} className="guia-rango__punto"
                             style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
-                            initial={animar ? { scale: 0 } : false} whileInView={{ scale: 1 }} viewport={{ once: true }}
+                            initial={animar ? { scale: 0 } : false} animate={{ scale: ver ? 1 : 0 }}
                             transition={{ type: 'spring', stiffness: 420, damping: 18, delay: 0.15 + i * 0.12 }} />
                         {/* Con banda, los extremos ya van rotulados y los valores
                             están en las pastillas de arriba: rotularlos también
@@ -108,6 +117,7 @@ function RangoMini({ p, colores }) {
                 );
             })}
         </svg>
+        </div>
     );
 }
 
@@ -153,6 +163,10 @@ function TarjetaParametro({ p, colores }) {
 
 /** De todo el sol que cae sobre el panel, cuánto queda tras cada pérdida. */
 function CascadaPanel({ porClave, derivados, colores }) {
+    // Una sola pregunta de "¿ya se ve?" para toda la figura (ver RangoMini).
+    const figura = useRef(null);
+    const vista = useInView(figura, { once: true, amount: 0.2 });
+    const animar = animacionesActivas();
     const filas = PERDIDAS_PANEL.filter((c) => porClave[c]);
     if (!filas.length) return null;
     const queda = { neutro: 1, estudio: 1 };
@@ -165,13 +179,13 @@ function CascadaPanel({ porClave, derivados, colores }) {
     const barra = (e, v) => (
         <span key={e} className="guia-cascada__barra" title={`${ETIQUETA_ESCENARIO[e]} ${n(v * 100, 1)} %`}>
             <motion.span style={{ background: colores[e] }}
-                initial={animacionesActivas() ? { width: 0 } : false}
-                whileInView={{ width: `${v * 100}%` }} viewport={{ once: true }}
+                initial={animar ? { width: 0 } : false}
+                animate={{ width: vista || !animar ? `${v * 100}%` : 0 }}
                 transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1], delay: 0.1 }} />
         </span>
     );
     return (
-        <figure className="guia-cascada">
+        <figure ref={figura} className="guia-cascada">
             <figcaption>
                 De todo el sol que cae sobre el panel, cuánto llega a la bomba
             </figcaption>

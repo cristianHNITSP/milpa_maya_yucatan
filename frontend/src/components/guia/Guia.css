@@ -467,3 +467,10 @@
         grid-column: 1 / -1;
     }
 }
+
+/* El contenedor HTML de la mini gráfica: es lo que se observa para saber si
+   ya se ve (ver RangoMini). */
+.guia-rango-caja {
+    width: 100%;
+    max-width: 320px;
+}

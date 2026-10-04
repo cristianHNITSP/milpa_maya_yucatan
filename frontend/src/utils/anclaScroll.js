@@ -37,6 +37,8 @@
  * o "aparezco hasta abajo" (reportado con capturas). Quien navega dentro
  * del mismo contenedor lo dice con `pantallaNueva(contenido)`.
  */
+import { animacionesActivas } from './movimiento';
+
 const REINICIAR = 'ancla-scroll:pantalla-nueva';
 const BARRA_ARRIBA = 'ancla-scroll:barra-arriba';
 
@@ -58,6 +60,60 @@ export function pantallaNueva(contenido) {
     contenido?.dispatchEvent(new CustomEvent(REINICIAR));
 }
 const anclados = new WeakSet();
+// Las cajas que se están deslizando por `deslizarA`: ese movimiento es el
+// del ancla, no un salto que haya que deshacer.
+const deslizandose = new WeakSet();
+// Dónde dejó la caja el último cuadro de `deslizarA`: si el navegador la mueve
+// por su cuenta a media subida, se devuelve ahí; y si el aviso de ese último
+// cuadro llega cuando la subida ya terminó (WebKit lo manda un cuadro tarde),
+// se reconoce como del ancla y no como un salto (ver `alDesplazar`).
+const esperado = new WeakMap();
+// Tras cambiar de pestaña, cuánto tiempo se vigila que la posición no se
+// mueva sola (ver `alDesplazar`).
+const GUARDIA_MS = 1500;
+
+/**
+ * Lleva `caja` hasta `y` con una curva suave (sale rápido y frena), en vez
+ * de asignar `scrollTop` de golpe. Reportado: al cambiar de pestaña la subida
+ * "casi me teletransporta". Si quien mira toca o mueve la rueda a medio
+ * camino, se suelta: el gesto manda. Con reducir movimiento o gama baja,
+ * directo. Cada cuadro mueve `scrollTop`, así que el ancla lo sigue como un
+ * desplazamiento más (ver `alDesplazar`).
+ */
+function deslizarA(caja, y) {
+    const desde = caja.scrollTop;
+    const distancia = y - desde;
+    if (!animacionesActivas() || Math.abs(distancia) < 2) {
+        caja.scrollTop = y;
+        return;
+    }
+    const duracion = Math.min(700, 320 + Math.abs(distancia) * 0.18);
+    const inicio = performance.now();
+    let suelto = false;
+    deslizandose.add(caja);
+    // Desde YA, no desde el primer cuadro: mientras React monta la lista
+    // nueva el primer cuadro puede tardar cientos de ms, y en ese hueco
+    // WebKit mandaba la vista al fondo (medido: 1400 → 3564 → 191). Lo que se
+    // mueva antes de empezar vuelve al punto de partida.
+    esperado.set(caja, desde);
+    const soltar = () => { suelto = true; deslizandose.delete(caja); esperado.delete(caja); };
+    caja.addEventListener('touchstart', soltar, { once: true, passive: true });
+    caja.addEventListener('wheel', soltar, { once: true, passive: true });
+    const cuadro = (t) => {
+        if (suelto) return;
+        const p = Math.min(1, (t - inicio) / duracion);
+        caja.scrollTop = desde + distancia * (1 - (1 - p) ** 3);
+        esperado.set(caja, caja.scrollTop);
+        if (p < 1) requestAnimationFrame(cuadro);
+        else {
+            // `esperado` se queda con el destino hasta que llegue su aviso.
+            deslizandose.delete(caja);
+            caja.removeEventListener('touchstart', soltar);
+            caja.removeEventListener('wheel', soltar);
+        }
+    };
+    requestAnimationFrame(cuadro);
+}
 
 function anclar(contenido) {
     if (anclados.has(contenido)) return;
@@ -66,21 +122,37 @@ function anclar(contenido) {
         if (!caja || !contenido.isConnected) return;
         let ultimo = caja.scrollTop;
         let espaciador = null;
+        // Tras un cambio de pestaña, hasta cuándo se vigila la posición, y la
+        // última vez que la persona tocó, arrastró o usó rueda/teclado aquí.
+        let guardiaHasta = 0;
+        let tocado = 0;
+        const alTocarCaja = () => { tocado = performance.now(); };
+        for (const ev of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) {
+            caja.addEventListener(ev, alTocarCaja, { passive: true });
+        }
 
         const altoEspaciador = () => espaciador?.offsetHeight ?? 0;
+        // El espaciador NUNCA mueve la vista. En WebKit (Safari, iPhone),
+        // añadirlo o agrandarlo mandaba la vista al FONDO de la página en ese
+        // mismo instante —medido: 1400 → 3564 justo en esta función— y de ahí
+        // salían los saltos al cambiar de pestaña (luego 191, luego los
+        // destellos a media subida). Chrome no lo hace. Si se movió, vuelve
+        // a donde estaba antes de pintar.
         const poner = (alto) => {
+            const antes = caja.scrollTop;
             if (alto <= 0) {
                 espaciador?.remove();
                 espaciador = null;
-                return;
+            } else {
+                if (!espaciador) {
+                    espaciador = document.createElement('div');
+                    espaciador.className = 'ancla-scroll';
+                    espaciador.setAttribute('aria-hidden', 'true');
+                    contenido.append(espaciador);
+                }
+                espaciador.style.height = `${Math.ceil(alto)}px`;
             }
-            if (!espaciador) {
-                espaciador = document.createElement('div');
-                espaciador.className = 'ancla-scroll';
-                espaciador.setAttribute('aria-hidden', 'true');
-                contenido.append(espaciador);
-            }
-            espaciador.style.height = `${Math.ceil(alto)}px`;
+            if (Math.abs(caja.scrollTop - antes) > 1) caja.scrollTop = antes;
         };
         // Tope de desplazamiento SIN el espaciador.
         const topeNatural = () => caja.scrollHeight - altoEspaciador() - caja.clientHeight;
@@ -116,6 +188,30 @@ function anclar(contenido) {
         // tope. Este evento se atiende antes de pintar, así que el recorte
         // tampoco llega a verse.
         const alDesplazar = () => {
+            // Justo tras cambiar de pestaña, una posición que cambia SOLA (sin
+            // toque, rueda ni teclado, y sin ser la subida suave del ancla) es
+            // el navegador reacomodando la vista mientras se reemplaza la
+            // lista. En Safari pasaba así, sin recorte que detectar más abajo:
+            // la vista saltaba de 535 a 191 px con la barra a la vista (medido
+            // en WebKit). Se devuelve a donde estaba, antes de pintar.
+            const ahora = performance.now();
+            // A media subida suave, lo mismo: si la vista no está donde la dejó
+            // el último cuadro, la movió el navegador (en WebKit se veía
+            // 1400 → 3564 → 191 → 643: destellos). Vuelve a su sitio.
+            const debia = esperado.get(caja);
+            const delAncla = debia != null && Math.abs(caja.scrollTop - debia) <= 2;
+            if (delAncla) {
+                // Lo puso la subida: se acepta (sigue abajo y actualiza
+                // `ultimo`). Terminada, ya no hay nada que esperar.
+                if (!deslizandose.has(caja)) esperado.delete(caja);
+            } else if (deslizandose.has(caja) && debia != null) {
+                caja.scrollTop = debia;
+                return;
+            } else if (ahora < guardiaHasta && !deslizandose.has(caja) && ahora - tocado > 400
+                && Math.abs(caja.scrollTop - ultimo) > 2) {
+                sostener();
+                return;
+            }
             const tope = topeNatural();
             const recorte = caja.scrollTop < ultimo - 1 && tope < topeVisto - 1 && caja.scrollTop >= tope - 1;
             topeVisto = tope;
@@ -148,16 +244,15 @@ function anclar(contenido) {
             if (!barra?.isConnected) return;
             const margen = 8;
             const y = Math.max(0, Math.round(caja.scrollTop + barra.getBoundingClientRect().top - caja.getBoundingClientRect().top - margen));
-            if (caja.scrollTop > y + 1) {
-                ultimo = y;
-                caja.scrollTop = y;
-            }
-            // Aire DE SOBRA antes de que cambie el contenido: por corto que
-            // llegue lo nuevo, el navegador no tiene qué recortar. En Firefox
-            // la corrección del ResizeObserver llega después de pintar y el
-            // recorte se veía un cuadro (el "parpadeo"). En cuanto lo nuevo se
-            // mide, `alCambiar` lo deja en lo justo.
-            poner(Math.max(altoEspaciador(), ultimo + caja.clientHeight));
+            // Aire DE SOBRA antes de que cambie el contenido, medido desde
+            // donde se está AHORA (la subida es animada y empieza aquí): por
+            // corto que llegue lo nuevo, el navegador no tiene qué recortar.
+            // En Firefox la corrección del ResizeObserver llega después de
+            // pintar y el recorte se veía un cuadro (el "parpadeo"). En cuanto
+            // lo nuevo se mide, `alCambiar` lo deja en lo justo.
+            poner(Math.max(altoEspaciador(), caja.scrollTop + caja.clientHeight));
+            guardiaHasta = performance.now() + GUARDIA_MS;
+            if (caja.scrollTop > y + 1) deslizarA(caja, y);
         };
         contenido.addEventListener(BARRA_ARRIBA, alCambiarPestana);
 
@@ -182,6 +277,9 @@ function anclar(contenido) {
             caja.removeEventListener('scroll', alDesplazar);
             contenido.removeEventListener(REINICIAR, reiniciar);
             contenido.removeEventListener(BARRA_ARRIBA, alCambiarPestana);
+            for (const ev of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) {
+                caja.removeEventListener(ev, alTocarCaja);
+            }
             espaciador?.remove();
             espaciador = null;
             anclados.delete(contenido);
