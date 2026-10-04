@@ -401,11 +401,7 @@ const PreferenciasMenu = () => {
                                     <OpcionRadio value={x.valor}>
                                         <Rotulo>
                                             {x.label}
-                                            <Nota className="prefs-hint">
-                                                {x.valor === 'deep'
-                                                    ? 'Azul profundo, oscuro nativo (Yucatán Milpa).'
-                                                    : 'Paleta CICY mate, con modo claro y oscuro.'}
-                                            </Nota>
+                                            <Nota className="prefs-hint">{x.nota}</Nota>
                                         </Rotulo>
                                     </OpcionRadio>
                                 </Renglon>
@@ -432,7 +428,7 @@ const PreferenciasMenu = () => {
                     </Seccion>
                     <Nota className="prefs-nota">
                         {paletaFijaModo
-                            ? 'El tema SIMDES Deep es oscuro nativo: el modo claro/oscuro no aplica.'
+                            ? `El tema ${PALETAS.find((x) => x.valor === paleta)?.label ?? ''} es oscuro nativo: el modo claro/oscuro no aplica.`
                             : modo === 'sistema'
                               ? `Sigue al dispositivo, que ahora pide tema ${dark ? 'oscuro' : 'claro'}.`
                               : `Siempre en tema ${modo}, sin importar el ajuste del dispositivo.`}

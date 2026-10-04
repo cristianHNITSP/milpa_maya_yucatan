@@ -24,7 +24,7 @@ import { ESTILOS_RIEGO, HALO_RIEGO, lineasDeRiego } from './riegoLineas';
 import { piezasDelTrazado } from './equipoPiezas';
 import { modeloRecinto } from './equipoMallas';
 import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
-import { modeloDePieza, discoMojado, goteros, chorros, barridoMojado, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
+import { modeloDePieza, discoMojado, goteros, chorros, barridoMojado, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
 import { perfilDeCultivo } from './cultivosSurcos';
 
@@ -186,11 +186,19 @@ export class CapaRiego3D {
         const caja = new THREE.Box3();
         const v = new THREE.Vector4();
         let mejor = null;
+        // Cada pieza con su caja; el lote de aspersores, una por aspersor.
+        const candidatos = [];
         for (const obj of this._piezas3d) {
-            const props = obj.userData?.props;
-            if (!props || !obj.visible) continue;
-            obj.updateMatrixWorld(true);
-            caja.setFromObject(obj);
+            if (!obj.visible) continue;
+            if (obj.userData?.lote) {
+                obj.userData.lote.forEach((a, i) => candidatos.push({ props: a.props, lngLat: a.lngLat, caja: (c) => obj.userData.cajaDe(i, c) }));
+                continue;
+            }
+            if (!obj.userData?.props) continue;
+            candidatos.push({ props: obj.userData.props, lngLat: obj.userData.lngLat, caja: (c) => { obj.updateMatrixWorld(true); return c.setFromObject(obj); } });
+        }
+        for (const { props, lngLat, caja: cajaDe } of candidatos) {
+            cajaDe(caja);
             if (caja.isEmpty()) continue;
             let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity; let wMin = Infinity;
             let delante = true;
@@ -217,7 +225,7 @@ export class CapaRiego3D {
             const medio = Math.max(8, Math.hypot(x1 - x0, y1 - y0) / 2);
             const d = Math.hypot(punto.x - cx, punto.y - cy) / medio;
             if (!mejor || d < mejor.d - 0.05 || (Math.abs(d - mejor.d) <= 0.05 && wMin < mejor.w)) {
-                mejor = { d, w: wMin, props, lngLat: obj.userData.lngLat };
+                mejor = { d, w: wMin, props, lngLat };
             }
         }
         return mejor ? { props: mejor.props, lngLat: mejor.lngLat } : null;
@@ -426,24 +434,28 @@ export class CapaRiego3D {
                 this.scene.add(disco);
                 this._piezas3d.push(disco);
                 // La franja que se está mojando ahora, girando con el chorro.
-                const fase = (aspersores.length * 2.399963) % (Math.PI * 2);
+                // Mismo índice que el chorro (solo los que mojan, ver `chorros`).
+                const fase = (aspersores.filter((a) => a.radio > 0).length * 2.399963) % (Math.PI * 2);
                 const barrido = barridoMojado(pieza.radio, fase);
                 barrido.position.set(x, altoCultivo + 0.07, z);
                 barrido.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
                 this.scene.add(barrido);
                 this._piezas3d.push(barrido);
             }
-            const modelo = modeloDePieza(pieza, estiloVisual());
-            // El agua sale del CABEZAL del modelo (su altura la sabe el
-            // modelo, ver equipoModelos3d.js::modeloDePieza), no de un número
-            // fijo que dejaba el chorro saliendo del vástago.
-            if (pieza.tipo === 'aspersor' && pieza.radio) {
+            // Los aspersores van todos juntos en un lote instanciado (abajo,
+            // equipoModelos3d.js::aspersores). Su `fase` es la del chorro y la
+            // del barrido: la boquilla apunta a donde va el agua.
+            if (pieza.tipo === 'aspersor') {
                 aspersores.push({
-                    x, z, radio: pieza.radio, ySuelo: altoCultivo + 0.1,
-                    yCabeza: yBase + (modelo?.userData.altoCabezalM ?? 0.35),
+                    x, z, y: yBase, yDosel: altoCultivo, radio: pieza.radio || 0,
+                    fase: pieza.radio ? ((aspersores.filter((a) => a.radio > 0).length * 2.399963) % (Math.PI * 2)) : 0,
+                    ySuelo: altoCultivo + 0.1,
+                    props: pieza.props ?? { tipo: pieza.tipo, etiqueta: pieza.etiqueta },
+                    lngLat: pieza.lngLat,
                 });
-                if (modelo) this._cabezal = modelo;
+                continue;
             }
+            const modelo = modeloDePieza(pieza, estiloVisual());
             if (!modelo) continue;
             modelo.position.set(x, yBase, z);
             if (modelo.userData.fijo && bombaXZ) {
@@ -457,7 +469,14 @@ export class CapaRiego3D {
             this.scene.add(modelo);
             this._piezas3d.push(modelo);
         }
-        const agua = chorros(aspersores);
+        const lote = loteAspersores(aspersores, estiloVisual());
+        this._cabezal = lote;
+        if (lote) {
+            this.scene.add(lote);
+            this._piezas3d.push(lote);
+        }
+        // El agua sale de la punta de la boquilla (su altura la sabe el modelo).
+        const agua = chorros(aspersores.map((a) => ({ ...a, yCabeza: a.y + (lote?.userData.altoCabezalM ?? 0.4) })));
         if (agua) {
             agua.renderOrder = 50;
             this.scene.add(agua);
@@ -474,7 +493,7 @@ export class CapaRiego3D {
         const puntos = goterosAlineados(datos?.emisores, { separacionM: sep });
         if (puntos.features.length) {
             const xz = puntos.features.map((f) => local(f.geometry.coordinates));
-            const malla = goteros(xz, ESTILOS_RIEGO.cinta.altura);
+            const malla = goteros(xz, ESTILOS_RIEGO.cinta.altura, sep || 0.3, estiloVisual());
             if (malla) {
                 malla.frustumCulled = false;
                 this.scene.add(malla);
@@ -580,7 +599,7 @@ export class CapaRiego3D {
             // Todos los aspersores crecen igual (mismo ancho y mismo mínimo en
             // píxeles), así que basta con mirar uno.
             const c = this._cabezal;
-            u.uAlza.value = c ? (c.userData.altoCabezalM ?? 0) * (c.scale.y - 1) : 0;
+            u.uAlza.value = c ? (c.userData.altoCabezalM ?? 0) * ((c.userData.escala?.() ?? c.scale.y) - 1) : 0;
             for (const obj of this._piezas3d) {
                 if (obj.userData.tipo !== 'barrido') continue;
                 // Sin agua no hay franja que se moje "ahora".

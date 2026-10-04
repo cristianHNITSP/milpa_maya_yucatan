@@ -1246,12 +1246,16 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
     # así que sumar lo de antes cobraría metros de tubería que ya no se
     # tienden. Es el mismo desfase dibujo/cálculo que costó encontrar con la
     # medida en escuadra: la cifra sale de lo que se dibuja, siempre.
-    largo_total = sum(
-        math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
-        for tramo in tramos for a, b in zip(tramo, tramo[1:]))
+    #
+    # Y el total es la SUMA de los ramales ya redondeados, que son las cifras
+    # rotuladas en el mapa: redondear cada uno por su lado y el total por el
+    # suyo descuadraba la suma con muchos ramales (42 ramales: 1048.30 contra
+    # 1048.19), y una suma que no da delante del agricultor cuesta confianza.
+    # La diferencia con la medida exacta es de centímetros. GEMELO de
+    # utils/redConduccion.js (frontend), mismo criterio.
     return {"tramos": tramos,
             "ramales": ramales,
-            "longitud_m": round(largo_total, 2),
+            "longitud_m": round(sum(r["longitud_m"] for r in ramales), 2),
             "bloques": len(bloques)}
 
 

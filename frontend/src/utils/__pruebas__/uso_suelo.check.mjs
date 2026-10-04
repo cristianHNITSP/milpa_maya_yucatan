@@ -142,9 +142,11 @@ const rutas = leer('../../backend/app/relieve/routes.py');
 // Con interruptores separados, apagar la vegetación dejaría el tinte de
 // pastizal encendido y sin manera evidente de relacionarlos.
 {
-    assert(/setLayoutProperty\('usosuelo', 'visibility', doselVisible/.test(mapView)
+    // Uso de suelo y la cobertura global de fuera del estado
+    // (utils/coberturaGlobal.js) van en el mismo bucle del interruptor.
+    assert(/for \(const id of \['usosuelo', 'cobertura-global'\]\) \{\s*if \(map\.getLayer\(id\)\) map\.setLayoutProperty\(id, 'visibility', doselVisible/.test(mapView)
         && /setLayoutProperty\('dosel', 'visibility', doselVisible/.test(mapView),
-    'la capa de uso de suelo debe seguir el mismo interruptor que el dosel');
+    'la capa de uso de suelo (y la global de fuera del estado) debe seguir el mismo interruptor que el dosel');
     // En satélite NUNCA: el interruptor se deriva de la base que el mapa tiene.
     assert(/const doselVisible = Boolean\(mostrarDosel\) && baseLayer !== BASE_LAYERS\.SATELITE;/.test(mapView),
         'doselVisible debe apagarse en satélite dentro del propio mapa');

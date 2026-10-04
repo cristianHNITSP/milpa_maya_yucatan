@@ -28,7 +28,7 @@
  *
  * ── Lo que el dibujo tiene que dejar claro ──────────────────────────────────
  *
- * · **Aspersión moja TODO.** Círculos que se encinan a propósito: si no se
+ * · **Aspersión moja TODO.** Círculos que se enciman a propósito: si no se
  *   encimaran quedarían esquinas secas. Por eso el marco no es el alcance del
  *   aspersor, es menos.
  * · **Goteo moja FRANJAS.** Entre cinta y cinta el suelo se queda seco, y eso
@@ -151,7 +151,7 @@ const PARTES = [
         n: 1,
         clave: 'aspersion',
         titulo: 'Aspersión',
-        frase: 'Moja toda la tierra. Los chorros se encinan a propósito; '
+        frase: 'Moja toda la tierra. Los chorros se enciman a propósito; '
              + 'si no, quedarían esquinas secas. Gasta más agua, y por eso '
              + 'pide una bomba más grande.',
     },
@@ -172,7 +172,7 @@ const PARTES = [
  * (reparto mixto o sin decidir) como si ocupa el dibujo entero (parcela con
  * un solo método) — la única diferencia es cuánto ancho hay para repartir.
  *
- * El radio es mayor que medio paso: así los círculos se encinan y no quedan
+ * El radio es mayor que medio paso: así los círculos se enciman y no quedan
  * esquinas secas, que es justo la razón de que el marco de un aspersor sea
  * MENOR que su alcance.
  */
@@ -270,10 +270,10 @@ const DiagramaRiego = ({ metodo = null }) => {
                 <desc id="dr-desc">
                     {soloUno ? (
                         metodo === 'aspersion'
-                            ? 'Aspersores repartidos en cuadro sobre toda la parcela: cada uno moja un círculo, y los círculos se encinan para que no queden esquinas secas.'
+                            ? 'Aspersores repartidos en cuadro sobre toda la parcela: cada uno moja un círculo, y los círculos se enciman para que no queden esquinas secas.'
                             : 'Mangueras tendidas a lo largo de toda la parcela: cada una moja una franja angosta, y entre franja y franja la tierra queda seca.'
                     ) : (
-                        'Una misma parcela partida por la mitad. En la izquierda, aspersores repartidos en cuadro: cada uno moja un círculo y los círculos se encinan, así que se moja toda la tierra. En la derecha, mangueras tendidas a lo largo: cada una moja una franja angosta y entre franja y franja la tierra queda seca.'
+                        'Una misma parcela partida por la mitad. En la izquierda, aspersores repartidos en cuadro: cada uno moja un círculo y los círculos se enciman, así que se moja toda la tierra. En la derecha, mangueras tendidas a lo largo: cada una moja una franja angosta y entre franja y franja la tierra queda seca.'
                     )}
                 </desc>
 

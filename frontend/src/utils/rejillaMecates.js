@@ -479,12 +479,28 @@ export function microceldasBorde(anillo, origen, clavesCompletas, angulo = 0) {
             ];
             // Si NINGUNA esquina cae dentro del contorno, este cuadro no
             // toca tierra de la parcela — no hay nada que rescatar aquí.
-            if (!esquinas.some(([lng, lat]) => pointInRing(lng, lat, anillo))) continue;
+            if (!tocaTierra(esquinas, anillo)) continue;
 
             subdividirParaBorde(clave, esquinas, anillo, 0, microceldas);
         }
     }
     return microceldas;
+}
+
+// ¿El cuadro toca tierra de la parcela DE VERDAD? Cada esquina se prueba un
+// poco hacia el centro del propio cuadro: un cuadro que solo COMPARTE la
+// línea del contorno (rejilla alineada a los lados, el "ajuste automático")
+// tenía las esquinas justo encima de esa línea, `pointInRing` las daba por
+// dentro según el redondeo, y salía una escalera de micromecates por fuera
+// de cada lado (reportado; prueba: rejilla_borde_alineada.check.mjs).
+const ACERCAR_AL_CENTRO = 0.1;
+function tocaTierra(esquinas, anillo) {
+    const [cx, cy] = centroDeEsquinas(esquinas);
+    return esquinas.some(([lng, lat]) => pointInRing(
+        lng + (cx - lng) * ACERCAR_AL_CENTRO,
+        lat + (cy - lat) * ACERCAR_AL_CENTRO,
+        anillo,
+    ));
 }
 
 function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
@@ -501,7 +517,7 @@ function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
             // Con el centro afuera Y ya en el tope, solo vale la pena si el
             // cuadrado todavía toca tierra real — si no, es área muerta de
             // a de veras y no hay nada que rescatar.
-            if (centroDentro || esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) {
+            if (centroDentro || tocaTierra(esq, anillo)) {
                 salida.push({ clave, centro, esquinas: esq });
             }
             return;
@@ -510,7 +526,7 @@ function subdividirParaBorde(claveBase, esquinas, anillo, profundidad, salida) {
         // Ni el centro cae dentro. Si ninguna esquina toca tierra tampoco,
         // esto sí es área muerta de a de veras — nada que rescatar, ni
         // vale la pena bajar más fino aquí.
-        if (!esq.some(([lng, lat]) => pointInRing(lng, lat, anillo))) return;
+        if (!tocaTierra(esq, anillo)) return;
 
         subdividirParaBorde(clave, esq, anillo, profundidad + 1, salida);
     });

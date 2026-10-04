@@ -469,11 +469,10 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
 
     // El largo sale de la geometría FINAL, ya enderezada — no de lo que
     // devolvió Dijkstra: tensar acorta, y cobrar lo de antes serían metros
-    // de tubería que no se tienden.
-    let longitudM = 0;
+    // de tubería que no se tienden. (Cada ramal ya se mide así; el total es
+    // su suma, ver el `return`.)
     let codos = 0;
     for (const tramo of tramos) {
-        for (let i = 0; i < tramo.length - 1; i++) longitudM += metros(tramo[i], tramo[i + 1]);
         // Cada vértice interno de un tramo es un cambio de dirección, o sea
         // un codo que hay que comprar. De aquí salen los accesorios cuando
         // el pozo está marcado, en vez del preset (ver AccesoriosPresetPanel).
@@ -483,7 +482,11 @@ export function redDeConduccion({ celdas, sembradas, pozo, entrada }) {
         tramos,
         ramales,
         bloqueDeCelda,
-        longitudM: Math.round(longitudM * 10) / 10,
+        // La SUMA de los ramales rotulados, no el largo redondeado por su
+        // lado: con muchos ramales las cifras del mapa dejaban de sumar el
+        // total. GEMELO de calculos/trazado.py::ruta_de_conduccion. Difiere
+        // del largo exacto en centímetros.
+        longitudM: Math.round(ramales.reduce((suma, r) => suma + r.longitud_m, 0) * 10) / 10,
         // Los que de verdad se alcanzaron. `bloques` ya está vacío aquí
         // (Prim lo consume), así que se cuenta sobre lo numerado: un bloque
         // inalcanzable por la retícula no se dibuja y no debe contarse.

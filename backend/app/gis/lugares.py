@@ -134,6 +134,27 @@ def _lugares():
         return _indice["lugares"]
 
 
+# Clases que rotulan el mapa a zoom de estado (gis/routes.py::lugares_principales).
+CLASES_PRINCIPALES = ("city", "town", "village")
+
+
+def principales():
+    """Ciudades, villas y pueblos, del más importante al menos, para rotular el
+    mapa a zoom de ESTADO: el archivo de rótulos (31_rotulos.pmtiles) empieza
+    en z10 y más lejos el mapa se quedaba casi sin nombres (reportado).
+
+    Del mismo índice del buscador, así que no lee nada nuevo. El orden manda
+    en la colisión del mapa: los de arriba ganan su sitio.
+    """
+    lista = [x for x in _lugares() if x["clase"] in CLASES_PRINCIPALES]
+    lista.sort(key=lambda x: (x["rango"], -x["poblacion"], x["nombre"]))
+    return [
+        {"nombre": x["nombre"], "clase": x["clase"], "poblacion": x["poblacion"],
+         "lng": x["lng"], "lat": x["lat"]}
+        for x in lista
+    ]
+
+
 def buscar(consulta, limite=10, cerca=None):
     """Lugares y negocios, mezclados por qué tan bien casan. Con caché por
     consulta: se escribe letra a letra y se repite."""

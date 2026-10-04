@@ -175,3 +175,353 @@ ion-modal.alta-parcela::part(handle):active {
     gap: 0.4rem;
     padding: 0.5rem 0.75rem;
 }
+
+/* Guardando: una capa sobre el paso, con el cargador y qué se está
+   guardando. Tapa el contenido para que nada se pueda tocar a medias. */
+.alta-parcela__guardando {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 2rem;
+    text-align: center;
+    /* Solo alfa, sin backdrop-filter: regla del proyecto (docs/CLAUDE.md,
+       SISTEMA-DE-DISENO-REFERENCIA §1.8). */
+    background: color-mix(in srgb, var(--surface-solid) 92%, transparent);
+    animation: alta-parcela-aparece 180ms ease-out;
+}
+
+@keyframes alta-parcela-aparece {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .alta-parcela__guardando { animation: none; }
+}
+
+/* ── Pasos con mapa a pantalla completa ──────────────────────────────────
+   El mapa llena la hoja (PintorMecates.css `.pintor--completa`,
+   CuadriculaPozo.css `.cuadricula-pozo--completa`) y la cabecera y el pie
+   FLOTAN encima como tarjetas: Atrás, el paso, cerrar y Continuar siguen a
+   la mano sin salir del mapa. Solo alfa, sin blur (§1.8/§10). */
+.alta-parcela--mapa-completo ion-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 0 0.5rem;
+    background: transparent;
+    box-shadow: none;
+}
+
+/* La MISMA tarjeta de cabecera en todos los pasos táctiles: sobre el mapa
+   flota, sin mapa ocupa su sitio arriba, pero no cambia de forma al pasar
+   del resumen al mapa ("primero sale como modal y luego se vuelve pantalla
+   completa"). */
+.alta-parcela--tactil ion-header {
+    padding: var(--ion-safe-area-top, 0px) 0.5rem 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.alta-parcela--tactil ion-header .cabecera__barra,
+.alta-parcela--tactil ion-header .bits-pasos,
+.alta-parcela--mapa-completo ion-header .cabecera__barra,
+.alta-parcela--mapa-completo ion-header .bits-pasos {
+    background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+}
+
+.alta-parcela--tactil ion-header .cabecera__barra,
+.alta-parcela--mapa-completo ion-header .cabecera__barra {
+    margin-top: 0.4rem;
+    border-radius: var(--radius-lg, 1rem) var(--radius-lg, 1rem) 0 0;
+}
+
+.alta-parcela--tactil ion-header .bits-pasos,
+.alta-parcela--mapa-completo ion-header .bits-pasos {
+    border-radius: 0 0 var(--radius-lg, 1rem) var(--radius-lg, 1rem);
+    box-shadow: var(--shadow-md);
+    padding-block: 0.25rem;
+}
+
+.alta-parcela--mapa-completo ion-footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.alta-parcela--mapa-completo ion-footer ion-toolbar {
+    --background: transparent;
+    --border-width: 0;
+}
+
+/* El pie, igual en TODOS los pasos táctiles (con y sin mapa): mismo alto,
+   para que nada cambie de sitio al pasar de un paso a otro. Y SIN fondo
+   propio: la barra traía la superficie elevada, un filo y la sombra de
+   Material, y se leía como una franja blanca pegada abajo que no concordaba
+   con el papel rayado del paso (reportado). La trama pasa a la página
+   entera y el contenido y el pie quedan transparentes: el papel sigue sin
+   corte hasta abajo y el botón flota, igual que sobre el mapa. */
+.alta-parcela--tactil .ion-page {
+    background: var(--surcos), var(--ion-background-color);
+}
+
+.alta-parcela--tactil .ion-page ion-content {
+    --background: transparent;
+}
+
+.alta-parcela--tactil ion-footer {
+    background: transparent;
+    box-shadow: none;
+}
+
+.alta-parcela--tactil ion-footer ion-toolbar {
+    --background: transparent;
+    --border-width: 0;
+    --padding-start: 0;
+    --padding-end: 0;
+    --padding-bottom: calc(0.5rem + var(--ion-safe-area-bottom, 0px));
+}
+
+/* El botón, con el MISMO margen que las tarjetas que flotan encima (paleta,
+   zonas, riego: 0.75rem a cada lado): era más angosto y no alineaba. */
+.alta-parcela--tactil ion-footer .ion-margin-horizontal {
+    margin-inline: 0.75rem;
+}
+
+/* El motivo de que "Continuar" esté apagado, legible también sobre el mapa
+   (escritorio; en táctil va dentro del botón). */
+.alta-parcela--mapa-completo ion-footer .alta-parcela__motivo {
+    display: block;
+    width: fit-content;
+    margin: 0.35rem auto 0;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+}
+
+/* Falta algo: SÓLIDO y apagado, no transparente (sobre el mapa se veía el
+   satélite a través del botón). Sigue respondiendo: dice qué falta. */
+.alta-parcela__seguir--bloqueado {
+    --boton-fondo: var(--surface-sunken);
+    --boton-tinta: var(--text-secondary);
+    --boton-filo: var(--border-light);
+}
+
+/* Sobre el mapa el botón es una pieza más que flota: con sombra, como las
+   tarjetas de arriba y la paleta. */
+.alta-parcela--mapa-completo ion-footer .boton {
+    box-shadow: var(--shadow-md), inset 0 0 0 1px var(--boton-filo);
+}
+
+/* Del mapa grande, en táctil, solo queda la brújula: dos dedos acercan,
+   giran e inclinan (botones de zoom de más), y las capas (foto, relieve,
+   vegetación, datos) no son del asistente — la vista se cambia manteniendo
+   presionada la tierra. Era una columna de cuatro botones a cada lado. */
+.alta-parcela--tactil .maplibregl-ctrl-bottom-left,
+.alta-parcela--tactil .maplibregl-ctrl-zoom-in,
+.alta-parcela--tactil .maplibregl-ctrl-zoom-out,
+.alta-parcela--tactil .maplibregl-ctrl-group:has(> .maplibregl-ctrl-geolocate) {
+    display: none;
+}
+
+/* La fila de zonas del paso del pozo (Zona 1, Zona 2, Anexar, Quitar) en
+   pantalla completa: flota encima de las herramientas del mapa, en una fila
+   que se desliza de lado. */
+.alta-parcela--mapa-completo .paso-pozo__zonas {
+    position: fixed;
+    z-index: 3;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--alto-pie, 0px) + var(--alto-herramientas, 8rem) + 1rem);
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0.3rem;
+    margin: 0;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
+    box-shadow: var(--shadow-md);
+}
+
+.alta-parcela--mapa-completo .paso-pozo__zonas > * {
+    flex: none;
+}
+
+/* Táctil: lo que el paso deja abajo (la barra minimizada del riego o de la
+   distancia al pozo, la fila de zonas), en UNA pila sobre el pie: nada se
+   tapa con nada y no depende de medir alturas (en iPhone la fila de zonas
+   quedaba debajo del panel). Su alto total se publica en
+   `--alto-herramientas` para la brújula, la regla y el encuadre. */
+.alta-parcela--mapa-completo .alta-parcela__abajo {
+    position: fixed;
+    z-index: 3;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--alto-pie, 0px) + 0.5rem);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.alta-parcela--mapa-completo .alta-parcela__abajo .paso-pozo__zonas {
+    position: static;
+    background: var(--surface-solid);
+}
+
+
+/* Lo que el PASO pide decidir (el riego de cada cultivo; la distancia al
+   pozo si no se marca) flota abajo sobre el mapa en pantalla completa:
+   debajo del mapa fijo quedaba tapado y se colaba a medias (los círculos
+   sueltos de la captura). Con tope de alto para que el mapa se siga viendo;
+   su alto real se publica en `--alto-herramientas` (NuevaParcelaModal.jsx)
+   y los controles del mapa se colocan encima. */
+.alta-parcela--mapa-completo .paso-riego,
+.alta-parcela--mapa-completo .paso-pozo__sin-marcar {
+    position: fixed;
+    z-index: 3;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--alto-pie, 0px) + 0.5rem);
+    max-height: 45%;
+    overflow: auto;
+    margin: 0;
+    padding: 0.5rem;
+    border-radius: var(--radius-lg, 1rem);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+}
+
+/* Táctil: aire entre la tarjeta de la cabecera y lo primero del paso (sin
+   él, la lista del resumen quedaba pegada a la tarjeta). */
+.alta-parcela--tactil .alta-parcela__paso {
+    padding-top: 0.75rem;
+}
+
+/* "Continuar" listo (táctil): al desbloquearse da un pulso, y sus tres
+   flechas se encienden en cascada hacia delante una y otra vez — dice
+   "sigue" sin tener que leerlo. Con reducir movimiento, quietas. */
+.alta-parcela__seguir--listo {
+    animation: alta-seguir-listo 520ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes alta-seguir-listo {
+    0% { scale: 0.97; }
+    45% { scale: 1.03; }
+    100% { scale: 1; }
+}
+
+.alta-parcela__flechas {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+}
+
+.alta-parcela__flechas ion-icon {
+    margin-left: -0.45em;
+    font-size: 1.05em;
+    opacity: 0.3;
+    animation: alta-flecha 1.6s ease-in-out infinite;
+}
+
+.alta-parcela__flechas ion-icon:first-child {
+    margin-left: 0;
+}
+
+.alta-parcela__flechas ion-icon:nth-child(2) { animation-delay: 0.18s; }
+.alta-parcela__flechas ion-icon:nth-child(3) { animation-delay: 0.36s; }
+
+@keyframes alta-flecha {
+    0%, 60%, 100% { opacity: 0.3; transform: none; }
+    25% { opacity: 1; transform: translateX(3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .alta-parcela__seguir--listo,
+    .alta-parcela__flechas ion-icon {
+        animation: none;
+        opacity: 1;
+    }
+}
+
+.ax-reduce-motion .alta-parcela__seguir--listo,
+.ax-reduce-motion .alta-parcela__flechas ion-icon {
+    animation: none;
+    opacity: 1;
+}
+
+/* Los botones que flotan sobre el mapa, TODOS del mismo tamaño y radio en
+   táctil (deshacer/rehacer, "⋯", la pista minimizada, la brújula): medían
+   29, 30, 36 y 40 px con radios de 4 a 999 (medido; reportado: "el botón de
+   ayuda está muy grande respecto a los otros"). */
+.alta-parcela--tactil {
+    --boton-mapa: 36px;
+}
+
+.alta-parcela--tactil .pintor__control,
+.alta-parcela--tactil .cuadricula-pozo__guia-boton,
+.alta-parcela--tactil .cuadricula-pozo__completa {
+    width: var(--boton-mapa);
+    min-width: var(--boton-mapa);
+    height: var(--boton-mapa);
+    border-radius: 12px;
+}
+
+
+/* El grupo lleva 1 px de borde por lado. */
+.alta-parcela--tactil .maplibregl-ctrl-group button {
+    width: calc(var(--boton-mapa) - 2px);
+    height: calc(var(--boton-mapa) - 2px);
+}
+
+/* Guía por inactividad (NuevaParcelaModal, `guiaInactivo`): lo que hay que
+   tocar LLAMA con un anillo que se abre y se apaga, una y otra vez, hasta
+   que el usuario avanza. Por `outline` (sigue el radio) y no por sombra: el
+   botón ya usa la sombra para su filo. */
+.alta-parcela--llama-paleta .pintor__paleta,
+.alta-parcela--llama-barra .barra-hoja,
+.alta-parcela--llama-seguir ion-footer .boton {
+    animation: alta-llama 1.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+@keyframes alta-llama {
+    0% { outline: 2px solid color-mix(in srgb, var(--ion-color-primary) 55%, transparent); outline-offset: 0; }
+    70%, 100% { outline: 2px solid color-mix(in srgb, var(--ion-color-primary) 0%, transparent); outline-offset: 10px; }
+}
+
+/* Y en la paleta, los cultivos se asoman uno tras otro: "toca uno". */
+.alta-parcela--llama-paleta .pintor__pincel {
+    animation: alta-llama-ficha 1.8s ease-in-out infinite;
+}
+
+.alta-parcela--llama-paleta .pintor__pincel:nth-child(2) { animation-delay: 0.12s; }
+.alta-parcela--llama-paleta .pintor__pincel:nth-child(3) { animation-delay: 0.24s; }
+.alta-parcela--llama-paleta .pintor__pincel:nth-child(4) { animation-delay: 0.36s; }
+
+@keyframes alta-llama-ficha {
+    0%, 40%, 100% { scale: 1; }
+    20% { scale: 1.06; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .alta-parcela--llama-paleta .pintor__paleta,
+    .alta-parcela--llama-barra .barra-hoja,
+    .alta-parcela--llama-seguir ion-footer .boton,
+    .alta-parcela--llama-paleta .pintor__pincel {
+        animation: none;
+        outline: 2px solid var(--ion-color-primary);
+    }
+
+    .alta-parcela--llama-paleta .pintor__pincel { outline: none; }
+}

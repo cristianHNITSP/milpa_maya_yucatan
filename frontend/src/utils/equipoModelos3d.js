@@ -40,8 +40,8 @@
 // Por debajo de ese mínimo la pieza crece hasta él — de forma continua,
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
-import { lienzoDeSprite, FRACCION_CABEZAL_ASPERSOR } from './spritesRiego';
-import { modeloBomba, modeloControlador, modeloEstructura } from './equipoMallas';
+import { lienzoDeSprite } from './spritesRiego';
+import { modeloBomba, modeloControlador, modeloEstructura, plantillaAspersor } from './equipoMallas';
 import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
 /**
@@ -65,8 +65,17 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // modelos 3D: un cartel plano necesitaba ser grande para leerse; un modelo con
 // volumen se reconoce más chico, y a 84 px una bomba de 1 m medía 23 m a z19
 // y tapaba el recinto entero.
-const MIN_PX = { estructura: 40, bomba: 90, controlador: 70, aspersor: 64, gotero: 6 };
-const ESCALA_MAX = { bomba: 6, controlador: 6 };
+// Aspersor y gotero, rehechos como modelos (ver `aspersores` y `goteros`):
+// el aspersor se mide por su brazo (0.42 m), no por un lienzo con aire
+// alrededor: 56 px de brazo son ~64 px de cabezal (a 34 era un alambre). El gotero tiene dos
+// mínimos: el botón y la mancha que moja.
+const MIN_PX = { estructura: 40, bomba: 90, controlador: 70, aspersor: 56, gotero: 5, mancha: 12 };
+// Las filas de paneles y los aspersores también con tope: sin él, a zoom de
+// parcela (~2 m/px) un arreglo de 4.6 m crecía hasta ~80 m (×17) y tapaba
+// calles y parcelas vecinas — reportado en una parcela de 9 ha como "paneles
+// en donde sea". A ×3 se siguen viendo de lejos sin aparentar otro sitio.
+// El aspersor ya no va aquí: su tope es el radio que moja (ver `aspersores`).
+const ESCALA_MAX = { bomba: 6, controlador: 6, estructura: 3 };
 // …pero con TOPE de exageración para los modelos 3D: el zoom máximo del mapa
 // es 22, y ahí una bomba real de 1.2 m medía ~50 px — los detalles del modelo
 // (válvula, manómetro, aletas) no se leían. Con 90 px de mínimo sin tope, a
@@ -91,31 +100,11 @@ function texturaDe(id) {
     return dato;
 }
 
-/** El plano de un dibujo, plantado en el suelo y con su ancho en metros. */
-function cartel(id, anchoM, altoM) {
-    const dato = texturaDe(id);
-    if (!dato) return null;
-    const aspecto = dato.ancho / dato.alto;
-    const w = Math.max(anchoM, altoM * aspecto);
-    const h = w / aspecto;
-    const geo = new THREE.PlaneGeometry(w, h);
-    geo.translate(0, h / 2, 0);
-    const mat = new THREE.MeshBasicMaterial({
-        map: dato.textura, transparent: true, alphaTest: 0.04,
-        side: THREE.DoubleSide, toneMapped: false,
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.userData.cartel = true;  // encara a la cámara (ver `ajustarAlZoom`)
-    m.userData.anchoM = w;
-    return m;
-}
-
 /**
  * El modelo de una pieza, a escala y con el origen en el suelo.
  * @param {{tipo, dim, n, inclinacion}} pieza  de `equipoPiezas.js`
  */
 export function modeloDePieza(pieza, tema = 'natural') {
-    const [largo, , alto] = pieza?.dim ?? [1, 1, 1];
     let m;
     switch (pieza?.tipo) {
         // Modelos 3D de verdad (utils/equipoMallas.js); los carteles planos
@@ -125,13 +114,11 @@ export function modeloDePieza(pieza, tema = 'natural') {
             break;
         case 'bomba': m = modeloBomba(tema); m.userData.fijo = true; break;
         case 'controlador': m = modeloControlador(tema); m.userData.fijo = true; break;
-        case 'aspersor': m = cartel('riego-aspersor-alzado-quieto', largo, alto); break;
+        // El aspersor no pasa por aquí: van TODOS en un lote instanciado
+        // (`aspersores`, abajo).
         default: return null;
     }
     if (m) m.userData.tipo = pieza.tipo;
-    // A qué altura del modelo (sin escalar) queda el cabezal: de ahí salen
-    // los chorros. El cartel es cuadrado, así que su alto es su ancho.
-    if (m && pieza.tipo === 'aspersor') m.userData.altoCabezalM = m.userData.anchoM * FRACCION_CABEZAL_ASPERSOR;
     return m;
 }
 
@@ -153,6 +140,120 @@ export function modeloDePieza(pieza, tema = 'natural') {
 const GOTAS_POR_CHORRO = 26;
 export const VUELO_S = 1.15;            // lo que tarda una gota en caer
 export const GIRO_RAD_S = (Math.PI * 2) / 6;   // una vuelta cada 6 s (exagerado)
+
+// ── Los aspersores, TODOS en un lote instanciado ─────────────────────────
+//
+// El modelo (equipoMallas.js::plantillaAspersor) tiene tres partes —fija,
+// cabeza que gira y brazo que golpea— y cada una un puñado de materiales.
+// Suelto eran ~8 llamadas de dibujo por aspersor; una parcela lleva decenas.
+// Instanciado, una por (parte, material) para todos: lo mismo con 4 que con
+// 400. Cada cuadro se recalculan las matrices de cabeza y brazo (decenas de
+// multiplicaciones, nada para la CPU) y solo cuando hay latido.
+//
+// `lista`: [{ x, z, y (origen: medio metro sobre el dosel), yDosel, fase,
+// radio, props, lngLat }].
+export function aspersores(lista, tema = 'natural') {
+    if (!lista.length) return null;
+    const P = plantillaAspersor(tema);
+    const n = lista.length;
+    const g = new THREE.Group();
+    const instanciar = (parte) => parte.children.filter((o) => o.isMesh).map((o) => {
+        const im = new THREE.InstancedMesh(o.geometry, o.material, n);
+        im.frustumCulled = false;
+        g.add(im);
+        return im;
+    });
+    const fijas = instanciar(P.base);
+    const cabezas = instanciar(P.cabeza);
+    const brazos = instanciar(P.brazo);
+    // El elevador: un cilindro de alto 1 con la base en 0, estirado por
+    // instancia del dosel a la cabeza.
+    const geoTubo = new THREE.CylinderGeometry(1, 1, 1, 12);
+    geoTubo.translate(0, 0.5, 0);
+    const elevador = new THREE.InstancedMesh(geoTubo, P.elevador.material, n);
+    elevador.frustumCulled = false;
+    g.add(elevador);
+
+    const T = new THREE.Matrix4();
+    const R = new THREE.Matrix4();
+    const base = new THREE.Matrix4();
+    const cab = new THREE.Matrix4();
+    const poner = (mallas, i, m) => { for (const im of mallas) im.setMatrixAt(i, m); };
+    const marcar = (mallas) => { for (const im of mallas) im.instanceMatrix.needsUpdate = true; };
+    // Ángulo de cabeza y brazo por aspersor (los recuerda para escalar sin
+    // esperar al siguiente cuadro de animación).
+    const angulos = lista.map((a) => [Math.PI / 2 - (a.fase ?? 0), 0]);
+    let escala = 1;
+
+    const matrizBase = (a, out) => out.makeTranslation(a.x, a.y, a.z).multiply(T.makeScale(escala, escala, escala));
+    const colocarCabezas = () => {
+        lista.forEach((a, i) => {
+            matrizBase(a, base);
+            cab.copy(base).multiply(T.makeTranslation(0, P.altoCabeza, 0)).multiply(R.makeRotationY(angulos[i][0]));
+            poner(cabezas, i, cab);
+            poner(brazos, i, T.copy(cab).multiply(R.makeTranslation(0, P.pivoteBrazo, 0)).multiply(new THREE.Matrix4().makeRotationY(angulos[i][1])));
+        });
+        marcar(cabezas); marcar(brazos);
+    };
+    const colocarTodo = () => {
+        lista.forEach((a, i) => {
+            poner(fijas, i, matrizBase(a, base));
+            const y0 = a.yDosel ?? Math.max(0, a.y - 0.5);
+            const alto = Math.max(0.05, a.y + P.elevador.topeM * escala - y0);
+            const r = P.elevador.radio * escala;
+            elevador.setMatrixAt(i, T.makeTranslation(a.x, y0, a.z).multiply(R.makeScale(r, alto, r)));
+        });
+        marcar(fijas);
+        elevador.instanceMatrix.needsUpdate = true;
+        colocarCabezas();
+    };
+    colocarTodo();
+
+    g.userData.tipo = 'aspersor';
+    g.userData.lote = lista;
+    g.userData.anchoM = P.anchoM;
+    g.userData.altoM = P.altoM;
+    g.userData.altoCabezalM = P.altoCabezalM;
+    // Tope de exageración: el brazo no pasa del radio que moja. Así nunca
+    // invade al vecino (van a ≥ un radio unos de otros) y de lejos sigue
+    // viéndose; el ×3 fijo lo dejaba en un píxel a zoom de parcela.
+    const radios = lista.map((a) => a.radio).filter((r) => r > 0).sort((a, b) => a - b);
+    const radioTipico = radios.length ? radios[Math.floor(radios.length / 2)] : P.anchoM * 3;
+    g.userData.escalaMax = Math.max(1, radioTipico / P.anchoM);
+    g.userData.escala = () => escala;
+    g.userData.escalar = (s) => {
+        if (s === escala) return;
+        escala = s;
+        colocarTodo();
+    };
+    // La caja de cada aspersor, para el globo (riegoCapa3d.js::piezaEn).
+    g.userData.cajaDe = (i, caja) => {
+        const a = lista[i];
+        const w = (P.anchoM * escala) / 2;
+        return caja.set(
+            new THREE.Vector3(a.x - w, a.y, a.z - w),
+            new THREE.Vector3(a.x + w, a.y + P.altoM * escala, a.z + w),
+        );
+    };
+    // El ángulo es ABSOLUTO, el mismo del shader de los chorros (`fase`,
+    // GIRO_RAD_S): la boquilla apunta siempre a donde va el agua. En pausa
+    // por lluvia la cabeza se queda donde estaba y el brazo, quieto.
+    g.userData.animar = (t, encendido = 1) => {
+        if (encendido < 0.05) {
+            if (angulos.some((a) => a[1] !== 0)) { angulos.forEach((a) => { a[1] = 0; }); colocarCabezas(); }
+            return;
+        }
+        lista.forEach((a, i) => {
+            angulos[i][0] = Math.PI / 2 - (t * GIRO_RAD_S + (a.fase ?? 0));
+            // El golpecito del brazo, ~2.5 por segundo, desfasado por aspersor.
+            const f = (t * 2.5 + (a.fase ?? 0)) % 1;
+            angulos[i][1] = f < 0.7 ? Math.sin((f / 0.7) * Math.PI) * 0.45 : 0;
+        });
+        colocarCabezas();
+    };
+    return g;
+}
+
 
 const VERT_CHORRO = /* glsl */ `
 uniform float uTiempo;
@@ -289,38 +390,136 @@ export function discoMojado(radio) {
     return g;
 }
 
+// ── Los goteros ──────────────────────────────────────────────────────────
+//
+// Eran esferas aguamarina: puntos sin forma. Ahora, como en el campo:
+//
+//   · el GOTERO, un botón oscuro sobre la cinta;
+//   · el BULBO HÚMEDO, la mancha que moja en la tierra, que respira y lanza
+//     una onda cuando cae la gota;
+//   · la GOTA, que se forma y cae, cada gotero con su fase.
+//
+// Tres mallas para todos los goteros de la parcela (cientos): instanciadas, y
+// todo el movimiento en el shader con un solo uniforme de tiempo.
+//
+// Van en 3D y no como símbolos porque un símbolo de MapLibre se dibuja sin
+// prueba de profundidad y salía ENCIMA de los árboles que lo tapan.
+const CICLO_GOTA_S = 1.6;
+
+const VERT_MANCHA = /* glsl */ `
+attribute float aFase;
+uniform float uTiempo;
+uniform float uCaudal;
+varying vec2 vUv;
+varying float vCiclo;
+void main() {
+    vUv = uv;
+    vCiclo = fract(uTiempo / ${CICLO_GOTA_S.toFixed(2)} + aFase);
+    // Respira un poco al recibir la gota; en pausa (lluvia) se queda quieta.
+    float crece = 1.0 - 0.12 * uCaudal * (1.0 - smoothstep(0.0, 0.35, vCiclo));
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position * vec3(crece, 1.0, crece), 1.0);
+}`;
+const FRAG_MANCHA = /* glsl */ `
+uniform vec3 uColor;
+uniform float uCaudal;
+varying vec2 vUv;
+varying float vCiclo;
+void main() {
+    float d = length(vUv - 0.5) * 2.0;
+    if (d > 1.0) discard;
+    // Tierra mojada: más oscura al centro, borde difuso.
+    float mancha = (1.0 - smoothstep(0.35, 1.0, d)) * 0.6;
+    // La onda que sale cuando cae la gota.
+    float onda = (1.0 - smoothstep(0.0, 0.09, abs(d - vCiclo))) * (1.0 - vCiclo) * 0.5 * uCaudal;
+    gl_FragColor = vec4(uColor, mancha + onda);
+}`;
+
+const VERT_GOTA = /* glsl */ `
+attribute float aFase;
+uniform float uTiempo;
+uniform float uCaudal;
+uniform float uPx;
+uniform float uCaida;
+varying float vAlfa;
+void main() {
+    float c = fract(uTiempo / ${CICLO_GOTA_S.toFixed(2)} + aFase);
+    // 0..0.75 se forma colgando del gotero; 0.75..1 cae.
+    float cae = smoothstep(0.75, 1.0, c);
+    vec3 p = position;
+    p.y += uCaida * (1.0 - cae * cae);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    gl_PointSize = uPx * mix(0.55, 1.0, smoothstep(0.0, 0.7, c));
+    vAlfa = smoothstep(0.0, 0.15, c) * uCaudal;
+}`;
+const FRAG_GOTA = /* glsl */ `
+uniform vec3 uColor;
+varying float vAlfa;
+void main() {
+    vec2 d = gl_PointCoord - 0.5;
+    float r2 = dot(d, d);
+    if (r2 > 0.25) discard;
+    vec3 c = mix(vec3(1.0), uColor, smoothstep(0.0, 0.18, r2));
+    gl_FragColor = vec4(c, vAlfa * 0.95);
+}`;
+
 /**
- * Los GOTEROS de una cinta: puntos a lo largo de ella, como discos
- * diminutos pegados a la manguera. Instanciados: son cientos por parcela.
- *
- * Van en 3D y no como símbolos porque un símbolo de MapLibre se dibuja sin
- * prueba de profundidad y salía ENCIMA de los árboles que lo tapan
- * (reportado con captura). Como geometría, el árbol que está delante lo
- * tapa, como a todo lo demás.
- *
  * @param {Array<[number, number]>} puntosXZ  posiciones locales en metros
  * @param {number} altura                       la de la cinta
+ * @param {number} separacionM                  entre goteros (tope de tamaño)
  */
-export function goteros(puntosXZ, altura) {
+export function goteros(puntosXZ, altura, separacionM = 0.3, tema = 'natural') {
     if (!puntosXZ.length) return null;
-    // ESFERAS, no discos tumbados: un disco a ras de suelo se escorza con la
-    // cámara inclinada y bajo el cultivo no se veía ("las goteras no se
-    // ven"). Una esfera tiene el mismo tamaño desde cualquier ángulo, y va
-    // en el aguamarina de lo mojado, no en el azul de la cinta.
-    const geo = new THREE.SphereGeometry(1, 8, 6);
-    const mat = new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, toneMapped: false });
-    const malla = new THREE.InstancedMesh(geo, mat, puntosXZ.length);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < puntosXZ.length; i++) {
-        const [x, z] = puntosXZ[i];
-        m.makeTranslation(x, altura + 0.06, z);
-        malla.setMatrixAt(i, m);
-    }
-    malla.instanceMatrix.needsUpdate = true;
-    malla.userData.tipo = 'gotero';
-    malla.userData.puntos = puntosXZ;
-    malla.userData.altura = altura;
-    return malla;
+    const n = puntosXZ.length;
+    const fases = new Float32Array(n);
+    // Fase fija por gotero (no aleatoria: se rehace igual en cada recarga).
+    for (let i = 0; i < n; i++) fases[i] = (i * 0.618034) % 1;
+
+    const geoMancha = new THREE.CircleGeometry(1, 24);
+    geoMancha.rotateX(-Math.PI / 2);
+    geoMancha.setAttribute('aFase', new THREE.InstancedBufferAttribute(fases, 1));
+    const color = new THREE.Color(RIEGO_MOJADO);
+    const matMancha = new THREE.ShaderMaterial({
+        vertexShader: VERT_MANCHA, fragmentShader: FRAG_MANCHA,
+        uniforms: { uTiempo: { value: 0 }, uCaudal: { value: 1 }, uColor: { value: color } },
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const manchas = new THREE.InstancedMesh(geoMancha, matMancha, n);
+    manchas.renderOrder = -1;
+
+    // El botón: un disco grueso, oscuro (amarillo en Endfield).
+    const geoBoton = new THREE.CylinderGeometry(1, 1, 0.7, 12);
+    const matBoton = new THREE.MeshLambertMaterial({ color: tema === 'endfield' ? '#FFE600' : '#2B2D30' });
+    const botones = new THREE.InstancedMesh(geoBoton, matBoton, n);
+
+    const pos = new Float32Array(n * 3);
+    puntosXZ.forEach(([x, z], i) => pos.set([x, altura + 0.03, z], i * 3));
+    const geoGota = new THREE.BufferGeometry();
+    geoGota.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geoGota.setAttribute('aFase', new THREE.BufferAttribute(fases, 1));
+    const matGota = new THREE.ShaderMaterial({
+        vertexShader: VERT_GOTA, fragmentShader: FRAG_GOTA,
+        uniforms: {
+            uTiempo: { value: 0 }, uCaudal: { value: 1 }, uPx: { value: 4 },
+            uCaida: { value: 0.05 }, uColor: { value: color },
+        },
+        transparent: true, depthWrite: false,
+    });
+    const gotas = new THREE.Points(geoGota, matGota);
+
+    const g = new THREE.Group();
+    for (const o of [manchas, botones, gotas]) { o.frustumCulled = false; g.add(o); }
+    g.userData.tipo = 'gotero';
+    g.userData.puntos = puntosXZ;
+    g.userData.altura = altura;
+    g.userData.separacionM = separacionM;
+    g.userData.partes = { manchas, botones, gotas };
+    g.userData.animar = (t, encendido = 1) => {
+        for (const m of [matMancha, matGota]) {
+            m.uniforms.uTiempo.value = t;
+            m.uniforms.uCaudal.value = encendido;
+        }
+    };
+    return g;
 }
 
 /**
@@ -373,19 +572,12 @@ export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null
             else p.rotation.y = Math.atan2(ojo.x - p.position.x, ojo.z - p.position.z);
         }
         if (tipo === 'gotero') {
-            // Radio del gotero: 3 cm reales, o lo que hagan falta para que
-            // se vea como un punto de MIN_PX píxeles.
-            const r = Math.max(0.03, (MIN_PX.gotero * mPorPx) / 2);
-            if (p.userData.radio !== r) {
-                p.userData.radio = r;
-                const pts = p.userData.puntos;
-                for (let i = 0; i < pts.length; i++) {
-                    m.makeTranslation(pts[i][0], p.userData.altura + 0.06 + r, pts[i][1]);
-                    m.scale(new THREE.Vector3(r, r, r));
-                    p.setMatrixAt(i, m);
-                }
-                p.instanceMatrix.needsUpdate = true;
-            }
+            ajustarGoteros(p, mPorPx, m);
+            continue;
+        }
+        if (tipo === 'aspersor' && p.userData.lote) {
+            const s = Math.min(p.userData.escalaMax, Math.max(1, (MIN_PX.aspersor * mPorPx) / p.userData.anchoM));
+            p.userData.escalar(s);
             continue;
         }
         const minPx = MIN_PX[tipo];
@@ -401,6 +593,37 @@ export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null
             }
         }
     }
+}
+
+// Tamaños de los goteros con el zoom: lo REAL (botón de 1.2 cm, mancha de
+// 15 cm), o lo que haga falta para verse — pero nunca más de lo que da la
+// separación: de lejos las manchas se tocan y se lee la franja que moja a lo
+// largo de la cinta, en vez de bolas encimadas.
+function ajustarGoteros(p, mPorPx, m) {
+    const sep = p.userData.separacionM || 0.3;
+    const rBoton = Math.min(sep * 0.3, Math.max(0.012, (MIN_PX.gotero * mPorPx) / 2));
+    const rMancha = Math.min(sep * 0.55, Math.max(0.15, (MIN_PX.mancha * mPorPx) / 2));
+    const { manchas, botones, gotas } = p.userData.partes;
+    // La gota, de 4 px (en píxeles del lienzo) y cayendo desde un poco
+    // sobre el botón; de lejos no se distingue y no se pinta.
+    gotas.material.uniforms.uPx.value = 4 * (globalThis.devicePixelRatio || 1);
+    gotas.material.uniforms.uCaida.value = rBoton * 2.5;
+    gotas.visible = mPorPx < 0.12;
+    if (p.userData.rBoton === rBoton && p.userData.rMancha === rMancha) return;
+    p.userData.rBoton = rBoton;
+    p.userData.rMancha = rMancha;
+    const h = p.userData.altura;
+    const pts = p.userData.puntos;
+    const escala = new THREE.Vector3();
+    for (let i = 0; i < pts.length; i++) {
+        const [x, z] = pts[i];
+        m.makeTranslation(x, 0.02, z).scale(escala.set(rMancha, 1, rMancha));
+        manchas.setMatrixAt(i, m);
+        m.makeTranslation(x, h + rBoton * 0.35, z).scale(escala.set(rBoton, rBoton, rBoton));
+        botones.setMatrixAt(i, m);
+    }
+    manchas.instanceMatrix.needsUpdate = true;
+    botones.instanceMatrix.needsUpdate = true;
 }
 
 /** Suelta la geometría y materiales de una pieza. Las texturas compartidas

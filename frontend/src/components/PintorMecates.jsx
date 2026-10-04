@@ -1,17 +1,23 @@
-import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { IonIcon, useIonActionSheet } from '@ionic/react';
+import { useMemo, useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
+import { IonIcon } from '@ionic/react';
 import { Hueso } from './LoadingSkeletons';
 import {
     removeCircleOutline, closeOutline, informationCircleOutline, checkmarkCircleOutline,
     cubeOutline, imageOutline, gridOutline,
     waterOutline, sunnyOutline, swapVerticalOutline, swapHorizontalOutline, appsOutline,
     arrowUndoOutline, arrowRedoOutline, compassOutline, syncOutline, shuffleOutline,
-    lockClosedOutline, lockOpenOutline,
+    lockClosedOutline, lockOpenOutline, expandOutline, contractOutline, helpCircleOutline,
+    closeCircleOutline, colorFillOutline, brushOutline, ellipsisHorizontal, bulbOutline,
 } from 'ionicons/icons';
 import maplibregl from 'maplibre-gl';
 import { BASE_LAYERS } from './mapBaseLayers';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { avisoInfo } from '../utils/avisos';
+import { useMantenerPresionado, tragarClicAlSoltar } from '../hooks/useMantenerPresionado';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { useMenuAcciones } from '../hooks/useMenuAcciones';
+import { HojaPaso } from './HojaPaso';
+import PistaFlotante from './PistaFlotante';
 import {
     celdasMecate, claveDeCelda, segmentosRejilla, microceldasBorde, hojasVisibles, subdividirCelda,
     PRESETS_PARTICION,
@@ -22,9 +28,11 @@ import {
 } from '../utils/cultivos';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import {
-    areaPoligonoM2, MECATE_M2, distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
+    areaPoligonoM2, MECATE_M2, distanciaM, textoMecates, centroDe, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
+    rangoZoomAsistente,
 } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
+import { reajustarMapa } from '../utils/mapaVivo';
 import './PintorMecates.css';
 import IconoCultivo from './IconoCultivo';
 import Pastilla from './bits/Pastilla';
@@ -126,6 +134,25 @@ function agruparPorCercania(puntos, umbralM) {
     return grupos;
 }
 
+// Paneo táctil de MapLibre, pero solo con DOS dedos o más: con uno se pinta.
+// El paneo de dos dedos se hacía a mano con `panBy`, y cada `panBy` DETIENE
+// los gestos de MapLibre en curso: medido, el giro de dos dedos no giraba
+// nada ("en pantalla completa no me deja mover ángulos"). Así MapLibre hace
+// el gesto entero —desplazar, acercar, girar e inclinar— y un dedo sigue
+// siendo el pincel. `_touchPan` es interno de MapLibre 5 (DragPanHandler);
+// sin él, se queda como antes.
+function panearConDosDedos(mapa, si) {
+    const tp = mapa?.dragPan?._touchPan;
+    if (!tp) return;
+    if (si) {
+        tp._shouldBePrevented = (toques) => toques < 2;
+        tp.enable();
+    } else {
+        delete tp._shouldBePrevented;
+        tp.disable();
+    }
+}
+
 const PintorMecates = ({
     vertices, celdas, onCambio, expandidas, onCambioExpandidas,
     // Deshacer/rehacer: `onAntesDeCambiar` es el ÚNICO punto de entrada al
@@ -154,24 +181,51 @@ const PintorMecates = ({
     // no hace falta ida y vuelta al backend: viaja igual que el resto del
     // reparto, hasta que se completa el modal y se guarda todo junto.
     onCambiarAngulo,
+    // Pantalla completa: la decide el modal (estándar en táctil, opcional en
+    // escritorio). `onAlternarCompleta` null = no hay botón (táctil).
+    completa = false,
+    onAlternarCompleta = null,
+    // Paso del riego (solo lectura): mantener presionado un cultivo elige su
+    // método, o el mismo para todos.
+    onRiegoCultivo = null,
+    onRiegoTodos = null,
+    // Lo que el paso añade al botón "Más opciones" (táctil).
+    masOpciones = null,
+    // Avisa si la rejilla se está ajustando: el asistente no deja continuar
+    // a medias (lo pintado fuera de la rejilla nueva se limpia al terminar).
+    onAjustandoRejilla = null,
+    // Recomendación del asistente cuando el usuario lleva rato sin avanzar:
+    // sustituye a la pista del paso.
+    recomendacion = null,
+    // Separación de los goteros (una sola para la parcela): `{ opciones,
+    // valor, onCambio }`. Se pregunta en el mismo menú al elegir goteo.
+    goteros = null,
 }) => {
-    const [presentActionSheet] = useIonActionSheet();
+    // En táctil (teléfono y tableta) las acciones viven en MANTENER
+    // PRESIONADO —el mecate, la tierra, un cultivo— y no en botones fijos
+    // sobre el mapa. Pedido: "casi nada de menús… volverlo nativo".
+    const { isTouch } = useBreakpoint();
+    const menu = useMenuAcciones();
     // Armado/desarmado independiente del pincel: mientras está activo, un
     // arrastre gira SOLO el ángulo de la rejilla (ver el efecto de gesto
     // más abajo) — el pincel se desarma mientras dura, mismo criterio que
     // ya separa "pintar" de "mover la cámara" en este mismo componente.
     const [ajustandoRejilla, setAjustandoRejilla] = useState(false);
-    // Mientras se ajusta la rejilla, tocar un mecate ya no lo pinta —lo toma
-    // el gesto de girar (ver el efecto más abajo)—, y antes no se decía por
-    // qué: reportado tal cual, "no es intuitivo que hay que darle al check
-    // para seguir pintando". `ultimoAvisoAjusteRef` guarda CUÁNDO (no un
-    // sí/no de una sola vez): con un simple booleano, la primera vez que se
-    // reportó esto el aviso solo llegó a salir una vez en toda la sesión y
-    // "si lo vuelvo a intentar no sale" — un vencimiento por TIEMPO se
-    // repite solo, sin depender de acertar el momento exacto en que se
-    // entra o se sale del modo. `resaltarConfirmar` señala el botón que hay
-    // que tocar para terminar (ver su JSX, más abajo).
-    const ultimoAvisoAjusteRef = useRef(0);
+    // Al pasar al paso del riego (solo lectura) el ajuste de la rejilla se
+    // termina: se quedaba puesto y el riego enseñaba la rejilla girando
+    // (reportado: "le di a continuar pero se quedó con la opción para mover
+    // la rejilla").
+    useEffect(() => {
+        if (soloLectura) Promise.resolve().then(() => setAjustandoRejilla(false));
+    }, [soloLectura]);
+    useEffect(() => {
+        onAjustandoRejilla?.(ajustandoRejilla);
+        return () => onAjustandoRejilla?.(false);
+    }, [ajustandoRejilla, onAjustandoRejilla]);
+    // Mientras se ajusta la rejilla no se pinta: arrastrar gira la rejilla.
+    // Si se intenta elegir un cultivo, se señala la ✓ que lo termina
+    // (`resaltarConfirmar`, ver su JSX) — sin aviso flotante: tapaba esa
+    // misma ✓ y salía en cada arrastre (reportado).
     const [resaltarConfirmar, setResaltarConfirmar] = useState(false);
     // Arranca SIN cultivo elegido. Preseleccionar maíz hacía que el primer
     // roce sobre el mapa pintara algo que nadie había pedido, y además quitaba
@@ -179,6 +233,36 @@ const PintorMecates = ({
     // mecates— nada más entrar. Que no haya pincel es el estado neutro correcto
     // para empezar; el rótulo de la paleta ya dice qué hacer.
     const [pincel, setPincel] = useState(null);
+    // Guía del paso (avisos, recuentos, notas) en pantalla completa: flota
+    // sobre el mapa al tocar su botón, en vez de ocupar sitio siempre.
+    const [guiaAbierta, setGuiaAbierta] = useState(false);
+    // Al entrar o salir de pantalla completa (y al montar ya en ella, que es
+    // lo normal en táctil), la parcela se reencuadra al hueco que dejan la
+    // cabecera, el pie y la paleta flotantes. Con el zoom del recuadro chico
+    // se veía diminuta; sin contar la cabecera quedaba debajo de ella.
+    const primeraVezCompletaRef = useRef(true);
+    useEffect(() => {
+        const primera = primeraVezCompletaRef.current;
+        primeraVezCompletaRef.current = false;
+        if (primera && !completa) return undefined;
+        if (!mapa || !Array.isArray(vertices) || vertices.length < 3) return undefined;
+        const t = setTimeout(() => {
+            reajustarMapa(mapa);
+            const css = getComputedStyle(mapa.getContainer());
+            const arriba = parseFloat(css.getPropertyValue('--alto-cabecera')) || 0;
+            const abajo = parseFloat(css.getPropertyValue('--alto-pie')) || 0;
+            const lngs = vertices.map((v) => v[0]);
+            const lats = vertices.map((v) => v[1]);
+            mapa.fitBounds(
+                [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                completa
+                    ? { padding: { top: arriba + 56, bottom: abajo + 120, left: 24, right: 24 }, duration: 350 }
+                    : { padding: 36, duration: 350 },
+            );
+        }, 160);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [completa]);
     // En modo VER no hay pincel posible, se elija lo que se elija.
     const pincelActivo = soloLectura ? null : pincel;
     // Catálogo de cultivos (utils/catalogos.js) — puede llegar DESPUÉS de
@@ -216,6 +300,17 @@ const PintorMecates = ({
     // AppHeader.jsx). En la práctica, al ser el MISMO mapa que el usuario
     // ya tenía a la vista, esto casi siempre se destapa de inmediato.
     const [cargando, setCargando] = useState(true);
+    // A pantalla completa el mapa no se enseña hasta el PRIMER encuadre: al
+    // editar llegaba con la cámara del mapa grande (la costa) y saltaba a la
+    // parcela un momento después (medido: ~1.4 s en la costa). Aparece ya
+    // encuadrado, con un fundido corto (PintorMecates.css). Si ya la estaba
+    // mirando (al dar de alta, el mapa enseña el trazo recién hecho), se
+    // enseña de una: ocultarlo ahí era un cuadro de fondo vacío de más.
+    const [encuadrado, setEncuadrado] = useState(() => {
+        if (!mapa?.style || !Array.isArray(vertices) || vertices.length < 3) return false;
+        const b = mapa.getBounds();
+        return vertices.every(([lng, lat]) => b.contains([lng, lat]));
+    });
     const contenedorRef = useRef(null);
     // El pincel y el reparto se leen desde los manejadores de puntero, que se
     // registran una sola vez. Con el valor capturado del render se quedarían con
@@ -227,6 +322,12 @@ const PintorMecates = ({
     // El ACTIVO, no el elegido: los manejadores de puntero leen de aquí,
     // y en modo VER tienen que ver `null` aunque haya un chip marcado.
     const pincelRef = useRef(pincelActivo);
+    // Para el menú de "mantener presionado" (se abre desde los manejadores
+    // de puntero, que no se rehacen en cada render).
+    const soloLecturaRef = useRef(soloLectura);
+    const menuDeCeldaRef = useRef(null);
+    const menuRiegoRef = useRef(null);
+    const menuDelMapaRef = useRef(null);
     // Bloquea la cámara MIENTRAS se pinta — pedido explícito: "quiero pintar
     // seguido varios mecates y la cámara se mueve". El porqué del gesto que
     // esto apaga está en `alBajar`/`alMover` más abajo: con un pincel armado,
@@ -259,6 +360,7 @@ const PintorMecates = ({
     // el puntero está ocupado moviendo o girando el mapa.
     const gestoActivoRef = useRef(false);
     useEffect(() => { pincelRef.current = pincelActivo; }, [pincelActivo]);
+    useEffect(() => { soloLecturaRef.current = soloLectura; }, [soloLectura]);
     useEffect(() => { celdasRef.current = celdas; }, [celdas]);
     useEffect(() => { onCambioRef.current = onCambio; }, [onCambio]);
     useEffect(() => { onAntesDeCambiarRef.current = onAntesDeCambiar; }, [onAntesDeCambiar]);
@@ -296,6 +398,35 @@ const PintorMecates = ({
         [celdasBase, expandidas],
     );
     const clavesValidas = useMemo(() => new Set(celdasParcela.map((c) => c.clave)), [celdasParcela]);
+    // Al TERMINAR de ajustar la rejilla, lo pintado que ya no cae en ningún
+    // mecate de la rejilla nueva se quita (y se dice cuánto). Quedaba en el
+    // reparto: se dibujaba fuera del contorno y seguía contando para el riego
+    // (reportado: "al sacarlos el programa aún los toma en cuenta").
+    const ajustabaRef = useRef(false);
+    useEffect(() => {
+        const ajustaba = ajustabaRef.current;
+        ajustabaRef.current = ajustandoRejilla;
+        if (!ajustaba || ajustandoRejilla) return;
+        const sobran = Object.keys(celdas).filter((k) => !clavesValidas.has(k));
+        if (!sobran.length) return;
+        Promise.resolve().then(() => {
+            onCambio((prev) => {
+                const resto = { ...prev };
+                sobran.forEach((k) => { delete resto[k]; });
+                return resto;
+            });
+            // Se cuentan los SEMBRADOS: los "sin usar" también se limpian,
+            // pero contarlos inflaba el aviso (salía "390 mecates").
+            const sembrados = sobran.filter((k) => celdas[k] !== SIN_USAR).length;
+            if (sembrados) {
+                avisoInfo(sembrados === 1
+                    ? '1 mecate sembrado quedó fuera de la rejilla nueva y se quitó.'
+                    : `${sembrados} mecates sembrados quedaron fuera de la rejilla nueva y se quitaron.`);
+            }
+        });
+        // Solo al cambiar el modo: lo demás se lee tal cual está en ese momento.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ajustandoRejilla]);
     const porClave = useMemo(
         () => new Map(celdasParcela.map((c) => [c.clave, c])),
         [celdasParcela],
@@ -410,6 +541,40 @@ const PintorMecates = ({
         onCambio(resto);
     };
 
+    // ── Mantener presionado un cultivo de la paleta: sus acciones ───────
+    // Llenar de golpe lo que falta, o quitarlo de todos sus mecates — lo que
+    // con el dedo costaba decenas de toques en una parcela grande.
+    const accionesCultivo = useMantenerPresionado((valor, ancla) => {
+        if (soloLectura) return;
+        const o = opciones.find((x) => x.valor === valor);
+        if (!o) return;
+        const libres = celdasParcela.filter((c) => celdas[c.clave] == null).map((c) => c.clave);
+        const suyos = Object.values(celdas).filter((v) => v === valor).length;
+        const n = (k) => `${k} mecate${k === 1 ? '' : 's'}`;
+        menu.abrir(ancla, {
+            titulo: o.etiqueta,
+            subtitulo: suyos ? `En ${n(suyos)}` : 'Todavía en ningún mecate',
+            acciones: [
+                { texto: pincel === valor ? 'Soltar este cultivo' : `Pintar con ${o.etiqueta}`, icono: brushOutline, alElegir: () => setPincel(pincel === valor ? null : valor) },
+                ...(libres.length ? [{
+                    texto: `Llenar los ${n(libres.length)} sin repartir`,
+                    icono: colorFillOutline,
+                    alElegir: () => {
+                        onAntesDeCambiar?.();
+                        onCambio({ ...celdas, ...Object.fromEntries(libres.map((k) => [k, valor])) });
+                        avisoInfo(`${n(libres.length)} con ${o.etiqueta}.`);
+                    },
+                }] : []),
+                ...(suyos ? [{
+                    texto: `Quitarlo de sus ${n(suyos)}`,
+                    icono: closeCircleOutline,
+                    peligro: true,
+                    alElegir: () => borrarGrupo(valor),
+                }] : []),
+            ],
+        });
+    });
+
     // ── Partir un mecate en micromecates ────────────────────────────────────
     //
     // No hay un gesto aparte de "seleccionar": la última celda que el pincel
@@ -430,15 +595,17 @@ const PintorMecates = ({
     // 5×5 m (PROFUNDIDAD_MAX_EXPANDIR, mismo criterio que el relleno de borde
     // en rejillaMecates.js): "16 en cuadrícula" gasta 2 niveles de golpe, así
     // que solo se ofrece a profundidad 0.
-    const profundidadFijada = celdaFijada != null ? profundidadDeClave(celdaFijada) : null;
-    const presetsDisponibles = (celdaFijada != null && clavesValidas.has(celdaFijada))
-        ? [
-            ...PRESETS_PARTICION.filter((p) => profundidadFijada + p.niveles <= PROFUNDIDAD_MAX_EXPANDIR),
-            ...(profundidadFijada + 2 <= PROFUNDIDAD_MAX_EXPANDIR
+    const presetsPara = (clave) => {
+        if (clave == null || !clavesValidas.has(clave)) return [];
+        const prof = profundidadDeClave(clave);
+        return [
+            ...PRESETS_PARTICION.filter((p) => prof + p.niveles <= PROFUNDIDAD_MAX_EXPANDIR),
+            ...(prof + 2 <= PROFUNDIDAD_MAX_EXPANDIR
                 ? [{ tipo: 'dieciseisavos', etiqueta: 'En 16 (cuadrícula)', niveles: 2 }]
                 : []),
-        ]
-        : [];
+        ];
+    };
+    const presetsDisponibles = presetsPara(celdaFijada);
     const puedeExpandirse = presetsDisponibles.length > 0;
 
     // ── Medidas del mecate señalado ─────────────────────────────────────────
@@ -526,6 +693,10 @@ const PintorMecates = ({
                 const cy = grupo.reduce((a, p) => a + p.lat, 0) / grupo.length;
                 anclas.push({
                     cultivo: nombreCultivo,
+                    // Cuánto mide ESTE parche (la insignia lo dice: "Calabaza
+                    // · 2 mecates"; pedido). Por área, no por cuadros: los
+                    // micromecates de borde no miden un mecate entero.
+                    areaM2: grupo.reduce((a, p) => a + p.lado * p.lado, 0),
                     lngLat: [cx, cy],
                     cultivoId: cultivoPorNombre(nombreCultivo)?.id ?? null,
                     // Clave estable por PARCHE, no solo por cultivo: dos
@@ -590,6 +761,20 @@ const PintorMecates = ({
         mapa.on('move', situar);
         return () => mapa.off('move', situar);
     }, [mapa, anclasCultivo]);
+    // Las insignias de la orilla no se cortan contra el borde de la pantalla
+    // (con la cuenta de mecates son más anchas): se corren hacia dentro lo
+    // justo. Antes de pintar, tras cada recolocación.
+    useLayoutEffect(() => {
+        const caja = contenedorRef.current;
+        if (!caja) return;
+        const ancho = caja.clientWidth;
+        for (const el of caja.querySelectorAll('.pintor__cultivo-chip, .pintor__riego-chip')) {
+            const mitad = el.offsetWidth / 2;
+            const x = parseFloat(el.style.left) || 0;
+            const dentro = Math.min(Math.max(x, mitad + 8), ancho - mitad - 8);
+            if (dentro !== x) el.style.left = `${dentro}px`;
+        }
+    });
 
     // Dónde cae en pantalla el mecate señalado. Es lo que permite que la ficha
     // de medidas flote SOBRE él —como el indicador de "objeto interactivo" de
@@ -735,13 +920,13 @@ const PintorMecates = ({
         };
     }, [mapa, pincel, celdaEnPunto]);
 
-    const expandirCelda = (tipo) => {
-        if (!celdaFijada || !onCambioExpandidas) return;
-        const celda = porClave.get(celdaFijada);
+    const expandirCelda = (tipo, clave = celdaFijada) => {
+        if (!clave || !onCambioExpandidas) return;
+        const celda = porClave.get(clave);
         if (!celda) return;
         onAntesDeCambiar?.();
 
-        const cultivoPadre = celdas[celdaFijada];
+        const cultivoPadre = celdas[clave];
         const nuevasExpandidas = { ...expandidas };
         const nuevasCeldas = cultivoPadre != null ? { ...celdas } : null;
 
@@ -788,20 +973,179 @@ const PintorMecates = ({
         setUltimaCelda(foco);
     };
 
-    const abrirMenuPartir = () => {
+    const menuPartir = (clave) => ({
+        titulo: 'Partir este mecate',
+        acciones: presetsPara(clave).map((p) => ({
+            texto: p.etiqueta,
+            icono: ICONO_PRESET[p.tipo],
+            alElegir: () => expandirCelda(p.tipo, clave),
+        })),
+    });
+    const abrirMenuPartir = (ev) => {
         if (!puedeExpandirse) return;
-        presentActionSheet({
-            header: 'Partir este mecate',
-            buttons: [
-                ...presetsDisponibles.map((p) => ({
-                    text: p.etiqueta,
-                    icon: ICONO_PRESET[p.tipo],
-                    handler: () => expandirCelda(p.tipo),
-                })),
-                { text: 'Cancelar', role: 'cancel' },
+        menu.abrir(ev.currentTarget, menuPartir(celdaFijada));
+    };
+
+    // ── Mantener presionado un MECATE (táctil): todo lo que se le hace ──
+    //
+    // Antes eran un action sheet de cultivos y dos botones flotantes
+    // ("Quitar", "Partir") que aparecían sobre el mapa al tocar un mecate.
+    // Ahora es un solo menú junto al dedo: el cultivo (fichas), partirlo y
+    // quitarle el cultivo.
+    const redondoM = (v) => (Number.isInteger(v) ? v : Number(v.toFixed(1)));
+    const menuDeCelda = (clave, x, y) => {
+        const celda = porClave.get(clave);
+        if (!celda) return;
+        const actual = celdas[clave];
+        const { esquinas } = celda;
+        const medidas = `${redondoM(distanciaM(esquinas[0], esquinas[1]))} × ${redondoM(distanciaM(esquinas[0], esquinas[3]))} m`;
+        const partir = menuPartir(clave);
+        // Resaltado mientras el menú está abierto (dice de cuál se habla) y
+        // suelto al cerrarlo: quedaba marcado sin motivo.
+        const soltar = () => { fijadaRef.current = null; setCeldaFijada(null); setUltimaCelda(null); };
+        menu.abrir({ x, y }, {
+            titulo: 'Este mecate',
+            subtitulo: `${medidas} · ${actual === SIN_USAR ? 'sin usar' : actual ?? 'sin cultivo'}`,
+            fichas: opciones.map((o) => ({
+                clave: o.valor,
+                etiqueta: o.etiqueta,
+                activa: o.valor === actual,
+                icono: <span className="pintor__muestra" style={{ background: o.color }} aria-hidden="true" />,
+                alElegir: () => {
+                    if (celdas[clave] === o.valor) return;
+                    onAntesDeCambiar?.();
+                    onCambio((prev) => (prev[clave] === o.valor ? prev : { ...prev, [clave]: o.valor }));
+                },
+            })),
+            acciones: [
+                ...(partir.acciones.length ? [{ texto: 'Partir este mecate', icono: gridOutline, submenu: partir }] : []),
+                ...(actual != null ? [{
+                    texto: 'Quitarle el cultivo',
+                    icono: closeCircleOutline,
+                    peligro: true,
+                    alElegir: () => {
+                        onAntesDeCambiar?.();
+                        onCambio((prev) => {
+                            const resto = { ...prev };
+                            delete resto[clave];
+                            return resto;
+                        });
+                    },
+                }] : []),
+            ],
+        }, soltar);
+    };
+
+    // Mantener presionada la TIERRA (fuera de los mecates, táctil): lo que en
+    // escritorio son botones de la barra de arriba.
+    const menuDelMapa = (x, y) => {
+        menu.abrir({ x, y }, {
+            titulo: 'El mapa',
+            acciones: [
+                baseLayerActual === BASE_LAYERS.CIUDAD3D
+                    ? { texto: 'Ver la foto satelital', icono: imageOutline, alElegir: () => onCambiarBaseLayer?.(BASE_LAYERS.SATELITE) }
+                    : { texto: 'Ver los edificios 3D', icono: cubeOutline, desactivada: ciudad3dCaida, alElegir: () => onCambiarBaseLayer?.(BASE_LAYERS.CIUDAD3D) },
+                { texto: 'Ajustar el ángulo de la rejilla', icono: compassOutline, alElegir: () => { setPincel(null); setAjustandoRejilla(true); } },
             ],
         });
     };
+    // Los manejadores de puntero (efecto de abajo) no se rehacen en cada
+    // render: leen la versión al día por ref.
+    // Paso del riego: mantener presionado un cultivo → su método (fichas) o
+    // "regar todos igual" (pedido: un gesto para que todos compartan el
+    // mismo método).
+    const menuRiego = (clave, x, y) => {
+        const nombre = celdas[clave];
+        if (!onRiegoCultivo) return;
+        if (!nombre || nombre === SIN_USAR) {
+            // Sin cultivo no hay riego que elegir; se dice, en vez de que el
+            // gesto no haga nada.
+            menu.abrir({ x, y }, { titulo: 'Mecate sin sembrar', subtitulo: 'No se riega: aquí no hay cultivo.' });
+            return;
+        }
+        const cultivo = cultivoPorNombre(nombre);
+        if (!cultivo) return;
+        const actual = riegoPorCultivo?.[cultivo.id] ?? metodoParcelaId;
+        // Goteo pide un dato más: cada cuánto trae goteros la manguera. Se
+        // pregunta AHÍ MISMO, en el mismo sitio, al elegir goteo (pedido:
+        // "no tener que abrir el modal"), y vale para todos los cultivos.
+        const hayGoteros = Boolean(goteros?.opciones?.length);
+        // "Cada 20 cm": la medida dice más que el nombre ("Goteros juntos").
+        const cm = (o) => `cada ${Math.round(o.separacion_m * 100)} cm`;
+        const elegidoGotero = goteros?.opciones?.find((o) => o.id === goteros.valor);
+        const nombreGotero = elegidoGotero ? cm(elegidoGotero) : null;
+        const menuGoteros = () => ({
+            titulo: 'Goteros de la manguera',
+            subtitulo: 'Cada cuánto trae goteros. Vale para todos los cultivos con goteo.',
+            fichas: [
+                ...goteros.opciones.map((o) => ({
+                    clave: String(o.id),
+                    etiqueta: `${o.nombre} · ${cm(o)}`,
+                    activa: goteros.valor === o.id,
+                    alElegir: () => goteros.onCambio(o.id),
+                })),
+                { clave: 'nolose', etiqueta: 'Todavía no lo sé', activa: goteros.valor == null, alElegir: () => goteros.onCambio(null) },
+            ],
+        });
+        const siGoteoPreguntar = (m) => {
+            if (m.clave === 'goteo' && hayGoteros) menu.abrir({ x, y }, menuGoteros());
+        };
+        const conGoteo = metodosRiego.find((m) => m.id === actual)?.clave === 'goteo';
+        menu.abrir({ x, y }, {
+            titulo: `Riego de ${nombre}`,
+            subtitulo: metodosRiego.find((m) => m.id === actual)?.nombre ?? 'Sin elegir',
+            fichas: metodosRiego.map((m) => ({
+                clave: String(m.id),
+                etiqueta: m.nombre,
+                activa: m.id === actual,
+                icono: <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} aria-hidden="true" />,
+                alElegir: () => { onRiegoCultivo(cultivo.id, m.id); siGoteoPreguntar(m); },
+            })),
+            acciones: [
+                ...(conGoteo && hayGoteros ? [{
+                    texto: nombreGotero ? `Goteros: ${nombreGotero}` : 'Cada cuánto trae goteros',
+                    icono: waterOutline,
+                    submenu: menuGoteros(),
+                }] : []),
+                ...(onRiegoTodos ? [{
+                texto: 'Regar todos los cultivos igual',
+                icono: appsOutline,
+                submenu: {
+                    titulo: 'Todos los cultivos con…',
+                    fichas: metodosRiego.map((m) => ({
+                        clave: String(m.id),
+                        etiqueta: m.nombre,
+                        icono: <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} aria-hidden="true" />,
+                        alElegir: () => { onRiegoTodos(m.id); siGoteoPreguntar(m); },
+                    })),
+                },
+            }] : []),
+            ],
+        });
+    };
+    // "Más opciones" (táctil): la guía y lo que en escritorio son botones
+    // sueltos, en un solo menú (pedido: "el tutorial debe salir como botón
+    // de más opciones").
+    const abrirMasOpciones = (ev) => {
+        menu.abrir(ev.currentTarget, {
+            titulo: 'Más opciones',
+            acciones: [
+                ...(masOpciones ?? []),
+                ...(soloLectura ? [] : [
+                    baseLayerActual === BASE_LAYERS.CIUDAD3D
+                        ? { texto: 'Ver la foto satelital', icono: imageOutline, alElegir: () => onCambiarBaseLayer?.(BASE_LAYERS.SATELITE) }
+                        : { texto: 'Ver los edificios 3D', icono: cubeOutline, desactivada: ciudad3dCaida, alElegir: () => onCambiarBaseLayer?.(BASE_LAYERS.CIUDAD3D) },
+                    { texto: 'Ajustar el ángulo de la rejilla', icono: compassOutline, alElegir: () => { setPincel(null); setAjustandoRejilla(true); } },
+                ]),
+                { texto: 'Cómo se usa este paso', icono: helpCircleOutline, alElegir: () => setGuiaAbierta(true) },
+            ],
+        });
+    };
+    useEffect(() => {
+        menuDeCeldaRef.current = menuDeCelda;
+        menuDelMapaRef.current = menuDelMapa;
+        menuRiegoRef.current = menuRiego;
+    });
 
     // Franja del borde que ni el mecate completo NI los micromecates llegan a
     // cubrir — antes esto era simplemente "área muerta" sin forma de
@@ -890,6 +1234,53 @@ const PintorMecates = ({
         const UMBRAL_MS = 280;
         const UMBRAL_PX = 6;
         let gesto = null; // { modo, pointerId, x0, y0, xUlt, yUlt, temporizador }
+
+        // ── TÁCTIL: un dedo pinta, dos mueven, mantener abre acciones ───────
+        //
+        // Reportado en móvil: "el reparto de cultivo es un desastre". Con el
+        // dedo había que MANTENER QUIETO 280 ms para mover el mapa (nadie lo
+        // adivina) y cualquier intento de desplazarse pintaba; con dos dedos
+        // solo se acercaba, no se movía (el paneo es manual, `dragPan` está
+        // apagado). Ahora, como en las apps de dibujo y los editores de mapas
+        // de hoy: UN dedo pinta al instante, DOS dedos desplazan (el punto
+        // medio, a mano) mientras MapLibre acerca y gira, y MANTENER un
+        // mecate abre sus acciones. El ratón sigue como estaba.
+        const toques = new Map(); // pointerId → { x, y }
+        let dosDedos = null;      // punto medio anterior mientras hay dos
+        // El segundo dedo casi nunca llega a la vez que el primero: hasta
+        // esto, un arrastre de un dedo aún no pinta (si no, cada gesto de
+        // dos dedos dejaba un mecate pintado al empezar).
+        const ESPERA_SEGUNDO_DEDO_MS = 90;
+        const MANTENER_MENU_MS = 450;
+        const medioDeToques = () => {
+            let x = 0; let y = 0;
+            for (const p of toques.values()) { x += p.x; y += p.y; }
+            return { x: x / toques.size, y: y / toques.size };
+        };
+        // El clic que el navegador sintetiza al soltar caería sobre el menú
+        // recién abierto (y lo cerraría): se traga (useMantenerPresionado).
+        const abrirAccionesCelda = (clave, x, y) => {
+            if (soloLecturaRef.current) {
+                // Paso del riego: el menú es el del riego de ese cultivo.
+                if (!menuRiegoRef.current) return;
+                navigator.vibrate?.(8);
+                tragarClicAlSoltar();
+                menuRiegoRef.current(clave, x, y);
+                return;
+            }
+            navigator.vibrate?.(8);
+            tragarClicAlSoltar();
+            fijadaRef.current = clave;
+            setCeldaFijada(clave);
+            setUltimaCelda(clave);
+            menuDeCeldaRef.current?.(clave, x, y);
+        };
+        const abrirMenuDelMapa = (x, y) => {
+            if (soloLecturaRef.current) return;
+            navigator.vibrate?.(8);
+            tragarClicAlSoltar();
+            menuDelMapaRef.current?.(x, y);
+        };
 
         // `fijar = false`: lo usa el ARRASTRE de pintado (ver `alMover`, los
         // dos sitios que llaman con esto en `false`) — mientras se pinta un
@@ -992,6 +1383,17 @@ const PintorMecates = ({
         };
 
         const alBajar = (ev) => {
+            if (ev.pointerType === 'touch') {
+                toques.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+                if (toques.size >= 2) {
+                    // Segundo dedo: cámara. Nada se pintó todavía (ver
+                    // ESPERA_SEGUNDO_DEDO_MS), así que no hay que deshacer.
+                    soltarGesto();
+                    dosDedos = medioDeToques();
+                    lienzo.classList.add('pintor__lienzo--moviendo');
+                    return;
+                }
+            }
             // Nuevo gesto de puntero: todavía no pintó nada, así que el
             // próximo `pintarEn` que sí mute algo tiene que abrir un paso de
             // deshacer nuevo (ver `trazoIniciadoRef`).
@@ -1065,6 +1467,16 @@ const PintorMecates = ({
             if (celdaEnPunto(ev.clientX, ev.clientY) === null) {
                 gesto.modo = 'mover';
                 lienzo.classList.add('pintor__lienzo--moviendo');
+                // Con el dedo, sostener QUIETO en la tierra abre lo del mapa
+                // (vista, rejilla): en táctil no hay barra de botones.
+                if (ev.pointerType === 'touch') {
+                    gesto.temporizador = setTimeout(() => {
+                        if (!gesto || Math.hypot(gesto.xUlt - gesto.x0, gesto.yUlt - gesto.y0) > UMBRAL_PX) return;
+                        const { x0, y0 } = gesto;
+                        soltarGesto();
+                        abrirMenuDelMapa(x0, y0);
+                    }, MANTENER_MENU_MS);
+                }
                 return;
             }
 
@@ -1110,6 +1522,20 @@ const PintorMecates = ({
             // Reportado tal cual: "no sirve el candado en ningún caso,
             // mouse o touch" — el hueco de verdad estaba en `alMover` (ver
             // ahí), pero este chequeo quedaba corto para lo mismo.
+            // Con el dedo, sostener ya no es "mover" (eso lo hacen dos
+            // dedos): abre las acciones del mecate.
+            if (ev.pointerType === 'touch') {
+                gesto.tactil = true;
+                gesto.t0 = performance.now();
+                gesto.temporizador = setTimeout(() => {
+                    if (gesto?.modo !== 'indeciso') return;
+                    const { x0, y0 } = gesto;
+                    const clave = celdaEnPunto(x0, y0);
+                    soltarGesto();
+                    if (clave !== null) abrirAccionesCelda(clave, x0, y0);
+                }, MANTENER_MENU_MS);
+                return;
+            }
             if (camaraBloqueadaRef.current) return;
             gesto.temporizador = setTimeout(() => {
                 if (gesto?.modo === 'indeciso') {
@@ -1120,11 +1546,21 @@ const PintorMecates = ({
         };
 
         const alMover = (ev) => {
+            if (ev.pointerType === 'touch' && toques.has(ev.pointerId)) {
+                toques.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+                // Dos dedos: la cámara es de MapLibre (`panearConDosDedos`);
+                // aquí solo se evita pintar.
+                if (dosDedos) return;
+            }
             if (!gesto || ev.pointerId !== gesto.pointerId) return;
             if (gesto.modo === 'indeciso') {
                 const dx = ev.clientX - gesto.x0;
                 const dy = ev.clientY - gesto.y0;
                 if (Math.hypot(dx, dy) <= UMBRAL_PX) return; // quieto: sigue indeciso
+                // Un dedo con pincel: se espera un instante por si llega el
+                // segundo (entonces es cámara y no se pinta nada).
+                if (gesto.tactil && pincelRef.current !== null
+                    && performance.now() - gesto.t0 < ESPERA_SEGUNDO_DEDO_MS) return;
                 clearTimeout(gesto.temporizador);
 
                 // Sin pincel, un arrastre solo puede ser MOVER: no hay nada que
@@ -1168,6 +1604,9 @@ const PintorMecates = ({
                 // es pintar. `fijar: false` — ver el porqué largo junto a
                 // `pintarEn`: un TRAZO no fija mecates uno por uno.
                 gesto.modo = 'pintar';
+                // Lo recorrido durante la espera del segundo dedo no se
+                // pierde: se pinta también el mecate donde se apoyó.
+                if (gesto.tactil) pintarEn({ clientX: gesto.x0, clientY: gesto.y0 }, { fijar: false });
                 pintarEn(ev, { fijar: false });
                 return;
             }
@@ -1181,6 +1620,14 @@ const PintorMecates = ({
         };
 
         const alSubir = (ev) => {
+            if (ev.pointerType === 'touch' && toques.delete(ev.pointerId) && dosDedos) {
+                // El dedo que quede no empieza nada nuevo hasta levantarse.
+                if (toques.size < 2) {
+                    dosDedos = null;
+                    lienzo.classList.remove('pintor__lienzo--moviendo');
+                }
+                return;
+            }
             if (!gesto || ev.pointerId !== gesto.pointerId) return;
             clearTimeout(gesto.temporizador);
             // Un toque QUIETO pinta esa celda (o suelta la selección, si fue
@@ -1309,16 +1756,11 @@ const PintorMecates = ({
             const rect = lienzo.getBoundingClientRect();
             const { lng, lat } = mapa.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
             if (!pointInRing(lng, lat, vertices)) return;
-            // Ver el porqué junto a `ultimoAvisoAjusteRef`, arriba. 5 s: ni
-            // en cada toque de una misma sesión de arrastre (sería spam),
-            // ni una única vez en toda la pantalla (que fue lo reportado).
-            const AVISO_COOLDOWN_MS = 5000;
-            if (Date.now() - ultimoAvisoAjusteRef.current > AVISO_COOLDOWN_MS) {
-                ultimoAvisoAjusteRef.current = Date.now();
-                avisoInfo('Termina de ajustar la rejilla para poder seguir pintando.');
-                setResaltarConfirmar(true);
-                setTimeout(() => setResaltarConfirmar(false), 1800);
-            }
+            // Aquí NO se avisa nada: arrastrar es justo girar la rejilla, lo
+            // que se vino a hacer. El aviso salía en cada arrastre y, arriba,
+            // tapaba la ✓ que lo termina (reportado). Se avisa solo si se
+            // intenta PINTAR mientras tanto (paleta, más abajo); la pista
+            // del paso ya dice cómo terminar.
             lienzo.setPointerCapture?.(ev.pointerId);
             gestoActivoRef.current = true;
             const centro = centroDe(vertices);
@@ -1357,7 +1799,11 @@ const PintorMecates = ({
         window.addEventListener('pointercancel', alSoltar, true);
 
         return () => {
-            mapa.dragPan.enable();
+            // Vuelve al estado del PINTOR, no a `dragPan` entero: encenderlo
+            // aquí hacía que, tras ajustar la rejilla, un dedo moviera el
+            // mapa en vez de pintar.
+            mapa.dragPan.disable();
+            panearConDosDedos(mapa, !camaraBloqueadaRef.current);
             lienzo.removeEventListener('pointerdown', alBajar);
             lienzo.removeEventListener('pointermove', alMover);
             window.removeEventListener('pointerup', alSoltar, true);
@@ -1379,11 +1825,11 @@ const PintorMecates = ({
         if (!mapa) return;
         const caja = contenedorRef.current;
         if (!caja) return;
-        const ro = new ResizeObserver(() => mapa.resize());
+        const ro = new ResizeObserver(() => reajustarMapa(mapa));
         ro.observe(caja);
         // Una pasada de entrada: si el observer llega tarde, el mapa ya nació
         // con la medida mala y nadie la corregiría.
-        mapa.resize();
+        reajustarMapa(mapa);
         return () => ro.disconnect();
     }, [mapa]);
 
@@ -1438,7 +1884,17 @@ const PintorMecates = ({
         // usuario gire el aparato a mitad del reparto.
         let configurado = false;
         const zoomMinAntes = mapa.getMinZoom();
+        // Inclinar con dos dedos (`touchPitch`): se devuelve COMO ESTABA. En
+        // el mapa grande viene encendido (es el valor por defecto de
+        // MapLibre); apagarlo "porque venía apagado" lo dejaba muerto para
+        // siempre tras dimensionar (reportado).
+        const touchPitchAntes = mapa.touchPitch.isEnabled();
         const zoomMaxAntes = mapa.getMaxZoom();
+        // Cenital mientras se reparte: al EDITAR llegaba la cámara del mapa
+        // grande (55° de inclinación), los mecates salían escorzados y
+        // pintarlos con el dedo era imposible. Se bloquea la inclinación y
+        // se devuelve al salir (como el zoom).
+        const pitchMaxAntes = mapa.getMaxPitch();
 
         const configurar = () => {
             if (cancelado) return;
@@ -1480,6 +1936,7 @@ const PintorMecates = ({
             // por otro camino.
             if (!Array.isArray(vertices) || vertices.length < 3) return;
             configurado = true;
+            requestAnimationFrame(() => { if (!cancelado) setEncuadrado(true); });
             // El portal (MapView.jsx::portalDestino) puede tardar un par de
             // cuadros en terminar de mover el lienzo Y redimensionarlo al
             // tamaño final del recuadro — `fitBounds` calcula el zoom en
@@ -1487,12 +1944,15 @@ const PintorMecates = ({
             // antes de tiempo saldría con el tamaño viejo (página completa)
             // en vez del recuadro chico del pintor. Se fuerza un resize
             // aquí mismo, por si acaso, antes de encuadrar.
-            mapa.resize();
+            reajustarMapa(mapa);
 
             // Encuadre al polígono con margen: el alta se abre viendo la
             // parcela entera, no donde estuviera mirando el mapa principal.
             const lngs = vertices.map((v) => v[0]);
             const lats = vertices.map((v) => v[1]);
+            // Cenital al entrar (al editar llegaba la cámara del mapa grande a
+            // 55°), pero se PUEDE inclinar con dos dedos: pedido.
+            mapa.jumpTo({ pitch: 0 });
             mapa.fitBounds(
                 [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
                 { padding: 36, duration: 0, maxZoom: 20 },
@@ -1522,10 +1982,16 @@ const PintorMecates = ({
             // camino el zoom saliera no finito, se deja el rango como
             // estaba en vez de encerrar el mapa. Un rango de más es una
             // molestia; un rango invertido lo deja inservible.
+            //
+            // 2026-09-30: el mismo rango en repartir, riego y pozo
+            // (`rangoZoomAsistente`, utils/mecates.js), pedido explícito tras
+            // probarlo en móvil — con la cámara cenital la parcela ya no se
+            // pierde entre las vecinas al alejar 2 niveles.
             const zoomIdeal = mapa.getZoom();
             if (Number.isFinite(zoomIdeal)) {
-                mapa.setMinZoom(Math.max(10, zoomIdeal - 0.75));
-                mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+                const rango = rangoZoomAsistente(zoomIdeal, mapa.getCenter().lat);
+                mapa.setMinZoom(rango.min);
+                mapa.setMaxZoom(rango.max);
             }
 
             // `dragPan` de MapLibre se queda APAGADO siempre: el paneo lo
@@ -1550,6 +2016,7 @@ const PintorMecates = ({
             // chequeo los volvería a encender por su cuenta, pisando el
             // candado si ya estaba puesto.
             mapa.dragPan.disable();
+            panearConDosDedos(mapa, !camaraBloqueadaRef.current);
             // Dos dedos arrastrando en vertical = INCLINAR la cámara.
             //
             // `touchZoomRotate` cubre pellizco y giro, pero NO el ángulo: ese
@@ -1662,6 +2129,9 @@ const PintorMecates = ({
         // de verdad importa— hasta que consiga encuadrar una vez.
         let id2 = null;
         const id1 = requestAnimationFrame(() => { id2 = requestAnimationFrame(configurar); });
+        // Techo: si el encuadre no llega (sin tamaño, sin vértices), el mapa
+        // se enseña igual — nunca oculto para siempre.
+        const tope = setTimeout(() => setEncuadrado(true), 1500);
 
         const caja = mapa.getContainer();
         const ro = caja ? new ResizeObserver(() => {
@@ -1672,6 +2142,7 @@ const PintorMecates = ({
         return () => {
             cancelado = true;
             ro?.disconnect();
+            clearTimeout(tope);
             cancelAnimationFrame(id1);
             if (id2 != null) cancelAnimationFrame(id2);
             // Devolver el mapa TAL COMO estaba — sobrevive a este componente,
@@ -1679,17 +2150,16 @@ const PintorMecates = ({
             // Incondicional y no solo "si no estaba bloqueada": si se sale
             // del pintor con el candado puesto, el mapa grande no puede
             // quedarse sin poder girar/inclinar por un modo que ya cerró.
+            panearConDosDedos(mapa, false);
             mapa.dragPan.enable();
             mapa.dragRotate.enable();
             mapa.touchZoomRotate.enable();
             mapa.keyboard.enable();
-            // `touchPitch` NO se enciende aquí: venía apagado antes de que
-            // este componente lo prendiera (ver el comentario de arriba,
-            // junto a `mapa.touchPitch.enable()`), así que "como estaba" es
-            // apagado, no encendido.
-            mapa.touchPitch.disable();
+            if (touchPitchAntes) mapa.touchPitch.enable();
+            else mapa.touchPitch.disable();
             mapa.setMinZoom(zoomMinAntes);
             mapa.setMaxZoom(zoomMaxAntes);
+            mapa.setMaxPitch(pitchMaxAntes);
         };
     }, [mapa, vertices]);
 
@@ -1714,6 +2184,7 @@ const PintorMecates = ({
             mapa.touchPitch.enable();
             mapa.keyboard.enable();
         }
+        panearConDosDedos(mapa, !camaraBloqueada);
         // Sin cleanup propio: si este componente se desmonta con el
         // candado puesto, el cleanup del efecto de "configurar" (arriba)
         // ya los vuelve a encender incondicionalmente.
@@ -1740,7 +2211,13 @@ const PintorMecates = ({
     // regresando a una opción donde no lo dejé". Declarándolo AQUÍ, su
     // limpieza corre SEGUNDA — minZoom/maxZoom ya están restaurados cuando
     // `jumpTo` por fin se llama, así que no hay nada que los recorte.
-    useEffect(() => {
+    // (Hoy, además, MapPage devuelve la cámara un cuadro después y repone
+    // él mismo el rango de zoom: el orden ya no es frágil.)
+    //
+    // `useLayoutEffect`: el lienzo llega ANTES de pintar. Con `useEffect`
+    // se pintaba un cuadro del paso sin mapa (el "fondo del modal" que
+    // parpadeaba antes de la pantalla completa).
+    useLayoutEffect(() => {
         const nodo = contenedorRef.current;
         if (!nodo || !onPintorMontado) return undefined;
         onPintorMontado(nodo);
@@ -1748,258 +2225,105 @@ const PintorMecates = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    return (
-        <div className="pintor">
-            {/* El lienzo del mapa PRINCIPAL aparece aquí dentro, vía React
-                Portal (ver MapView.jsx::portalDestino) — este `<div>` es el
-                nodo que se pasa a `onPintorMontado`. Ya no hay ningún
-                <MapView> propio que montar. */}
-            <div className="pintor__mapa" ref={contenedorRef}>
-                {cargando && (
-                    <div className="pintor__cargando" aria-hidden="true">
-                        <LatticeLoader label="Cargando" />
-                    </div>
-                )}
-
-                {/* Fila de controles flotantes arriba a la izquierda: capa y
-                    deshacer/rehacer. Un solo contenedor en vez de botones
-                    sueltos cada uno con su propia posición absoluta — así se
-                    acomodan en fila sin tener que calcular offsets a mano
-                    por cada uno. */}
-                {!soloLectura && (
-                    <div className="pintor__controles-capa">
-                        {/* Alternar entre la base vectorial (edificios reales,
-                            la que usa el mapa principal) y la foto satelital
-                            "legacy". Pasa por `onCambiarBaseLayer`: es el
-                            ÚNICO estado de `baseLayer` que existe ahora (el de
-                            MapPage.jsx), no uno propio de este componente —
-                            así el mapa principal, al devolvérselo, queda con
-                            la capa que tenía ANTES de entrar aquí (MapPage.jsx
-                            la restaura al salir). */}
-                        <button
-                            type="button"
-                            className="pintor__control pintor__control--capa"
-                            aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
-                            aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
-                            // Ir A Ciudad 3D es lo único que se bloquea —salir
-                            // de ahí (hacia satélite) siempre es seguro, no
-                            // depende de estos datos.
-                            disabled={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida}
-                            title={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida
-                                ? 'No disponible: el servidor no tiene estos datos ahora mismo'
-                                : undefined}
-                            onClick={() => {
-                                if (baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida) return;
-                                onCambiarBaseLayer?.(
-                                    baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
-                                );
-                            }}
-                        >
-                            <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
-                        </button>
-
-                        {/* Bloquea la cámara mientras se pinta — pedido
-                            explícito: "quiero pintar seguido varios mecates
-                            y la cámara se mueve". Ver `camaraBloqueadaRef`
-                            junto a su declaración para el porqué del gesto
-                            que esto apaga. Sin este control no había forma
-                            de decírselo a la app; solo se podía tropezar
-                            con el umbral de "sostener quieto" sin saber que
-                            existía. */}
-                        <button
-                            type="button"
-                            className="pintor__control pintor__control--capa"
-                            aria-pressed={camaraBloqueada}
-                            aria-label={camaraBloqueada
-                                ? 'Cámara bloqueada mientras pintas. Toca para poder arrastrar el mapa'
-                                : 'Bloquear la cámara mientras pintas'}
-                            onClick={() => setCamaraBloqueada((b) => !b)}
-                        >
-                            <IonIcon icon={camaraBloqueada ? lockClosedOutline : lockOpenOutline} aria-hidden="true" />
-                        </button>
-
-                        {/* Deshacer/rehacer: acotados al REPARTO (pintar,
-                            partir, borrar) — no al resto del formulario. El
-                            historial vive en NuevaParcelaModal.jsx; este
-                            componente solo pide "guarda esto antes de mutar"
-                            (`onAntesDeCambiar`, ver cada acción más arriba) y
-                            dispara deshacer/rehacer. `disabled` y no oculto:
-                            son controles de barra persistentes, no
-                            contextuales como "Partir". */}
-                        <button
-                            type="button"
-                            className="pintor__control pintor__control--capa"
-                            aria-label="Deshacer el último cambio"
-                            disabled={!puedeDeshacer}
-                            onClick={onDeshacer}
-                        >
-                            <IonIcon icon={arrowUndoOutline} aria-hidden="true" />
-                        </button>
-                        <button
-                            type="button"
-                            className="pintor__control pintor__control--capa"
-                            aria-label="Rehacer el cambio deshecho"
-                            disabled={!puedeRehacer}
-                            onClick={onRehacer}
-                        >
-                            <IonIcon icon={arrowRedoOutline} aria-hidden="true" />
-                        </button>
-                        {/* Ajustar SOLO el ángulo de la rejilla, sin mover el
-                            contorno — mismo control que en el trazado
-                            (pages/MapPage.jsx/TrazadoPanel.jsx), disponible
-                            AQUÍ TAMBIÉN por si el ajuste de allá no bastó
-                            para una parcela más irregular: acá ya se ven
-                            los mecates reales que genera cada ángulo. */}
-                        <button
-                            type="button"
-                            className={'pintor__control pintor__control--capa'
-                                + (resaltarConfirmar ? ' pintor__control--resalta' : '')}
-                            aria-pressed={ajustandoRejilla}
-                            aria-label={ajustandoRejilla ? 'Listo, terminar de ajustar la rejilla' : 'Ajustar rejilla'}
-                            onClick={() => {
-                                setPincel(null);
-                                setAjustandoRejilla((a) => !a);
-                            }}
-                        >
-                            <IonIcon icon={ajustandoRejilla ? checkmarkCircleOutline : compassOutline} aria-hidden="true" />
-                        </button>
-                        {ajustandoRejilla && (
-                            <button
-                                type="button"
-                                className="pintor__control pintor__control--capa"
-                                aria-label="Ajuste automático de la rejilla"
-                                onClick={() => onCambiarAngulo?.(anguloDominante(vertices))}
-                            >
-                                <IonIcon icon={syncOutline} aria-hidden="true" />
-                            </button>
-                        )}
-                        {ajustandoRejilla && (
-                            <button
-                                type="button"
-                                className="pintor__control pintor__control--capa"
-                                aria-label="Ángulo aleatorio (experimental)"
-                                title="Experimental: prueba un ángulo al azar"
-                                onClick={() => onCambiarAngulo?.(Math.random() * (Math.PI / 2))}
-                            >
-                                <IonIcon icon={shuffleOutline} aria-hidden="true" />
-                            </button>
-                        )}
-                    </div>
-                )}
-
-                {/* Aparece con un mecate SEÑALADO, haya pincel o no: señalar y
-                    partir son la misma intención ("quiero trabajar este
-                    cuadro") y obligar a elegir antes un cultivo para poder
-                    partirlo no venía a cuento.
-
-                    Lleva ETIQUETA, no solo icono. Un glifo suelto no dice
-                    "esto parte el mecate en cuatro" por muy buen glifo que
-                    sea, y el `title` solo lo ve quien tiene ratón y espera
-                    encima. Con la palabra al lado se entiende en el primer
-                    vistazo, también en táctil. */}
-                {/* Soltar el foco, explícito. Tocar otra vez el mismo mecate
-                    también lo suelta, pero eso hay que descubrirlo; y con el
-                    dedo, volver a acertar el mismo cuadro para deseleccionarlo
-                    es más difícil que darle a un botón. Solo aparece cuando hay
-                    algo que soltar. */}
-                {/* Los dos botones de abajo se MONTAN SIEMPRE y entran o
-                    salen por CSS, en vez de aparecer y desaparecer del árbol.
-                    Es lo que permite animar también la SALIDA: lo que React
-                    quita del árbol ya no está para animarlo, y se reportó que
-                    "Quitar" entraba y salía de golpe, sin liquid glass.
-
-                    `inert` mientras está fuera: no basta con no verse, no debe
-                    poder pulsarse ni recibir el foco del tabulador. Booleano, no
-                    `''`: en React 19 la cadena vacía es FALSO y el botón quedaba
-                    activo aunque no se viera. */}
-                <button
-                    type="button"
-                    className={`pintor__control pintor__control--soltar pintor__control--${celdaFijada != null ? 'dentro' : 'fuera'}`}
-                    aria-label="Quitar la selección del mecate"
-                    inert={celdaFijada == null}
-                    onClick={() => { fijadaRef.current = null; setCeldaFijada(null); setUltimaCelda(null); }}
-                >
-                    <IonIcon icon={closeOutline} aria-hidden="true" />
-                    <span className="pintor__control-texto">Quitar</span>
-                </button>
-
-                <button
-                    type="button"
-                    className={`pintor__control pintor__control--expandir pintor__control--${puedeExpandirse ? 'dentro' : 'fuera'}`}
-                    aria-label="Partir este mecate en mecates más chicos"
-                    inert={!puedeExpandirse}
-                    onClick={abrirMenuPartir}
-                >
-                    {/* `gridOutline` (cuadrícula 2×2) y no `expandOutline`
-                        (cuatro flechas hacia fuera): aquel es el glifo
-                        universal de "pantalla completa" y aquí prometía
-                        agrandar algo, que es justo lo contrario de partir.
-                        La cuadrícula ES el resultado más común. El botón
-                        abre un menú (ver `abrirMenuPartir`) con los presets
-                        que quepan en lo que le queda al mecate hasta el
-                        piso de 5×5 m. */}
-                    <IonIcon icon={gridOutline} aria-hidden="true" />
-                    <span className="pintor__control-texto">Partir</span>
-                </button>
-
-                {/* Qué método le tocó a cada cultivo, encima de sus mecates.
-                    El emoji del cultivo va DELANTE del icono de riego —dos
-                    datos en la misma insignia (qué se siembra + con qué se
-                    riega), sin duplicar una segunda insignia encima de la
-                    misma zona. Ver `anclasCultivo` para el porqué de no
-                    montar las dos aquí. */}
-                {(mapa && anclasRiego.length ? posRiego : []).map((a) => {
-                    const metodoId = riegoPorCultivo?.[a.cultivoId] ?? metodoParcelaId;
-                    const m = metodosRiego.find((x) => x.id === metodoId);
-                    if (!m) return null;
+    const paleta = (
+        <>
+            {/* Paleta como CHIPS y no como IonSegment.
+                El segmento obligaba a scroll horizontal —con ocho opciones no
+                caben en el ancho de un teléfono— y encima recortaba la primera,
+                que se veía a medias. Los chips fluyen a varias líneas y se
+                adaptan solos a cualquier resolución, sin scroll oculto ni
+                opciones cortadas. */}
+            <div className="pintor__paleta" role="radiogroup" aria-label="Cultivo a repartir">
+                {cargandoCultivos ? (
+                    // El catálogo de cultivos viene del backend (antes era
+                    // un array fijo) — mientras no llega, chips en blanco
+                    // en vez de una paleta vacía que se ve rota.
+                    Array.from({ length: 6 }, (_, i) => (
+                        <Pastilla key={i} className="pintor__pincel pintor__pincel--cargando" disabled>
+                            <span className="pintor__muestra pintor__muestra--cargando" aria-hidden="true" />
+                            <Hueso ancho={56} alto={12} />
+                        </Pastilla>
+                    ))
+                ) : opciones.map((o) => {
+                    const activo = pincel === o.valor;
+                    // "Sin usar" no es un cultivo — es la ausencia de uno — así
+                    // que no se le puede dar una muestra de COLOR como a los
+                    // demás sin que se lea como "un cultivo más" (reportado:
+                    // "el chip para marcar sin uso... ¿puedes mejorar el cómo
+                    // sale?"). Clase aparte (`pintor__pincel--sinusar`) para un
+                    // trazo punteado en vez de relleno sólido — el lenguaje
+                    // visual habitual de "vacío a propósito", no un color.
+                    const esSinUsar = o.valor === SIN_USAR;
                     return (
-                        <div
-                            key={a.clave}
-                            className="pintor__riego-chip"
-                            style={{ left: `${a.x}px`, top: `${a.y}px` }}
-                            aria-hidden="true"
+                        <Pastilla
+                            key={o.valor}
+                            role="radio"
+                            aria-checked={activo}
+                            {...accionesCultivo.para(o.valor)}
+                            className={`pintor__pincel${esSinUsar ? ' pintor__pincel--sinusar' : ''}${activo ? ' pintor__pincel--activo' : ''}${soloLectura ? ' pintor__pincel--bloqueado' : ''}`}
+                            disabled={soloLectura}
+                            aria-disabled={soloLectura}
+                            // Tocar el que YA está elegido lo DESELECCIONA. Sin
+                            // esto no había forma de soltar el pincel: siempre
+                            // quedaba un cultivo armado y cualquier arrastre
+                            // pintaba, aunque solo quisieras mirar el mapa.
+                            // Sin pincel, el arrastre mueve el mapa (ver el
+                            // efecto de `dragPan` más abajo).
+                            onClick={() => {
+                                // En el paso del riego el reparto ya está
+                                // decidido: para cambiarlo hay que volver
+                                // atrás, no tocarlo por debajo de una pantalla
+                                // que enseña decisiones tomadas sobre él.
+                                if (soloLectura) return;
+                                // Con la rejilla en ajuste no se pinta: se
+                                // señala la ✓ que lo termina (resaltada y con
+                                // vibración), sin un aviso que la tape.
+                                if (ajustandoRejilla) {
+                                    navigator.vibrate?.([10, 40, 10]);
+                                    setResaltarConfirmar(true);
+                                    setTimeout(() => setResaltarConfirmar(false), 1800);
+                                    return;
+                                }
+                                // Elegir cultivo suelta el mecate fijado: el
+                                // fijado servía para inspeccionar y partir, y a
+                                // partir de aquí el puntero vuelve a pintar.
+                                fijadaRef.current = null;
+                                setCeldaFijada(null);
+                                setPincel(activo ? null : o.valor);
+                            }}
                         >
-                            <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
-                            <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} />
-                            <span>{m.nombre}</span>
-                        </div>
+                            {o.icono
+                                ? <IonIcon icon={o.icono} aria-hidden="true" />
+                                : (
+                                    <>
+                                        <span className="pintor__muestra" style={{ background: o.color }} aria-hidden="true" />
+                                        <IconoCultivo nombre={o.valor} tam={16} />
+                                    </>
+                                )}
+                            {o.etiqueta}
+                            {/* Equis DENTRO del chip elegido: es lo que dice
+                                que se puede soltar. Sin ella, que tocar el
+                                activo lo desmarcara era un secreto — no había
+                                nada en pantalla que lo insinuara. Solo la
+                                lleva el activo, así que la fila en reposo no se
+                                llena de aspas. */}
+                            {activo && (
+                                <IonIcon
+                                    className="pintor__pincel-quitar"
+                                    icon={closeOutline}
+                                    aria-hidden="true"
+                                />
+                            )}
+                        </Pastilla>
                     );
                 })}
-
-                {/* Insignia de CULTIVO, flotando sobre su propio bloque de
-                    mecates — pedido explícito: "un icono flotante de maíz
-                    o calabaza según el cultivo". Solo en el paso de pintar:
-                    en el de riego el emoji ya viaja dentro del distintivo
-                    de arriba (mismo cultivo, mismo centro), y las dos
-                    juntas en el mismo punto solo se estorbarían. */}
-                {(mapa && anclasCultivo.length ? posCultivo : []).map((a) => (
-                    <div
-                        key={a.clave}
-                        className="pintor__cultivo-chip"
-                        style={{ left: `${a.x}px`, top: `${a.y}px` }}
-                        aria-hidden="true"
-                    >
-                        <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
-                        <span>{a.cultivo}</span>
-                    </div>
-                ))}
-
-                {/* Ficha con las medidas del mecate señalado. Flota abajo sobre
-                    el mapa, donde no tapa la zona que se está mirando. */}
-                {medidasSenaladas && (
-                    <div
-                        className="pintor__medidas"
-                        role="status"
-                        ref={fichaRef}
-                    >
-                        <strong>{medidasSenaladas.ancho} × {medidasSenaladas.alto} m</strong>
-                        <span className="pintor__medidas-area">{medidasSenaladas.area} m²</span>
-                        {!medidasSenaladas.entero && (
-                            <span className="pintor__medidas-nota">parte de un mecate</span>
-                        )}
-                    </div>
-                )}
             </div>
+        </>
+    );
+
+    // Lo de debajo del mapa (avisos, recuentos): la guía del paso.
+    const guia = (
+        <>
 
             {/* Explica el resto sin cuadro del borde — ya no es la norma,
                 es la EXCEPCIÓN: los micromecates (utils/rejillaMecates.js)
@@ -2091,88 +2415,16 @@ const PintorMecates = ({
                 elegir qué pintar" (reportado: "no parece que algo me diga
                 mira aquí, presiona para pintar"). */}
             <p className="pintor__etiqueta">Toca un cultivo y pinta sobre el mapa</p>
+            {isTouch && !soloLectura && (
+                <p className="pintor__nota">
+                    Un dedo pinta; dos dedos mueven, acercan y giran el mapa.
+                    Mantén presionado un mecate para partirlo o cambiarle el
+                    cultivo, la tierra para cambiar la vista, y un cultivo para
+                    llenar o quitar de golpe.
+                </p>
+            )}
 
-            {/* Paleta como CHIPS y no como IonSegment.
-                El segmento obligaba a scroll horizontal —con ocho opciones no
-                caben en el ancho de un teléfono— y encima recortaba la primera,
-                que se veía a medias. Los chips fluyen a varias líneas y se
-                adaptan solos a cualquier resolución, sin scroll oculto ni
-                opciones cortadas. */}
-            <div className="pintor__paleta" role="radiogroup" aria-label="Cultivo a repartir">
-                {cargandoCultivos ? (
-                    // El catálogo de cultivos viene del backend (antes era
-                    // un array fijo) — mientras no llega, chips en blanco
-                    // en vez de una paleta vacía que se ve rota.
-                    Array.from({ length: 6 }, (_, i) => (
-                        <Pastilla key={i} className="pintor__pincel pintor__pincel--cargando" disabled>
-                            <span className="pintor__muestra pintor__muestra--cargando" aria-hidden="true" />
-                            <Hueso ancho={56} alto={12} />
-                        </Pastilla>
-                    ))
-                ) : opciones.map((o) => {
-                    const activo = pincel === o.valor;
-                    // "Sin usar" no es un cultivo — es la ausencia de uno — así
-                    // que no se le puede dar una muestra de COLOR como a los
-                    // demás sin que se lea como "un cultivo más" (reportado:
-                    // "el chip para marcar sin uso... ¿puedes mejorar el cómo
-                    // sale?"). Clase aparte (`pintor__pincel--sinusar`) para un
-                    // trazo punteado en vez de relleno sólido — el lenguaje
-                    // visual habitual de "vacío a propósito", no un color.
-                    const esSinUsar = o.valor === SIN_USAR;
-                    return (
-                        <Pastilla
-                            key={o.valor}
-                            role="radio"
-                            aria-checked={activo}
-                            className={`pintor__pincel${esSinUsar ? ' pintor__pincel--sinusar' : ''}${activo ? ' pintor__pincel--activo' : ''}${soloLectura ? ' pintor__pincel--bloqueado' : ''}`}
-                            disabled={soloLectura}
-                            aria-disabled={soloLectura}
-                            // Tocar el que YA está elegido lo DESELECCIONA. Sin
-                            // esto no había forma de soltar el pincel: siempre
-                            // quedaba un cultivo armado y cualquier arrastre
-                            // pintaba, aunque solo quisieras mirar el mapa.
-                            // Sin pincel, el arrastre mueve el mapa (ver el
-                            // efecto de `dragPan` más abajo).
-                            onClick={() => {
-                                // En el paso del riego el reparto ya está
-                                // decidido: para cambiarlo hay que volver
-                                // atrás, no tocarlo por debajo de una pantalla
-                                // que enseña decisiones tomadas sobre él.
-                                if (soloLectura) return;
-                                // Elegir cultivo suelta el mecate fijado: el
-                                // fijado servía para inspeccionar y partir, y a
-                                // partir de aquí el puntero vuelve a pintar.
-                                fijadaRef.current = null;
-                                setCeldaFijada(null);
-                                setPincel(activo ? null : o.valor);
-                            }}
-                        >
-                            {o.icono
-                                ? <IonIcon icon={o.icono} aria-hidden="true" />
-                                : (
-                                    <>
-                                        <span className="pintor__muestra" style={{ background: o.color }} aria-hidden="true" />
-                                        <IconoCultivo nombre={o.valor} tam={16} />
-                                    </>
-                                )}
-                            {o.etiqueta}
-                            {/* Equis DENTRO del chip elegido: es lo que dice
-                                que se puede soltar. Sin ella, que tocar el
-                                activo lo desmarcara era un secreto — no había
-                                nada en pantalla que lo insinuara. Solo la
-                                lleva el activo, así que la fila en reposo no se
-                                llena de aspas. */}
-                            {activo && (
-                                <IonIcon
-                                    className="pintor__pincel-quitar"
-                                    icon={closeOutline}
-                                    aria-hidden="true"
-                                />
-                            )}
-                        </Pastilla>
-                    );
-                })}
-            </div>
+            {!completa && paleta}
 
             {/* Mismo motivo que el rótulo de la paleta: la fila de chips de
                 abajo no decía por sí sola "esto es lo que ya pintaste"
@@ -2211,6 +2463,334 @@ const PintorMecates = ({
                     </>
                 )}
             </div>
+        </>
+    );
+
+    return (
+        <div className={`pintor${completa ? ' pintor--completa' : ''}${completa && guiaAbierta ? ' pintor--guia' : ''}${soloLectura ? ' pintor--lectura' : ''}${isTouch ? ' pintor--tactil' : ''}${encuadrado ? ' pintor--encuadrado' : ''}`}>
+            {menu.elemento}
+            {/* El lienzo del mapa PRINCIPAL aparece aquí dentro, vía React
+                Portal (ver MapView.jsx::portalDestino) — este `<div>` es el
+                nodo que se pasa a `onPintorMontado`. Ya no hay ningún
+                <MapView> propio que montar. */}
+            <div className="pintor__mapa" ref={contenedorRef}>
+                {/* A pantalla completa NO se tapa: el mapa es el mismo que ya
+                    se veía y sus teselas llegan solas, como en cualquier mapa
+                    del teléfono. La tapa era otro fondo más que parpadeaba
+                    antes del mapa (reportado; medido: más de 1 s tapado). */}
+                {cargando && !completa && (
+                    <div className="pintor__cargando" aria-hidden="true">
+                        <LatticeLoader label="Cargando" />
+                    </div>
+                )}
+
+                {/* Fila de controles flotantes arriba a la izquierda: capa y
+                    deshacer/rehacer. Un solo contenedor en vez de botones
+                    sueltos cada uno con su propia posición absoluta — así se
+                    acomodan en fila sin tener que calcular offsets a mano
+                    por cada uno. */}
+                {!soloLectura && (
+                    <div className="pintor__controles-capa">
+                        {/* Alternar entre la base vectorial (edificios reales,
+                            la que usa el mapa principal) y la foto satelital
+                            "legacy". Pasa por `onCambiarBaseLayer`: es el
+                            ÚNICO estado de `baseLayer` que existe ahora (el de
+                            MapPage.jsx), no uno propio de este componente —
+                            así el mapa principal, al devolvérselo, queda con
+                            la capa que tenía ANTES de entrar aquí (MapPage.jsx
+                            la restaura al salir). */}
+                        {!isTouch && <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-pressed={baseLayerActual === BASE_LAYERS.SATELITE}
+                            aria-label={baseLayerActual === BASE_LAYERS.CIUDAD3D ? 'Ver foto satelital' : 'Ver edificios 3D'}
+                            // Ir A Ciudad 3D es lo único que se bloquea —salir
+                            // de ahí (hacia satélite) siempre es seguro, no
+                            // depende de estos datos.
+                            disabled={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida}
+                            title={baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida
+                                ? 'No disponible: el servidor no tiene estos datos ahora mismo'
+                                : undefined}
+                            onClick={() => {
+                                if (baseLayerActual !== BASE_LAYERS.CIUDAD3D && ciudad3dCaida) return;
+                                onCambiarBaseLayer?.(
+                                    baseLayerActual === BASE_LAYERS.CIUDAD3D ? BASE_LAYERS.SATELITE : BASE_LAYERS.CIUDAD3D,
+                                );
+                            }}
+                        >
+                            <IonIcon icon={baseLayerActual === BASE_LAYERS.CIUDAD3D ? imageOutline : cubeOutline} aria-hidden="true" />
+                        </button>}
+
+                        {/* Bloquea la cámara mientras se pinta — pedido
+                            explícito: "quiero pintar seguido varios mecates
+                            y la cámara se mueve". Ver `camaraBloqueadaRef`
+                            junto a su declaración para el porqué del gesto
+                            que esto apaga. Sin este control no había forma
+                            de decírselo a la app; solo se podía tropezar
+                            con el umbral de "sostener quieto" sin saber que
+                            existía. */}
+                        {/* En táctil no hace falta: un dedo SIEMPRE pinta y
+                            la cámara es de dos dedos. */}
+                        {!isTouch && <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-pressed={camaraBloqueada}
+                            aria-label={camaraBloqueada
+                                ? 'Cámara bloqueada mientras pintas. Toca para poder arrastrar el mapa'
+                                : 'Bloquear la cámara mientras pintas'}
+                            onClick={() => setCamaraBloqueada((b) => !b)}
+                        >
+                            <IonIcon icon={camaraBloqueada ? lockClosedOutline : lockOpenOutline} aria-hidden="true" />
+                        </button>}
+
+                        {/* Deshacer/rehacer: acotados al REPARTO (pintar,
+                            partir, borrar) — no al resto del formulario. El
+                            historial vive en NuevaParcelaModal.jsx; este
+                            componente solo pide "guarda esto antes de mutar"
+                            (`onAntesDeCambiar`, ver cada acción más arriba) y
+                            dispara deshacer/rehacer. `disabled` y no oculto:
+                            son controles de barra persistentes, no
+                            contextuales como "Partir". */}
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-label="Deshacer el último cambio"
+                            disabled={!puedeDeshacer}
+                            onClick={onDeshacer}
+                        >
+                            <IonIcon icon={arrowUndoOutline} aria-hidden="true" />
+                        </button>
+                        <button
+                            type="button"
+                            className="pintor__control pintor__control--capa"
+                            aria-label="Rehacer el cambio deshecho"
+                            disabled={!puedeRehacer}
+                            onClick={onRehacer}
+                        >
+                            <IonIcon icon={arrowRedoOutline} aria-hidden="true" />
+                        </button>
+                        {/* Ajustar SOLO el ángulo de la rejilla, sin mover el
+                            contorno — mismo control que en el trazado
+                            (pages/MapPage.jsx/TrazadoPanel.jsx), disponible
+                            AQUÍ TAMBIÉN por si el ajuste de allá no bastó
+                            para una parcela más irregular: acá ya se ven
+                            los mecates reales que genera cada ángulo. */}
+                        {/* En táctil se entra desde la tierra (mantener
+                            presionado) y aquí solo queda su "Listo". */}
+                        {(!isTouch || ajustandoRejilla) && <button
+                            type="button"
+                            className={'pintor__control pintor__control--capa'
+                                + (resaltarConfirmar ? ' pintor__control--resalta' : '')}
+                            aria-pressed={ajustandoRejilla}
+                            aria-label={ajustandoRejilla ? 'Listo, terminar de ajustar la rejilla' : 'Ajustar rejilla'}
+                            onClick={() => {
+                                setPincel(null);
+                                setAjustandoRejilla((a) => !a);
+                            }}
+                        >
+                            <IonIcon icon={ajustandoRejilla ? checkmarkCircleOutline : compassOutline} aria-hidden="true" />
+                        </button>}
+                        {ajustandoRejilla && (
+                            <button
+                                type="button"
+                                className="pintor__control pintor__control--capa"
+                                aria-label="Ajuste automático de la rejilla"
+                                onClick={() => onCambiarAngulo?.(anguloDominante(vertices))}
+                            >
+                                <IonIcon icon={syncOutline} aria-hidden="true" />
+                            </button>
+                        )}
+                        {ajustandoRejilla && (
+                            <button
+                                type="button"
+                                className="pintor__control pintor__control--capa"
+                                aria-label="Ángulo aleatorio (experimental)"
+                                title="Experimental: prueba un ángulo al azar"
+                                onClick={() => onCambiarAngulo?.(Math.random() * (Math.PI / 2))}
+                            >
+                                <IonIcon icon={shuffleOutline} aria-hidden="true" />
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {/* Aparece con un mecate SEÑALADO, haya pincel o no: señalar y
+                    partir son la misma intención ("quiero trabajar este
+                    cuadro") y obligar a elegir antes un cultivo para poder
+                    partirlo no venía a cuento.
+
+                    Lleva ETIQUETA, no solo icono. Un glifo suelto no dice
+                    "esto parte el mecate en cuatro" por muy buen glifo que
+                    sea, y el `title` solo lo ve quien tiene ratón y espera
+                    encima. Con la palabra al lado se entiende en el primer
+                    vistazo, también en táctil. */}
+                {/* Soltar el foco, explícito. Tocar otra vez el mismo mecate
+                    también lo suelta, pero eso hay que descubrirlo; y con el
+                    dedo, volver a acertar el mismo cuadro para deseleccionarlo
+                    es más difícil que darle a un botón. Solo aparece cuando hay
+                    algo que soltar. */}
+                {/* Los dos botones de abajo se MONTAN SIEMPRE y entran o
+                    salen por CSS, en vez de aparecer y desaparecer del árbol.
+                    Es lo que permite animar también la SALIDA: lo que React
+                    quita del árbol ya no está para animarlo, y se reportó que
+                    "Quitar" entraba y salía de golpe, sin liquid glass.
+
+                    `inert` mientras está fuera: no basta con no verse, no debe
+                    poder pulsarse ni recibir el foco del tabulador. Booleano, no
+                    `''`: en React 19 la cadena vacía es FALSO y el botón quedaba
+                    activo aunque no se viera. */}
+                {onAlternarCompleta && (
+                    <button
+                        type="button"
+                        className="pintor__control pintor__control--completa"
+                        aria-pressed={completa}
+                        aria-label={completa ? 'Salir de pantalla completa' : 'Mapa a pantalla completa'}
+                        onClick={onAlternarCompleta}
+                    >
+                        <IonIcon icon={completa ? contractOutline : expandOutline} aria-hidden="true" />
+                    </button>
+                )}
+                {completa && (
+                    <button
+                        type="button"
+                        className="pintor__control pintor__control--guia"
+                        aria-haspopup={isTouch ? 'menu' : 'dialog'}
+                        aria-label={isTouch ? 'Más opciones' : 'Guía de este paso'}
+                        onClick={isTouch ? abrirMasOpciones : () => setGuiaAbierta(true)}
+                    >
+                        <IonIcon icon={isTouch ? ellipsisHorizontal : helpCircleOutline} aria-hidden="true" />
+                    </button>
+                )}
+
+                {/* La pista del paso (táctil): sale un rato y se minimiza a un
+                    icono que se puede volver a abrir. */}
+                {completa && isTouch && (
+                    <PistaFlotante
+                        className={`pintor__pista${soloLectura ? ' pintor__pista--arriba' : ''}`}
+                        icono={recomendacion ? bulbOutline : informationCircleOutline}
+                        texto={recomendacion ?? (soloLectura
+                            ? 'Mantén presionado un cultivo para elegir cómo se riega.'
+                            : ajustandoRejilla
+                                ? 'Arrastra con un dedo sobre la parcela para girar la rejilla; toca ✓ al terminar.'
+                                : 'Elige un cultivo abajo y pinta con un dedo. Mantén presionado un mecate para más.')}
+                    />
+                )}
+
+                {/* En táctil, lo de un mecate sale al mantenerlo presionado
+                    (`menuDeCelda`): dos botones apareciendo sobre el mapa al
+                    tocar eran justo "el recuadro que flota por ahí". */}
+                {!isTouch && <button
+                    type="button"
+                    className={`pintor__control pintor__control--soltar pintor__control--${celdaFijada != null ? 'dentro' : 'fuera'}`}
+                    aria-label="Quitar la selección del mecate"
+                    inert={celdaFijada == null}
+                    onClick={() => { fijadaRef.current = null; setCeldaFijada(null); setUltimaCelda(null); }}
+                >
+                    <IonIcon icon={closeOutline} aria-hidden="true" />
+                    <span className="pintor__control-texto">Quitar</span>
+                </button>}
+
+                {!isTouch && <button
+                    type="button"
+                    className={`pintor__control pintor__control--expandir pintor__control--${puedeExpandirse ? 'dentro' : 'fuera'}`}
+                    aria-label="Partir este mecate en mecates más chicos"
+                    inert={!puedeExpandirse}
+                    onClick={abrirMenuPartir}
+                >
+                    {/* `gridOutline` (cuadrícula 2×2) y no `expandOutline`
+                        (cuatro flechas hacia fuera): aquel es el glifo
+                        universal de "pantalla completa" y aquí prometía
+                        agrandar algo, que es justo lo contrario de partir.
+                        La cuadrícula ES el resultado más común. El botón
+                        abre un menú (ver `abrirMenuPartir`) con los presets
+                        que quepan en lo que le queda al mecate hasta el
+                        piso de 5×5 m. */}
+                    <IonIcon icon={gridOutline} aria-hidden="true" />
+                    <span className="pintor__control-texto">Partir</span>
+                </button>}
+
+                {/* Qué método le tocó a cada cultivo, encima de sus mecates.
+                    El emoji del cultivo va DELANTE del icono de riego —dos
+                    datos en la misma insignia (qué se siembra + con qué se
+                    riega), sin duplicar una segunda insignia encima de la
+                    misma zona. Ver `anclasCultivo` para el porqué de no
+                    montar las dos aquí. */}
+                {(mapa && anclasRiego.length ? posRiego : []).map((a) => {
+                    const metodoId = riegoPorCultivo?.[a.cultivoId] ?? metodoParcelaId;
+                    const m = metodosRiego.find((x) => x.id === metodoId);
+                    if (!m) return null;
+                    return (
+                        <div
+                            key={a.clave}
+                            className="pintor__riego-chip"
+                            style={{ left: `${a.x}px`, top: `${a.y}px` }}
+                            aria-hidden="true"
+                        >
+                            <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
+                            <IonIcon icon={m.clave === 'goteo' ? waterOutline : sunnyOutline} />
+                            <span>{m.nombre}</span>
+                        </div>
+                    );
+                })}
+
+                {/* Insignia de CULTIVO, flotando sobre su propio bloque de
+                    mecates — pedido explícito: "un icono flotante de maíz
+                    o calabaza según el cultivo". Solo en el paso de pintar:
+                    en el de riego el emoji ya viaja dentro del distintivo
+                    de arriba (mismo cultivo, mismo centro), y las dos
+                    juntas en el mismo punto solo se estorbarían. */}
+                {(mapa && anclasCultivo.length ? posCultivo : []).map((a) => (
+                    <div
+                        key={a.clave}
+                        className="pintor__cultivo-chip"
+                        style={{ left: `${a.x}px`, top: `${a.y}px` }}
+                        aria-hidden="true"
+                    >
+                        <IconoCultivo nombre={a.cultivo} tam={16} className="pintor__cultivo-emoji" />
+                        <span>{a.cultivo}</span>
+                        <span className="pintor__cultivo-cuenta">{textoMecates(a.areaM2)}</span>
+                    </div>
+                ))}
+
+                {/* Ficha con las medidas del mecate señalado. Flota abajo sobre
+                    el mapa, donde no tapa la zona que se está mirando. */}
+                {/* En táctil las medidas van en el menú del mecate
+                    (mantenerlo presionado): suelta, la ficha quedaba
+                    flotando cortada contra el borde. */}
+                {medidasSenaladas && !isTouch && (
+                    <div
+                        className="pintor__medidas"
+                        role="status"
+                        ref={fichaRef}
+                    >
+                        <strong>{medidasSenaladas.ancho} × {medidasSenaladas.alto} m</strong>
+                        <span className="pintor__medidas-area">{medidasSenaladas.area} m²</span>
+                        {!medidasSenaladas.entero && (
+                            <span className="pintor__medidas-nota">parte de un mecate</span>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            {/* Lo que va DEBAJO del mapa (avisos, paleta, recuentos). En
+                pantalla completa es la GUÍA flotante (botón ? del mapa) y la
+                paleta sigue fija abajo, visible aunque la guía esté cerrada
+                (ver PintorMecates.css). */}
+            {completa ? (
+                // A pantalla completa la guía es una HOJA que sube desde
+                // abajo, no un panel flotando sobre el mapa (pedido; los
+                // flotantes se descolocaban en iPhone).
+                <HojaPaso abierta={guiaAbierta} onCerrar={() => setGuiaAbierta(false)} titulo={soloLectura ? 'Cómo riegas' : 'Qué siembras'}>
+                    <div className="pintor__guia-hoja">{guia}</div>
+                </HojaPaso>
+            ) : (
+                <div className="pintor__debajo">{guia}</div>
+            )}
+            {/* A pantalla completa la paleta va FUERA de la guía: dentro de
+                un contenedor fijo con desplazamiento (la guía cerrada mide 24
+                px), Safari de iPhone recorta lo `fixed` que hay dentro y la
+                paleta desaparecía (reportado en iPhone). */}
+            {completa && paleta}
         </div>
     );
 };

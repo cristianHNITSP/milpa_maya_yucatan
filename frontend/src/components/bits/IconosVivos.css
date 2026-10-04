@@ -1,0 +1,195 @@
+/* Iconos con vida (bits/IconosVivos.jsx). El estado lo pone el botón que los
+   lleva; aquí solo se coreografían las piezas. El movimiento va DENTRO del
+   dibujo (piezas de un icono de 1 em), no mueve nada de la pantalla. */
+.icono-vivo {
+    width: 1.15em;
+    height: 1.15em;
+    flex: none;
+    overflow: visible;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.icono-vivo * {
+    transform-box: view-box;
+}
+
+/* ── Descargar ─────────────────────────────────────────────────────────── */
+.icono-descarga__bandeja {
+    transform-origin: 12px 20px;
+}
+
+.icono-descarga__llenado {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+    opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .boton:not(:disabled):hover .icono-descarga__flecha {
+        animation: descarga-cae 1.3s cubic-bezier(0.5, 0, 0.3, 1) infinite;
+    }
+    .boton:not(:disabled):hover .icono-descarga__bandeja {
+        animation: descarga-golpe 1.3s ease-out infinite;
+    }
+}
+
+.boton:not(:disabled):active .icono-descarga__flecha {
+    transform: translateY(2.5px);
+}
+
+/* Descargando: caen una tras otra, más rápido, y la bandeja se llena. */
+.boton--cargando .icono-descarga__flecha {
+    animation: descarga-cae 0.85s cubic-bezier(0.5, 0, 0.3, 1) infinite;
+}
+.boton--cargando .icono-descarga__bandeja {
+    animation: descarga-golpe 0.85s ease-out infinite;
+}
+.boton--cargando .icono-descarga__llenado {
+    opacity: 1;
+    animation: descarga-llena 2.55s ease-in-out infinite;
+}
+
+/* Cae dentro de la bandeja y desaparece en ella; otra entra desde arriba. */
+@keyframes descarga-cae {
+    0% { transform: translateY(0); opacity: 1; }
+    38% { transform: translateY(6px); opacity: 1; }
+    48% { transform: translateY(9px); opacity: 0; }
+    49% { transform: translateY(-9px); opacity: 0; }
+    80% { transform: translateY(0.6px); opacity: 1; }
+    100% { transform: translateY(0); opacity: 1; }
+}
+
+/* La bandeja acusa el golpe: se aplasta y rebota. */
+@keyframes descarga-golpe {
+    0%, 30% { transform: scale(1, 1); }
+    42% { transform: scale(1.08, 0.78); }
+    56% { transform: scale(0.97, 1.08); }
+    68%, 100% { transform: scale(1, 1); }
+}
+
+@keyframes descarga-llena {
+    0% { stroke-dashoffset: 1; opacity: 1; }
+    80% { stroke-dashoffset: 0; opacity: 1; }
+    100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* ── Volver a generar ──────────────────────────────────────────────────── */
+.icono-regenera__giro {
+    transform-origin: 12px 12px;
+}
+
+.icono-regenera__arco {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+    transition: opacity 0.2s ease;
+}
+
+.icono-regenera__punta {
+    transition: opacity 0.2s ease;
+}
+
+.icono-regenera__aro,
+.icono-regenera__palomita,
+.icono-regenera__cruz {
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 1;
+    opacity: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .boton:not(:disabled):not([aria-disabled='true']):hover .icono-regenera__giro {
+        animation: regenera-vuelta 0.8s cubic-bezier(0.34, 1.45, 0.5, 1);
+    }
+}
+
+.boton:not(:disabled):active .icono-regenera__giro {
+    transform: rotate(-35deg);
+}
+
+/* Pidiendo: gira y el arco se alarga y se encoge; la punta se esconde. */
+.boton[data-fase='pending'] .icono-regenera__giro {
+    animation: regenera-gira 0.9s linear infinite;
+}
+.boton[data-fase='pending'] .icono-regenera__arco {
+    animation: regenera-respira 1.35s ease-in-out infinite;
+}
+.boton[data-fase='pending'] .icono-regenera__punta {
+    opacity: 0;
+}
+
+/* Listo: el arco se cierra en círculo y se dibuja la palomita. */
+.boton[data-fase='done'] .icono-regenera__arco,
+.boton[data-fase='done'] .icono-regenera__punta {
+    opacity: 0;
+}
+.boton[data-fase='done'] .icono-regenera__aro {
+    opacity: 1;
+    animation: regenera-traza 0.35s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.boton[data-fase='done'] .icono-regenera__palomita {
+    opacity: 1;
+    animation: regenera-traza 0.3s cubic-bezier(0.4, 0, 0.2, 1) 0.25s forwards;
+}
+
+/* Falló: se sacude y aparece la cruz en el hueco. */
+.boton[data-fase='error'] .icono-regenera__giro {
+    animation: regenera-niega 0.5s ease;
+}
+.boton[data-fase='error'] .icono-regenera__punta {
+    opacity: 0;
+}
+.boton[data-fase='error'] .icono-regenera__cruz {
+    opacity: 1;
+    animation: regenera-traza 0.28s cubic-bezier(0.4, 0, 0.2, 1) 0.1s forwards;
+}
+
+@keyframes regenera-vuelta {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes regenera-gira {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes regenera-respira {
+    0%, 100% { stroke-dasharray: 0.85 1; }
+    50% { stroke-dasharray: 0.25 1; }
+}
+
+@keyframes regenera-traza {
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes regenera-niega {
+    0%, 100% { transform: rotate(0deg); }
+    20% { transform: rotate(-18deg); }
+    40% { transform: rotate(14deg); }
+    60% { transform: rotate(-9deg); }
+    80% { transform: rotate(4deg); }
+}
+
+/* Reducir movimiento: sin coreografía; los estados se ven ya puestos. */
+@media (prefers-reduced-motion: reduce) {
+    .icono-vivo *, .icono-vivo { animation: none !important; transition: none !important; }
+    .boton[data-fase] .icono-vivo [class*='palomita'],
+    .boton[data-fase] .icono-vivo [class*='cruz'],
+    .boton[data-fase] .icono-vivo [class*='aro'] { stroke-dashoffset: 0; }
+}
+.ax-reduce-motion .icono-vivo *,
+.bits-gama-baja .icono-vivo * {
+    animation: none !important;
+    transition: none !important;
+}
+.ax-reduce-motion .boton[data-fase] .icono-vivo [class*='palomita'],
+.ax-reduce-motion .boton[data-fase] .icono-vivo [class*='cruz'],
+.ax-reduce-motion .boton[data-fase] .icono-vivo [class*='aro'],
+.bits-gama-baja .boton[data-fase] .icono-vivo [class*='palomita'],
+.bits-gama-baja .boton[data-fase] .icono-vivo [class*='cruz'],
+.bits-gama-baja .boton[data-fase] .icono-vivo [class*='aro'] {
+    stroke-dashoffset: 0;
+}

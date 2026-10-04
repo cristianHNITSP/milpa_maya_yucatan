@@ -3167,6 +3167,26 @@ def raster_et0_view():
 # entrada de la app). Caché larga (24h): esta tabla no cambia en producción.
 # ---------------------------------------------------------------------------
 
+@gis_bp.get("/lugares/principales")
+@check_maintenance
+def lugares_principales():
+    """
+    Ciudades, villas y pueblos de Yucatán para rotular el mapa de lejos
+    ---
+    get:
+      summary: Rótulos de pueblos a zoom de estado (ver gis/lugares.py::principales)
+      description: >
+        Público como el catálogo de municipios. Ordenados del más importante al
+        menos (clase y población): el mapa los rotula en ese orden de prioridad.
+      tags: [GIS]
+      responses:
+        '200':
+          description: '[{nombre, clase, poblacion, lng, lat}]'
+    """
+    from app.gis.lugares import principales
+    return jsonify(principales())
+
+
 @gis_bp.get("/lugares")
 @check_maintenance
 def buscar_lugares():

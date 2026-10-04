@@ -243,11 +243,20 @@ function mensajeDeError(err, respaldo) {
             return 'Tu sesión terminó. Vuelve a entrar para continuar.';
         case 403:
             return 'No tienes permiso para hacer esto.';
-        case 404:
-            // Sin inventar el porqué: "puede que alguien lo haya borrado" es
-            // una suposición contada como si se supiera. Lo que consta es que
-            // ya no está.
-            return 'Eso ya no existe.';
+        case 404: {
+            // Sin inventar el porqué ("puede que alguien lo haya borrado" es
+            // una suposición), pero diciendo QUÉ no está y qué se intentaba.
+            // Antes era "Eso ya no existe." para todo, y no se sabía si eso
+            // era el documento, el proyecto o la parcela (reportado). El
+            // servidor sí lo dice ("Proyecto no encontrado"); la pantalla
+            // dice qué se quería hacer.
+            const accion = respaldo?.replace(/\.\s*$/, '');
+            const que = delServidor
+                ? `${delServidor.charAt(0).toLowerCase()}${delServidor.slice(1).replace(/\.\s*$/, '')}`
+                : 'ya no está';
+            if (accion) return `${accion}: ${que}.`;
+            return delServidor ? `${delServidor.replace(/\.\s*$/, '')}.` : 'Lo que pediste ya no está.';
+        }
         case 409:
             return delServidor || respaldo;
         case 413:

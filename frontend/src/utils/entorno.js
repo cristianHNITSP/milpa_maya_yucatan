@@ -69,6 +69,14 @@ const DEFINICION = {
         // variable.
         defecto: '/teselas/relieve',
     },
+    // Cobertura terrestre GLOBAL (Impact Observatory, Microsoft y Esri;
+    // Sentinel-2, 10 m) para lo que queda fuera del archivo propio de
+    // Yucatán (utils/coberturaGlobal.js). Sin clave y con CORS abierto
+    // (comprobado). El de ESA (Terrascope) cortaba la conexión.
+    COBERTURA_GLOBAL: {
+        env: 'VITE_COBERTURA_GLOBAL',
+        defecto: 'https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer',
+    },
     GLIFOS: {
         env: 'VITE_GLIFOS',
         defecto: 'https://tiles.openfreemap.org/fonts',

@@ -579,3 +579,85 @@ export function modeloCaminante(tema = 'natural') {
     };
     return g;
 }
+
+// ── El aspersor de impacto, sobre su elevador ───────────────────────────
+/**
+ * Pedido: "los aspersores y goteros no han recibido un remake visual a escala
+ * como la bomba, el controlador y los paneles". Era un dibujo plano que
+ * encaraba a la cámara. Ahora es la pieza del campo: tubo elevador
+ * galvanizado que sale del cultivo, cople y cojinete de latón, el cuerpo con
+ * su boquilla inclinada 25° y el BRAZO DE IMPACTO con la cuchara que corta el
+ * chorro, su resorte y su contrapeso. ~0.42 m de brazo, 0.48 m de cabezal.
+ *
+ * Devuelve la PLANTILLA en tres partes horneadas (una malla por material en
+ * cada una): lo fijo, la cabeza que gira y el brazo que golpea. Una parcela
+ * lleva decenas de aspersores y cada parte suelta era una llamada de dibujo
+ * (8 por aspersor, ~700 con 86): equipoModelos3d.js::aspersores las
+ * instancia, así todos juntos cuestan lo que uno.
+ *
+ * Origen a medio metro sobre el dosel (lo pone riegoCapa3d.js): el elevador
+ * baja desde ahí y se mete en el cultivo, como en el campo. +Z de la cabeza
+ * es hacia donde dispara la boquilla.
+ */
+export function plantillaAspersor(tema = 'natural') {
+    const M = (k, o) => mat(tema, k, o);
+    const galv = M('acero', { brillo: 80 });
+    const laton = M('laton', { brillo: 95 });
+    const oscuro = M('aceroOscuro', { brillo: 50 });
+    // Proporciones de un aspersor de impacto de 3/4", ENGROSADAS ~1.6× en
+    // tubos y brazo: a escala real son varillas de 1-2 cm y a la distancia de
+    // la cámara se leían como un alambre con un punto (medido con captura a
+    // z22). Mismo criterio que la bomba: reconocible antes que milimétrico.
+    const ALTO_CABEZA = 0.29;
+    const PIVOTE_BRAZO = 0.13;
+    const subida = Math.tan((25 * Math.PI) / 180);
+
+    // El ELEVADOR no va aquí: lo instancia equipoModelos3d.js aparte, del
+    // dosel a la cabeza, para que al crecer la cabeza (mínimo en píxeles) el
+    // tubo se estire hacia arriba y no se hunda bajo el suelo.
+    const base = new THREE.Group();
+    base.add(
+        en(cil(0.036, 0.04, galv, 16), 0, 0.15, 0),                // rosca
+        en(cil(0.046, 0.07, laton, 20), 0, 0.2, 0),                // cople
+        en(cil(0.036, 0.06, laton, 20), 0, 0.26, 0),               // cojinete
+    );
+    if (tema === 'endfield') {
+        // Collarín con franjas de peligro donde el elevador sale del cultivo.
+        base.add(en(cil(0.05, 0.05, mat(tema, 'franjas', { mapa: texFranjas(tema) }), 20), 0, 0.08, 0));
+    }
+
+    const cabeza = new THREE.Group();
+    const punta = en(cil(0.022, 0.035, oscuro, 14), 0, 0.045 + 0.2 * subida, 0.21);
+    punta.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, subida, 1).normalize());
+    const resorte = en(new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.007, 8, 18), galv), 0, 0.165, 0);
+    resorte.rotation.x = Math.PI / 2;
+    cabeza.add(
+        en(cil(0.042, 0.08, laton, 20), 0, 0.04, 0),               // cuerpo
+        tubo([0, 0.05, 0.02], [0, 0.045 + 0.19 * subida, 0.2], 0.018, laton), // boquilla
+        punta,
+        tubo([-0.034, 0.07, 0], [-0.034, 0.15, 0], 0.01, laton),   // yugo
+        tubo([0.034, 0.07, 0], [0.034, 0.15, 0], 0.01, laton),
+        tubo([-0.034, 0.15, 0], [0.034, 0.15, 0], 0.01, laton),
+        resorte,
+    );
+
+    const brazo = new THREE.Group();
+    const cuchara = en(caja(0.05, 0.045, 0.02, laton), 0, -0.018, 0.2);
+    cuchara.rotation.x = -0.5;
+    const contrapeso = en(cil(0.032, 0.055, oscuro, 14), 0, 0, -0.19);
+    contrapeso.rotation.x = Math.PI / 2;
+    brazo.add(en(caja(0.022, 0.022, 0.4, oscuro), 0, 0, 0), cuchara, contrapeso);
+
+    for (const parte of [base, cabeza, brazo]) hornear(conContorno(parte, tema));
+    return {
+        base, cabeza, brazo,
+        altoCabeza: ALTO_CABEZA,
+        pivoteBrazo: PIVOTE_BRAZO,
+        anchoM: 0.42,
+        // Altura (sin escalar) desde la que sale el agua: la punta de la boquilla.
+        altoCabezalM: ALTO_CABEZA + 0.045 + 0.2 * subida,
+        altoM: ALTO_CABEZA + 0.19,
+        // Del elevador: radio, material y hasta dónde llega (sin escalar).
+        elevador: { radio: 0.03, material: galv, topeM: 0.17 },
+    };
+}

@@ -81,3 +81,17 @@ def test_giro_de_los_negocios_del_denue():
     for actividad, giro in casos.items():
         assert giro_de(actividad) == giro, actividad
     assert sql_giro().startswith("CASE WHEN") and sql_giro().endswith(" END")
+
+
+def test_principales_para_rotular_el_mapa_de_lejos(app, client):
+    """El mapa a zoom de estado rotula con esto (el archivo de rótulos empieza
+    en z10): solo ciudades, villas y pueblos, de mayor a menor importancia."""
+    _con_datos(app)
+    r = client.get("/api/gis/lugares/principales")
+    assert r.status_code == 200
+    lista = r.get_json()
+    assert lista and lista[0]["nombre"] == "Mérida"
+    assert {x["clase"] for x in lista} <= {"city", "town", "village"}
+    rangos = [{"city": 0, "town": 1, "village": 2}[x["clase"]] for x in lista]
+    assert rangos == sorted(rangos)
+    assert set(lista[0]) == {"nombre", "clase", "poblacion", "lng", "lat"}

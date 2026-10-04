@@ -25,3 +25,19 @@
 // eso `if (map)` a secas no basta): hace falta mirar `map.style`
 // específicamente.
 export const mapaVivo = (map) => Boolean(map && map.style);
+
+// `resize()` vuelve a asignar el tamaño del lienzo aunque sea el MISMO, y eso
+// borra lo dibujado hasta el siguiente cuadro: al pasar el lienzo prestado de
+// un paso del asistente a otro (mismo tamaño) se veía en blanco ~200 ms
+// (medido cuadro a cuadro). Solo cuando la caja cambió de verdad.
+//
+// Y nunca contra una caja de 0×0: en el cambio de dueño del lienzo (de un
+// paso a otro) hay un instante en que sigue dentro del nodo del paso que se
+// fue, ya fuera del documento. MapLibre lo tomaba por 400×300 (su respaldo)
+// y luego volvía al tamaño real: dos borrados seguidos (medido).
+export const reajustarMapa = (map) => {
+    if (!mapaVivo(map)) return;
+    const caja = map.getContainer();
+    if (!caja.isConnected || !caja.clientWidth || !caja.clientHeight) return;
+    if (caja.clientWidth !== map.transform.width || caja.clientHeight !== map.transform.height) map.resize();
+};

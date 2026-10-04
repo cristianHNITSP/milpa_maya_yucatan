@@ -333,3 +333,280 @@
     font-weight: 700;
     box-shadow: var(--shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.25));
 }
+
+/* Los modos del toque (pozo / ajustar mecates / quitar tubería) ENVUELVEN
+   en vez de deslizarse de lado: en un teléfono de 375 px «Quitar tubería»
+   quedaba fuera de la pantalla (medido: de 382 a 508 px) y nadie adivina
+   que la fila se desliza. */
+.cuadricula-pozo__seccion .jelly-radio {
+    flex-wrap: wrap;
+    overflow: visible;
+}
+
+/* La barra de escala: el ancho REAL en pantalla de la medida escrita al lado,
+   con los topes de una barra de mapa. */
+.cuadricula-pozo__barra {
+    display: inline-block;
+    height: 6px;
+    border: 2px solid currentColor;
+    border-top: 0;
+    margin-right: 0.4em;
+}
+
+/* Qué hace el toque ahora (ver `modoToque`): sobre el mapa, arriba, justo
+   dentro de la regla graduada (22 px en los bordes de arriba y de la
+   izquierda); abajo tapaba las columnas de capas y de zoom. Superficie sólida
+   (sin blur: §1.8/§10), filo del color de la herramienta. */
+.cuadricula-pozo__letrero {
+    position: absolute;
+    left: calc(22px + 0.5rem);
+    /* Deja sitio al botón de pantalla completa (esquina de arriba a la
+       derecha). */
+    right: calc(0.9rem + var(--map-ctrl-size, 2rem));
+    top: calc(22px + 0.5rem);
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0.35rem 0.35rem 0.8rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md), inset 0 0 0 2px var(--ion-color-primary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.cuadricula-pozo__letrero--tuberia {
+    box-shadow: var(--shadow-md), inset 0 0 0 2px var(--ion-color-danger);
+}
+
+/* ── Pantalla completa (estándar en táctil, opcional en escritorio) ───────
+   La cabecera y el pie del modal flotan encima (NuevaParcelaModal.css); lo
+   que flota en el mapa se acomoda entre los dos con `--alto-cabecera` y
+   `--alto-pie`, y la regla de arriba baja bajo la cabecera (su dibujo lee
+   la misma variable). */
+.cuadricula-pozo__completa,
+.cuadricula-pozo__guia-boton {
+    position: absolute;
+    top: calc(22px + 0.5rem);
+    right: 0.5rem;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--map-ctrl-size, 2rem);
+    height: var(--map-ctrl-size, 2rem);
+    padding: 0;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-sm);
+    color: var(--text-strong);
+    font-size: 1.05rem;
+    cursor: pointer;
+}
+
+.cuadricula-pozo__guia-boton {
+    right: calc(0.9rem + var(--map-ctrl-size, 2rem));
+}
+
+.cuadricula-pozo--completa:not(:has(.cuadricula-pozo__completa)) .cuadricula-pozo__guia-boton {
+    right: 0.5rem;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__mapa {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    height: auto;
+    min-height: 0;
+    border-radius: 0;
+    border: 0;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__completa,
+.cuadricula-pozo--completa .cuadricula-pozo__guia-boton,
+.cuadricula-pozo--completa .cuadricula-pozo__letrero {
+    top: calc(var(--alto-cabecera, 0px) + 22px + 0.5rem);
+}
+
+/* El letrero deja sitio a los dos botones de la esquina. */
+.cuadricula-pozo--completa .cuadricula-pozo__letrero {
+    right: calc(1.3rem + 2 * var(--map-ctrl-size, 2rem));
+}
+
+/* Las herramientas, fijas sobre el pie. */
+.cuadricula-pozo--completa .cuadricula-pozo__seccion {
+    visibility: visible;
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--alto-pie, 0px) + 0.5rem);
+    z-index: 3;
+    box-sizing: border-box;
+    max-width: calc(100% - 1.5rem);
+    margin: 0;
+    padding: 0.4rem;
+    border-radius: var(--radius-lg, 1rem);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__seccion > * {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__seccion .cuadricula-pozo__ayuda {
+    display: none;
+}
+
+/* Por encima de las herramientas y del pie. */
+.cuadricula-pozo--completa .cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left,
+.cuadricula-pozo--completa .cuadricula-pozo__mapa .maplibregl-ctrl-bottom-right {
+    margin-bottom: calc(var(--alto-herramientas, 12rem) + var(--alto-pie, 0px) + 4rem);
+}
+
+/* Herramientas compactas en pantalla completa: las cuatro caben en dos filas
+   (eran tres más el aviso, ~225 px de mapa tapado). */
+.cuadricula-pozo--completa .cuadricula-pozo__seccion .jelly-radio {
+    --jr-pad-x: 4px;
+    gap: 6px;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__seccion .jelly-radio__piel {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 0.78rem;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__seccion .cuadricula-pozo__aviso {
+    font-size: 0.75rem;
+}
+
+/* ── Pantalla completa, segunda forma (2026-10-02) ───────────────────────
+   La regla es una "L" metida bajo la cabecera con el margen de las tarjetas
+   (su dibujo lee estas dos variables, en px). Debajo de su brazo de arriba,
+   una fila: la línea de estado a la izquierda y el botón de ajustes a la
+   derecha, siempre en el mismo sitio. */
+.cuadricula-pozo--completa {
+    --regla-margen: 12px;
+    --regla-hueco-abajo: 56px;
+    --fila-estado: calc(var(--alto-cabecera, 0px) + 6px + 22px + 10px);
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__completa,
+.cuadricula-pozo--completa .cuadricula-pozo__guia-boton {
+    top: var(--fila-estado);
+    right: 12px;
+    width: max(36px, var(--map-ctrl-size, 2rem));
+    height: max(36px, var(--map-ctrl-size, 2rem));
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-md);
+}
+
+.cuadricula-pozo--completa:has(.cuadricula-pozo__completa) .cuadricula-pozo__guia-boton {
+    right: calc(12px + max(36px, var(--map-ctrl-size, 2rem)) + 0.4rem);
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__letrero {
+    top: var(--fila-estado);
+    left: 44px;
+}
+
+.cuadricula-pozo__estado {
+    position: absolute;
+    z-index: 6;
+    top: var(--fila-estado);
+    left: 44px;
+}
+
+/* Con escritorio y una herramienta puesta, el letrero ocupa la fila: el
+   estado va debajo. */
+.cuadricula-pozo__letrero ~ .cuadricula-pozo__estado {
+    top: calc(var(--fila-estado) + 3rem);
+}
+
+/* Táctil: sin herramientas abajo. La brújula se apoya sobre la pila de
+   abajo (zonas y la barra minimizada, NuevaParcelaModal.css), que publica
+   su alto entero en `--alto-herramientas`. */
+.cuadricula-pozo--tactil.cuadricula-pozo--completa .cuadricula-pozo__mapa .maplibregl-ctrl-bottom-right {
+    margin-bottom: calc(var(--alto-herramientas, 0px) + var(--alto-pie, 0px) + 0.75rem);
+}
+
+/* Y la regla termina justo encima de esa pila (no hay fila aparte). */
+.cuadricula-pozo--tactil.cuadricula-pozo--completa {
+    --regla-hueco-abajo: 0px;
+}
+
+
+/* Mantener presionado el mapa no debe abrir la lupa ni el menú de copiar
+   de iOS. */
+.cuadricula-pozo--tactil .cuadricula-pozo__lienzo {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* El pozo SOSTENIDO (táctil): se levanta antes de arrastrarlo, como un pin
+   de cualquier mapa del teléfono. Escala sobre su punta. */
+.cuadricula-pozo__pozo--alzado svg {
+    transform-origin: 50% 100%;
+    scale: 1.3;
+    filter: drop-shadow(0 6px 6px color-mix(in srgb, black 35%, transparent));
+    transition: scale 0.15s ease;
+}
+
+/* Hasta el primer encuadre (entrada directa a este paso), el mapa no se
+   enseña: se veía la costa y luego el salto. Ver `encuadrado`. */
+.cuadricula-pozo--completa .cuadricula-pozo__lienzo,
+.cuadricula-pozo--completa .cuadricula-pozo__malla {
+    transition: opacity 180ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.cuadricula-pozo--completa:not(.cuadricula-pozo--encuadrado) .cuadricula-pozo__lienzo,
+.cuadricula-pozo--completa:not(.cuadricula-pozo--encuadrado) .cuadricula-pozo__malla {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cuadricula-pozo--completa .cuadricula-pozo__lienzo,
+    .cuadricula-pozo--completa .cuadricula-pozo__malla {
+        transition: none;
+    }
+}
+
+/* Regla OCULTA (cámara inclinada): lo que se apartaba para dejarle sitio
+   ocupa ese hueco — la fila de estado sube, la pista se pega al borde y los
+   controles de escritorio se arriman — con un deslizamiento corto, al
+   mismo tiempo que la regla se funde (reportado: "los iconos no se acomodan
+   según esté o no la regla"). */
+.cuadricula-pozo--completa.cuadricula-pozo--sin-regla {
+    --fila-estado: calc(var(--alto-cabecera, 0px) + 10px);
+}
+
+.cuadricula-pozo--sin-regla .cuadricula-pozo__estado {
+    left: 12px;
+}
+
+.cuadricula-pozo--sin-regla .cuadricula-pozo__mapa {
+    --regla-grueso: 0px;
+}
+
+.cuadricula-pozo__estado,
+.cuadricula-pozo__guia-boton,
+.cuadricula-pozo__completa,
+.cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left {
+    transition: top 260ms cubic-bezier(0.22, 0.61, 0.36, 1), left 260ms cubic-bezier(0.22, 0.61, 0.36, 1), margin 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cuadricula-pozo__estado,
+    .cuadricula-pozo__guia-boton,
+    .cuadricula-pozo__completa,
+    .cuadricula-pozo__mapa .maplibregl-ctrl-bottom-left {
+        transition: none;
+    }
+}

@@ -83,6 +83,40 @@ export function opacidadPorAltura(m, maxAlpha) {
     return Math.round((0.35 + 0.65 * t) * maxAlpha);
 }
 
+// ── Cobertura GLOBAL (fuera de Yucatán) ──────────────────────────────────
+// Clases de Impact Observatory (la fuente global, utils/coberturaGlobal.js)
+// llevadas a las de WorldCover, que son las que ya tienen tinte: 2 árboles,
+// 5 cultivo, 8 suelo desnudo, 11 pastizal y matorral. Agua (1), vegetación
+// inundada (4), construido (7), nieve (9) y nubes (10) quedan sin tinte,
+// igual que sus equivalentes dentro del estado.
+const IO_A_WORLDCOVER = { 2: 10, 5: 40, 8: 60, 11: 30 };
+// Sin altura de copa fuera del dato propio: los árboles van con un tono fijo
+// de la paleta del dosel, el de la selva de copa alta (14 m: color de selva
+// mediana, opacidad tope). MEDIDO en el borde sur del archivo propio
+// (Calakmul, cenital, z8-10): el dosel propio promedia RGB 163,170,139 sobre
+// el fondo, y ese color con esa opacidad da exactamente eso (α ≈ 0.465 ≈
+// 120/255). Con 6 m salía 201,199,171 —casi el fondo— y de lejos solo se leía
+// la pradera (reportado: "se ve entrecortado, solo color de pradera").
+const ALTURA_SELVA_GLOBAL = 14;
+
+/** Tiñe EN SU SITIO una tesela de clases de Impact Observatory (PNG en gris:
+ *  la clase en el canal rojo) con los tintes de uso de suelo y dosel. */
+export function tintarCoberturaGlobal(d, estilo) {
+    const selva = (PALETAS_DOSEL[estilo] ?? colorNatural)(ALTURA_SELVA_GLOBAL);
+    const alphaSelva = opacidadPorAltura(ALTURA_SELVA_GLOBAL, ALPHA_TOPE[estilo] ?? ALPHA_TOPE.natural);
+    let tenidos = 0;
+    for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+        const clase = IO_A_WORLDCOVER[d[i]];
+        const color = clase === 10 ? selva : CLASES_USO_SUELO[clase]?.color;
+        if (!color) { d[i + 3] = 0; continue; }
+        d[i] = color[0]; d[i + 1] = color[1]; d[i + 2] = color[2];
+        d[i + 3] = clase === 10 ? alphaSelva : ALPHA_USO_SUELO;
+        tenidos++;
+    }
+    return tenidos;
+}
+
 // Altura DILATADA (máximo del vecindario) solo para opacidad y tono: el color
 // llega hasta el borde de la copa sin engordar la geometría.
 const DILATACION_ALPHA = 2;

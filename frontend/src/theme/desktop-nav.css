@@ -49,6 +49,16 @@ html:not(.armazon-ancho) .tabs-shell {
     --map-ctrl-bottom: 1rem;
 }
 
+/* Trazando una parcela (MapPage: `body.trazando`) el Dock se esconde
+   (bits/Dock.css), así que su hueco tampoco se reserva: el panel de trazado,
+   los controles y las leyendas bajan a su sitio. Antes el Dock se iba y el
+   panel se quedaba flotando donde estaba, con un hueco debajo (reportado con
+   captura). `--map-ctrl-bottom` se recalcula solo: se declara en este mismo
+   elemento a partir de `--hueco-dock`. */
+html:not(.armazon-ancho) body.trazando .tabs-shell {
+    --hueco-dock: 0px;
+}
+
 /* El final del scroll de cada pantalla: la última fila se puede subir por
    encima del Dock. `::part(scroll)` gana a la regla interna de Ionic, así
    que se repite su suma completa (relleno + teclado + desplazamiento + área

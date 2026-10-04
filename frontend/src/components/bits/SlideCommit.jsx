@@ -18,10 +18,10 @@
  * El mismo contrato: gira mientras dura `onConfirm`, y dice `doneLabel` o
  * `errorLabel`.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isValidElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
-import { arrowForward, checkmark } from 'ionicons/icons';
+import { alertCircleOutline, arrowForward, checkmark } from 'ionicons/icons';
 import { animacionesActivas } from '../../utils/movimiento';
 import { punteroFino } from '../../utils/puntero';
 import Boton from './Boton';
@@ -58,12 +58,13 @@ const textoDeBoton = (label) => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-function ConfirmarConBoton({ label, textoBoton, doneLabel, errorLabel, onConfirm, onDone, onError, holdMs, disabled, icon, className }) {
+function ConfirmarConBoton({ label, textoBoton, doneLabel, errorLabel, onConfirm, onDone, onError, holdMs, disabled, icon, iconoBoton, className, tam = 'md', variante = 'principal' }) {
   const [fase, setFase] = useState('idle');
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const volver = (ms) => { clearTimeout(timer.current); timer.current = setTimeout(() => setFase('idle'), ms); };
   const pulsar = async () => {
+    if (fase !== 'idle') return;
     setFase('pending');
     try {
       await onConfirm?.();
@@ -76,18 +77,33 @@ function ConfirmarConBoton({ label, textoBoton, doneLabel, errorLabel, onConfirm
       volver(Math.max(holdMs, 1500));
     }
   };
-  const texto = fase === 'done' ? doneLabel : fase === 'error' ? errorLabel : (textoBoton ?? textoDeBoton(label));
+  // El TEXTO no cambia con la fase: "No se pudo volver a pedir" era más
+  // largo que "Volver a generar", el botón crecía y saltaba de línea
+  // (reportado). La fase va en el icono (palomita / aviso) y en el color; lo
+  // que pasó lo dice el aviso, y para el lector de pantalla, la región viva.
+  // Un icono vivo (bits/IconosVivos) se queda en todas las fases: él mismo
+  // dibuja la palomita o la cruz según `data-fase`. Uno de Ionic se cambia.
+  const icono = isValidElement(iconoBoton) ? iconoBoton
+    : fase === 'done' ? checkmark : fase === 'error' ? alertCircleOutline : (iconoBoton ?? icon ?? arrowForward);
   return (
-    <Boton
-      className={`slide-commit-boton${className ? ` ${className}` : ''}`}
-      variante={fase === 'error' ? 'peligro' : 'principal'}
-      icono={fase === 'done' ? checkmark : (icon ?? arrowForward)}
-      cargando={fase === 'pending'}
-      disabled={disabled || fase !== 'idle'}
-      onClick={pulsar}
-    >
-      {texto}
-    </Boton>
+    <>
+      <Boton
+        className={`slide-commit-boton${className ? ` ${className}` : ''}`}
+        tam={tam}
+        variante={fase === 'error' ? 'peligro' : variante}
+        icono={icono}
+        cargando={fase === 'pending'}
+        disabled={disabled}
+        aria-disabled={fase !== 'idle' || undefined}
+        data-fase={fase}
+        onClick={pulsar}
+      >
+        {textoBoton ?? textoDeBoton(label)}
+      </Boton>
+      <span className="slide-commit__sr" aria-live="polite">
+        {fase === 'done' ? doneLabel : fase === 'error' ? errorLabel : ''}
+      </span>
+    </>
   );
 }
 
@@ -281,7 +297,13 @@ function DeslizarParaConfirmar({
   const down = e => {
     if (disabled || grip.current || phase === 'pending' || phase === 'done' || e.button !== 0) return;
     x.stop();
-    grip.current = { id: e.pointerId, grab: null, moved: false, hist: [] };
+    // El agarre se mide AL TOCAR. Se medía en el primer `pointermove`, y en
+    // un arrastre rápido ese primer evento ya llega 20-40 px más allá: se
+    // perdían, el pomo no alcanzaba el final aunque el dedo llegara al borde
+    // de la pantalla, y volvía atrás. Solo confirmaba empezando justo en el
+    // borde izquierdo del pomo (reportado: "tengo que presionar en un punto
+    // específico").
+    grip.current = { id: e.pointerId, grab: local(e.clientX) - x.get(), moved: false, hist: [] };
     setHeld(true);
     try {
       trackRef.current?.setPointerCapture(e.pointerId);
@@ -305,12 +327,7 @@ function DeslizarParaConfirmar({
   const move = e => {
     const g = grip.current;
     if (!g || g.id !== e.pointerId) return;
-    const at = local(e.clientX);
-    if (g.grab === null) {
-      g.grab = at - x.get();
-      return;
-    }
-    const next = clamp(at - g.grab, 0, TRAVEL);
+    const next = clamp(local(e.clientX) - g.grab, 0, TRAVEL);
     if (Math.abs(next - x.get()) > 0.5) g.moved = true;
     g.hist.push([e.timeStamp, next]);
     if (g.hist.length > 4) g.hist.shift();
@@ -328,8 +345,12 @@ function DeslizarParaConfirmar({
       // Ya soltada.
     }
     setHeld(false);
-    if (x.get() >= TRAVEL) commit(false);
-    else if (g.moved) goHome(velocityOf(g.hist));
+    // Casi al final, o lanzado con decisión pasada la mitad: es un sí. Exigir
+    // el último píxel hacía que un dedo que llega al borde de la pantalla
+    // —donde termina la pista— no confirmara.
+    const v = velocityOf(g.hist);
+    if (x.get() >= TRAVEL * 0.9 || (x.get() >= TRAVEL * 0.6 && v > 700)) commit(false);
+    else if (g.moved) goHome(v);
   };
   useEffect(() => {
     live.current = { move, up };

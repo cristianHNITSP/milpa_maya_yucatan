@@ -73,6 +73,25 @@ export const MECATE_LADO_M = 20;
 
 const aRadianes = (grados) => (grados * Math.PI) / 180;
 
+// Lo que mide un mecate en pantalla para pintarlo cómodo con el dedo.
+const PX_MECATE_COMODO = 96;
+
+/**
+ * El rango de zoom de los pasos del asistente con mapa (repartir, riego y
+ * pozo): el MISMO en los tres. Reportado en móvil: "al repartir, el zoom no
+ * da abasto; lo óptimo es el de la tercera sección… o el de la cuarta más un
+ * extra por la tesela". Hacia afuera, 2 niveles (el del pozo); hacia
+ * adentro, 5 o hasta que un mecate mida ~96 px, lo que dé más — en una
+ * parcela de 9 ha un mecate a zoom de encuadre son ~9 px.
+ */
+export function rangoZoomAsistente(zoomIdeal, lat, ladoM = MECATE_LADO_M) {
+    const zCelda = Math.log2((40_075_016.686 * Math.cos(aRadianes(lat)) * PX_MECATE_COMODO) / (512 * ladoM));
+    return {
+        min: Math.max(9, zoomIdeal - 2),
+        max: Math.min(22, Math.max(zoomIdeal + 5, zCelda + 0.5)),
+    };
+}
+
 /**
  * Área de un polígono en metros cuadrados.
  *

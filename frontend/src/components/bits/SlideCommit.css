@@ -62,9 +62,11 @@
   white-space: nowrap;
 }
 
+/* Tinta secundaria y no la marca al 45 %: sobre la pista hundida aquella
+   quedaba en ~2.5:1 y la instrucción ("Desliza para…") apenas se leía. */
 .slide-commit__text {
   grid-area: 1 / 1;
-  color: color-mix(in srgb, var(--sc-ink) 45%, transparent);
+  color: var(--text-secondary);
   transition:
     opacity 200ms ease,
     transform 200ms ease;

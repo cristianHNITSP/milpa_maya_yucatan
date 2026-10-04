@@ -1,31 +1,35 @@
 /**
- * Cargando: una HOJA que se llena de agua con el color de la app, su rótulo y
- * el tiempo que lleva; al terminar, la hoja se queda llena de verde con una
- * palomita, o de rojo con una cruz. Sustituye a los `IonSpinner` de la app:
- * en un botón o en línea, SOLO el glifo (`soloGlifo`); en una pantalla que
- * espera, con rótulo.
+ * Cargando: el LOGO de SIMDES llenándose. El mismo dibujo que la pestaña del
+ * navegador (public/favicon.svg): la hoja de Ionicons `leaf-outline` sobre un
+ * círculo verde milpa. Vacío, el círculo es un tinte tenue con la hoja en
+ * verde; el verde sube con una ola y, por donde va pasando, aparece el logo
+ * —hoja blanca sobre verde—. Al terminar, el círculo se llena del color de
+ * la marca de resultado con una palomita (listo) o una cruz (falló).
  *
- * Era la rejilla de puntos de React Bits (LatticeLoader); pedido: "cambiar el
- * cuadrado cargando a una hoja llenando con el color de la app adaptado al
- * tema". Se queda el nombre, la interfaz y el tamaño (el de la rejilla que
- * ocupaba: `grid`, `cellSize` y `gap`), así que todos los sitios que la usan
- * cambian sin tocarlos. Con reducir movimiento o gama baja el agua no sube:
- * la hoja respira (LatticeLoader.css).
+ * Pedido: "globalmente los loadings son el icono de la aplicación, pero el
+ * icono es esa imagen SVG que está en la pestaña: pon ese icono llenándose".
+ * Antes era una hoja suelta (y antes, la rejilla de puntos de React Bits,
+ * LatticeLoader, de donde viene el nombre). Se queda la interfaz y el tamaño
+ * (`grid`, `cellSize`, `gap`), así que los ~20 sitios que la usan cambian sin
+ * tocarlos. Dentro de un botón el círculo va en `currentColor` y la hoja en
+ * el fondo del botón (LatticeLoader.css). Con reducir movimiento o gama baja
+ * el verde no sube: el logo respira a medio llenar.
  */
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 
+import { animacionesActivas } from '../../utils/movimiento';
 import './LatticeLoader.css';
 
-// La hoja (viewBox 24×24): punta arriba a la derecha, rabillo abajo a la
-// izquierda, y su nervio central.
-const HOJA = 'M5.2 18.8C4.4 11.2 9.6 4.6 19.6 4.2c.9 9.4-5.2 15.3-14.4 14.6z';
-const NERVIO = 'M5.2 18.8 14.6 9.4';
-const RABILLO = 'M5.2 18.8 3.2 20.8';
-// La superficie del agua: dos crestas por hoja, el doble de ancho para
-// poder correrla en bucle sin que se vea el corte.
-const OLA = 'M0 2q3-2 6 0t6 0 6 0 6 0 6 0 6 0 6 0 6 0V26H0z';
-const PALOMITA = 'M8.4 12.6l2.4 2.4 5-5.4';
-const CRUZ = 'M9.4 9.6l5.2 5.2m0-5.2-5.2 5.2';
+// En el viewBox 48×48 del favicon. La hoja es el path de Ionicons (512)
+// llevado al círculo con la misma transformación que public/favicon.svg.
+const HOJA_TRANSFORM = 'translate(9,9) scale(0.05859)';
+const HOJA_A = 'M321.89 171.42C233 114 141 155.22 56 65.22c-19.8-21-8.3 235.5 98.1 332.7 77.79 71 197.9 63.08 238.4-5.92s18.28-163.17-70.61-220.58';
+const HOJA_B = 'M173 253c86 81 175 129 292 147';
+// La superficie del agua: ocho crestas de 12 en 96 de ancho, para correrla
+// en bucle (una longitud de onda, 24) sin que se vea el corte.
+const OLA = 'M0 4q6-4 12 0t12 0 12 0 12 0 12 0 12 0 12 0 12 0V60H0z';
+const PALOMITA = 'M15.5 24.8l5.6 5.6 11.4-12.2';
+const CRUZ = 'M18 18l12 12m0-12-12 12';
 
 const fmt = ds => (ds < 600 ? `${(ds / 10).toFixed(1)}s` : `${Math.floor(ds / 600)}m ${((ds % 600) / 10).toFixed(1)}s`);
 const spoken = ds =>
@@ -40,7 +44,7 @@ export default function LatticeLoader({
   soloGlifo = false,
   status = 'working',
   grid = 3,
-  color = 'var(--ion-color-primary)',
+  color = 'var(--ion-color-milpa)',
   doneColor = 'var(--ion-color-success)',
   errorColor = 'var(--ion-color-danger)',
   cellSize = 6,
@@ -55,6 +59,7 @@ export default function LatticeLoader({
   const showTimer = mostrarTiempo && !soloGlifo;
   const n = grid === 4 ? 4 : 3;
   const recorte = `ll-hoja-${useId().replace(/:/g, '')}`;
+  const animar = status === 'working' && animacionesActivas();
 
   const timerRef = useRef(null);
   const dsRef = useRef(0);
@@ -108,25 +113,47 @@ export default function LatticeLoader({
         ...style
       }}
     >
-      <svg className="lattice-loader__hoja" viewBox="0 0 24 24" aria-hidden="true">
+      <svg className="lattice-loader__hoja" viewBox="0 0 48 48" aria-hidden="true">
         <defs>
+          {/* El nivel y la ola, con SMIL y no con CSS: WebKit (Safari de
+              iOS) no repinta bien una animación CSS DENTRO de un clipPath.
+              Sin animación (reducir movimiento, gama baja) o al terminar,
+              el agua se queda a medio llenar. */}
           <clipPath id={recorte}>
-            <path d={HOJA} />
+            {/* Un clipPath solo admite formas (un <g> se ignora): las dos
+                animaciones van en la ola, la subida y, SUMADO, el vaivén. */}
+            <path d={OLA} transform="translate(0 22)">
+              {animar && (
+                <animateTransform attributeName="transform" type="translate" dur="1.8s" repeatCount="indefinite"
+                  values="0 50;0 -6;0 -6;0 50" keyTimes="0;0.74;0.9;1" calcMode="spline"
+                  keySplines="0.45 0 0.35 1;0 0 1 1;0 0 1 1" />
+              )}
+              {animar && (
+                <animateTransform attributeName="transform" type="translate" additive="sum" dur="0.9s" repeatCount="indefinite" values="0 0;-24 0" />
+              )}
+            </path>
           </clipPath>
         </defs>
-        <g clipPath={`url(#${recorte})`}>
-          <rect className="lattice-loader__fondo" x="0" y="0" width="24" height="24" />
-          <g className="lattice-loader__agua">
-            <path className="lattice-loader__ola" d={OLA} />
-          </g>
-          <rect className="lattice-loader__lleno" x="0" y="0" width="24" height="24" />
+        {/* Vacío: el círculo tenue y la hoja en verde. */}
+        <circle className="lattice-loader__fondo" cx="24" cy="24" r="23" />
+        <g className="lattice-loader__hoja-vacia" transform={HOJA_TRANSFORM}>
+          <path d={HOJA_A} /><path d={HOJA_B} />
         </g>
-        <path className="lattice-loader__nervio" d={`${NERVIO}${RABILLO}`} />
-        <path className="lattice-loader__borde" d={`${HOJA}${RABILLO}`} />
-        <path
-          className="lattice-loader__marca"
-          d={mark === 'error' ? CRUZ : PALOMITA}
-        />
+        {/* Lleno (hasta donde llega el agua): el logo. */}
+        <g clipPath={`url(#${recorte})`} className="lattice-loader__logo">
+          {/* Lleno, se desvanece y vuelve a empezar desde abajo. */}
+          {animar && (
+            <animate attributeName="opacity" dur="1.8s" repeatCount="indefinite"
+              values="1;1;0;0" keyTimes="0;0.86;0.98;1" />
+          )}
+          <circle className="lattice-loader__lleno-agua" cx="24" cy="24" r="24" />
+          <g className="lattice-loader__hoja-llena" transform={HOJA_TRANSFORM}>
+            <path d={HOJA_A} /><path d={HOJA_B} />
+          </g>
+        </g>
+        {/* Al terminar: lleno del color del resultado, con su marca. */}
+        <circle className="lattice-loader__lleno" cx="24" cy="24" r="24" />
+        <path className="lattice-loader__marca" d={mark === 'error' ? CRUZ : PALOMITA} />
       </svg>
       {!soloGlifo && <span className="lattice-loader__label" aria-hidden="true">
         <span className="lattice-loader__text" data-active={status === 'working' ? '' : undefined}>

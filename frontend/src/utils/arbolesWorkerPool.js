@@ -412,6 +412,17 @@ export function terrariumEnWorker(url) {
  * sus bytes PNG ya descargados, que se TRANSFIEREN. Al worker menos ocupado:
  * no hay caché que aprovechar, solo CPU.
  */
+/** Cobertura global de fuera de Yucatán: bajada, teñida y recortada en un
+ *  worker (utils/coberturaGlobal.js). `anillos`: borde del dato propio en
+ *  píxeles de la tesela (Float32Array por anillo), o null si no lo cruza. */
+export function tinteCoberturaEnWorker(url, estilo, anillos, signal) {
+    const pool = asegurarPool();
+    const i = indiceMenosOcupado(pool);
+    cargaPorWorker[i]++;
+    return enviar(pool[i], { tipo: 'tinteCobertura', url, estilo, anillos }, (anillos ?? []).map((a) => a.buffer), signal)
+        .finally(() => { cargaPorWorker[i]--; });
+}
+
 export function tinteUsoSueloEnWorker(png, signal) {
     const pool = asegurarPool();
     const i = indiceMenosOcupado(pool);

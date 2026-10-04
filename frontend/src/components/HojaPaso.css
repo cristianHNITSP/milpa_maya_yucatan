@@ -1,0 +1,87 @@
+/* La hoja minimizada de un paso del asistente (HojaPaso.jsx): una tarjeta
+   baja, con el mismo margen, radio y sombra que lo demás que flota sobre el
+   mapa (paleta, zonas). */
+.barra-hoja {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 52px;
+    margin: 0;
+    padding: 0.5rem 0.9rem;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg, 1rem);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+    color: var(--text-strong);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
+    transition: scale 0.15s ease;
+}
+
+.barra-hoja:active {
+    scale: 0.98;
+}
+
+.barra-hoja__icono {
+    flex: none;
+    font-size: 1.25rem;
+    color: var(--ion-color-primary);
+}
+
+/* Falta algo por decidir: el icono en el tono de aviso. */
+.barra-hoja--pendiente .barra-hoja__icono {
+    color: var(--tint-warning-fg);
+}
+
+.barra-hoja__textos {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.barra-hoja__titulo {
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+
+.barra-hoja__resumen {
+    overflow: hidden;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.barra-hoja__abrir {
+    flex: none;
+    font-size: 1.1rem;
+    color: var(--text-secondary);
+}
+
+/* La hoja con altura automática (HojaPaso): su página deja de ocupar todo el
+   alto y su contenido desplaza solo si pasa del tope. */
+ion-modal.hoja-paso {
+    --height: auto;
+}
+
+ion-modal.hoja-paso .ion-page {
+    position: relative;
+    display: block;
+    contain: content;
+}
+
+.hoja-paso__contenido {
+    box-sizing: border-box;
+    max-height: min(78vh, calc(100dvh - 9rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--ion-padding, 16px) calc(var(--ion-padding, 16px) + var(--ion-safe-area-bottom, 0px));
+}

@@ -5,10 +5,13 @@ Toda la lógica de GeoPandas/Shapely vive aquí, desacoplada de las rutas Flask.
 Las rutas solo llaman estas funciones y devuelven los resultados como JSON.
 """
 
+from functools import lru_cache
+
 import geopandas as gpd
 import pandas as pd
+from pyproj import Transformer
 from shapely.geometry import shape, mapping
-from shapely.ops import unary_union  # disponible para uso futuro (dissolve, etc.)
+from shapely.ops import transform, unary_union  # unary_union: para uso futuro (dissolve, etc.)
 
 
 # ---------------------------------------------------------------------------
@@ -24,12 +27,21 @@ def _to_utm(gdf: gpd.GeoDataFrame, epsg_utm: int = 32616) -> gpd.GeoDataFrame:
 # Análisis de parcelas
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=4)
+def _a_utm(epsg_utm: int = 32616):
+    """WGS84 → UTM, creado UNA vez (lon, lat como x, y: igual que `to_crs`)."""
+    return Transformer.from_crs(4326, epsg_utm, always_xy=True).transform
+
+
 def calcular_area_ha(geojson_geometry: dict) -> float:
-    """Recibe un dict con la geometría GeoJSON y retorna el área en hectáreas."""
-    geom = shape(geojson_geometry)
-    gdf = gpd.GeoDataFrame(geometry=[geom], crs="EPSG:4326")
-    gdf_utm = _to_utm(gdf)
-    area_m2 = gdf_utm.geometry.iloc[0].area  # type: ignore[union-attr]
+    """Recibe un dict con la geometría GeoJSON y retorna el área en hectáreas.
+
+    Sin GeoDataFrame: armar uno y reproyectarlo POR CELDA costaba ~10 ms, y
+    guardar una parcela de 8.7 ha (445 mecates) tardaba 5.2 s, 4.3 de ellos
+    aquí — reportado: "doy a guardar, no hay feedback, y se cierra de la nada".
+    Mismo resultado que `to_crs` (mismo transformador de pyproj).
+    """
+    area_m2 = transform(_a_utm(), shape(geojson_geometry)).area
     return round(area_m2 / 10_000, 4)
 
 

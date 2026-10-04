@@ -532,6 +532,28 @@ const MapPage = () => {
         });
     };
     const [formAbierto, setFormAbierto] = useState(false);
+
+    // ── Al trazar, el Dock se va (con animación) ─────────────────────────
+    // Pedido en iOS: entrar a marcar —por "Marcar parcela" o por el botón
+    // especial del Dock, que acaban los dos en `modoDibujo`— despeja la
+    // pantalla entera para el mapa. Solo mientras ESTA pantalla está a la
+    // vista: con IonTabs la página sigue montada al cambiar de pestaña, y el
+    // Dock no puede quedarse escondido en otra.
+    const [mapaALaVista, setMapaALaVista] = useState(true);
+    useIonViewWillEnter(() => setMapaALaVista(true));
+    useIonViewWillLeave(() => setMapaALaVista(false));
+    useEffect(() => {
+        const trazando = mapaALaVista && (modoDibujo || formAbierto);
+        document.body.classList.toggle('trazando', trazando);
+        return () => document.body.classList.remove('trazando');
+    }, [mapaALaVista, modoDibujo, formAbierto]);
+    // Con el asistente abierto, el panel del trazo ("217 mecates ·
+    // Dimensionar") no se ve ni un cuadro: el modal entra con un fundido y lo
+    // dejaba asomar justo al abrirse (al editar, medido). Antes de pintar.
+    useLayoutEffect(() => {
+        document.body.classList.toggle('asistente-abierto', formAbierto);
+        return () => document.body.classList.remove('asistente-abierto');
+    }, [formAbierto]);
     // Parcela que se está EDITANDO (viene de MecateCard.jsx vía
     // utils/parcelasGuardadas.js::pedirModoEdicion) — `null` en el alta
     // normal. Con esto puesto, `handleGuardarParcela` hace PATCH en vez de
@@ -1296,14 +1318,31 @@ const MapPage = () => {
     // pasárselo a la capa mientras `destinoPintor` esté activo.
     const [capasPintor, setCapasPintor] = useState(null);
 
+    // La devolución (cámara, capa base, capas del pintor) va UN CUADRO
+    // después de soltar el lienzo, y se CANCELA si otro paso lo pide en ese
+    // mismo cuadro: al pasar de "Cómo riegas" a "Marca tu pozo" el lienzo
+    // cambia de dueño en un solo render, y restaurar ahí enseñaba la cámara
+    // del mapa grande y luego el reencuadre del pozo (medido: un salto y
+    // ~650 ms de pantalla en blanco). El rango de zoom e inclinación se
+    // devuelve aquí mismo antes del `jumpTo`, así el orden de las limpiezas
+    // de los pasos (ver PintorMecates.jsx) ya no importa.
+    const devolucionPendienteRef = useRef(0);
     const handlePintorMontado = (nodo) => {
         const map = mapaRef.current;
-        if (map) {
+        if (devolucionPendienteRef.current) {
+            // Otro paso toma el lienzo: se sigue con lo que había ANTES del
+            // asistente, no con la cámara del paso anterior.
+            cancelAnimationFrame(devolucionPendienteRef.current);
+            devolucionPendienteRef.current = 0;
+        } else if (map) {
             estadoAntesDePintorRef.current = {
                 center: map.getCenter(),
                 zoom: map.getZoom(),
                 bearing: map.getBearing(),
                 pitch: map.getPitch(),
+                minZoom: map.getMinZoom(),
+                maxZoom: map.getMaxZoom(),
+                maxPitch: map.getMaxPitch(),
                 baseLayer,
             };
         }
@@ -1312,35 +1351,43 @@ const MapPage = () => {
 
     const handlePintorDesmontado = () => {
         setDestinoPintor(null);
-        const previo = estadoAntesDePintorRef.current;
-        const map = mapaRef.current;
-        if (previo && map) {
-            // `jumpTo`, no `flyTo`: el usuario no movió la cámara, así que
-            // no hay ningún "viaje" que animar de vuelta — una animación
-            // aquí solo confundiría (¿por qué se mueve el mapa solo?).
-            //
-            // Reportado con traza completa: si el contexto WebGL se
-            // perdió mientras el pintor tenía el lienzo prestado (p. ej.
-            // dentro de CuadriculaPozo.jsx, el paso de marcar el pozo),
-            // `jumpTo` proyecta contra un estilo que ya no existe y
-            // revienta — tumbando TODO el asistente, no solo el mapa.
-            // `setBaseLayer` sigue corriendo igual: es estado de React,
-            // no toca el mapa, y no hay motivo para perder esa
-            // restauración solo porque la cámara no se pudo mover.
-            if (mapaVivo(map)) {
-                map.jumpTo({
-                    center: previo.center, zoom: previo.zoom,
-                    bearing: previo.bearing, pitch: previo.pitch,
-                });
+        cancelAnimationFrame(devolucionPendienteRef.current);
+        devolucionPendienteRef.current = requestAnimationFrame(() => {
+            devolucionPendienteRef.current = 0;
+            const previo = estadoAntesDePintorRef.current;
+            const map = mapaRef.current;
+            if (previo && map) {
+                // `jumpTo`, no `flyTo`: el usuario no movió la cámara, así que
+                // no hay ningún "viaje" que animar de vuelta — una animación
+                // aquí solo confundiría (¿por qué se mueve el mapa solo?).
+                //
+                // Reportado con traza completa: si el contexto WebGL se
+                // perdió mientras el pintor tenía el lienzo prestado (p. ej.
+                // dentro de CuadriculaPozo.jsx, el paso de marcar el pozo),
+                // `jumpTo` proyecta contra un estilo que ya no existe y
+                // revienta — tumbando TODO el asistente, no solo el mapa.
+                // `setBaseLayer` sigue corriendo igual: es estado de React,
+                // no toca el mapa, y no hay motivo para perder esa
+                // restauración solo porque la cámara no se pudo mover.
+                if (mapaVivo(map)) {
+                    map.setMinZoom(previo.minZoom);
+                    map.setMaxZoom(previo.maxZoom);
+                    map.setMaxPitch(previo.maxPitch);
+                    map.jumpTo({
+                        center: previo.center, zoom: previo.zoom,
+                        bearing: previo.bearing, pitch: previo.pitch,
+                    });
+                }
+                setBaseLayer(previo.baseLayer);
             }
-            setBaseLayer(previo.baseLayer);
-        }
-        estadoAntesDePintorRef.current = null;
-        // El reparto pintado deja de tener sentido en el mapa normal — sin
-        // esto, la última celda señalada o el resaltado del pintor se
-        // quedarían pegados en la vista principal tras salir.
-        setCapasPintor(null);
+            estadoAntesDePintorRef.current = null;
+            // El reparto pintado deja de tener sentido en el mapa normal — sin
+            // esto, la última celda señalada o el resaltado del pintor se
+            // quedarían pegados en la vista principal tras salir.
+            setCapasPintor(null);
+        });
     };
+    useEffect(() => () => cancelAnimationFrame(devolucionPendienteRef.current), []);
 
     const handleReady = (map) => {
         mapaRef.current = map;
@@ -2620,7 +2667,13 @@ const MapPage = () => {
                 // captura, y aquí la parcela ya existe).
                 dibujo={modoDibujo || vertices.length ? vertices : verticesVista}
                 dibujoCerrado={dibujoCerrado || Boolean(verticesVista)}
-                dibujoSoloArea={!modoDibujo && Boolean(verticesVista)}
+                // Con el asistente abierto la parcela YA está trazada: los
+                // rótulos de captura ("1 Aquí empecé", números, largos de
+                // lado) se encimaban con la rejilla y el equipo en el mapa
+                // chico del móvil (medido: 11 rótulos encimados).
+                dibujoSoloArea={(!modoDibujo && Boolean(verticesVista)) || formAbierto}
+                dibujoSinRotulos={formAbierto}
+                callarPuntosDeInteres={formAbierto}
                 // Encuadrar a la parcela que se viene a mirar. `encuadrarA`
                 // se aplica una sola vez, cuando la caja ya tiene tamaño de
                 // verdad (ver MapView.jsx), así que no pelea con el paneo
@@ -2860,6 +2913,10 @@ const MapPage = () => {
                 // con el polígono puesto para poder ajustarlo. Perder el dibujo
                 // por cerrar un modal sería un castigo desproporcionado.
                 onCancelar={() => setFormAbierto(false)}
+                // La X del asistente: cerrarlo Y salir del trazado de una
+                // vez, de vuelta al mapa (pedido: "cerrarlos completamente
+                // sin tener que pasar por el modal").
+                onSalirDelTodo={() => { setFormAbierto(false); salirDeDibujo(); }}
                 // Espejo real del mapa principal para PintorMecates.jsx — ver
                 // el comentario grande junto a `destinoPintor` más arriba.
                 mapa={mapaListo}
@@ -2893,12 +2950,16 @@ const MapPage = () => {
                 (reportado con captura). Se mide y se aplica en el efecto de
                 abajo, no con un `style` calculado a mano — ver el porqué en
                 el propio helper. */}
+            {/* 2026-10-02: se OCULTA al trazar y con el asistente abierto
+                (pedido: "solo cuando el mapa está en modo ver"). La
+                atribución sigue a un toque en cuanto se sale del trazado,
+                que es un modo pasajero; por CSS, sin desmontar el IonFab. */}
             <IonFab
                 ref={creditosFabRef}
                 vertical="bottom"
                 horizontal="start"
                 slot="fixed"
-                className="map-fab-stack"
+                className={`map-fab-stack${modoDibujo || formAbierto ? ' map-creditos--oculto' : ''}`}
             >
                 <IonFabButton
                     onClick={() => setCreditos(true)}

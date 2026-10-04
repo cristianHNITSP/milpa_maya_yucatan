@@ -1,0 +1,190 @@
+/* Menú contextual (MenuAcciones.jsx). La misma piel que los popovers del
+   tema (theme/overlays-bits.css): superficie elevada, radio 14, filo fino.
+   Encima de los modales de Ionic (z-index 20000+). */
+.menu-acciones__fondo {
+    position: fixed;
+    inset: 0;
+    z-index: 30000;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.menu-acciones {
+    position: fixed;
+    left: 0;
+    top: 0;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: min(15rem, calc(100vw - 24px));
+    max-width: min(20rem, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid var(--border-light);
+    border-radius: 14px;
+    background: var(--surface-raised);
+    box-shadow: 0 14px 40px -12px color-mix(in srgb, black 35%, transparent), var(--shadow-md);
+    color: var(--text-strong);
+    visibility: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.menu-acciones--listo {
+    visibility: visible;
+    animation: menu-acciones-entra 180ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes menu-acciones-entra {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: none; }
+}
+
+/* Sale hacia el dedo (el mismo origen por el que entró), más corto. */
+.menu-acciones--listo.menu-acciones--sale {
+    animation: menu-acciones-sale 150ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes menu-acciones-sale {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: scale(0.92); }
+}
+
+/* Saliendo ya no tapa nada: lo de debajo responde al instante. */
+.menu-acciones__fondo--sale {
+    pointer-events: none;
+}
+
+/* Submenú: el contenido cambia en el sitio con un fundido corto. */
+.menu-acciones__contenido {
+    animation: menu-acciones-cambia 160ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes menu-acciones-cambia {
+    from { opacity: 0; transform: scale(0.98); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .menu-acciones--listo,
+    .menu-acciones--listo.menu-acciones--sale,
+    .menu-acciones__contenido { animation: none; }
+}
+
+.ax-reduce-motion .menu-acciones--listo,
+.ax-reduce-motion .menu-acciones--listo.menu-acciones--sale,
+.ax-reduce-motion .menu-acciones__contenido { animation: none; }
+
+.menu-acciones__cabeza {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px 6px;
+}
+
+.menu-acciones__titulo {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ion-color-primary);
+}
+
+.menu-acciones__subtitulo {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.menu-acciones__fichas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 4px 8px;
+    border-bottom: 1px solid var(--border-light);
+    margin-bottom: 4px;
+}
+
+.menu-acciones__ficha {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-pill, 999px);
+    background: var(--surface-sunken);
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: scale 0.15s ease, background-color 0.2s ease;
+}
+
+.menu-acciones__ficha--activa {
+    border-color: transparent;
+    background: var(--ion-color-primary);
+    color: var(--ion-color-primary-contrast);
+}
+
+.menu-acciones__ficha:active { scale: 0.96; }
+
+.menu-acciones__fila {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 0.9375rem;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.menu-acciones__fila ion-icon {
+    flex: none;
+    font-size: 1.2rem;
+    color: var(--text-secondary);
+}
+
+.menu-acciones__fila > span { flex: 1; }
+
+.menu-acciones__fila:active,
+.menu-acciones__fila:focus-visible,
+.menu-acciones__ficha:focus-visible {
+    background: var(--tint-primary);
+    outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .menu-acciones__fila:not(:disabled):hover { background: var(--tint-primary); }
+}
+
+.menu-acciones__fila:disabled { opacity: 0.45; cursor: default; }
+
+.menu-acciones__fila--peligro,
+.menu-acciones__fila--peligro ion-icon { color: var(--tint-danger-fg); }
+
+.menu-acciones__fila--volver {
+    min-height: 40px;
+    font-weight: 600;
+    color: var(--ion-color-primary);
+}
+
+.menu-acciones__fila--volver ion-icon { color: var(--ion-color-primary); }
+
+.menu-acciones__fila .menu-acciones__mas { margin-left: auto; font-size: 1rem; }
+
+.menu-acciones__cuerpo {
+    padding: 4px 8px 10px;
+    border-bottom: 1px solid var(--border-light);
+    margin-bottom: 4px;
+}

@@ -265,6 +265,11 @@ def listar():
         d.pop("archivo_url", None)
         d["descarga"] = f"/api/reportes/{r.id}/archivo"
         d["proyecto"] = r.proyecto.nombre_proyecto if r.proyecto else None
+        # ¿Se puede volver a generar? Solo si su proyecto sigue vivo: al
+        # recalcular una parcela el proyecto viejo se borra, y el documento
+        # viejo ofrecía "Volver a generar" para acabar en un 404
+        # ("Proyecto no encontrado", reportado).
+        d["proyecto_vigente"] = bool(r.proyecto and r.proyecto.deleted_at is None)
         salida.append(d)
     return jsonify({"reportes": salida, "meta": meta}), 200
 

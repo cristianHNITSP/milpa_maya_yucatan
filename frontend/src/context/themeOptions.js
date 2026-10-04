@@ -7,9 +7,13 @@ export const MODOS = ['sistema', 'claro', 'oscuro'];
 // claro/oscuro. Ver §15 del sistema de diseño.
 //   - default : CICY, mate, con variante clara y oscura.
 //   - deep    : "SIMDES DEEP" (Yucatán Milpa), dark-native (solo oscuro).
+//   - selva   : "SIMDES SELVA", los colores de una versión temprana (verde
+//               bosque y verde de principal, oliva, oro y acento azul), con
+//               modo claro y oscuro.
 export const PALETAS = [
-    { valor: 'default', label: 'SIMDES Default', darkNative: false },
-    { valor: 'deep', label: 'SIMDES Deep', darkNative: true },
+    { valor: 'default', label: 'SIMDES Default', darkNative: false, nota: 'Paleta CICY mate, con modo claro y oscuro.' },
+    { valor: 'deep', label: 'SIMDES Deep', darkNative: true, nota: 'Azul profundo, oscuro nativo (Yucatán Milpa).' },
+    { valor: 'selva', label: 'SIMDES Selva', darkNative: false, nota: 'Verde bosque con oliva y oro, con modo claro y oscuro.' },
 ];
 
 export const esPaleta = (v) => PALETAS.some((p) => p.valor === v);

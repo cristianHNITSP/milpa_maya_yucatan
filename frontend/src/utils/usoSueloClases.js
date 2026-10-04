@@ -31,6 +31,9 @@ const decodificar = (r, g, b) => -65792 + (r * 65536 + g * 256 + b);
 
 let pmRed = null;
 const pmDeRed = () => (pmRed ??= new PMTiles(usoSueloUrl()));
+/** Cabecera del archivo de la red: sus límites dicen hasta dónde llega el
+ *  dato propio (utils/coberturaGlobal.js pinta el resto). */
+export const cabeceraUsoSueloRed = () => pmDeRed().getHeader();
 const locales = new Map(); // clave -> { pm, cabecera }
 
 /** Registra (o quita, con `archivo` nulo) un .pmtiles descargado. */

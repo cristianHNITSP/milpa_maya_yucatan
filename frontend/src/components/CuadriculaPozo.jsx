@@ -1,21 +1,23 @@
+import { colocarRotulos } from '../utils/rotulosSinChoque';
+import { avisoOk } from '../utils/avisos';
 import { yHorizonte, delanteDeCamara, recortarAlHorizonte } from '../utils/horizonte';
 import {
-    useEffect, useMemo, useRef, useState,
+    useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from 'react';
 import maplibregl from 'maplibre-gl';
 import { IonIcon, useIonAlert, IonGrid, IonRow, IonCol } from '@ionic/react';
 import {
-    locateOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline, navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline, refreshOutline, gridOutline, cutOutline,
+    locateOutline, eyeOutline, eyeOffOutline, ellipsisHorizontal, bulbOutline, expandOutline, contractOutline, optionsOutline, checkmarkCircleOutline, warningOutline, closeCircleOutline, informationCircleOutline, navigateOutline, appsOutline, waterOutline, sunnyOutline, gitCommitOutline, refreshOutline, gridOutline, cutOutline,
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { bordeMasCercano } from '../utils/planTuberia';
 import { PASO_NODO_M, puntosDelLado } from '../utils/redConduccion';
 import { crearCanalTrazado } from '../utils/trazadoEnSegundoPlano';
 import { crearAvisoDeEspera } from '../utils/avisosTrabajo';
-import { mapaVivo } from '../utils/mapaVivo';
+import { mapaVivo, reajustarMapa } from '../utils/mapaVivo';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
-import { distanciaM, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
+import { distanciaM, metrosPorGradoLat, metrosPorGradoLng, rangoZoomAsistente } from '../utils/mecates';
 import {
     celdasMecate, microceldasBorde, hojasVisibles, segmentosRejilla,
 } from '../utils/rejillaMecates';
@@ -34,6 +36,14 @@ import Pastilla from './bits/Pastilla';
 import JellyRadio from './bits/JellyRadio';
 import { Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { useMenuAcciones } from '../hooks/useMenuAcciones';
+import { tragarClicAlSoltar } from '../hooks/useMantenerPresionado';
+import { HojaPaso } from './HojaPaso';
+import PistaFlotante from './PistaFlotante';
+
+// Mantener presionado (táctil): lo mismo que en el resto de la app.
+const MANTENER_MS = 450;
 
 // Mismo criterio que MapView.jsx (§10, §2): nada de hex sueltos aquí. Se lee
 // el token ya calculado y se relee cada vez que hace falta un color —barato,
@@ -238,6 +248,10 @@ const CuadriculaPozo = ({
     // pozo.
     riegoPorCultivo = null, metodoRiegoId = null,
     mapa, onPintorMontado, onPintorDesmontado, onCapasCambian,
+    // Pantalla completa: la decide el modal (estándar en táctil, opcional en
+    // escritorio). `onAlternarCompleta` null = sin botón.
+    completa = false,
+    onAlternarCompleta = null,
     puntoEquipo, onCambiarPuntoEquipo,
     // Rumbo del bloque (bomba→controlador→arreglo): `null` es automático
     // (la salida más corta del trazo, `_direccion_hacia_fuera` en el
@@ -288,8 +302,15 @@ const CuadriculaPozo = ({
     // esta bomba (ver `reparto_por_cultivo(excluir=...)` en el backend).
     sinTuberia = [],
     onQuitarTuberia = null,
+    // Recomendación del asistente cuando el usuario lleva rato sin avanzar.
+    recomendacion = null,
 }) => {
     const [presentAlert] = useIonAlert();
+    // En táctil no hay barra de herramientas: el toque INFORMA y lo demás
+    // sale al mantener presionado el mapa o el pozo (menú junto al dedo).
+    // Pedido: "casi nada de menús… volverlo nativo".
+    const { isTouch } = useBreakpoint();
+    const menu = useMenuAcciones();
     const contenedorRef = useRef(null);
     const canvasMallaRef = useRef(null);
     const marcadorRef = useRef(null);
@@ -300,7 +321,87 @@ const CuadriculaPozo = ({
     // un mecate de zona. Dos cosas distintas sobre la misma superficie, así
     // que hay que poder decir cuál — el selector solo aparece cuando de
     // verdad hay más de una zona con pozo (ver `puedeAjustarZonas`).
-    const [modoToque, setModoToque] = useState('pozo');
+    // Qué hace un toque en el mapa. Reportado (móvil y PC): "quitar
+    // tuberías, zonas… se siente brusco y torpe". Era así: en el modo de
+    // siempre CUALQUIER toque movía el pozo, y en "Quitar tubería" cada toque
+    // alternaba un mecate en silencio y el modo se quedaba puesto — así se
+    // quitaron 13 tuberías sin notarlo (medido en la base). Ahora:
+    //   · 'ver' por defecto en cuanto hay pozo: tocar solo INFORMA; el pozo
+    //     se mueve arrastrando su marcador;
+    //   · las herramientas se encienden a propósito, un letrero sobre el
+    //     mapa dice qué hace el toque y "Listo" las apaga;
+    //   · cada cambio lo dice y se puede deshacer.
+    const [modoToque, setModoToque] = useState(puntoEquipo ? 'ver' : 'pozo');
+    // Guía y ajustes del paso (escala, riego por cultivo, orientación) en
+    // pantalla completa: flotan al tocar su botón.
+    const [guiaAbierta, setGuiaAbierta] = useState(false);
+    // Margen del encuadre: lo leen el encuadre automático (al cambiar de
+    // tamaño) y el de pantalla completa, para que no se pisen. En pantalla
+    // completa deja libre la cabecera y el pie flotantes del modal.
+    const rellenoEncuadreRef = useRef(96);
+    // Cuánto se ve la regla (0–1): se funde al inclinar y al enderezar.
+    const reglaAlfaRef = useRef({ v: 1, t: 0 });
+    // ¿Oculta? Con HISTÉRESIS: se oculta pasados 5° y vuelve bajo 2°. Con un
+    // solo umbral, pellizcar o arrastrar con dos dedos inclinaba un pelo,
+    // cruzaba los 2° una y otra vez y la regla parpadeaba (medido: la
+    // opacidad saltaba 255 ↔ 239 cada pocos cuadros).
+    const reglaOcultaRef = useRef(false);
+    const reglaOculta = (pitch) => {
+        if (!reglaOcultaRef.current && pitch > 5) reglaOcultaRef.current = true;
+        else if (reglaOcultaRef.current && pitch <= 2) reglaOcultaRef.current = false;
+        return reglaOcultaRef.current;
+    };
+    // Mapa inclinado = regla oculta: se dice por qué y cómo volver a verla.
+    const [inclinado, setInclinado] = useState(false);
+    useEffect(() => {
+        if (!mapaVivo(mapa)) return undefined;
+        const revisar = () => {
+            const i = reglaOculta(mapa.getPitch());
+            setInclinado((antes) => (antes === i ? antes : i));
+        };
+        Promise.resolve().then(revisar);
+        mapa.on('pitch', revisar);
+        return () => mapa.off('pitch', revisar);
+    }, [mapa]);
+    useEffect(() => {
+        if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return undefined;
+        const t = setTimeout(() => {
+            if (!mapaVivo(mapa)) return;
+            const css = getComputedStyle(mapa.getContainer());
+            const arriba = parseFloat(css.getPropertyValue('--alto-cabecera')) || 0;
+            const abajo = (parseFloat(css.getPropertyValue('--alto-pie')) || 0)
+                + (parseFloat(css.getPropertyValue('--alto-herramientas')) || 0);
+            rellenoEncuadreRef.current = completa
+                ? { top: arriba + 40, bottom: abajo + 24, left: 40, right: 24 }
+                : 96;
+            reajustarMapa(mapa);
+            const lngs = vertices.map((v) => v[0]);
+            const lats = vertices.map((v) => v[1]);
+            mapa.fitBounds(
+                [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                { padding: rellenoEncuadreRef.current, duration: 350 },
+            );
+        }, 160);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [completa]);
+    // El alto de las herramientas flotantes cambia con lo que digan (el aviso
+    // de "sin tubería" parte en varias líneas): se MIDE y los controles del
+    // mapa se colocan encima (`--alto-herramientas`, CuadriculaPozo.css).
+    const raizRef = useRef(null);
+    useEffect(() => {
+        const raiz = raizRef.current;
+        const panel = raiz?.querySelector('.cuadricula-pozo__seccion');
+        if (!completa || !panel) return undefined;
+        // En el MODAL y no solo aquí: la fila de zonas (NuevaParcelaModal)
+        // también flota encima de las herramientas y necesita la medida.
+        const dueno = raiz.closest('ion-modal') ?? raiz;
+        const ro = new ResizeObserver(() => {
+            dueno.style.setProperty('--alto-herramientas', `${Math.ceil(panel.getBoundingClientRect().height)}px`);
+        });
+        ro.observe(panel);
+        return () => { ro.disconnect(); dueno.style.removeProperty('--alto-herramientas'); };
+    }, [completa]);
 
     const origen = vertices?.[0] ?? null;
 
@@ -314,28 +415,62 @@ const CuadriculaPozo = ({
     // repetía nunca — el paso enseñaba la costa en vez de la parcela.
     // Reproducido en navegador.
     const claveVertices = Array.isArray(vertices) ? JSON.stringify(vertices) : '';
+    // Entrando DIRECTO a este paso (mover el pozo desde Mis Parcelas) el mapa
+    // llega mirando otra parte (la costa) y salta a la parcela un momento
+    // después: a pantalla completa no se enseña hasta el primer encuadre. Si
+    // ya la estaba viendo (viniendo de "Cómo riegas"), se enseña de una —
+    // ocultarlo ahí sería un parpadeo nuevo.
+    const [encuadrado, setEncuadrado] = useState(() => {
+        if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return false;
+        const b = mapa.getBounds();
+        return vertices.every(([lng, lat]) => b.contains([lng, lat]));
+    });
+    useEffect(() => {
+        const t = setTimeout(() => setEncuadrado(true), 1500);
+        return () => clearTimeout(t);
+    }, []);
     useEffect(() => {
         if (!mapaVivo(mapa) || !Array.isArray(vertices) || vertices.length < 3) return undefined;
         const lngs = vertices.map((v) => v[0]);
         const lats = vertices.map((v) => v[1]);
+        // Los movimientos que provoca el propio encuadre disparan `moveend`
+        // en el acto; sin esta guarda, `alTerminarMovimiento` volvía a
+        // encuadrar dentro del encuadre (medido: "Maximum call stack size
+        // exceeded" con la parcela fuera de la vista).
+        let encuadrando = false;
         const encuadrar = () => {
-            if (!mapaVivo(mapa)) return;
+            if (encuadrando || !mapaVivo(mapa)) return;
             const lienzo = mapa.getCanvas();
             if (!lienzo?.clientWidth || !lienzo?.clientHeight) return;
-            // Más margen que PintorMecates (36 px): aquí el equipo puede ir
-            // FUERA del trazo, así que hace falta ver terreno alrededor, no
-            // solo la parcela misma.
-            mapa.fitBounds(
-                [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-                { padding: 96, duration: 0, maxZoom: 20 },
-            );
-            const zoomIdeal = mapa.getZoom();
-            if (Number.isFinite(zoomIdeal)) {
-                mapa.setMinZoom(Math.max(9, zoomIdeal - 2));
-                mapa.setMaxZoom(Math.min(22, zoomIdeal + 5));
+            encuadrando = true;
+            try {
+                // Más margen que PintorMecates (36 px): aquí el equipo puede
+                // ir FUERA del trazo, así que hace falta ver terreno
+                // alrededor, no solo la parcela misma.
+                mapa.fitBounds(
+                    [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                    { padding: rellenoEncuadreRef.current, duration: 0, maxZoom: 20 },
+                );
+                const zoomIdeal = mapa.getZoom();
+                if (Number.isFinite(zoomIdeal)) {
+                    const rango = rangoZoomAsistente(zoomIdeal, mapa.getCenter().lat);
+                    mapa.setMinZoom(rango.min);
+                    mapa.setMaxZoom(rango.max);
+                }
+                requestAnimationFrame(() => setEncuadrado(true));
+            } finally {
+                encuadrando = false;
             }
         };
-        mapa.resize();
+        const pitchMaxAntes = mapa.getMaxPitch();
+        reajustarMapa(mapa);
+        // Cenital UNA vez al entrar, como al repartir (al editar llegaba la
+        // cámara a 55°); no en cada encuadre, que desharía la inclinación que
+        // el usuario ponga. Inclinada, la regla de los bordes se oculta (ver
+        // su dibujo) porque mentiría.
+        encuadrando = true;
+        mapa.jumpTo({ pitch: 0 });
+        encuadrando = false;
         encuadrar();
         // Mientras el usuario no toque el mapa, lo manda el trazo: el lienzo
         // cambia de tamaño mientras el modal termina de abrirse, y la
@@ -351,7 +486,7 @@ const CuadriculaPozo = ({
         };
         const alRedimensionar = () => { if (!tocoElUsuario) encuadrar(); };
         const alTerminarMovimiento = (e) => {
-            if (tocoElUsuario || e?.originalEvent) return;
+            if (encuadrando || tocoElUsuario || e?.originalEvent) return;
             if (!parcelaVisible()) encuadrar();
         };
         const alEmpezarMovimiento = (e) => { if (e?.originalEvent) tocoElUsuario = true; };
@@ -372,6 +507,7 @@ const CuadriculaPozo = ({
             if (!mapaVivo(mapa)) return;
             mapa.setMinZoom(0);
             mapa.setMaxZoom(24);
+            mapa.setMaxPitch(pitchMaxAntes);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mapa, claveVertices]);
@@ -646,15 +782,24 @@ const CuadriculaPozo = ({
             // WebGL a media sesión hacía que el siguiente 'move' llamara
             // a `unproject` sobre un mapa sin estilo.
             if (!mapaVivo(mapa)) return;
+            // Una BARRA de escala de verdad: el largo "redondo" (1/2/5 ×
+            // 10^n m) que quepa en ~90 px, con su ancho real en pantalla.
+            // Antes decía "Mecate real ≈ 20 m · aquí 329 m" (lo que medían
+            // 80 px), y se leía como si un mecate midiera 329 m.
             const centro = mapa.getContainer().getBoundingClientRect();
             const cx = centro.width / 2, cy = centro.height / 2;
-            const a = mapa.unproject([cx - 40, cy]);
-            const b = mapa.unproject([cx + 40, cy]);
-            const metros = distanciaM([a.lng, a.lat], [b.lng, b.lat]);
-            if (!Number.isFinite(metros) || metros <= 0) { setEscala(null); return; }
-            if (metros < 1) setEscala(`${Math.round(metros * 100)} cm`);
-            else if (metros < 1000) setEscala(`${metros < 10 ? metros.toFixed(1) : Math.round(metros)} m`);
-            else setEscala(`${(metros / 1000).toFixed(1)} km`);
+            const a = mapa.unproject([cx - 50, cy]);
+            const b = mapa.unproject([cx + 50, cy]);
+            const mPorPx = distanciaM([a.lng, a.lat], [b.lng, b.lat]) / 100;
+            if (!Number.isFinite(mPorPx) || mPorPx <= 0) { setEscala(null); return; }
+            const bruto = mPorPx * 90;
+            const pot = 10 ** Math.floor(Math.log10(bruto));
+            const m = [5, 2, 1].map((k) => k * pot).find((v) => v <= bruto) ?? pot;
+            setEscala({
+                px: Math.round(m / mPorPx),
+                texto: m < 1000 ? `${m} m` : `${m / 1000} km`,
+                mecatePx: Math.round(MECATE_LADO_M / mPorPx),
+            });
         };
         calcular();
         mapa.on('move', calcular);
@@ -699,6 +844,7 @@ const CuadriculaPozo = ({
         if (!canvas) return undefined;
         const ctx = canvas.getContext('2d');
 
+        let cuadroFundido = 0;
         const redibujar = () => {
             if (!mapaVivo(mapa)) return;
             const cont = mapa.getContainer();
@@ -742,7 +888,12 @@ const CuadriculaPozo = ({
 
             const tinta = token('--text-strong', '#121a1c');
             const suave = token('--text-muted', '#6e7372');
-            const papel = token('--surface-overlay', 'rgba(253,254,249,0.85)');
+            // La superficie y el filo de las tarjetas (cabecera, paleta).
+            // Opaca en los dos modos: translúcida (escritorio), el mapa se
+            // transparentaba y la regla "no cubría" (reportado).
+            const papel = token('--surface-solid', '#fdfef9');
+            const filo = token('--border-light', '#e0e2dd');
+            const sombra = 'rgba(18, 26, 28, 0.14)';
 
             // Franja de fondo para que las marcas se lean sobre foto
             // satelital clara u oscura por igual — el mismo recurso que
@@ -789,21 +940,91 @@ const CuadriculaPozo = ({
             // marcas: ahí el estorbo es menor que la pérdida.
             if (finRegla < pasoPx * 2) finRegla = anchoCss;
 
+            // La regla solo vale con la cámara CENITAL (con inclinación el
+            // eje vertical va escorzado y las marcas mentirían): inclinada,
+            // queda la barra de escala del centro.
+            //
+            // En pantalla completa es una pieza más de la interfaz, no un
+            // borde de papel pegado a la pantalla: una "L" con las esquinas
+            // redondeadas, metida bajo la tarjeta de la cabecera con su
+            // mismo margen y su misma superficie (reportado: "que no
+            // contraste con el step"), y que termina encima de lo que flota
+            // abajo. Sin pantalla completa, el margen graduado de siempre.
+            const css = getComputedStyle(cont);
+            const leer = (v) => parseFloat(css.getPropertyValue(v)) || 0;
+            const margen = leer('--regla-margen');
+            const x0 = margen;
+            const y0 = Math.max(0, leer('--alto-cabecera') + (margen ? 6 : 0));
+            const xFin = Math.min(finRegla, anchoCss - margen);
+            const yFin = margen
+                ? altoCss - leer('--alto-pie') - leer('--alto-herramientas') - leer('--regla-hueco-abajo') - 8
+                : altoCss;
+            const radio = margen ? 10 : 0;
+            // Inclinada se oculta (mediría mal), pero con un FUNDIDO, no de
+            // golpe (reportado: "sale y entra sin animación"); la pista de
+            // arriba dice por qué y cómo volver a verla (`inclinado`).
+            const objetivo = reglaOculta(mapa.getPitch()) ? 0 : 1;
+            const ahora = performance.now();
+            const fundido = reglaAlfaRef.current;
+            // El primer cuadro del cambio arranca el reloj (antes saltaba entero).
+            const pasoAlfa = fundido.t ? Math.min(1, (ahora - fundido.t) / 220) : 1 / 14;
+            fundido.t = ahora;
+            // Ya en su objetivo, quieta: antes la rama de "bajar" corría
+            // también con v === objetivo, le restaba un paso y al cuadro
+            // siguiente volvía a subir — el parpadeo al mover el mapa.
+            if (objetivo > fundido.v) fundido.v = Math.min(1, fundido.v + pasoAlfa);
+            else if (objetivo < fundido.v) fundido.v = Math.max(0, fundido.v - pasoAlfa);
+            if (fundido.v !== objetivo && !cuadroFundido) {
+                cuadroFundido = requestAnimationFrame(() => { cuadroFundido = 0; redibujar(); });
+            }
+            if (fundido.v === objetivo) fundido.t = 0;
+            const A = fundido.v;
+            if (A > 0 && yFin - y0 > GRUESO * 3) {
+            ctx.save();
+            ctx.globalAlpha = A;
+            ctx.translate(x0, y0);
+            const ancho = xFin - x0;
+            const alto = yFin - y0;
+            // La L entera en un solo camino (sombra y relleno de una vez).
+            const forma = new Path2D();
+            forma.moveTo(radio, 0);
+            forma.lineTo(ancho - radio, 0);
+            forma.arcTo(ancho, 0, ancho, radio, radio);
+            forma.lineTo(ancho, GRUESO - radio);
+            forma.arcTo(ancho, GRUESO, ancho - radio, GRUESO, radio);
+            forma.lineTo(GRUESO + radio, GRUESO);
+            forma.arcTo(GRUESO, GRUESO, GRUESO, GRUESO + radio, radio);
+            forma.lineTo(GRUESO, alto - radio);
+            forma.arcTo(GRUESO, alto, GRUESO - radio, alto, radio);
+            forma.lineTo(radio, alto);
+            forma.arcTo(0, alto, 0, alto - radio, radio);
+            forma.lineTo(0, radio);
+            forma.arcTo(0, 0, radio, 0, radio);
+            forma.closePath();
+            if (margen) {
+                ctx.shadowColor = sombra;
+                ctx.shadowBlur = 16;
+                ctx.shadowOffsetY = 6;
+            }
             ctx.fillStyle = papel;
-            ctx.fillRect(0, 0, finRegla, GRUESO);
-            ctx.fillRect(0, 0, GRUESO, altoCss);
-            // Filo interior de la regla: cierra la franja contra el mapa y
-            // le da el borde que tiene un margen graduado de verdad.
-            ctx.strokeStyle = suave;
-            ctx.globalAlpha = 0.5;
+            ctx.fill(forma);
+            ctx.shadowColor = 'transparent';
+            // Filo: el fino de las tarjetas, o el interior de un margen
+            // graduado de verdad.
+            ctx.strokeStyle = margen ? filo : suave;
+            ctx.globalAlpha = A * (margen ? 1 : 0.5);
             ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(0, GRUESO + 0.5);
-            ctx.lineTo(finRegla, GRUESO + 0.5);
-            ctx.moveTo(GRUESO + 0.5, 0);
-            ctx.lineTo(GRUESO + 0.5, altoCss);
-            ctx.stroke();
-            ctx.globalAlpha = 1;
+            if (margen) {
+                ctx.stroke(forma);
+            } else {
+                ctx.beginPath();
+                ctx.moveTo(0, GRUESO + 0.5);
+                ctx.lineTo(ancho, GRUESO + 0.5);
+                ctx.moveTo(GRUESO + 0.5, 0);
+                ctx.lineTo(GRUESO + 0.5, alto);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = A;
 
             ctx.font = '600 10px system-ui, sans-serif';
             ctx.textBaseline = 'top';
@@ -823,42 +1044,47 @@ const CuadriculaPozo = ({
             // añadir una sola cifra más de ruido.
             const SUBDIVISIONES = 4;
             const MAX_MARCAS = 40; // tope de cordura; en uso normal no se alcanza
+            // Las cifras no llegan a la curva de la esquina final.
+            const finMarcas = (largo) => largo - radio;
 
             const marcasEje = (largo, dibujar) => {
                 for (let i = 1; i <= MAX_MARCAS; i++) {
                     const d = GRUESO + pasoPx * i;
-                    if (d > largo) break;
+                    if (d > finMarcas(largo)) break;
                     dibujar(d, i, true);
-                    for (let s = 1; s < SUBDIVISIONES; s++) {
-                        const dm = GRUESO + pasoPx * (i - 1) + (pasoPx * s) / SUBDIVISIONES;
-                        if (dm < largo) dibujar(dm, i, false);
+                    for (let k = 1; k < SUBDIVISIONES; k++) {
+                        const dm = GRUESO + pasoPx * (i - 1) + (pasoPx * k) / SUBDIVISIONES;
+                        if (dm < finMarcas(largo)) dibujar(dm, i, false);
                     }
                 }
             };
 
             // Borde superior.
-            marcasEje(finRegla, (x, i, mayor) => {
+            marcasEje(ancho, (x, i, mayor) => {
                 ctx.strokeStyle = mayor ? tinta : suave;
-                ctx.globalAlpha = mayor ? 1 : 0.6;
+                ctx.globalAlpha = A * (mayor ? 1 : 0.6);
                 ctx.beginPath();
                 ctx.moveTo(x, GRUESO);
                 ctx.lineTo(x, GRUESO - (mayor ? 9 : 4));
                 ctx.stroke();
-                ctx.globalAlpha = 1;
-                if (mayor) {
+                ctx.globalAlpha = A;
+                // La cifra que no cabe entera antes de la punta, no se
+                // escribe (salía cortada: "60…").
+                const cifra = textoDe(pasoM * i);
+                if (mayor && x + 3 + ctx.measureText(cifra).width <= ancho - radio - 2) {
                     ctx.fillStyle = tinta;
-                    ctx.fillText(textoDe(pasoM * i), x + 3, 5);
+                    ctx.fillText(cifra, x + 3, 5);
                 }
             });
             // Borde izquierdo.
-            marcasEje(altoCss, (y, i, mayor) => {
+            marcasEje(alto, (y, i, mayor) => {
                 ctx.strokeStyle = mayor ? tinta : suave;
-                ctx.globalAlpha = mayor ? 1 : 0.6;
+                ctx.globalAlpha = A * (mayor ? 1 : 0.6);
                 ctx.beginPath();
                 ctx.moveTo(GRUESO, y);
                 ctx.lineTo(GRUESO - (mayor ? 9 : 4), y);
                 ctx.stroke();
-                ctx.globalAlpha = 1;
+                ctx.globalAlpha = A;
                 if (mayor) {
                     ctx.save();
                     ctx.translate(7, y + 3);
@@ -870,6 +1096,8 @@ const CuadriculaPozo = ({
                     ctx.textAlign = 'left';
                 }
             });
+            ctx.restore();
+            }
 
             // ── Vista previa de la instalación ──────────────────────────
             //
@@ -901,7 +1129,7 @@ const CuadriculaPozo = ({
             // encima y legible.
             ctx.save();
             ctx.beginPath();
-            ctx.rect(GRUESO + 1, GRUESO + 1, anchoCss - GRUESO - 1, altoCss - GRUESO - 1);
+            ctx.rect(x0 + GRUESO + 1, y0 + GRUESO + 1, anchoCss - x0 - GRUESO - 1, altoCss - y0 - GRUESO - 1);
             ctx.clip();
 
             // ── Cuadritos a escala por donde puede ir la tubería ────────
@@ -1166,7 +1394,12 @@ const CuadriculaPozo = ({
                     ctx.lineWidth = 2.5;
                     ctx.stroke();
 
-                    // Inicio y fin, dichos con todas las letras.
+                    // Inicio y fin, dichos con todas las letras. Se JUNTAN
+                    // primero y se dibujan al final sin encimarse
+                    // (utils/rotulosSinChoque.js): antes cada uno caía donde
+                    // caía y se tapaban (reportado con captura).
+                    const porColocar = [];
+                    const rotular = (texto, x, y, prioridad) => porColocar.push({ texto, x, y, prioridad });
                     const etiqueta = (texto, x, y) => {
                         ctx.font = '600 11px system-ui, sans-serif';
                         const w = ctx.measureText(texto).width;
@@ -1193,10 +1426,9 @@ const CuadriculaPozo = ({
                     // los casos. La diferencia son un par de metros y no
                     // mueve el cálculo, pero un rótulo no debe afirmar algo
                     // que puede ser falso.
-                    etiqueta('Aquí tu pozo y tu bomba', bomba.x, bomba.y - 22);
-                    etiqueta('Aquí los paneles', centro.x, centro.y);
-                    // Al final, para que ningún trazo posterior los tape.
-                    for (const r of rotulosRed) etiqueta(r.texto, r.x, r.y);
+                    rotular('Aquí tu pozo y tu bomba', bomba.x, bomba.y - 22, 0);
+                    rotular('Aquí los paneles', centro.x, centro.y, 0);
+                    for (const r of rotulosRed) rotular(r.texto, r.x, r.y, 2);
 
                     // ── Qué bloque es cada uno ────────────────────────────
                     //
@@ -1228,8 +1460,11 @@ const CuadriculaPozo = ({
                                 sx += q.x; sy += q.y; n += 1;
                             }
                         }
-                        if (n) etiqueta(`Bloque ${numero}`, sx / n, sy / n);
+                        if (n) rotular(`Bloque ${numero}`, sx / n, sy / n, 1);
                     }
+                    // Al final, para que ningún trazo posterior los tape.
+                    ctx.font = '600 11px system-ui, sans-serif';
+                    for (const r of colocarRotulos(porColocar, (t) => ctx.measureText(t).width)) etiqueta(r.texto, r.x, r.y);
                 }
             }
             ctx.restore();
@@ -1238,9 +1473,14 @@ const CuadriculaPozo = ({
         redibujar();
         mapa.on('move', redibujar);
         window.addEventListener('resize', redibujar);
+        // Lo que flota abajo cambió de alto (NuevaParcelaModal): la regla
+        // termina justo encima.
+        document.addEventListener('alto-herramientas', redibujar);
         return () => {
             mapa.off('move', redibujar);
             window.removeEventListener('resize', redibujar);
+            document.removeEventListener('alto-herramientas', redibujar);
+            cancelAnimationFrame(cuadroFundido);
         };
     }, [mapa, puntoEquipo, orientacionEquipo, vertices, conduccion, celdasParcela]);
 
@@ -1331,6 +1571,7 @@ const CuadriculaPozo = ({
         // que ya no aplica.
         setAviso(avisoDistancia ?? null);
         onCambiarPuntoEquipo([lng, lat]);
+        return true;
     };
 
     // ¿Se puede ajustar el reparto a mano aquí? Solo con DOS zonas con pozo
@@ -1356,8 +1597,16 @@ const CuadriculaPozo = ({
                 texto: 'Ahí no hay ningún mecate. Toca uno de los cuadros del trazo.' });
             return;
         }
+        const antes = zonaDeCelda?.[celda.clave] ?? numeroZonaActiva;
+        if (antes === numeroZonaActiva) {
+            setAviso({ tono: 'medium', texto: `Ese mecate ya lo riega la bomba de la Zona ${numeroZonaActiva}.` });
+            return;
+        }
         onAsignarZona(celda.clave, numeroZonaActiva);
         setAviso(null);
+        navigator.vibrate?.(8);
+        avisoOk(`Mecate pasado de la Zona ${antes} a la Zona ${numeroZonaActiva}.`,
+            { texto: 'Deshacer', onClick: () => onAsignarZona(celda.clave, antes) });
     };
 
     // Toca un mecate y la tubería deja de llegarle (o vuelve a llegarle).
@@ -1365,6 +1614,17 @@ const CuadriculaPozo = ({
     // alimenta a varios, y quitar de golpe más de lo que se tocó sorprende.
     // Tocando mecates el ramal desaparece solo cuando ya no alimenta a
     // nadie, y se ve en el momento porque la red se retraza en vivo.
+    // Solo informa: qué es este mecate (cultivo, zona, si le llega agua).
+    const describirCelda = (lng, lat) => {
+        const celda = celdasParcela.find((c) => pointInRing(lng, lat, c.esquinas));
+        if (!celda) { setAviso(null); return; }
+        const cultivo = celdas?.[celda.clave];
+        const zona = zonaDeCelda?.[celda.clave] ?? numeroZonaActiva;
+        const agua = !cultivo || cultivo === SIN_USAR ? 'sin sembrar'
+            : sinTuberiaSet.has(celda.clave) ? 'sin tubería (quitada a mano)' : 'le llega tubería';
+        setAviso({ tono: 'medium', texto: `${cultivo && cultivo !== SIN_USAR ? cultivo : 'Mecate'} · Zona ${zona} · ${agua}` });
+    };
+
     const alternarTuberia = (lng, lat) => {
         const celda = celdasParcela.find(
             (c) => pointInRing(lng, lat, c.esquinas));
@@ -1379,9 +1639,172 @@ const CuadriculaPozo = ({
                 texto: 'Ese mecate no está sembrado, así que no le llega tubería.' });
             return;
         }
+        const quitada = !sinTuberiaSet.has(celda.clave);
         onQuitarTuberia(celda.clave);
         setAviso(null);
+        navigator.vibrate?.(8);
+        avisoOk(quitada
+            ? `Sin tubería: este mecate de ${cultivo} ya no lo riega la bomba de la Zona ${numeroZonaActiva}.`
+            : `Tubería devuelta al mecate de ${cultivo}.`,
+        { texto: 'Deshacer', onClick: () => onQuitarTuberia(celda.clave) });
     };
+
+    // ── Mantener presionado el MAPA (táctil): las herramientas de antes ──
+    //
+    // "Mover el pozo", "Quitar tubería" y "Ajustar mecates" eran un selector
+    // de modo fijo abajo y un letrero arriba. Ahora cada cosa sale donde
+    // está: se mantiene presionado el mecate (o la tierra) y el menú dice lo
+    // que se le puede hacer AHÍ.
+    // La brújula del equipo (3 × 3, cada rumbo en su sitio, "Automático" al
+    // centro): en la guía de escritorio y en el menú que sale al sostener el
+    // pozo o su recuadro rojo (pedido: "el cuadrado que teníamos antes").
+    const brujula = (alElegir = null) => (
+        <div className="cuadricula-pozo__brujula">
+            <Boton tam="sm" icono={appsOutline} variante={orientacionEquipo == null ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo == null} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={!puntoEquipo} aria-label="Automático" title="Automático" onClick={() => { onCambiarOrientacion?.(null); alElegir?.(); }} />
+            {ORIENTACIONES.map((o) => {
+                const pos = POSICION_BRUJULA[o.grados];
+                return (
+                    <Boton tam="sm" key={o.grados} variante={orientacionEquipo === o.grados ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo === o.grados} className="cuadricula-pozo__rumbo" style={{ gridColumn: pos.columna, gridRow: pos.fila }} disabled={!puntoEquipo} aria-label={o.etiqueta} title={o.etiqueta} onClick={() => { onCambiarOrientacion?.(o.grados); alElegir?.(); }}>
+                        <IonIcon
+                            slot="icon-only"
+                            icon={navigateOutline}
+                            style={{ transform: `rotate(${o.grados - SESGO_ICONO_NAVEGAR}deg)` }}
+                        />
+                    </Boton>
+                );
+            })}
+        </div>
+    );
+
+    // ¿Cae el punto dentro del recuadro rojo del equipo? Las mismas cuentas
+    // que su dibujo (ejes "adelante" y "a un lado" desde el pozo).
+    const enRecinto = (lng, lat) => {
+        if (!puntoEquipo || !Array.isArray(vertices) || vertices.length < 3) return false;
+        const [ux, uy] = direccionEquipo(vertices, puntoEquipo, orientacionEquipo);
+        const [lngP, latP] = puntoEquipo;
+        const dx = (lng - lngP) * metrosPorGradoLng(latP);
+        const dy = (lat - latP) * metrosPorGradoLat(latP);
+        const adelante = dx * ux + dy * uy;
+        const lado = -dx * uy + dy * ux;
+        return adelante >= RECINTO_A_MIN && adelante <= RECINTO_A_MAX && lado >= RECINTO_B_MIN && lado <= RECINTO_B_MAX;
+    };
+    const menuDelPunto = (lng, lat, x, y) => {
+        // Sobre el recuadro rojo del equipo: hacia dónde va (pedido).
+        if (enRecinto(lng, lat)) {
+            menu.abrir({ x, y }, {
+                titulo: `Equipo de la Zona ${numeroZonaActiva}`,
+                subtitulo: 'Toca hacia dónde va, desde el pozo',
+                cuerpo: (cerrar) => brujula(cerrar),
+            });
+            return;
+        }
+        const celda = celdasParcela.find((c) => pointInRing(lng, lat, c.esquinas));
+        const cultivo = celda ? celdas?.[celda.clave] : null;
+        const sembrado = Boolean(cultivo) && cultivo !== SIN_USAR;
+        const zona = celda ? (zonaDeCelda?.[celda.clave] ?? numeroZonaActiva) : null;
+        const sinTubo = celda ? sinTuberiaSet.has(celda.clave) : false;
+        const otrasConPozo = [{ numero: numeroZonaActiva, puntoEquipo }, ...otrasZonas]
+            .filter((z) => z.puntoEquipo && z.numero !== zona);
+        const aMano = Object.keys(zonasManuales).length;
+        menu.abrir({ x, y }, {
+            titulo: celda ? (sembrado ? cultivo : 'Mecate sin sembrar') : 'Este punto',
+            subtitulo: celda
+                ? `Zona ${zona}${sembrado ? (sinTubo ? ' · sin tubería' : ' · le llega tubería') : ''}`
+                : 'Fuera de los mecates',
+            acciones: [
+                {
+                    texto: puntoEquipo ? `Mover aquí el pozo de la Zona ${numeroZonaActiva}` : 'Mi pozo está aquí',
+                    icono: locateOutline,
+                    alElegir: () => evaluarYFijar(lng, lat),
+                },
+                ...(sembrado && puedeQuitarTuberia && zona === numeroZonaActiva ? [{
+                    texto: sinTubo ? 'Devolverle la tubería' : 'Quitarle la tubería',
+                    icono: sinTubo ? gitCommitOutline : cutOutline,
+                    peligro: !sinTubo,
+                    alElegir: () => alternarTuberia(lng, lat),
+                }] : []),
+                ...(celda && puedeAjustarZonas ? otrasConPozo.map((z) => ({
+                    texto: `Que lo riegue la Zona ${z.numero}`,
+                    icono: gridOutline,
+                    alElegir: () => {
+                        onAsignarZona(celda.clave, z.numero);
+                        navigator.vibrate?.(8);
+                        avisoOk(`Mecate pasado de la Zona ${zona} a la Zona ${z.numero}.`,
+                            { texto: 'Deshacer', onClick: () => onAsignarZona(celda.clave, zona) });
+                    },
+                })) : []),
+                ...(aMano ? [{
+                    texto: `Volver al reparto automático (${aMano} a mano)`,
+                    icono: refreshOutline,
+                    alElegir: () => onAsignarZona(null, null),
+                }] : []),
+                ...(sinTuberiaSet.size ? [{
+                    texto: `Tender la tubería a ${sinTuberiaSet.size === 1 ? 'el mecate' : `los ${sinTuberiaSet.size} mecates`} sin ella`,
+                    icono: refreshOutline,
+                    alElegir: () => onQuitarTuberia(null),
+                }] : []),
+            ],
+        });
+    };
+
+    // Mantener presionado EL POZO sin arrastrarlo: lo que se le hace.
+    // (Arrastrarlo, tras sostenerlo, lo mueve: ver el marcador.)
+    // "Más opciones" (táctil): lo que en escritorio son el panel de ajustes y
+    // la guía, en un menú; la guía se abre en su hoja.
+    const abrirMasOpciones = (ev) => {
+        menu.abrir(ev.currentTarget, {
+            titulo: 'Más opciones',
+            // La orientación ya no está aquí: se elige manteniendo presionado
+            // el pozo o su recuadro rojo (repetida en los dos sitios era
+            // redundante, reportado).
+            acciones: [
+                { texto: 'Guía, medidas y ajustes', icono: optionsOutline, alElegir: () => setGuiaAbierta(true) },
+            ],
+        });
+    };
+    const menuDelPozo = (ancla) => {
+        const previo = puntoEquipo;
+        const previaOrientacion = orientacionEquipo;
+        // Hacia dónde va el equipo, DIRECTO (sin submenú): es lo que se
+        // viene a hacer al sostener el pozo o su recuadro rojo (pedido).
+        menu.abrir(ancla, {
+            titulo: `Pozo de la Zona ${numeroZonaActiva}`,
+            subtitulo: 'Toca hacia dónde va el equipo. Para moverlo, sostenlo y arrástralo.',
+            cuerpo: (cerrar) => brujula(cerrar),
+            acciones: [
+                {
+                    texto: 'Quitar el pozo',
+                    icono: closeCircleOutline,
+                    peligro: true,
+                    alElegir: () => {
+                        onCambiarPuntoEquipo(null);
+                        onCambiarOrientacion?.(null);
+                        setAviso(null);
+                        avisoOk('Pozo quitado.', {
+                            texto: 'Deshacer',
+                            onClick: () => { onCambiarPuntoEquipo(previo); onCambiarOrientacion?.(previaOrientacion); },
+                        });
+                    },
+                },
+            ],
+        });
+    };
+
+    // Soltar el pozo tras arrastrarlo (táctil): se valida como un toque, y
+    // si no se acepta (agua, fuera del estado…) vuelve a donde estaba.
+    const soltarPozo = (lng, lat) => {
+        const previo = puntoEquipo;
+        if (!evaluarYFijar(lng, lat)) {
+            if (previo) marcadorRef.current?.setLngLat(previo);
+            return;
+        }
+        navigator.vibrate?.(8);
+        if (previo) avisoOk('Pozo movido.', { texto: 'Deshacer', onClick: () => onCambiarPuntoEquipo(previo) });
+    };
+    const menuDelPuntoRef = useRef(null);
+    const menuDelPozoRef = useRef(null);
+    const soltarPozoRef = useRef(null);
+    const isTouchRef = useRef(isTouch);
 
     // El mapa vive fuera de React (maplibre): `mapa.on('click', ...)` se
     // registra UNA vez y no vuelve a correr solo porque cambien otras
@@ -1403,9 +1826,14 @@ const CuadriculaPozo = ({
     const alTocarRef = useRef(null);
     useEffect(() => {
         evaluarYFijarRef.current = evaluarYFijar;
+        menuDelPuntoRef.current = menuDelPunto;
+        menuDelPozoRef.current = menuDelPozo;
+        soltarPozoRef.current = soltarPozo;
+        isTouchRef.current = isTouch;
         alTocarRef.current = (lng, lat) => {
             if (modoToque === 'zonas' && puedeAjustarZonas) asignarPorToque(lng, lat);
             else if (modoToque === 'tuberia' && puedeQuitarTuberia) alternarTuberia(lng, lat);
+            else if (modoToque === 'ver' && puntoEquipo) describirCelda(lng, lat);
             else evaluarYFijar(lng, lat);
         };
     });
@@ -1417,16 +1845,77 @@ const CuadriculaPozo = ({
         return () => mapa.off('click', alTocar);
     }, [mapa, origen]);
 
+    // Mantener presionado el mapa (táctil) → menú del punto. Un dedo quieto
+    // MANTENER_MS; moverse lo cancela (era arrastrar el mapa), un segundo
+    // dedo también (pellizco). El pozo tiene su propio gesto (ver abajo).
+    useEffect(() => {
+        if (!mapaVivo(mapa) || !isTouch) return undefined;
+        const cont = mapa.getCanvasContainer();
+        let t = 0;
+        let x0 = 0;
+        let y0 = 0;
+        let quieto = false;
+        const cancelar = () => { clearTimeout(t); t = 0; };
+        const alBajar = (ev) => {
+            cancelar();
+            if (ev.touches.length !== 1 || ev.target.closest?.('.maplibregl-marker')) return;
+            x0 = ev.touches[0].clientX;
+            y0 = ev.touches[0].clientY;
+            t = setTimeout(() => {
+                t = 0;
+                if (!mapaVivo(mapa)) return;
+                const r = cont.getBoundingClientRect();
+                const { lng, lat } = mapa.unproject([x0 - r.left, y0 - r.top]);
+                navigator.vibrate?.(8);
+                tragarClicAlSoltar();
+                // El dedo sigue abajo: que no arrastre el mapa bajo el menú.
+                mapa.dragPan.disable();
+                quieto = true;
+                menuDelPuntoRef.current?.(lng, lat, x0, y0);
+            }, MANTENER_MS);
+        };
+        const alMover = (ev) => {
+            const p = ev.touches[0];
+            if (t && p && Math.hypot(p.clientX - x0, p.clientY - y0) > 8) cancelar();
+        };
+        const alSoltar = () => {
+            cancelar();
+            if (quieto) { quieto = false; mapa.dragPan.enable(); }
+        };
+        cont.addEventListener('touchstart', alBajar, { passive: true });
+        cont.addEventListener('touchmove', alMover, { passive: true });
+        cont.addEventListener('touchend', alSoltar);
+        cont.addEventListener('touchcancel', alSoltar);
+        return () => {
+            cont.removeEventListener('touchstart', alBajar);
+            cont.removeEventListener('touchmove', alMover);
+            cont.removeEventListener('touchend', alSoltar);
+            cont.removeEventListener('touchcancel', alSoltar);
+            alSoltar();
+        };
+    }, [mapa, isTouch]);
+
     // Al quedarse con una sola zona con pozo (se borró la otra) el modo de
     // ajuste dejaría de tener sentido y el mapa se quedaría sordo al toque
     // que coloca el pozo. Diferido, igual que el resto de los setState en
     // efectos de este archivo (`react-hooks/set-state-in-effect`).
     useEffect(() => {
         const sigueValiendo = modoToque === 'pozo'
+            || (modoToque === 'ver' && puntoEquipo)
             || (modoToque === 'zonas' && puedeAjustarZonas)
             || (modoToque === 'tuberia' && puedeQuitarTuberia);
-        if (!sigueValiendo) Promise.resolve().then(() => setModoToque('pozo'));
-    }, [modoToque, puedeAjustarZonas, puedeQuitarTuberia]);
+        if (!sigueValiendo) Promise.resolve().then(() => setModoToque(puntoEquipo ? 'ver' : 'pozo'));
+    }, [modoToque, puedeAjustarZonas, puedeQuitarTuberia, puntoEquipo]);
+
+    // Al cambiar de zona, la herramienta se apaga: lo que se hacía en una
+    // zona no debe seguir haciéndose, sin decirlo, en la otra.
+    useEffect(() => {
+        Promise.resolve().then(() => {
+            setModoToque(puntoEquipo ? 'ver' : 'pozo');
+            setAviso(null);
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [numeroZonaActiva]);
 
     // Mismo motivo que arriba, para el aviso en sí: un "fuera de Yucatán"
     // o "ahí es agua" de la zona anterior no tiene por qué seguir siendo
@@ -1473,14 +1962,86 @@ const CuadriculaPozo = ({
             // más abajo.
             marcadorRef.current.on('dragend', () => {
                 const { lng, lat } = marcadorRef.current.getLngLat();
-                evaluarYFijarRef.current(lng, lat);
+                soltarPozoRef.current?.(lng, lat);
             });
+            // ── Con el dedo: SOSTENER y luego arrastrar (como un pin de
+            //     cualquier mapa del teléfono). Arrastrar de una mueve el
+            //     mapa, no el pozo: así no se mueve por accidente al
+            //     desplazarse. Sostenido sin arrastrar, abre su menú.
+            const el = marcadorRef.current.getElement();
+            let t = 0;
+            let alzado = false;
+            let movido = false;
+            let x0 = 0;
+            let y0 = 0;
+            let dx = 0;
+            let dy = 0;
+            const bajar = () => {
+                clearTimeout(t);
+                t = 0;
+                if (!alzado) return;
+                alzado = false;
+                el.classList.remove('cuadricula-pozo__pozo--alzado');
+                if (mapaVivo(mapa)) mapa.dragPan.enable();
+            };
+            el.addEventListener('touchstart', (ev) => {
+                if (!isTouchRef.current || ev.touches.length !== 1) { bajar(); return; }
+                x0 = ev.touches[0].clientX;
+                y0 = ev.touches[0].clientY;
+                movido = false;
+                t = setTimeout(() => {
+                    t = 0;
+                    if (!mapaVivo(mapa) || !marcadorRef.current) return;
+                    alzado = true;
+                    navigator.vibrate?.(8);
+                    el.classList.add('cuadricula-pozo__pozo--alzado');
+                    mapa.dragPan.disable();
+                    // El pozo no salta bajo el dedo: se guarda dónde lo
+                    // agarró respecto a su punta.
+                    const r = mapa.getCanvasContainer().getBoundingClientRect();
+                    const q = mapa.project(marcadorRef.current.getLngLat());
+                    dx = x0 - (r.left + q.x);
+                    dy = y0 - (r.top + q.y);
+                }, MANTENER_MS);
+            }, { passive: true });
+            el.addEventListener('touchmove', (ev) => {
+                const p = ev.touches[0];
+                if (!alzado) {
+                    if (t && Math.hypot(p.clientX - x0, p.clientY - y0) > 8) { clearTimeout(t); t = 0; }
+                    return;
+                }
+                ev.preventDefault();
+                movido = true;
+                const r = mapa.getCanvasContainer().getBoundingClientRect();
+                marcadorRef.current?.setLngLat(mapa.unproject([p.clientX - r.left - dx, p.clientY - r.top - dy]));
+            }, { passive: false });
+            el.addEventListener('touchend', (ev) => {
+                const eraAlzado = alzado;
+                bajar();
+                if (!eraAlzado) return;
+                // Sin clic sintético: caería sobre el menú recién abierto.
+                ev.preventDefault();
+                if (movido) {
+                    const { lng, lat } = marcadorRef.current.getLngLat();
+                    soltarPozoRef.current?.(lng, lat);
+                } else {
+                    menuDelPozoRef.current?.(el);
+                }
+            });
+            el.addEventListener('touchcancel', bajar);
         }
+        marcadorRef.current.setDraggable(!isTouch);
         marcadorRef.current.setLngLat(puntoEquipo);
         return undefined;
-    }, [mapa, puntoEquipo]);
+    }, [mapa, puntoEquipo, isTouch]);
 
-    useEffect(() => () => marcadorRef.current?.remove(), []);
+    // El ref se vacía con el marcador: si no, al volver a montar (StrictMode
+    // en desarrollo, o al volver a este paso) el efecto de arriba creía que
+    // el pozo seguía en el mapa y no lo volvía a poner (medido: sin pin).
+    useEffect(() => () => {
+        marcadorRef.current?.remove();
+        marcadorRef.current = null;
+    }, []);
 
     // ── Pines quietos de las OTRAS zonas — solo para ubicarse, no se
     //     arrastran ni traen recinto: eso es privilegio de la zona activa.
@@ -1521,7 +2082,9 @@ const CuadriculaPozo = ({
 
     // ── Pedir prestado el lienzo del mapa principal — mismo apretón de
     //     manos que PintorMecates.jsx, ver el comentario grande de allá.
-    useEffect(() => {
+    //     Antes de pintar (`useLayoutEffect`), igual que allá: sin cuadro
+    //     en blanco al pasar de "Cómo riegas" a este paso.
+    useLayoutEffect(() => {
         const nodo = contenedorRef.current;
         if (!nodo || !onPintorMontado) return undefined;
         onPintorMontado(nodo);
@@ -1529,38 +2092,26 @@ const CuadriculaPozo = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    return (
-        <div className="cuadricula-pozo">
-            {/* El lienzo del mapa (el destino del portal, ver
-                MapView.jsx::portalDestino) y la malla de coordenadas son
-                DOS nodos hermanos, no uno anidado dentro del otro: el mapa
-                reubica su propio <canvas> WebGL DENTRO de `contenedorRef`
-                de forma imperativa, así que si el canvas de la malla fuera
-                hijo de ESE MISMO nodo, el orden de quién queda encima
-                dependería de en qué momento corre cada efecto — con dos
-                hermanos, el que va DESPUÉS en el JSX (la malla) siempre
-                pinta encima, sin depender de esa carrera. */}
-            <div className="cuadricula-pozo__mapa">
-                <div className="cuadricula-pozo__lienzo" ref={contenedorRef} />
-                <canvas ref={canvasMallaRef} className="cuadricula-pozo__malla" />
+    const estado = aviso
+        ? { tono: aviso.tono, texto: aviso.texto, icono: aviso.tono === 'danger' ? closeCircleOutline : aviso.tono === 'medium' ? informationCircleOutline : warningOutline }
+        : inclinado && completa
+            ? {
+                tono: 'medium',
+                texto: 'La regla se oculta con el mapa inclinado: ahí mediría mal. Toca aquí para verlo desde arriba.',
+                icono: eyeOffOutline,
+                accion: () => { if (mapaVivo(mapa)) mapa.easeTo({ pitch: 0, duration: 500 }); },
+            }
+        : recomendacion
+            ? { tono: 'medium', texto: recomendacion, icono: bulbOutline }
+        : pozoLejos
+            ? { tono: 'warning', texto: `El pozo queda a ${hastaCultivoM} m de tubería del primer mecate sembrado.`, icono: warningOutline }
+            : !isTouch ? null
+                : !puntoEquipo
+                    ? { tono: 'medium', texto: `Toca el mapa donde está el pozo${numeroZonaActiva > 1 ? ` de la Zona ${numeroZonaActiva}` : ''}.`, icono: locateOutline }
+                    : { tono: 'medium', texto: 'Mantén presionado un mecate o el pozo para cambiarlo.', icono: informationCircleOutline };
 
-            </div>
-
-            {/* Panel de control ABAJO (§10.1): es la zona del pulgar en
-                móvil para lo que sigue siendo una DECISIÓN que tomar
-                (riego/orientación). Lo que solo INFORMA (escala, metros de
-                tubería, estado) vive arriba del todo, en `__lecturas`:
-                estuvo flotando sobre el lienzo y ahí se encimaba con la
-                regla y con los controles del propio mapa.
-
-                "Riego por cultivo" y "Orientación del equipo" van en
-                COLUMNAS reales (`IonGrid`/`IonCol`, §8: layout responsivo
-                nativo, no un `@media` a mano) — apiladas en móvil
-                (`size="12"`), lado a lado desde tablet/escritorio
-                (`sizeMd="6"`), en vez de una columna angosta centrada que
-                no usaba nada del ancho disponible (reportado: "todo al
-                centro y raro... se ve mobile [aunque estés] en desktop"). */}
-            <div className="cuadricula-pozo__panel">
+    const lecturasYGuia = (
+        <>
                 {/* ── Lecturas del mapa, FUERA del mapa ──────────────────
                     Estos dos chips (la escala y los metros de tubería) y la
                     banda de estado flotaban sobre el lienzo. Sobre foto
@@ -1572,11 +2123,21 @@ const CuadriculaPozo = ({
 
                     Aquí abajo caben, se leen, y el mapa queda para lo que
                     es: ver el terreno y tocar dónde está el pozo. */}
+                {isTouch && (
+                    <Nota className="cuadricula-pozo__ayuda">
+                        Toca el mapa para saber qué hay ahí. Mantén presionado un
+                        mecate o la tierra para poner ahí el pozo, quitar o
+                        devolver la tubería, o pasarlo a otra zona. El pozo se
+                        mueve sosteniéndolo y arrastrándolo; sostenido sin
+                        moverlo, se orienta o se quita.
+                    </Nota>
+                )}
                 <div className="cuadricula-pozo__lecturas">
                     {escala && (
-                        <Pastilla className="cuadricula-pozo__escala" color="medium">
-                            <IonIcon icon={locateOutline} />
-                            {`Mecate real ≈ ${MECATE_LADO_M} m · aquí ${escala}`}
+                        <Pastilla className="cuadricula-pozo__escala" color="medium"
+                            title={`Un mecate (${MECATE_LADO_M} m) mide ${escala.mecatePx} px en pantalla`}>
+                            <span className="cuadricula-pozo__barra" style={{ width: `${escala.px}px` }} aria-hidden="true" />
+                            {escala.texto}
                         </Pastilla>
                     )}
                     {tuberiaM != null && (
@@ -1653,13 +2214,29 @@ const CuadriculaPozo = ({
                     otra bomba aunque la tubería más corta diga otra cosa.
                     Lo que mueva a mano no lo vuelve a mover ningún
                     recálculo. */}
-                {(puedeAjustarZonas || puedeQuitarTuberia) && (
+        </>
+    );
+    const herramientas = (
+        <>
+                {puntoEquipo && !isTouch && (
                     <div className="cuadricula-pozo__seccion">
                         <JellyRadio
                             etiqueta="Qué hace el toque en la cuadrícula"
                             value={modoToque}
-                            onChange={(v) => setModoToque(v)}
+                            onChange={(v) => {
+                                setModoToque(v);
+                                setAviso(null);
+                                // El selector va DEBAJO del mapa: al elegir
+                                // una herramienta el mapa quedaba fuera de la
+                                // pantalla en el teléfono. Se trae a la vista.
+                                if (v !== 'ver') {
+                                    requestAnimationFrame(() => contenedorRef.current
+                                        ?.closest('.cuadricula-pozo__mapa')
+                                        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+                                }
+                            }}
                             items={[
+                                { value: 'ver', label: 'Solo ver', icon: eyeOutline },
                                 { value: 'pozo', label: 'Mover el pozo', icon: locateOutline },
                                 ...(puedeAjustarZonas ? [{ value: 'zonas', label: 'Ajustar mecates', icon: gridOutline }] : []),
                                 ...(puedeQuitarTuberia ? [{ value: 'tuberia', label: 'Quitar tubería', icon: cutOutline }] : []),
@@ -1713,6 +2290,9 @@ const CuadriculaPozo = ({
                         )}
                     </div>
                 )}
+        </>
+    );
+    const rejillaGuia = (
                 <IonGrid className="cuadricula-pozo__grid">
                         <IonRow>
                             {/* Con qué se riega cada cultivo — lo que ya se
@@ -1758,7 +2338,10 @@ const CuadriculaPozo = ({
                                 debajo del dedo; apagado, en cambio, dice de
                                 entrada que ESTO también hay que decidirlo y
                                 qué falta para poder hacerlo (§6). */}
-                            <IonCol size="12" sizeMd="6" sizeXl="4">
+                            {/* En táctil la orientación se elige manteniendo
+                                presionado el pozo o su recuadro (menú junto
+                                al dedo); aquí repetida era redundante. */}
+                            {!isTouch && <IonCol size="12" sizeMd="6" sizeXl="4">
                                 <div className="cuadricula-pozo__seccion">
                                         <p className="cuadricula-pozo__etiqueta">Orientación del equipo</p>
                                         <Nota className="cuadricula-pozo__ayuda">
@@ -1766,23 +2349,9 @@ const CuadriculaPozo = ({
                                                 ? '¿Hacia dónde va el equipo desde el pozo?'
                                                 : 'Marca primero el pozo y aquí eliges hacia dónde va el equipo.'}
                                         </Nota>
-                                        <div className="cuadricula-pozo__brujula">
-                                            <Boton tam="sm" icono={appsOutline} variante={orientacionEquipo == null ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo == null} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={!puntoEquipo} aria-label="Automático" title="Automático" onClick={() => onCambiarOrientacion?.(null)} />
-                                            {ORIENTACIONES.map((o) => {
-                                                const pos = POSICION_BRUJULA[o.grados];
-                                                return (
-                                                    <Boton tam="sm" key={o.grados} variante={orientacionEquipo === o.grados ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo === o.grados} className="cuadricula-pozo__rumbo" style={{ gridColumn: pos.columna, gridRow: pos.fila }} disabled={!puntoEquipo} aria-label={o.etiqueta} title={o.etiqueta} onClick={() => onCambiarOrientacion?.(o.grados)}>
-                                                        <IonIcon
-                                                            slot="icon-only"
-                                                            icon={navigateOutline}
-                                                            style={{ transform: `rotate(${o.grados - SESGO_ICONO_NAVEGAR}deg)` }}
-                                                        />
-                                                    </Boton>
-                                                );
-                                            })}
-                                        </div>
+                                        {brujula()}
                                 </div>
-                            </IonCol>
+                            </IonCol>}
                             {/* ── Qué significa lo que se decide aquí ────
                                 El panel se veía vacío en pantalla ancha:
                                 dos grupos de chips y mucho aire. Pero no se
@@ -1828,11 +2397,111 @@ const CuadriculaPozo = ({
                             </IonCol>
                         </IonRow>
                 </IonGrid>
+    );
 
-                {/* Fuera de la cuadrícula, a lo ancho: no es dato de
-                    ninguna de las dos columnas, es la salida de las dos a
-                    la vez. */}
+    return (
+        <div ref={raizRef} className={`cuadricula-pozo${completa ? ' cuadricula-pozo--completa' : ''}${completa && guiaAbierta ? ' cuadricula-pozo--guia' : ''}${isTouch ? ' cuadricula-pozo--tactil' : ''}${encuadrado ? ' cuadricula-pozo--encuadrado' : ''}${inclinado ? ' cuadricula-pozo--sin-regla' : ''}`}>
+            {menu.elemento}
+            {/* El lienzo del mapa (el destino del portal, ver
+                MapView.jsx::portalDestino) y la malla de coordenadas son
+                DOS nodos hermanos, no uno anidado dentro del otro: el mapa
+                reubica su propio <canvas> WebGL DENTRO de `contenedorRef`
+                de forma imperativa, así que si el canvas de la malla fuera
+                hijo de ESE MISMO nodo, el orden de quién queda encima
+                dependería de en qué momento corre cada efecto — con dos
+                hermanos, el que va DESPUÉS en el JSX (la malla) siempre
+                pinta encima, sin depender de esa carrera. */}
+            <div className="cuadricula-pozo__mapa">
+                <div className="cuadricula-pozo__lienzo" ref={contenedorRef} />
+                <canvas ref={canvasMallaRef} className="cuadricula-pozo__malla" />
+                {onAlternarCompleta && (
+                    <button
+                        type="button"
+                        className="cuadricula-pozo__completa"
+                        aria-pressed={completa}
+                        aria-label={completa ? 'Salir de pantalla completa' : 'Mapa a pantalla completa'}
+                        onClick={onAlternarCompleta}
+                    >
+                        <IonIcon icon={completa ? contractOutline : expandOutline} aria-hidden="true" />
+                    </button>
+                )}
+                {completa && (
+                    <button
+                        type="button"
+                        className="cuadricula-pozo__guia-boton"
+                        aria-haspopup={isTouch ? 'menu' : 'dialog'}
+                        aria-label={isTouch ? 'Más opciones' : 'Guía y ajustes de este paso'}
+                        onClick={isTouch ? abrirMasOpciones : () => setGuiaAbierta(true)}
+                    >
+                        <IonIcon icon={isTouch ? ellipsisHorizontal : optionsOutline} aria-hidden="true" />
+                    </button>
+                )}
+                {/* Qué hace el toque AHORA, sobre el mapa mismo, con su
+                    salida a la mano. Sin esto la herramienta quedaba puesta
+                    sin que se viera (ver `modoToque`). */}
+                {!isTouch && puntoEquipo && modoToque !== 'ver' && (
+                    <div className={`cuadricula-pozo__letrero cuadricula-pozo__letrero--${modoToque}`} role="status">
+                        <span>
+                            {modoToque === 'pozo' && 'Toca donde está el pozo'}
+                            {modoToque === 'zonas' && `Toca un mecate: lo riega la Zona ${numeroZonaActiva}`}
+                            {modoToque === 'tuberia' && 'Toca un mecate: quita o devuelve su tubería'}
+                        </span>
+                        <Boton tam="sm" variante="claro" onClick={() => { setModoToque('ver'); setAviso(null); }}>
+                            Listo
+                        </Boton>
+                    </div>
+                )}
+                {/* Pantalla completa: UNA línea de estado arriba, siempre en
+                    el mismo sitio — lo que dijo el último toque, o qué hacer
+                    ahora. Abajo, debajo de la guía cerrada, no se veía. */}
+                {completa && estado && (
+                    <PistaFlotante
+                        className="cuadricula-pozo__estado"
+                        texto={estado.texto}
+                        icono={estado.icono}
+                        tono={estado.tono}
+                        onAccion={estado.accion}
+                    />
+                )}
+
             </div>
+
+            {/* Panel de control ABAJO (§10.1): es la zona del pulgar en
+                móvil para lo que sigue siendo una DECISIÓN que tomar
+                (riego/orientación). Lo que solo INFORMA (escala, metros de
+                tubería, estado) vive arriba del todo, en `__lecturas`:
+                estuvo flotando sobre el lienzo y ahí se encimaba con la
+                regla y con los controles del propio mapa.
+
+                "Riego por cultivo" y "Orientación del equipo" van en
+                COLUMNAS reales (`IonGrid`/`IonCol`, §8: layout responsivo
+                nativo, no un `@media` a mano) — apiladas en móvil
+                (`size="12"`), lado a lado desde tablet/escritorio
+                (`sizeMd="6"`), en vez de una columna angosta centrada que
+                no usaba nada del ancho disponible (reportado: "todo al
+                centro y raro... se ve mobile [aunque estés] en desktop"). */}
+            {completa ? (
+                <>
+                    {/* Escritorio: las herramientas siguen flotando abajo
+                        (en táctil no hay: todo es mantener presionado). */}
+                    {herramientas}
+                    {/* La guía y los ajustes del paso, en una HOJA que sube
+                        desde abajo — no un panel flotante: en iPhone sus
+                        columnas desbordaban y descolocaban todo (reportado). */}
+                    <HojaPaso abierta={guiaAbierta} onCerrar={() => setGuiaAbierta(false)} titulo="Guía y ajustes del pozo">
+                        <div className="cuadricula-pozo__panel cuadricula-pozo__panel--hoja">
+                            {lecturasYGuia}
+                            {rejillaGuia}
+                        </div>
+                    </HojaPaso>
+                </>
+            ) : (
+                <div className="cuadricula-pozo__panel">
+                    {lecturasYGuia}
+                    {herramientas}
+                    {rejillaGuia}
+                </div>
+            )}
         </div>
     );
 };

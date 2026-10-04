@@ -909,3 +909,138 @@ html.ios .pintor__control--expandir {
         padding: 0;
     }
 }
+
+/* ── Pantalla completa (estándar en táctil, opcional en escritorio) ───────
+   El mapa llena la hoja; la cabecera y el pie del modal FLOTAN encima
+   (NuevaParcelaModal.css), y lo que flota en el mapa se acomoda entre los
+   dos con sus alturas medidas: `--alto-cabecera`, `--alto-pie`.
+
+   "Quitar" baja a una segunda fila: centrado en la primera, en un mapa de
+   341 px caía encima de deshacer/rehacer ("pastillas que se comen a
+   otras"). El botón de pantalla completa (solo escritorio) y el de la guía
+   van arriba a la DERECHA. */
+.pintor__control--completa,
+.pintor__control--guia {
+    top: 10px;
+    left: auto;
+    right: 10px;
+}
+
+.pintor__control--guia {
+    right: calc(10px + var(--map-ctrl-size, 2rem) + 0.4rem);
+}
+
+.pintor__control--soltar {
+    top: calc(10px + var(--map-ctrl-size, 2rem) + 0.5rem);
+}
+
+.pintor--completa .pintor__mapa {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    height: auto;
+    min-height: 0;
+    border-radius: 0;
+    border: 0;
+}
+
+.pintor--completa .pintor__controles-capa,
+.pintor--completa .pintor__control--completa,
+.pintor--completa .pintor__control--guia {
+    top: calc(var(--alto-cabecera, 0px) + 10px);
+}
+
+.pintor--completa .pintor__control--soltar {
+    top: calc(var(--alto-cabecera, 0px) + 10px + var(--map-ctrl-size, 2rem) + 0.5rem);
+}
+
+/* Sin botón de pantalla completa (táctil), la guía ocupa la esquina. */
+.pintor--completa:not(:has(.pintor__control--completa)) .pintor__control--guia {
+    right: 10px;
+}
+
+.pintor--completa .pintor__paleta {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--alto-pie, 0px) + 0.5rem);
+    z-index: 3;
+    margin: 0;
+    padding: 0.5rem;
+    border-radius: var(--radius-lg, 1rem);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-md);
+}
+
+/* Los controles de abajo (capas, zoom, brújula) por encima de la paleta y
+   del pie: si no, quedaban tapados (medido). */
+.pintor--completa .maplibregl-ctrl-bottom-left,
+.pintor--completa .maplibregl-ctrl-bottom-right {
+    bottom: calc(var(--alto-pie, 0px) + 6.5rem);
+}
+
+/* "Cómo riegas" (solo lectura): sin paleta (no se pinta) y los controles de
+   abajo encima del panel del riego, que flota en su lugar
+   (NuevaParcelaModal.css, `.paso-riego`). */
+.pintor--lectura.pintor--completa .pintor__paleta {
+    display: none;
+}
+
+.pintor--lectura.pintor--completa .maplibregl-ctrl-bottom-left,
+.pintor--lectura.pintor--completa .maplibregl-ctrl-bottom-right {
+    bottom: calc(var(--alto-pie, 0px) + var(--alto-herramientas, 12rem) + 1rem);
+}
+
+/* Hasta el primer encuadre (pantalla completa), el mapa no se enseña: si no,
+   se veía la cámara del mapa grande y luego un salto a la parcela. Aparece
+   ya encuadrado, con un fundido corto. */
+.pintor--completa .pintor__mapa .maplibregl-map,
+.pintor--completa .pintor__cultivo-chip,
+.pintor--completa .pintor__riego-chip {
+    transition: opacity 180ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.pintor--completa:not(.pintor--encuadrado) .pintor__mapa .maplibregl-map,
+.pintor--completa:not(.pintor--encuadrado) .pintor__cultivo-chip,
+.pintor--completa:not(.pintor--encuadrado) .pintor__riego-chip {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pintor--completa .pintor__mapa .maplibregl-map,
+    .pintor--completa .pintor__cultivo-chip,
+    .pintor--completa .pintor__riego-chip {
+        transition: none;
+    }
+}
+
+/* Mantener presionado un mecate (táctil) no debe abrir la lupa, la
+   selección ni el menú de copiar de iOS encima del menú propio. */
+.pintor--tactil .pintor__mapa {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* Cuánto mide el parche, junto al nombre del cultivo (pedido). */
+.pintor__cultivo-cuenta {
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.pintor__cultivo-cuenta::before {
+    content: "· ";
+}
+
+/* La pista del paso (PistaFlotante): bajo la fila de controles de arriba;
+   en el riego no hay fila, así que sube a su sitio. */
+.pintor__pista {
+    position: absolute;
+    z-index: 6;
+    left: 10px;
+    top: calc(var(--alto-cabecera, 0px) + 10px + max(36px, var(--map-ctrl-size, 2rem)) + 8px);
+}
+
+.pintor__pista--arriba {
+    top: calc(var(--alto-cabecera, 0px) + 10px);
+}

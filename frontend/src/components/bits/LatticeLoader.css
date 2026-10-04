@@ -10,7 +10,7 @@
   /* El lado de la hoja: lo que medía la rejilla de puntos que había antes,
      para que en cada botón y cada pantalla ocupe el mismo sitio. */
   --ll-lado: calc(var(--ll-n) * var(--ll-cell) + (var(--ll-n) - 1) * var(--ll-gap));
-  --ll-ciclo: 1800ms;
+  --ll-hoja: var(--ion-color-milpa-contrast);
   --ll-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ll-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
@@ -25,27 +25,45 @@
 
 .lattice-loader__hoja {
   flex: none;
-  inline-size: calc(var(--ll-lado) * 1.1);
-  block-size: calc(var(--ll-lado) * 1.1);
+  inline-size: calc(var(--ll-lado) * 1.15);
+  block-size: calc(var(--ll-lado) * 1.15);
   overflow: visible;
 }
 
-/* El hueco de la hoja, apenas insinuado; el agua que sube, en el color de la
-   app; el lleno de "listo"/"falló", que entra al terminar. */
+/* El trazo de la hoja: el del favicon (80 en unidades del path de 512), que
+   es el que se lee a 16 px. */
+.lattice-loader__hoja-vacia path,
+.lattice-loader__hoja-llena path {
+  fill: none;
+  stroke-width: 80;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Vacío: el círculo apenas teñido y la hoja en el color, tenue. */
 .lattice-loader__fondo {
   fill: var(--ll-color);
-  opacity: var(--ll-idle);
+  opacity: 0.16;
 }
 
-.lattice-loader__ola {
+.lattice-loader__hoja-vacia path {
+  stroke: var(--ll-color);
+  opacity: 0.5;
+}
+
+/* Lleno: el logo tal cual, verde con la hoja blanca. */
+.lattice-loader__lleno-agua {
   fill: var(--ll-color);
-  animation: ll-ola calc(var(--ll-ciclo) / 2) linear infinite;
 }
 
-/* Sube de vacía (la cresta bajo el rabillo, y = 24) a llena (sobre la
-   punta, y = 2) y se vacía de golpe con un fundido, en bucle. */
-.lattice-loader__agua {
-  animation: ll-sube var(--ll-ciclo) cubic-bezier(0.45, 0, 0.35, 1) infinite;
+.lattice-loader__hoja-llena path {
+  stroke: var(--ll-hoja);
+}
+
+/* Dentro de un botón: el círculo en la tinta del botón y la hoja en su
+   fondo, como un icono más del botón. */
+.boton .lattice-loader {
+  --ll-hoja: var(--boton-fondo);
 }
 
 .lattice-loader__lleno {
@@ -54,28 +72,10 @@
   transition: opacity 200ms ease, fill 200ms ease;
 }
 
-.lattice-loader__borde,
-.lattice-loader__nervio {
-  fill: none;
-  stroke: var(--ll-color);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: stroke 200ms ease;
-}
-
-.lattice-loader__borde {
-  stroke-width: 1.8;
-}
-
-.lattice-loader__nervio {
-  stroke-width: 1.4;
-  opacity: 0.55;
-}
-
 .lattice-loader__marca {
   fill: none;
   stroke: var(--ll-mark-tinta);
-  stroke-width: 2.2;
+  stroke-width: 4.4;
   stroke-linecap: round;
   stroke-linejoin: round;
   opacity: 0;
@@ -85,29 +85,24 @@
   transition: opacity 160ms ease, transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* ── Al terminar: llena del color de la marca, con palomita o cruz ── */
-/* `animation: none` y no en pausa: una animación en pausa sigue imponiendo
-   la opacidad de su cuadro y el agua no se iría. */
-.lattice-loader:not([data-status='working']) .lattice-loader__agua {
-  animation: none;
-  opacity: 0;
-}
-
+/* ── Al terminar: lleno del color del resultado, con palomita o cruz ── */
 .lattice-loader:not([data-status='working']) .lattice-loader__lleno {
   opacity: 1;
-}
-
-.lattice-loader:not([data-status='working']) .lattice-loader__borde {
-  stroke: var(--ll-mark);
-}
-
-.lattice-loader:not([data-status='working']) .lattice-loader__nervio {
-  opacity: 0;
 }
 
 .lattice-loader:not([data-status='working']) .lattice-loader__marca {
   opacity: 1;
   transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lattice-loader .lattice-loader__marca {
+    transform: none;
+  }
+
+  .lattice-loader .lattice-loader__text {
+    filter: none;
+  }
 }
 
 .lattice-loader__label {
@@ -151,77 +146,6 @@
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
-}
-
-@keyframes ll-sube {
-  0% {
-    transform: translateY(22px);
-    opacity: 1;
-  }
-
-  72% {
-    transform: translateY(1px);
-    opacity: 1;
-  }
-
-  88% {
-    transform: translateY(1px);
-    opacity: 0;
-  }
-
-  100% {
-    transform: translateY(22px);
-    opacity: 0;
-  }
-}
-
-@keyframes ll-ola {
-  to {
-    transform: translateX(-12px);
-  }
-}
-
-/* Reducir movimiento y gama baja: el agua no sube ni ondea; se queda a media
-   hoja y respira. */
-@keyframes ll-respira {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-
-  50% {
-    opacity: 0.9;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lattice-loader__agua {
-    transform: translateY(10px);
-    animation: ll-respira 1400ms ease-in-out infinite;
-  }
-
-  .lattice-loader__ola {
-    animation: none;
-  }
-
-  .lattice-loader .lattice-loader__marca {
-    transform: none;
-  }
-
-  .lattice-loader .lattice-loader__text {
-    filter: none;
-  }
-}
-
-.ax-reduce-motion .lattice-loader__agua,
-.bits-gama-baja .lattice-loader__agua {
-  transform: translateY(10px);
-  animation: ll-respira 1400ms ease-in-out infinite;
-}
-
-.ax-reduce-motion .lattice-loader__ola,
-.bits-gama-baja .lattice-loader__ola {
-  animation: none;
 }
 
 .lattice-loader__label {

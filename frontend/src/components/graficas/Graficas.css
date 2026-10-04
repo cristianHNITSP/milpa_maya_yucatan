@@ -340,3 +340,13 @@
     color: var(--text-strong, var(--ion-text-color));
     font-variant-numeric: tabular-nums;
 }
+
+/* La tarjeta que está enseñando una lectura sube sobre sus vecinas mientras
+   dure. La burbuja de la chispa sale por debajo de su loseta y la loseta
+   siguiente —posicionada y pintada después— la tapaba (reportado con
+   captura en las estadísticas). Con `:has` no hace falta que cada tarjeta lo
+   sepa: vale para cualquier contenedor de gráfica. */
+:where(.op-loseta, .bits-foco, .op-tablero > *):has(.grafica-tooltip) {
+    position: relative;
+    z-index: 6;
+}

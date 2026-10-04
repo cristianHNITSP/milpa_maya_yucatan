@@ -240,7 +240,7 @@
   --map-equipo-halo: #ffffff;
 }
 
-:root:not(.ion-palette-high-contrast):not([data-theme="deep"]) {
+:root:not(.ion-palette-high-contrast):not([data-theme="deep"]):not([data-theme="selva"]) {
   /* ── Marca (modo claro) ─────────────────────────────────────────────────── */
   --ion-color-primary: #235C74;
   --ion-color-primary-rgb: 35, 92, 116;
@@ -472,7 +472,7 @@
   --shadow-lg: 0 12px 32px rgba(18, 26, 28, 0.16);
 }
 
-.ion-palette-dark:not(.ion-palette-high-contrast):not([data-theme="deep"]) {
+.ion-palette-dark:not(.ion-palette-high-contrast):not([data-theme="deep"]):not([data-theme="selva"]) {
   /* ── Marca (modo oscuro) ────────────────────────────────────────────────── */
   --ion-color-primary: #4E93AC;
   --ion-color-primary-rgb: 78, 147, 172;
@@ -966,6 +966,401 @@ html[data-theme="deep"]:not(.ion-palette-high-contrast) {
 }
 
 /* =============================================================================
+   TEMA "SIMDES SELVA" — dark-native.
+   Pedido: "un tema nuevo, distinto de SIMDES Deep y de SIMDES (CICY), con los
+   colores de una versión temprana que me gustaron pero no se quedaron como
+   oficiales". Verde bosque de fondo, azul petróleo para navegar y actuar,
+   oliva caqui como secundario y oro para cifras y avisos. Se activa con
+   html[data-theme="selva"] (ThemeContext; fuerza .ion-palette-dark como
+   Deep, pero ya NO es dark-native: sigue al modo). Los bloques de marca de arriba lo excluyen con :not([data-theme=
+   "selva"]). Tintes y escala de pasos CALCULADOS desde estos colores (mezcla
+   con el fondo), no a ojo; contrastes de texto sobre el fondo ≥ 4.5:1.
+   ========================================================================== */
+
+html[data-theme="selva"].ion-palette-dark:not(.ion-palette-high-contrast) {
+  /* ── Marca ──────────────────────────────────────────────────────────────── */
+  --ion-color-primary: #8DB04E;
+  --ion-color-primary-rgb: 141, 176, 78;
+  --ion-color-primary-contrast: #0E1411;
+  --ion-color-primary-contrast-rgb: 14, 20, 17;
+  --ion-color-primary-shade: #7c9b45;
+  --ion-color-primary-tint: #98b860;
+
+  --ion-color-secondary: #A9A54B;
+  --ion-color-secondary-rgb: 169, 165, 75;
+  --ion-color-secondary-contrast: #0E1411;
+  --ion-color-secondary-contrast-rgb: 14, 20, 17;
+  --ion-color-secondary-shade: #959142;
+  --ion-color-secondary-tint: #b2ae5d;
+
+  --ion-color-tertiary: #3A8DB3;
+  --ion-color-tertiary-rgb: 58, 141, 179;
+  --ion-color-tertiary-contrast: #0E1411;
+  --ion-color-tertiary-contrast-rgb: 14, 20, 17;
+  --ion-color-tertiary-shade: #337c9e;
+  --ion-color-tertiary-tint: #4e98bb;
+
+  --ion-color-success: #5DB37E;
+  --ion-color-success-rgb: 93, 179, 126;
+  --ion-color-success-contrast: #0E1411;
+  --ion-color-success-contrast-rgb: 14, 20, 17;
+  --ion-color-success-shade: #529e6f;
+  --ion-color-success-tint: #6dbb8b;
+
+  --ion-color-warning: #E2BE4E;
+  --ion-color-warning-rgb: 226, 190, 78;
+  --ion-color-warning-contrast: #0E1411;
+  --ion-color-warning-contrast-rgb: 14, 20, 17;
+  --ion-color-warning-shade: #c7a745;
+  --ion-color-warning-tint: #e5c460;
+
+  --ion-color-danger: #D16A5E;
+  --ion-color-danger-rgb: 209, 106, 94;
+  --ion-color-danger-contrast: #0E1411;
+  --ion-color-danger-contrast-rgb: 14, 20, 17;
+  --ion-color-danger-shade: #b85d53;
+  --ion-color-danger-tint: #d6796e;
+
+  --ion-color-light: #1D2620;
+  --ion-color-light-rgb: 29, 38, 32;
+  --ion-color-light-contrast: #FFFFFF;
+  --ion-color-light-contrast-rgb: 255, 255, 255;
+  --ion-color-light-shade: #1a211c;
+  --ion-color-light-tint: #343c36;
+
+  --ion-color-medium: #9AA39C;
+  --ion-color-medium-rgb: 154, 163, 156;
+  --ion-color-medium-contrast: #0E1411;
+  --ion-color-medium-contrast-rgb: 14, 20, 17;
+  --ion-color-medium-shade: #888f89;
+  --ion-color-medium-tint: #a4aca6;
+
+  --ion-color-dark: #F1F3EE;
+  --ion-color-dark-rgb: 241, 243, 238;
+  --ion-color-dark-contrast: #0E1411;
+  --ion-color-dark-contrast-rgb: 14, 20, 17;
+  --ion-color-dark-shade: #d4d6d1;
+  --ion-color-dark-tint: #f2f4f0;
+
+  /* ── Dominio (fases de cultivo; los mismos de Deep) ──────────────────── */
+  --ion-color-milpa: #637F45;
+  --ion-color-milpa-rgb: 99, 127, 69;
+  --ion-color-milpa-contrast: #ffffff;
+  --ion-color-milpa-contrast-rgb: 255, 255, 255;
+  --ion-color-milpa-shade: #57703d;
+  --ion-color-milpa-tint: #738c58;
+
+  --ion-color-siembra: #4D7B9E;
+  --ion-color-siembra-rgb: 77, 123, 158;
+  --ion-color-siembra-contrast: #ffffff;
+  --ion-color-siembra-contrast-rgb: 255, 255, 255;
+  --ion-color-siembra-shade: #446c8b;
+  --ion-color-siembra-tint: #5f88a8;
+
+  --ion-color-crecimiento: #348373;
+  --ion-color-crecimiento-rgb: 52, 131, 115;
+  --ion-color-crecimiento-contrast: #ffffff;
+  --ion-color-crecimiento-contrast-rgb: 255, 255, 255;
+  --ion-color-crecimiento-shade: #2e7365;
+  --ion-color-crecimiento-tint: #488f81;
+
+  --ion-color-cosecha: #927123;
+  --ion-color-cosecha-rgb: 146, 113, 35;
+  --ion-color-cosecha-contrast: #ffffff;
+  --ion-color-cosecha-contrast-rgb: 255, 255, 255;
+  --ion-color-cosecha-shade: #80631f;
+  --ion-color-cosecha-tint: #9d7f39;
+
+  --ion-color-descanso: #74767A;
+  --ion-color-descanso-rgb: 116, 118, 122;
+  --ion-color-descanso-contrast: #ffffff;
+  --ion-color-descanso-contrast-rgb: 255, 255, 255;
+  --ion-color-descanso-shade: #66686b;
+  --ion-color-descanso-tint: #828487;
+
+  /* ── Fondo y texto ──────────────────────────────────────────────────────── */
+  --ion-background-color: #121814;
+  --ion-background-color-rgb: 18, 24, 20;
+  --ion-text-color: #EEF1EC;
+  --ion-text-color-rgb: 238, 241, 236;
+
+  /* ── Escala de pasos (del fondo al texto) ───────────────────────────────── */
+  --ion-color-step-0: #121814;
+  --ion-color-step-50: #1d231f;
+  --ion-color-step-100: #282e2a;
+  --ion-color-step-150: #333934;
+  --ion-color-step-200: #3e433f;
+  --ion-color-step-250: #494e4a;
+  --ion-color-step-300: #545955;
+  --ion-color-step-350: #5f6460;
+  --ion-color-step-400: #6a6f6a;
+  --ion-color-step-450: #757a75;
+  --ion-color-step-500: #808480;
+  --ion-color-step-550: #8b8f8b;
+  --ion-color-step-600: #969a96;
+  --ion-color-step-650: #a1a5a0;
+  --ion-color-step-700: #acb0ab;
+  --ion-color-step-750: #b7bbb6;
+  --ion-color-step-800: #c2c6c1;
+  --ion-color-step-850: #cdd0cc;
+  --ion-color-step-900: #d8dbd6;
+  --ion-color-step-950: #e3e6e1;
+  --ion-color-step-1000: #eef1ec;
+
+  /* ── Superficies ────────────────────────────────────────────────────────── */
+  --surface-solid: #19211C;
+  --surface-raised: #1F2822;
+  /* Vidrio sin `backdrop-filter` (§1.8): alfa alto, como en Deep. */
+  --surface-overlay: rgba(31, 40, 34, 0.86);
+  --surface-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --fx-lente: saturate(170%) brightness(0.55);
+  --surface-sunken: #0C110E;
+  --surface-nav: var(--ion-background-color);
+  --surface-nav-item: #26322B;
+
+  /* ── Texto ──────────────────────────────────────────────────────────────── */
+  --text-strong: #F4F6F2;
+  --text-primary: #E3E7E1;
+  --text-secondary: #C2C9C1;
+  --text-muted: #98A299;
+  --text-subtle: #737D75;
+
+  /* ── Bordes ─────────────────────────────────────────────────────────────── */
+  --border-light: #252E28;
+  --border: #323D35;
+  --border-strong: #4E5A51;
+
+  /* ── Chips tintados (16 % del color sobre el fondo) ─────────────────────── */
+  --tint-primary: #26301d;
+  --tint-primary-fg: #a2be6e;
+  --tint-secondary: #2a2f1d;
+  --tint-secondary-fg: #b8b56b;
+  --tint-tertiary: #182b2d;
+  --tint-tertiary-fg: #5da2c1;
+  --tint-success: #1e3125;
+  --tint-success-fg: #7ac195;
+  --tint-warning: #33331d;
+  --tint-warning-fg: #e7ca6e;
+  --tint-danger: #312520;
+  --tint-danger-fg: #d9857b;
+  --tint-milpa: #1f281c;
+  --tint-milpa-fg: #7f9666;
+  --tint-siembra: #1b282a;
+  --tint-siembra-fg: #6d93af;
+  --tint-crecimiento: #172923;
+  --tint-crecimiento-fg: #59998c;
+  --tint-cosecha: #262616;
+  --tint-cosecha-fg: #a68b4b;
+  --tint-descanso: #222724;
+  --tint-descanso-fg: #8d8f92;
+
+  /* ── Sombras (dark: pesan más) ──────────────────────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.40);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.48);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.56);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.64);
+
+  /* ── Cromo: la barra superior es la superficie (como en las capturas de la
+     versión temprana: cabecera oscura, el color lo ponen los acentos). ───── */
+  --ion-toolbar-background: var(--surface-solid);
+  --ion-toolbar-color: var(--text-strong);
+  --ion-tab-bar-background: var(--surface-solid);
+  --ion-card-background: var(--surface-solid);
+  --ion-item-background: var(--surface-solid);
+  --ion-border-color: var(--border);
+}
+
+/* ── SIMDES SELVA, versión CLARA ───────────────────────────────────────────
+   Pedido: "saca una versión clara". Los mismos papeles que la oscura —verde
+   de principal, oliva, oro, acento azul— oscurecidos lo justo para leerse
+   sobre claro (texto blanco encima ≥ 4.5:1, ellos sobre el fondo ≥ 4.5:1),
+   y un fondo blanco roto VERDOSO, mate (nunca blanco duro, §1). Tintes y
+   escala calculados desde estos colores. */
+html[data-theme="selva"]:not(.ion-palette-dark):not(.ion-palette-high-contrast) {
+  /* ── Marca ──────────────────────────────────────────────────────────────── */
+  --ion-color-primary: #4C7A26;
+  --ion-color-primary-rgb: 76, 122, 38;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #436b21;
+  --ion-color-primary-tint: #5e873c;
+
+  --ion-color-secondary: #736E1F;
+  --ion-color-secondary-rgb: 115, 110, 31;
+  --ion-color-secondary-contrast: #ffffff;
+  --ion-color-secondary-contrast-rgb: 255, 255, 255;
+  --ion-color-secondary-shade: #65611b;
+  --ion-color-secondary-tint: #817c35;
+
+  --ion-color-tertiary: #1F6E93;
+  --ion-color-tertiary-rgb: 31, 110, 147;
+  --ion-color-tertiary-contrast: #ffffff;
+  --ion-color-tertiary-contrast-rgb: 255, 255, 255;
+  --ion-color-tertiary-shade: #1b6181;
+  --ion-color-tertiary-tint: #357c9e;
+
+  --ion-color-success: #2A7647;
+  --ion-color-success-rgb: 42, 118, 71;
+  --ion-color-success-contrast: #ffffff;
+  --ion-color-success-contrast-rgb: 255, 255, 255;
+  --ion-color-success-shade: #25683e;
+  --ion-color-success-tint: #3f8459;
+
+  --ion-color-warning: #8F6A08;
+  --ion-color-warning-rgb: 143, 106, 8;
+  --ion-color-warning-contrast: #ffffff;
+  --ion-color-warning-contrast-rgb: 255, 255, 255;
+  --ion-color-warning-shade: #7e5d07;
+  --ion-color-warning-tint: #9a7921;
+
+  --ion-color-danger: #B0473A;
+  --ion-color-danger-rgb: 176, 71, 58;
+  --ion-color-danger-contrast: #ffffff;
+  --ion-color-danger-contrast-rgb: 255, 255, 255;
+  --ion-color-danger-shade: #9b3e33;
+  --ion-color-danger-tint: #b8594e;
+
+  --ion-color-light: #F4F6F0;
+  --ion-color-light-rgb: 244, 246, 240;
+  --ion-color-light-contrast: #141A15;
+  --ion-color-light-contrast-rgb: 20, 26, 21;
+  --ion-color-light-shade: #d7d8d3;
+  --ion-color-light-tint: #f5f7f2;
+
+  --ion-color-medium: #66726A;
+  --ion-color-medium-rgb: 102, 114, 106;
+  --ion-color-medium-contrast: #ffffff;
+  --ion-color-medium-contrast-rgb: 255, 255, 255;
+  --ion-color-medium-shade: #5a645d;
+  --ion-color-medium-tint: #758079;
+
+  --ion-color-dark: #1A211C;
+  --ion-color-dark-rgb: 26, 33, 28;
+  --ion-color-dark-contrast: #ffffff;
+  --ion-color-dark-contrast-rgb: 255, 255, 255;
+  --ion-color-dark-shade: #171d19;
+  --ion-color-dark-tint: #313733;
+
+  /* ── Dominio (fases de cultivo; los mismos de Deep) ──────────────────── */
+  --ion-color-milpa: #637F45;
+  --ion-color-milpa-rgb: 99, 127, 69;
+  --ion-color-milpa-contrast: #ffffff;
+  --ion-color-milpa-contrast-rgb: 255, 255, 255;
+  --ion-color-milpa-shade: #57703d;
+  --ion-color-milpa-tint: #738c58;
+
+  --ion-color-siembra: #4D7B9E;
+  --ion-color-siembra-rgb: 77, 123, 158;
+  --ion-color-siembra-contrast: #ffffff;
+  --ion-color-siembra-contrast-rgb: 255, 255, 255;
+  --ion-color-siembra-shade: #446c8b;
+  --ion-color-siembra-tint: #5f88a8;
+
+  --ion-color-crecimiento: #348373;
+  --ion-color-crecimiento-rgb: 52, 131, 115;
+  --ion-color-crecimiento-contrast: #ffffff;
+  --ion-color-crecimiento-contrast-rgb: 255, 255, 255;
+  --ion-color-crecimiento-shade: #2e7365;
+  --ion-color-crecimiento-tint: #488f81;
+
+  --ion-color-cosecha: #927123;
+  --ion-color-cosecha-rgb: 146, 113, 35;
+  --ion-color-cosecha-contrast: #ffffff;
+  --ion-color-cosecha-contrast-rgb: 255, 255, 255;
+  --ion-color-cosecha-shade: #80631f;
+  --ion-color-cosecha-tint: #9d7f39;
+
+  --ion-color-descanso: #74767A;
+  --ion-color-descanso-rgb: 116, 118, 122;
+  --ion-color-descanso-contrast: #ffffff;
+  --ion-color-descanso-contrast-rgb: 255, 255, 255;
+  --ion-color-descanso-shade: #66686b;
+  --ion-color-descanso-tint: #828487;
+
+
+  /* ── Fondo y texto ──────────────────────────────────────────────────────── */
+  --ion-background-color: #F2F5EE;
+  --ion-background-color-rgb: 242, 245, 238;
+  --ion-text-color: #141A15;
+  --ion-text-color-rgb: 20, 26, 21;
+
+  /* ── Escala de pasos (del fondo al texto) ───────────────────────────────── */
+  --ion-color-step-0: #f2f5ee;
+  --ion-color-step-50: #e7eae3;
+  --ion-color-step-100: #dcdfd8;
+  --ion-color-step-150: #d1d4cd;
+  --ion-color-step-200: #c6c9c3;
+  --ion-color-step-250: #babeb8;
+  --ion-color-step-300: #afb3ad;
+  --ion-color-step-350: #a4a8a2;
+  --ion-color-step-400: #999d97;
+  --ion-color-step-450: #8e928c;
+  --ion-color-step-500: #838882;
+  --ion-color-step-550: #787d77;
+  --ion-color-step-600: #6d726c;
+  --ion-color-step-650: #626761;
+  --ion-color-step-700: #575c56;
+  --ion-color-step-750: #4c514b;
+  --ion-color-step-800: #404640;
+  --ion-color-step-850: #353b36;
+  --ion-color-step-900: #2a302b;
+  --ion-color-step-950: #1f2520;
+  --ion-color-step-1000: #141a15;
+
+  /* ── Superficies ────────────────────────────────────────────────────────── */
+  --surface-solid: #FBFCF8;
+  --surface-raised: #F7F9F3;
+  --surface-overlay: rgba(251, 252, 248, 0.86);
+  --surface-glass: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  --fx-lente: saturate(170%) brightness(1.3);
+  --surface-sunken: #E5EBDF;
+  --surface-nav: var(--ion-background-color);
+  --surface-nav-item: var(--surface-raised);
+
+  /* ── Texto ──────────────────────────────────────────────────────────────── */
+  --text-strong: #141A15;
+  --text-primary: #232C25;
+  --text-secondary: #46524A;
+  --text-muted: #5F6B63;
+  --text-subtle: #7B867E;
+
+  /* ── Bordes ─────────────────────────────────────────────────────────────── */
+  --border-light: #DCE3D6;
+  --border: #C6D0C0;
+  --border-strong: #9FAA99;
+
+  /* ── Chips tintados (12 % del color sobre blanco; tinta, el color hondo) ── */
+  --tint-primary: #e8eee3;
+  --tint-primary-fg: #3b5f1e;
+  --tint-secondary: #edece2;
+  --tint-secondary-fg: #5a5618;
+  --tint-tertiary: #e2ecf1;
+  --tint-tertiary-fg: #185673;
+  --tint-success: #e3ede7;
+  --tint-success-fg: #215c37;
+  --tint-warning: #f0ecdf;
+  --tint-warning-fg: #705306;
+  --tint-danger: #f5e7e5;
+  --tint-danger-fg: #89372d;
+  --tint-milpa: #ebeee7;
+  --tint-milpa-fg: #4d6336;
+  --tint-siembra: #e8eef2;
+  --tint-siembra-fg: #3c607b;
+  --tint-crecimiento: #e5efed;
+  --tint-crecimiento-fg: #29665a;
+  --tint-cosecha: #f1ede2;
+  --tint-cosecha-fg: #72581b;
+  --tint-descanso: #ededee;
+  --tint-descanso-fg: #5a5c5f;
+
+  /* ── Sombras (claro: suaves, tinta verde) ───────────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(20, 30, 22, 0.08);
+  --shadow-sm: 0 2px 6px rgba(20, 30, 22, 0.10);
+  --shadow-md: 0 6px 16px rgba(20, 30, 22, 0.12);
+  --shadow-lg: 0 12px 32px rgba(20, 30, 22, 0.16);
+}
+
+/* =============================================================================
    Registro de los colores de dominio ante Ionic.
    Sin estas clases, color="milpa" no hace nada: Ionic resuelve `color` a
    .ion-color-<nombre> y lee --ion-color-base / -contrast / -shade / -tint.
@@ -1041,7 +1436,8 @@ html[data-theme="deep"]:not(.ion-palette-high-contrast) {
    heredada del `html`, por específico que sea aquel: hay que competir en el
    mismo terreno. */
 .ion-palette-dark.ios ion-modal,
-html[data-theme="deep"] ion-modal {
+html[data-theme="deep"] ion-modal,
+html[data-theme="selva"].ion-palette-dark ion-modal {
     /* El fondo de la hoja, a la superficie ELEVADA del tema — no se puede
        poner `var(--ion-background-color)` aquí: la propia declaración es la que
        se estaría leyendo, y una variable que se referencia a sí misma queda

@@ -160,12 +160,33 @@ html {
     transition: background-color 200ms ease;
 }
 
-.maplibregl-ctrl-group button:hover {
+/* Hover SOLO con ratón: en táctil el navegador deja el `:hover` pegado tras
+   el toque y el botón se quedaba "presionado" (reportado). Con el dedo, el
+   relleno dura lo que dura el toque (`:active`) o lo que dura el zoom
+   sostenido (`--sostenido`, NavegacionControl en MapView.jsx). */
+@media (hover: hover) and (pointer: fine) {
+    .maplibregl-ctrl-group button:hover {
+        background-color: var(--tint-primary);
+    }
+}
+
+@media (hover: none) {
+    .maplibregl-ctrl button:not(:disabled):hover {
+        background-color: transparent;
+    }
+}
+
+.maplibregl-ctrl-group button:active,
+.maplibregl-ctrl-group button.maplibregl-ctrl--sostenido {
     background-color: var(--tint-primary);
 }
 
-.maplibregl-ctrl-group button:active {
-    background-color: var(--tint-primary);
+/* Mantener un botón del mapa (zoom sostenido) no abre la lupa ni el menú de
+   copiar de iOS. */
+.maplibregl-ctrl-group button {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 /* El embudo de "Qué ver" con su filtro ABIERTO: se queda pulsado, el mismo

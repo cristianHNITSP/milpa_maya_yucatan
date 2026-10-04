@@ -304,3 +304,25 @@
     overflow-y: auto;
     scrollbar-width: none;
 }
+
+/* Trazando una parcela (MapPage: body.trazando): el Dock baja y se
+   desvanece para dejar la pantalla al mapa, y vuelve igual al terminar. */
+.bits-dock--horizontal {
+    transition: opacity 0.28s ease, transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+body.trazando .bits-dock--horizontal {
+    opacity: 0;
+    transform: translateX(-50%) translateY(calc(100% + 24px));
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bits-dock--horizontal {
+        transition: opacity 0.2s ease;
+    }
+
+    body.trazando .bits-dock--horizontal {
+        transform: translateX(-50%);
+    }
+}

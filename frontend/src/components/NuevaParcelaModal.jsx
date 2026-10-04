@@ -5,8 +5,9 @@ import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
+import { HojaPaso, BarraHoja } from './HojaPaso';
 import CuadriculaPozo from './CuadriculaPozo';
 import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
 import DiagramaSistema from './DiagramaSistema';
@@ -16,6 +17,7 @@ import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import PasoRiegoCultivos from './PasoRiegoCultivos';
 import PasoSeparacionGoteros from './PasoSeparacionGoteros';
+import { separacionesPreset } from '../utils/separacionesPreset';
 import Stepper from './bits/Stepper';
 import { areaPoligonoM2, textoMecates, textoArea, centroDe } from '../utils/mecates';
 import {
@@ -28,6 +30,10 @@ import Pastilla from './bits/Pastilla';
 import { Seccion, Renglon, Rotulo, Nota, Campo } from './bits/Seccion';
 import LatticeLoader from './bits/LatticeLoader';
 import { pantallaNueva } from '../utils/anclaScroll';
+import { useBreakpoint } from '../hooks/useBreakpoint';
+import { useMantenerPresionado } from '../hooks/useMantenerPresionado';
+import { useMenuAcciones } from '../hooks/useMenuAcciones';
+import { avisoOk, avisoInfo } from '../utils/avisos';
 
 // El catálogo de cultivos (con su color y su Kc) vive en utils/cultivos.js.
 // Los métodos de riego (con su aprovechamiento) vienen del mismo catálogo
@@ -94,8 +100,30 @@ function metodoComunDe(parcela) {
     return ids.every((id) => id === primero) ? primero : null;
 }
 
+// Una explicación que no ocupa la pantalla: un botón ⓘ que abre una hoja
+// nativa (IonModal con breakpoints, §8). Pedido en móvil: "la explicación de
+// cómo se arma… que quede como un ícono de más info y al abrirlo despliegue
+// algo flotante". Los diagramas ocupaban media pantalla en cada paso.
+// Sin botón (`abierta`/`onCerrar` desde fuera): en táctil se abre desde
+// "Más opciones" del mapa, no desde un enlace en medio del paso.
+function InfoEnHoja({ texto, titulo, children, abierta: abiertaFuera = null, onCerrar = null }) {
+    const [propia, setPropia] = useState(false);
+    const abierta = abiertaFuera ?? propia;
+    const cerrar = onCerrar ?? (() => setPropia(false));
+    return (
+        <>
+            {abiertaFuera == null && (
+                <Boton variante="claro" tam="sm" icono={informationCircleOutline} onClick={() => setPropia(true)}>
+                    {texto}
+                </Boton>
+            )}
+            <HojaPaso abierta={abierta} onCerrar={cerrar} titulo={titulo}>{children}</HojaPaso>
+        </>
+    );
+}
+
 const NuevaParcelaModal = ({
-    isOpen, vertices, onGuardar, onCancelar,
+    isOpen, vertices, onGuardar, onCancelar, onSalirDelTodo = null,
     // Espejo real del mapa principal para el paso 2 (PintorMecates.jsx) —
     // ver el comentario grande en pages/MapPage.jsx. Solo se repasan hacia
     // abajo, ninguna lógica propia aquí.
@@ -134,6 +162,8 @@ const NuevaParcelaModal = ({
     // render): el mapa no descarga nada hasta que toca repartir. Y cada paso
     // pide una sola decisión, que es como se recorre bien un alta.
     const [paso, setPaso] = useState(1);
+    const [presentAlert] = useIonAlert();
+    const menu = useMenuAcciones();
     // Reportado con evidencia de log: dos POST /api/gis/parcelas exitosos
     // (201, 201) a UN SEGUNDO de diferencia, mismo navegador, misma
     // sesión — el doble toque en "Guardar" creaba dos filas idénticas
@@ -141,6 +171,63 @@ const NuevaParcelaModal = ({
     // vuelo (la única guarda que había, `!puedeSeguir`, es de VALIDEZ del
     // formulario, no de "ya se está guardando"). Ver `guardarDeVerdad`.
     const [guardando, setGuardando] = useState(false);
+    // El candado de verdad es una REF: el estado llega un render tarde, y un
+    // segundo toque rápido pasaba y chocaba con el candado del backend
+    // ("Esta parcela ya se está guardando", reportado en móvil).
+    const guardandoRef = useRef(false);
+    // El mapa del paso a pantalla completa (PintorMecates/CuadriculaPozo):
+    // sin cabecera ni pie mientras tanto.
+    // ── Mapa a pantalla completa ─────────────────────────────────────────
+    // En táctil es el ESTÁNDAR en los pasos con mapa (pedido: "no es una
+    // opción, es el estándar"); en escritorio, opcional. La cabecera y el
+    // pie FLOTAN encima del mapa (no se ocultan): Atrás, el paso, Continuar
+    // y cerrar siguen a la mano.
+    const { isTouch } = useBreakpoint();
+    const [completaEscritorio, setCompletaEscritorio] = useState(false);
+    const pasoConMapa = paso >= 2 && paso <= 4;
+    const mapaCompleto = pasoConMapa && (isTouch || completaEscritorio);
+    const alternarCompleta = isTouch ? null : () => setCompletaEscritorio((c) => !c);
+    // Cuánto miden la cabecera y el pie flotantes: lo que flota en el mapa
+    // (controles, paleta, guía, encuadre) se acomoda entre los dos.
+    const modalRef = useRef(null);
+    useEffect(() => {
+        if (!mapaCompleto) return undefined;
+        let ro = null;
+        let raf = 0;
+        let intentos = 0;
+        let modal = null;
+        // Ionic monta el contenido del modal al presentarlo: al editar, este
+        // efecto llegaba ANTES que la cabecera y el pie, no los encontraba y
+        // no volvía a mirar (medido: controles bajo la cabecera). Se reintenta
+        // cuadro a cuadro hasta encontrarlos.
+        const enganchar = () => {
+            modal = modalRef.current;
+            const cabecera = modal?.querySelector('ion-header');
+            const pie = modal?.querySelector('ion-footer');
+            if (!cabecera || !pie) {
+                if (intentos++ < 120) raf = requestAnimationFrame(enganchar);
+                return;
+            }
+            const medir = () => {
+                // Contra la página del modal (donde se ancla el mapa fijo),
+                // no contra el anfitrión `ion-modal`, que no está ahí.
+                const arriba = (modal.querySelector('.ion-page') ?? modal).getBoundingClientRect().top;
+                modal.style.setProperty('--alto-cabecera', `${Math.ceil(cabecera.getBoundingClientRect().bottom - arriba)}px`);
+                modal.style.setProperty('--alto-pie', `${Math.ceil(pie.getBoundingClientRect().height)}px`);
+            };
+            ro = new ResizeObserver(medir);
+            ro.observe(cabecera);
+            ro.observe(pie);
+            medir();
+        };
+        enganchar();
+        return () => {
+            cancelAnimationFrame(raf);
+            ro?.disconnect();
+            modal?.style.removeProperty('--alto-cabecera');
+            modal?.style.removeProperty('--alto-pie');
+        };
+    }, [mapaCompleto]);
     // Hacia dónde fue el último cambio de paso. Solo sirve para orientar la
     // animación (ver NuevaParcelaModal.css): avanzando el paso nuevo crece
     // desde su borde derecho, retrocediendo desde el izquierdo.
@@ -167,7 +254,12 @@ const NuevaParcelaModal = ({
         const t = setTimeout(() => setPasoListo(paso), 280);
         return () => clearTimeout(t);
     }, [paso]);
-    const pasoAsentado = pasoListo === paso;
+    // A pantalla completa (el estándar en táctil) no hay deslizamiento que
+    // esperar en los pasos con mapa: el mapa ES la pantalla, y la espera
+    // enseñaba primero el fondo del modal, luego un hueco gris y por fin el
+    // mapa (reportado: "parpadeos… primero el fondo del modal y luego la
+    // pantalla completa"; medido cuadro a cuadro). Se monta al instante.
+    const pasoAsentado = pasoListo === paso || mapaCompleto;
 
     // Cada paso es una pantalla nueva y empieza ARRIBA. Sin esto el ancla de
     // scroll global (utils/anclaScroll.js), que conserva la posición al
@@ -321,16 +413,85 @@ const NuevaParcelaModal = ({
         setZonaActiva(siguiente);
     };
     // La 1 no se puede quitar por aquí: es la parcela misma.
-    const quitarZonaActiva = () => {
-        if (zonaActiva === 1) return;
-        setZonasExtra((zs) => zs.filter((z) => z.numero !== zonaActiva));
-        setZonaActiva(1);
-    };
+    // El alto del panel flotante del paso (riego; distancia al pozo sin
+    // marcar), para que los controles del mapa se coloquen encima. El de las
+    // herramientas del pozo lo publica CuadriculaPozo: nunca están a la vez.
+    useEffect(() => {
+        if (!mapaCompleto) return undefined;
+        let ro = null;
+        const modal = modalRef.current;
+        const raf = requestAnimationFrame(() => {
+            const panel = modal?.querySelector('.paso-riego, .paso-pozo__sin-marcar, .alta-parcela__abajo');
+            if (!panel) return;
+            ro = new ResizeObserver(() => {
+                // + el hueco que lo separa de lo que flota encima (la fila de
+                // zonas quedaba pegada a él).
+                modal.style.setProperty('--alto-herramientas', `${Math.ceil(panel.getBoundingClientRect().height) + 8}px`);
+                // La regla del pozo termina encima de esto: que se redibuje.
+                modal.dispatchEvent(new Event('alto-herramientas', { bubbles: true }));
+            });
+            ro.observe(panel);
+        });
+        return () => {
+            cancelAnimationFrame(raf);
+            if (ro) {
+                ro.disconnect();
+                modal?.style.removeProperty('--alto-herramientas');
+                modal?.dispatchEvent(new Event('alto-herramientas', { bubbles: true }));
+            }
+        };
+    }, [mapaCompleto, paso, pasoAsentado, puntoEquipo, zonaActiva]);
+
+    // Quitar una zona se llevaba su pozo y su red de un toque, sin preguntar
+    // ni poder volver (reportado: "quitar zonas se siente brusco"). Ahora se
+    // confirma diciendo qué se pierde, y el aviso trae "Deshacer" con la
+    // zona tal cual estaba.
+    const quitarZonaActiva = () => quitarZona(zonaActiva);
+    function quitarZona(numero) {
+        if (numero === 1) return;
+        const zona = zonasExtra.find((z) => z.numero === numero);
+        if (!zona) return;
+        presentAlert({
+            header: `¿Quitar la Zona ${zona.numero}?`,
+            message: `${zona.puntoEquipo ? 'Se quitan su pozo, su bomba y su tubería. ' : ''}`
+                + 'Sus mecates pasan a la bomba más cercana de las que quedan.',
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Quitar',
+                    role: 'destructive',
+                    handler: () => {
+                        setZonasExtra((zs) => zs.filter((z) => z.numero !== zona.numero));
+                        setZonaActiva(1);
+                        avisoOk(`Zona ${zona.numero} quitada.`, {
+                            texto: 'Deshacer',
+                            onClick: () => {
+                                setZonasExtra((zs) => (zs.some((z) => z.numero === zona.numero)
+                                    ? zs : [...zs, zona].sort((a, b) => a.numero - b.numero)));
+                                setZonaActiva(zona.numero);
+                            },
+                        });
+                    },
+                },
+            ],
+        });
+    }
     // Los pozos de las DEMÁS zonas, para los pines quietos — la activa no
     // va aquí, esa la dibuja CuadriculaPozo con su recinto y su tubería.
     // En `useMemo` por lo mismo que los tres callbacks de arriba: un array
     // literal nuevo en cada render invalidaba `zonaDeCelda` y con él
     // `conduccion` dentro de CuadriculaPozo, que es la otra pata del bucle.
+    // Mantener presionada una zona: sus acciones (ir a ella, quitarla).
+    const accionesZona = useMantenerPresionado((numero, ancla) => {
+        menu.abrir(ancla, {
+            titulo: `Zona ${numero}`,
+            acciones: [
+                ...(numero !== zonaActiva ? [{ texto: `Ir a la Zona ${numero}`, icono: locationOutline, alElegir: () => setZonaActiva(numero) }] : []),
+                { texto: 'Anexar otra zona', icono: addOutline, alElegir: anexarZona },
+                ...(numero !== 1 ? [{ texto: `Quitar la Zona ${numero}`, icono: closeOutline, peligro: true, alElegir: () => quitarZona(numero) }] : []),
+            ],
+        });
+    });
     const otrasZonas = useMemo(() => [
         { numero: 1, puntoEquipo },
         ...zonasExtra.map((z) => ({ numero: z.numero, puntoEquipo: z.puntoEquipo })),
@@ -381,6 +542,22 @@ const NuevaParcelaModal = ({
     // Si toda la parcela se riega igual. Es un ATAJO, no el punto de partida:
     // lo normal es decidir cultivo por cultivo. Ver la casilla del paso 3.
     const [mismoParaTodos, setMismoParaTodos] = useState(false);
+    // Táctil: las hojas del paso (riego, distancia al pozo, la diferencia
+    // entre goteo y aspersión), cerradas por defecto.
+    const [hojaRiego, setHojaRiego] = useState(false);
+    const [infoRiego, setInfoRiego] = useState(false);
+    const [hojaPozo, setHojaPozo] = useState(false);
+    // Las separaciones de gotero (para preguntarlas en el menú del riego del
+    // mapa, sin abrir la hoja).
+    const [presetsGotero, setPresetsGotero] = useState([]);
+    useEffect(() => {
+        let vivo = true;
+        separacionesPreset('entre_goteros').then((o) => { if (vivo) setPresetsGotero(o ?? []); }).catch(() => {});
+        return () => { vivo = false; };
+    }, []);
+    // La rejilla del reparto se está ajustando (PintorMecates): no se sigue
+    // a medias — lo pintado que quede fuera se limpia al terminar (✓).
+    const [ajustandoRejilla, setAjustandoRejilla] = useState(false);
     // Preselecciona "Goteo" apenas el catálogo llega (mismo default de
     // siempre) — dentro del propio callback de suscripción, no en un efecto
     // aparte reaccionando al estado ya guardado (el lint de React marca
@@ -399,7 +576,6 @@ const NuevaParcelaModal = ({
     }), []);
     const [municipio, setMunicipio] = useState(null); // null = aún buscando
 
-    const [presentAlert] = useIonAlert();
     // Sin cuenta la parcela no se "guarda": vive mientras dure la sesión, y
     // guardarla es justo lo que pide crear una cuenta. Decirle "Guardar" aquí
     // y "necesitas una cuenta para guardar" después era contradecirse
@@ -829,7 +1005,8 @@ const NuevaParcelaModal = ({
         // Guarda de re-entrada: sin esto, un segundo toque mientras el
         // primer POST sigue en vuelo disparaba OTRO idéntico — es
         // justo lo que pasó (ver el comentario junto a `guardando`).
-        if (guardando) return;
+        if (guardandoRef.current) return;
+        guardandoRef.current = true;
         setGuardando(true);
         try {
             await _guardarDeVerdadInterno();
@@ -837,6 +1014,7 @@ const NuevaParcelaModal = ({
             // SIEMPRE, éxito, fallo o excepción inesperada: un guard de
             // re-entrada que se queda pegado en `true` bloquearía
             // "Guardar" para siempre, que es peor que el bug que arregla.
+            guardandoRef.current = false;
             setGuardando(false);
         }
     };
@@ -847,6 +1025,7 @@ const NuevaParcelaModal = ({
     // ¿estás seguro de dejarlo vacío?"). Sin mecates sueltos, se guarda de
     // una — no hay nada que confirmar.
     const guardar = () => {
+        if (guardandoRef.current) return;
         if (sinTocar <= 0) { guardarDeVerdad(); return; }
         presentAlert({
             header: 'Quedan mecates sin repartir',
@@ -878,7 +1057,7 @@ const NuevaParcelaModal = ({
         if (!Array.isArray(vertices) || vertices.length < 3) return false;
         if (paso === 1) return true;
         // Sin un mecate sembrado no hay nada que dimensionar.
-        if (paso === 2) return hayCultivos;
+        if (paso === 2) return hayCultivos && !ajustandoRejilla;
         // El método es obligatorio: de él dependen la presión, los
         // emisores y la cotización entera. En blanco, el cálculo caía al
         // de omisión sin que nadie lo hubiera decidido.
@@ -955,15 +1134,21 @@ const NuevaParcelaModal = ({
         || zonasExtra.length > 0
     );
 
-    const confirmarSalida = () => new Promise((resolver) => {
+    // `delTodo`: la X de la cabecera, que además sale del trazado (no deja
+    // el trazo en el mapa). Ionic llama `canDismiss(datos, rol)`: sin
+    // objeto con `delTodo`, es la salida de siempre.
+    const confirmarSalida = (opciones) => new Promise((resolver) => {
+        const delTodo = opciones?.delTodo === true;
         // Ya se dijo que sí. `canDismiss` se consulta TAMBIÉN cuando el cierre
         // viene de que el padre pone `isOpen` a false —que es justo lo que hace
         // "Cancelar" tras aceptar—, así que sin esta marca la pregunta salía
         // dos veces seguidas para la misma salida.
         if (saliendoRef.current) { resolver(true); return; }
+        // A medio guardar no se cierra: el trabajo está viajando.
+        if (guardandoRef.current) { resolver(false); return; }
         if (!hayTrabajo) { resolver(true); return; }
         presentAlert({
-            header: '¿Descartar esta parcela?',
+            header: delTodo ? '¿Salir sin guardar?' : '¿Descartar esta parcela?',
             // El mensaje dice lo que DE VERDAD se pierde. Hablaba siempre
             // del "reparto de cultivos", y con el arrastre cubriendo ya
             // también el paso del pozo (ver `hayTrabajo`) salía esa frase
@@ -975,7 +1160,7 @@ const NuevaParcelaModal = ({
                     (puntoEquipo != null || redConduccion != null) && 'el pozo y su tubería',
                     zonasExtra.length > 0 && 'las otras zonas',
                 ].filter(Boolean).join(', ') || 'lo que llevas hecho',
-                '. El trazado del mapa se queda como está.',
+                delTodo ? '. Se sale del trazado sin guardar nada.' : '. El trazado del mapa se queda como está.',
             ].join(''),
             buttons: [
                 { text: 'Seguir aquí', role: 'cancel', handler: () => resolver(false) },
@@ -1009,6 +1194,12 @@ const NuevaParcelaModal = ({
     const salir = async () => {
         if (!(await confirmarSalida())) return;
         cancelar();
+    };
+    // Cerrar el alta Y el trazado, de vuelta al mapa (la X de la cabecera).
+    const salirDelTodo = async () => {
+        if (!(await confirmarSalida({ delTodo: true }))) return;
+        limpiar();
+        (onSalirDelTodo ?? onCancelar)();
     };
 
     const esUltimo = paso === PASOS.length;
@@ -1045,341 +1236,155 @@ const NuevaParcelaModal = ({
         ? 'Marca al menos tres esquinas en el mapa'
         : paso === 3
         ? 'Elige cómo vas a regar la parcela'
+        : paso === 2 && ajustandoRejilla
+        ? 'Termina de ajustar la rejilla (✓) para continuar'
         : paso === 2
         ? 'Asigna al menos un cultivo para continuar'
         : 'Ponle un nombre a la parcela';
+    // En táctil el motivo va DENTRO del botón (un solo elemento abajo, con
+    // sitio fijo): corto, para que quepa en una línea.
+    const motivoCorto = (!Array.isArray(vertices) || vertices.length < 3)
+        ? 'Faltan esquinas en el trazo'
+        : paso === 3 ? 'Elige cómo vas a regar'
+        : paso === 2 && ajustandoRejilla ? 'Termina de ajustar la rejilla'
+        : paso === 2 ? 'Pinta al menos un cultivo'
+        : 'Ponle un nombre a la parcela';
+    // Marcar el pozo es opcional: el botón lo dice en vez del título
+    // ("Marca tu pozo (opci…" no cabía en un teléfono).
+    const textoBoton = paso === 4 && !puntoEquipo ? 'Continuar sin pozo' : textoAccion;
+    const avisarBloqueo = () => {
+        navigator.vibrate?.([10, 40, 10]);
+        avisoInfo(motivoBloqueo);
+    };
 
-    return (
-        // `backdropDismiss={false}`: aquí se pinta el reparto de cultivos mecate
-        // a mecate, y un toque despistado en el fondo tiraba el modal y se
-        // llevaba todo ese trabajo por delante (visto en pruebas: al fallar un
-        // toque junto al borde del mini-mapa).
-        //
-        // ── Salir desde cualquier paso ──────────────────────────────────────
-        // Con `breakpoints` el modal es una HOJA de Ionic: nace a pantalla
-        // completa (`initialBreakpoint={1}`) y se puede BAJAR para cerrarla,
-        // con el dedo o con el ratón desde el asa. Eso resuelve lo que se
-        // reportó —"para cancelar tengo que darle a atrás hasta el principio"—
-        // sin meter un segundo botón en la esquina izquierda, que era lo
-        // confuso.
-        //
-        // En ESCRITORIO también, a propósito. Se probó dejarlo allí como modal
-        // normal centrado y se prefirió la hoja: "me gustaba más el modal de
-        // antes que podía bajarse, salía más info y no estabas como en un
-        // modal flotante". Lo que fallaba en escritorio era la sensación del
-        // arrastre, no la idea; se ajusta con CSS (ver NuevaParcelaModal.css:
-        // la hoja ocupa el alto entero y el asa tiene una diana grande).
-        //
-        // El clic fuera se deja habilitado ADEMÁS del arrastre, porque en un
-        // escritorio es lo primero que se intenta. Los dos caminos pasan por la
-        // misma pregunta.
-        //
-        // ── `canDismiss`: por qué NO es siempre la función ──────────────────
-        // Se reportó que en escritorio la hoja "no baja con el ratón, no se
-        // siente fluido". No era el ratón: era esto.
-        //
-        // En el gesto de hoja de Ionic (@ionic/core, modal/gestures/sheet.js)
-        // hay una bandera `canDismissBlocksGesture`, que se enciende cuando
-        // `canDismiss` NO es `true` —una función cuenta como bloqueo—. Con ella
-        // encendida y `breakpoints=[0, 1]`, el umbral a partir del cual aplica
-        // resistencia elástica sale en 0, o sea DESDE EL PRIMER PÍXEL: todo el
-        // arrastre pasa por `calculateSpringStep`. Medido: 560 px de recorrido
-        // del ratón movían la hoja 19 px. Es el "no baja" exactamente.
-        //
-        // Es deliberado por parte de Ionic —una hoja que pregunta antes de
-        // cerrarse no debe poder tirarse de un manotazo— pero se estaba
-        // pagando SIEMPRE, también en el paso 1, donde no hay nada que
-        // proteger. Así que el guardián se pone solo cuando hay algo que
-        // perder: sin reparto ni nombre, `true` y el arrastre sigue al puntero
-        // 1:1. Con reparto, vuelve la resistencia (que ahí sí avisa de que esa
-        // hoja no se tira sin más) y al soltar Ionic llama a la función, que
-        // abre la pregunta.
-        <IonModal
-            className="alta-parcela"
-            isOpen={isOpen}
-            onDidDismiss={cancelar}
-            backdropDismiss
-            breakpoints={[0, 1]}
-            initialBreakpoint={1}
-            handle
-            canDismiss={hayTrabajo ? confirmarSalida : true}
-        >
-            <Cabecera
-                variante="hoja"
-                inicio={(
-                    <>
-                        {/* En el primer paso se abandona el alta; en los demás
-                            se retrocede. Un único botón que cambia de papel,
-                            que es como se comporta la esquina izquierda de una
-                            barra de navegación.
-
-                            Se probó poner "Cancelar" AL LADO del botón de
-                            atrás, para poder abandonar desde cualquier paso.
-                            Se descartó: dos botones juntos en la misma esquina,
-                            uno que retrocede un paso y otro que lo tira todo,
-                            se confunden entre sí (reportado). La salida desde
-                            cualquier paso existe, pero por el gesto de bajar la
-                            hoja — ver `breakpoints` más abajo. */}
-                        {paso === 1
-                            ? <Boton variante="claro" onClick={salir}>Cancelar</Boton>
-                            : <Boton variante="claro" icono={chevronBack} onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</Boton>}
-                    </>
-                )}
-                titulo={(
-                    <>
-                        {PASOS[paso - 1].titulo}
-                        {PASOS[paso - 1].opcional && (
-                            <span className="nueva-parcela__opcional"> (opcional)</span>
-                        )}
-                    </>
-                )}
-                /* ── Dónde vive la acción principal, por piel (§14) ──────
-                        En iOS, la acción de una hoja modal va en la BARRA DE
-                        NAVEGACIÓN, arriba a la derecha, en negrita y azul del
-                        sistema: es lo que hacen Contactos al crear un contacto
-                        o Calendario al crear un evento. Un botón de bloque al
-                        pie es vocabulario de Material y era justo lo que hacía
-                        que la pantalla no se leyera como iOS.
-
-                        En Material se queda abajo, a ancho completo, que es su
-                        convención. Los tokens son los mismos; lo que cambia es
-                        la forma. */
-                fin={esModoIOS() && (
-                    <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir} onClick={avanzar} data-chispa>
-                        {esUltimo && guardando ? textoTrabajando : textoAccion}
-                    </Boton>
-                )}
+    // Paso 4: la fila de zonas y "¿no sabes dónde marcarlo?". En táctil van
+    // juntas abajo (ver `pilaAbajo`); en escritorio, como siempre.
+    const pilaAbajo = mapaCompleto && isTouch;
+    const filaZonas = (
+        <div className="paso-pozo__zonas" role="tablist" aria-label="Zona de riego">
+            {[{ numero: 1 }, ...zonasExtra].map(({ numero }) => (
+                <Pastilla
+                    key={numero}
+                    {...accionesZona.para(numero)}
+                    role="tab"
+                    aria-selected={zonaActiva === numero}
+                    outline={zonaActiva !== numero}
+                    className={`chip-tint${zonaActiva === numero ? ' chip-tint--primary' : ''}`}
+                    onClick={() => setZonaActiva(numero)}
+                >
+                    Zona {numero}
+                </Pastilla>
+            ))}
+            <Pastilla onClick={anexarZona}>
+                <IonIcon icon={addOutline} />
+                {isTouch ? 'Otra zona' : 'Anexar otra infraestructura'}
+            </Pastilla>
+            {/* En táctil, quitar una zona es de su
+                menú (mantenerla presionada). */}
+            {zonaActiva !== 1 && !isTouch && (
+                <Pastilla color="danger" onClick={quitarZonaActiva}>
+                    <IonIcon icon={closeOutline} />
+                    Quitar Zona {zonaActiva}
+                </Pastilla>
+            )}
+        </div>
+    );
+    const seccionSinMarcar = (
+        <Seccion className="paso-pozo__sin-marcar">
+        <Renglon lines="none">
+            <Rotulo className="ion-text-wrap">
+                ¿No sabes dónde marcarlo?
+                <Nota className="prefs-hint">
+                    Elige qué tan lejos está y lo usamos para la
+                    bomba. El equipo del mapa será un ejemplo a esa
+                    distancia hasta que lo marques.
+                </Nota>
+            </Rotulo>
+            <GlideSelect
+                slot="end"
+                aria-label="Distancia al pozo"
+                placeholder="Elige"
+                value={distanciaPozo ?? undefined}
+                onIonChange={(e) => setDistanciaPozo(e.detail.value ?? null)}
             >
-                {/* Progreso: los pasos de React Bits (bits/Stepper), decidido
-                    con el usuario en lugar del IonProgressBar. Dice cuántos
-                    hay, cuál toca y cuáles están hechos, y un paso hecho se
-                    puede tocar para volver a él (adelante, solo con
-                    "Continuar": ahí se valida). */}
-                <Stepper
-                    pasos={PASOS}
-                    actual={paso}
-                    etiqueta="Pasos del alta de la parcela"
-                    onIrA={(n) => { setSentido('atras'); setPaso(n); }}
-                />
-            </Cabecera>
+                {DISTANCIAS_POZO.map((d) => (
+                    <Opcion key={d.valor} value={String(d.valor)}>
+                        {`${d.etiqueta} · ${d.valor} m`}
+                    </Opcion>
+                ))}
+            </GlideSelect>
+        </Renglon>
+    </Seccion>
+    );
 
-            <IonContent ref={contenidoRef}>
-                {/* Cada paso se MONTA solo al llegar a él. No es un `display:
-                    none` sobre todo el árbol: el mini-mapa del paso 2 abre
-                    conexiones y descarga teselas en cuanto existe, y ese
-                    trabajo no debe ocurrir mientras el usuario está en el paso
-                    1 —puede no llegar nunca al 2, o cancelar antes—. */}
+    // ── Guía por inactividad ────────────────────────────────────────────
+    // Si el usuario no AVANZA un rato (aunque mueva el mapa sin parar), la
+    // pista del paso recomienda qué hacer y lo que hay que tocar "llama" con
+    // un anillo (pedido: "cuando se tarde o no haga nada, que guíe con
+    // recomendaciones o que los botones tengan una animación"). Avanzar =
+    // que cambie algo de lo que el paso decide; cualquier cambio lo reinicia.
+    const firmaAvance = [
+        paso, JSON.stringify(grupos), Object.keys(celdas).length, puedeSeguir, ajustandoRejilla,
+        String(puntoEquipo ?? ''), distanciaPozo ?? '', metodoRiegoId ?? '', mismoParaTodos,
+        JSON.stringify(riegoPorCultivo), zonaActiva, nombre, hojaRiego, hojaPozo,
+    ].join('|');
+    const [inactivoEn, setInactivoEn] = useState(null);
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const t = setTimeout(() => setInactivoEn(firmaAvance), puedeSeguir ? 20000 : 12000);
+        return () => clearTimeout(t);
+    }, [firmaAvance, isOpen, puedeSeguir]);
+    const inactivo = inactivoEn === firmaAvance && !hojaRiego && !hojaPozo;
+    const guiaInactivo = !inactivo ? null
+        : paso === 2 ? (ajustandoRejilla
+            ? { texto: 'Cuando la rejilla te guste, toca ✓ arriba para terminar de ajustarla.', llama: null }
+            : !hayCultivos
+                ? { texto: 'Toca un cultivo de abajo y luego toca o arrastra sobre los mecates para pintarlos.', llama: 'paleta' }
+                : { texto: '¿Ya repartiste lo que siembras? Toca Continuar cuando termines.', llama: 'seguir' })
+        : paso === 3 ? (puedeSeguir
+            ? { texto: 'El riego está listo. Toca Continuar para marcar tu pozo.', llama: 'seguir' }
+            : { texto: 'Toca «Cómo riegas» abajo, o mantén presionado un cultivo en el mapa.', llama: 'barra' })
+        : paso === 4 ? (puntoEquipo
+            ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo, o toca Continuar.', llama: 'seguir' }
+            : { texto: 'Toca el mapa donde está tu pozo, o abre «¿No sabes dónde marcarlo?» abajo.', llama: zonaActiva === 1 ? 'barra' : null })
+        : { texto: null, llama: puedeSeguir ? 'seguir' : null };
 
-                {/* ── 1. Lo que marcaste ─────────────────────────────────────
-                    Lectura, no campos: es el resultado del trazado. Si el
-                    usuario quiere otra superficie vuelve al mapa y la traza
-                    otra vez; un número editable haría creer que el dibujo se
-                    ajusta a lo que escriba. */}
-                {paso === 1 && (
-                    <div key="paso1" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
-                        <Seccion>
-                            <Renglon>
-                                <IonIcon slot="start" icon={resizeOutline} color="primary" />
-                                <Rotulo>Superficie</Rotulo>
-                                <Nota slot="end" style={{ fontWeight: 700 }}>{textoMecates(area)}</Nota>
-                            </Renglon>
-                            <Renglon>
-                                <IonIcon slot="start" icon={leafOutline} color="medium" />
-                                <Rotulo>Equivale a</Rotulo>
-                                <Nota slot="end">{textoArea(area)}</Nota>
-                            </Renglon>
-                            <Renglon lines="none">
-                                <IonIcon slot="start" icon={locationOutline} color="medium" />
-                                <Rotulo>Esquinas marcadas</Rotulo>
-                                <Nota slot="end">{vertices.length}</Nota>
-                            </Renglon>
-                        </Seccion>
+    // Lo que dice la barra del riego minimizada: lo elegido, o qué falta.
+    const nombreMetodo = (id) => metodosRiego.find((m) => m.id === id)?.nombre ?? null;
+    // Con goteo, también la manguera (una para toda la parcela).
+    const textoGotero = hayGoteo
+        ? ` · goteros ${(() => { const o = presetsGotero.find((x) => x.id === goteroPresetId); return o ? `cada ${Math.round(o.separacion_m * 100)} cm` : 'sin elegir'; })()}`
+        : '';
+    const resumenRiego = (() => {
+        if (mismoParaTodos) {
+            return nombreMetodo(metodoRiegoId) ? `Todos con ${nombreMetodo(metodoRiegoId)}${textoGotero}` : 'Elige el método para todos';
+        }
+        const partes = grupos.map((g) => {
+            const m = nombreMetodo(riegoPorCultivo[cultivoPorNombre(g.cultivo)?.id] ?? metodoRiegoId);
+            return m ? `${g.cultivo}: ${m}` : null;
+        });
+        if (!partes.length || partes.some((x) => !x)) return 'Toca para elegir, o mantén presionado un cultivo';
+        return partes.join(' · ') + textoGotero;
+    })();
+    // Desde el mapa (mantener presionado un cultivo, paso 3): su método, o
+    // el mismo para todos.
+    const riegoDeCultivo = (cultivoId, metodoId) => {
+        // Elegir uno suelta el "todos igual": el común sigue de respaldo
+        // para los demás cultivos (`riegoPorCultivo[id] ?? metodoRiegoId`).
+        setMismoParaTodos(false);
+        setRiegoPorCultivo((p) => ({ ...p, [cultivoId]: metodoId }));
+        avisoOk(`${cultivoPorId(cultivoId)?.nombre ?? 'Cultivo'} con ${nombreMetodo(metodoId) ?? 'ese método'}.`);
+    };
+    const riegoParaTodos = (metodoId) => {
+        setMismoParaTodos(true);
+        setMetodoRiegoId(metodoId);
+        avisoOk(`Todos los cultivos con ${nombreMetodo(metodoId) ?? 'ese método'}.`);
+    };
 
-                        <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
-                            Comprueba que es la tierra que querías marcar. En el
-                            siguiente paso repartes qué se siembra en cada mecate.
-                        </Nota>
-
-                        {/* Qué se le va a calcular a esa tierra, dibujado. Aquí
-                            y no en el paso final: es el momento en que el
-                            usuario ya midió su parcela y todavía no sabe a
-                            dónde lleva esto. Además llena el hueco que dejaba
-                            este paso en pantalla ancha, que era una lista de
-                            tres renglones sobre medio metro de vacío. */}
-                        <DiagramaSistema />
-                    </div>
-                )}
-
-                {/* ── 2. Reparto de cultivos ─────────────────────────────────
-                    Va antes de los datos porque es la decisión que da sentido
-                    al resto: de aquí salen las áreas y los Kc con los que se
-                    dimensiona el sistema de riego. */}
-                {/* ── 2 y 3: el MISMO contenedor y la MISMA instancia ─────
-                    `key` fija a propósito. Con una key por paso, React
-                    desmontaba PintorMecates al pasar del reparto al riego y
-                    lo volvía a montar al retroceder — y ese componente pide
-                    prestado el lienzo del mapa principal, así que cada ida y
-                    vuelta era un portal que se mueve, una cámara que se
-                    restaura y se vuelve a encuadrar, y un contexto WebGL
-                    zarandeado sin necesidad. Manteniéndolo vivo, el mapa
-                    sigue exactamente donde estaba. */}
-                {(paso === 2 || paso === 3 || paso === 4) && (
-                    <div key="mapa" className={`alta-parcela__paso alta-parcela__paso--${sentido} ion-padding`}>
-                        {/* Hasta que la transición asienta se enseña un hueco
-                            del mismo alto que el mapa: sin él, el contenido
-                            aparecería de golpe empujando la paleta hacia abajo
-                            —un salto peor que el tirón que se quería evitar—. */}
-                        {!pasoAsentado && <div className="alta-parcela__reserva" aria-hidden="true" />}
-                        {/* Uno u otro, nunca los dos: los dos piden prestado
-                            el MISMO lienzo (`onPintorMontado`/
-                            `onPintorDesmontado`, ver el comentario grande de
-                            PintorMecates.jsx) — un solo dueño del portal a la
-                            vez. Al pasar de 3 a 4, React desmonta el pintor
-                            (que devuelve el lienzo) y monta la cuadrícula
-                            (que lo vuelve a pedir), en ese orden. */}
-                        {pasoAsentado && paso !== 4 && <PintorMecates
-                            vertices={vertices}
-                            angulo={angulo}
-                            onCambiarAngulo={setAngulo}
-                            celdas={celdas}
-                            onCambio={setCeldas}
-                            expandidas={expandidas}
-                            onCambioExpandidas={setExpandidas}
-                            onAntesDeCambiar={registrarEstadoAnterior}
-                            puedeDeshacer={pilaDeshacer.length > 0}
-                            puedeRehacer={pilaRehacer.length > 0}
-                            onDeshacer={deshacer}
-                            onRehacer={rehacer}
-                            mapa={mapa}
-                            onPintorMontado={onPintorMontado}
-                            onPintorDesmontado={onPintorDesmontado}
-                            baseLayerActual={baseLayerActual}
-                            onCambiarBaseLayer={onCambiarBaseLayer}
-                            onCapasCambian={onCapasCambian}
-                            // En el paso del riego el mapa se queda a la
-                            // vista pero deja de pintar: ahí el reparto ya
-                            // está hecho y el mapa sirve para VER sobre qué
-                            // se está decidiendo, no para cambiarlo.
-                            soloLectura={paso === 3}
-                            riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
-                            metodoParcelaId={metodoRiegoId}
-                        />}
-                        {pasoAsentado && paso === 4 && (
-                            <>
-                                {/* "Anexar otra infraestructura" — pedido
-                                    explícito: poder tener mecates repartidos
-                                    en una geometría con suficientes bombas,
-                                    por si hay dos pozos, uno por conjunto de
-                                    mecates. Zona 1 SIEMPRE visible, aunque
-                                    no haya ninguna extra (así se ve igual
-                                    que hoy en el caso normal). */}
-                                <div className="paso-pozo__zonas" role="tablist" aria-label="Zona de riego">
-                                    {[{ numero: 1 }, ...zonasExtra].map(({ numero }) => (
-                                        <Pastilla
-                                            key={numero}
-                                            role="tab"
-                                            aria-selected={zonaActiva === numero}
-                                            outline={zonaActiva !== numero}
-                                            className={`chip-tint${zonaActiva === numero ? ' chip-tint--primary' : ''}`}
-                                            onClick={() => setZonaActiva(numero)}
-                                        >
-                                            Zona {numero}
-                                        </Pastilla>
-                                    ))}
-                                    <Pastilla onClick={anexarZona}>
-                                        <IonIcon icon={addOutline} />
-                                        Anexar otra infraestructura
-                                    </Pastilla>
-                                    {zonaActiva !== 1 && (
-                                        <Pastilla color="danger" onClick={quitarZonaActiva}>
-                                            <IonIcon icon={closeOutline} />
-                                            Quitar Zona {zonaActiva}
-                                        </Pastilla>
-                                    )}
-                                </div>
-                                <CuadriculaPozo
-                                    vertices={vertices}
-                                    celdas={celdas}
-                                    angulo={angulo}
-                                    expandidas={expandidas}
-                                    riegoPorCultivo={riegoPorCultivo}
-                                    metodoRiegoId={metodoRiegoId}
-                                    mapa={mapa}
-                                    onPintorMontado={onPintorMontado}
-                                    onPintorDesmontado={onPintorDesmontado}
-                                    onCapasCambian={onCapasCambian}
-                                    puntoEquipo={puntoEquipoActivo}
-                                    onCambiarPuntoEquipo={cambiarPuntoEquipoActivo}
-                                    onRedConduccion={cambiarRedActiva}
-                                    orientacionEquipo={orientacionActiva}
-                                    onCambiarOrientacion={cambiarOrientacionActiva}
-                                    otrasZonas={otrasZonas}
-                                    numeroZonaActiva={zonaActiva}
-                                    zonasManuales={zonasManuales}
-                                    onAsignarZona={asignarZonaManual}
-                                    sinTuberia={sinTuberiaPorZona[zonaActiva] ?? VACIO}
-                                    onQuitarTuberia={quitarTuberiaActiva}
-                                />
-                                {/* ── Sin marcar el pozo: al menos, qué tan lejos ──
-                                    Solo con la Zona 1 a la vista y sin pozo:
-                                    en cuanto se toca el mapa, la distancia se
-                                    mide del dibujo y esto desaparece. */}
-                                {zonaActiva === 1 && !puntoEquipo && (
-                                    <Seccion className="paso-pozo__sin-marcar">
-                                        <Renglon lines="none">
-                                            <Rotulo className="ion-text-wrap">
-                                                ¿No sabes dónde marcarlo?
-                                                <Nota className="prefs-hint">
-                                                    Elige qué tan lejos está y lo usamos para la
-                                                    bomba. El equipo del mapa será un ejemplo a esa
-                                                    distancia hasta que lo marques.
-                                                </Nota>
-                                            </Rotulo>
-                                            <GlideSelect
-                                                slot="end"
-                                                aria-label="Distancia al pozo"
-                                                placeholder="Elige"
-                                                value={distanciaPozo ?? undefined}
-                                                onIonChange={(e) => setDistanciaPozo(e.detail.value ?? null)}
-                                            >
-                                                {DISTANCIAS_POZO.map((d) => (
-                                                    <Opcion key={d.valor} value={String(d.valor)}>
-                                                        {`${d.etiqueta} · ${d.valor} m`}
-                                                    </Opcion>
-                                                ))}
-                                            </GlideSelect>
-                                        </Renglon>
-                                    </Seccion>
-                                )}
-                            </>
-                        )}
-
-                        {paso === 3 && (
-                            <>
-
-                                {/* SIEMPRE, no solo con método de parcela
-                                    elegido.
-                                    Estaba condicionado, y eso invertía la
-                                    relación: el método de toda la parcela
-                                    pasaba a ser un requisito para poder
-                                    repartir, cuando es justo al revés — es un
-                                    atajo para cuando todo se riega igual, y
-                                    quien quiera método por cultivo no tendría
-                                    que pasar por él. Se reportó como "debe ser
-                                    opcional, activarlo hace que ya no podamos
-                                    repartir". El backend ya lo admite sin él
-                                    (metodo_riego_id es opcional en
-                                    gis/routes.py). */}
-                                {/* ANTES de preguntar, enseñar la diferencia.
-                                    La elección decide cuánta agua hay que
-                                    mover, qué bomba cumple y cuánto cuesta el
-                                    sistema, y se estaba pidiendo con dos
-                                    palabras que sólo significan algo para
-                                    quien ya las conoce. La diferencia es
-                                    geométrica —uno moja el cuadro entero y el
-                                    otro deja seco en medio— y eso se ve en un
-                                    dibujo, no se lee. */}
-                                <DiagramaRiego />
+    // El formulario del riego (paso 3): en escritorio, en su panel; en
+    // táctil, dentro de la hoja.
+    const formRiego = (
+        <>
 
                                 {/* ── El atajo: todo igual ────────────────
                                     ANTES del reparto por cultivo, no
@@ -1474,7 +1479,387 @@ const NuevaParcelaModal = ({
                                     valor={goteroPresetId}
                                     onCambio={setGoteroPresetId}
                                 />}
+        </>
+    );
+
+    return (
+        // `backdropDismiss={false}`: aquí se pinta el reparto de cultivos mecate
+        // a mecate, y un toque despistado en el fondo tiraba el modal y se
+        // llevaba todo ese trabajo por delante (visto en pruebas: al fallar un
+        // toque junto al borde del mini-mapa).
+        //
+        // ── Salir desde cualquier paso ──────────────────────────────────────
+        // Con `breakpoints` el modal es una HOJA de Ionic: nace a pantalla
+        // completa (`initialBreakpoint={1}`) y se puede BAJAR para cerrarla,
+        // con el dedo o con el ratón desde el asa. Eso resuelve lo que se
+        // reportó —"para cancelar tengo que darle a atrás hasta el principio"—
+        // sin meter un segundo botón en la esquina izquierda, que era lo
+        // confuso.
+        //
+        // En ESCRITORIO también, a propósito. Se probó dejarlo allí como modal
+        // normal centrado y se prefirió la hoja: "me gustaba más el modal de
+        // antes que podía bajarse, salía más info y no estabas como en un
+        // modal flotante". Lo que fallaba en escritorio era la sensación del
+        // arrastre, no la idea; se ajusta con CSS (ver NuevaParcelaModal.css:
+        // la hoja ocupa el alto entero y el asa tiene una diana grande).
+        //
+        // El clic fuera se deja habilitado ADEMÁS del arrastre, porque en un
+        // escritorio es lo primero que se intenta. Los dos caminos pasan por la
+        // misma pregunta.
+        //
+        // ── `canDismiss`: por qué NO es siempre la función ──────────────────
+        // Se reportó que en escritorio la hoja "no baja con el ratón, no se
+        // siente fluido". No era el ratón: era esto.
+        //
+        // En el gesto de hoja de Ionic (@ionic/core, modal/gestures/sheet.js)
+        // hay una bandera `canDismissBlocksGesture`, que se enciende cuando
+        // `canDismiss` NO es `true` —una función cuenta como bloqueo—. Con ella
+        // encendida y `breakpoints=[0, 1]`, el umbral a partir del cual aplica
+        // resistencia elástica sale en 0, o sea DESDE EL PRIMER PÍXEL: todo el
+        // arrastre pasa por `calculateSpringStep`. Medido: 560 px de recorrido
+        // del ratón movían la hoja 19 px. Es el "no baja" exactamente.
+        //
+        // Es deliberado por parte de Ionic —una hoja que pregunta antes de
+        // cerrarse no debe poder tirarse de un manotazo— pero se estaba
+        // pagando SIEMPRE, también en el paso 1, donde no hay nada que
+        // proteger. Así que el guardián se pone solo cuando hay algo que
+        // perder: sin reparto ni nombre, `true` y el arrastre sigue al puntero
+        // 1:1. Con reparto, vuelve la resistencia (que ahí sí avisa de que esa
+        // hoja no se tira sin más) y al soltar Ionic llama a la función, que
+        // abre la pregunta.
+        <IonModal
+            ref={modalRef}
+            className={`alta-parcela${isTouch ? ' alta-parcela--tactil' : ''}${mapaCompleto ? ' alta-parcela--mapa-completo' : ''}${guiaInactivo?.llama ? ` alta-parcela--llama-${guiaInactivo.llama}` : ''}`}
+            isOpen={isOpen}
+            onDidDismiss={cancelar}
+            backdropDismiss
+            // En táctil, PANTALLA COMPLETA desde el primer paso: antes abría
+            // como hoja y al llegar al mapa "se volvía" pantalla completa
+            // (reportado: "primero sale como modal, luego se vuelve pantalla
+            // completa"). Hoja con tirador solo en escritorio.
+            breakpoints={isTouch ? undefined : [0, 1]}
+            initialBreakpoint={isTouch ? undefined : 1}
+            handle={!isTouch}
+            canDismiss={hayTrabajo ? confirmarSalida : true}
+        >
+            {menu.elemento}
+            <Cabecera
+                variante="hoja"
+                inicio={(
+                    <>
+                        {/* En el primer paso se abandona el alta; en los demás
+                            se retrocede. Un único botón que cambia de papel,
+                            que es como se comporta la esquina izquierda de una
+                            barra de navegación.
+
+                            Se probó poner "Cancelar" AL LADO del botón de
+                            atrás, para poder abandonar desde cualquier paso.
+                            Se descartó: dos botones juntos en la misma esquina,
+                            uno que retrocede un paso y otro que lo tira todo,
+                            se confunden entre sí (reportado). La salida desde
+                            cualquier paso existe, pero por el gesto de bajar la
+                            hoja — ver `breakpoints` más abajo. */}
+                        {paso === 1
+                            ? <Boton variante="claro" disabled={guardando} onClick={salir}>Cancelar</Boton>
+                            : <Boton variante="claro" disabled={guardando} icono={chevronBack} onClick={() => { setSentido('atras'); setPaso(paso - 1); }}>Atrás</Boton>}
+                    </>
+                )}
+                titulo={(
+                    <>
+                        {PASOS[paso - 1].titulo}
+                        {PASOS[paso - 1].opcional && !isTouch && (
+                            <span className="nueva-parcela__opcional"> (opcional)</span>
+                        )}
+                    </>
+                )}
+                /* ── Dónde vive la acción principal, por piel (§14) ──────
+                        En iOS, la acción de una hoja modal va en la BARRA DE
+                        NAVEGACIÓN, arriba a la derecha, en negrita y azul del
+                        sistema: es lo que hacen Contactos al crear un contacto
+                        o Calendario al crear un evento. Un botón de bloque al
+                        pie es vocabulario de Material y era justo lo que hacía
+                        que la pantalla no se leyera como iOS.
+
+                        En Material se queda abajo, a ancho completo, que es su
+                        convención. Los tokens son los mismos; lo que cambia es
+                        la forma. */
+                fin={esModoIOS() ? (
+                    <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir || guardando} onClick={avanzar} data-chispa>
+                        {esUltimo && guardando ? textoTrabajando : textoAccion}
+                    </Boton>
+                ) : paso > 1 && (
+                    <Boton variante="claro" icono={closeOutline} disabled={guardando}
+                        aria-label="Cerrar y salir del trazado" onClick={salirDelTodo} />
+                )}
+            >
+                {/* Progreso: los pasos de React Bits (bits/Stepper), decidido
+                    con el usuario en lugar del IonProgressBar. Dice cuántos
+                    hay, cuál toca y cuáles están hechos, y un paso hecho se
+                    puede tocar para volver a él (adelante, solo con
+                    "Continuar": ahí se valida). */}
+                <Stepper
+                    pasos={PASOS}
+                    actual={paso}
+                    etiqueta="Pasos del alta de la parcela"
+                    onIrA={(n) => { setSentido('atras'); setPaso(n); }}
+                />
+            </Cabecera>
+
+            <IonContent ref={contenidoRef}>
+                {/* ── Guardando: que SE VEA ─────────────────────────────
+                    Reportado: "calculo un área grande, doy a guardar, no
+                    sale nada, insisto y dice que ya se está guardando, y se
+                    cierra de la nada". Una parcela grande son varias
+                    peticiones (la parcela, cada zona, el reparto entre
+                    zonas): mientras viajan, la hoja lo dice y no se toca. */}
+                {guardando && (
+                    <div className="alta-parcela__guardando" role="status" aria-live="polite">
+                        <LatticeLoader />
+                        <strong>{esInvitado ? 'Terminando tu parcela…' : 'Guardando tu parcela…'}</strong>
+                        <Nota>
+                            {`${textoMecates(area)}${zonasExtra.length ? ` en ${zonasExtra.length + 1} zonas` : ''}. `}
+                            No cierres esta pantalla; tarda unos segundos.
+                        </Nota>
+                    </div>
+                )}
+                {/* Cada paso se MONTA solo al llegar a él. No es un `display:
+                    none` sobre todo el árbol: el mini-mapa del paso 2 abre
+                    conexiones y descarga teselas en cuanto existe, y ese
+                    trabajo no debe ocurrir mientras el usuario está en el paso
+                    1 —puede no llegar nunca al 2, o cancelar antes—. */}
+
+                {/* ── 1. Lo que marcaste ─────────────────────────────────────
+                    Lectura, no campos: es el resultado del trazado. Si el
+                    usuario quiere otra superficie vuelve al mapa y la traza
+                    otra vez; un número editable haría creer que el dibujo se
+                    ajusta a lo que escriba. */}
+                {paso === 1 && (
+                    <div key="paso1" className={`alta-parcela__paso alta-parcela__paso--${sentido} lq-stagger`}>
+                        <Seccion>
+                            <Renglon>
+                                <IonIcon slot="start" icon={resizeOutline} color="primary" />
+                                <Rotulo>Superficie</Rotulo>
+                                <Nota slot="end" style={{ fontWeight: 700 }}>{textoMecates(area)}</Nota>
+                            </Renglon>
+                            <Renglon>
+                                <IonIcon slot="start" icon={leafOutline} color="medium" />
+                                <Rotulo>Equivale a</Rotulo>
+                                <Nota slot="end">{textoArea(area)}</Nota>
+                            </Renglon>
+                            <Renglon lines="none">
+                                <IonIcon slot="start" icon={locationOutline} color="medium" />
+                                <Rotulo>Esquinas marcadas</Rotulo>
+                                <Nota slot="end">{vertices.length}</Nota>
+                            </Renglon>
+                        </Seccion>
+
+                        <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
+                            Comprueba que es la tierra que querías marcar. En el
+                            siguiente paso repartes qué se siembra en cada mecate.
+                        </Nota>
+
+                        {/* Qué se le va a calcular a esa tierra, dibujado. Aquí
+                            y no en el paso final: es el momento en que el
+                            usuario ya midió su parcela y todavía no sabe a
+                            dónde lleva esto. Además llena el hueco que dejaba
+                            este paso en pantalla ancha, que era una lista de
+                            tres renglones sobre medio metro de vacío. */}
+                        <InfoEnHoja texto="¿Qué se calcula con esto?" titulo="Tu sistema de riego">
+                            <DiagramaSistema />
+                        </InfoEnHoja>
+                    </div>
+                )}
+
+                {/* ── 2. Reparto de cultivos ─────────────────────────────────
+                    Va antes de los datos porque es la decisión que da sentido
+                    al resto: de aquí salen las áreas y los Kc con los que se
+                    dimensiona el sistema de riego. */}
+                {/* ── 2 y 3: el MISMO contenedor y la MISMA instancia ─────
+                    `key` fija a propósito. Con una key por paso, React
+                    desmontaba PintorMecates al pasar del reparto al riego y
+                    lo volvía a montar al retroceder — y ese componente pide
+                    prestado el lienzo del mapa principal, así que cada ida y
+                    vuelta era un portal que se mueve, una cámara que se
+                    restaura y se vuelve a encuadrar, y un contexto WebGL
+                    zarandeado sin necesidad. Manteniéndolo vivo, el mapa
+                    sigue exactamente donde estaba. */}
+                {(paso === 2 || paso === 3 || paso === 4) && (
+                    <div key="mapa" className={`alta-parcela__paso${mapaCompleto ? '' : ` alta-parcela__paso--${sentido}`} ion-padding`}>
+                        {/* Hasta que la transición asienta se enseña un hueco
+                            del mismo alto que el mapa: sin él, el contenido
+                            aparecería de golpe empujando la paleta hacia abajo
+                            —un salto peor que el tirón que se quería evitar—. */}
+                        {!pasoAsentado && <div className="alta-parcela__reserva" aria-hidden="true" />}
+                        {/* Uno u otro, nunca los dos: los dos piden prestado
+                            el MISMO lienzo (`onPintorMontado`/
+                            `onPintorDesmontado`, ver el comentario grande de
+                            PintorMecates.jsx) — un solo dueño del portal a la
+                            vez. Al pasar de 3 a 4, React desmonta el pintor
+                            (que devuelve el lienzo) y monta la cuadrícula
+                            (que lo vuelve a pedir), en ese orden. */}
+                        {pasoAsentado && paso !== 4 && <PintorMecates
+                            vertices={vertices}
+                            angulo={angulo}
+                            onCambiarAngulo={setAngulo}
+                            celdas={celdas}
+                            onCambio={setCeldas}
+                            expandidas={expandidas}
+                            onCambioExpandidas={setExpandidas}
+                            onAntesDeCambiar={registrarEstadoAnterior}
+                            puedeDeshacer={pilaDeshacer.length > 0}
+                            puedeRehacer={pilaRehacer.length > 0}
+                            onDeshacer={deshacer}
+                            onRehacer={rehacer}
+                            mapa={mapa}
+                            onPintorMontado={onPintorMontado}
+                            onPintorDesmontado={onPintorDesmontado}
+                            baseLayerActual={baseLayerActual}
+                            onCambiarBaseLayer={onCambiarBaseLayer}
+                            onCapasCambian={onCapasCambian}
+                            // En el paso del riego el mapa se queda a la
+                            // vista pero deja de pintar: ahí el reparto ya
+                            // está hecho y el mapa sirve para VER sobre qué
+                            // se está decidiendo, no para cambiarlo.
+                            soloLectura={paso === 3}
+                            riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
+                            metodoParcelaId={metodoRiegoId}
+                            completa={mapaCompleto}
+                            onAlternarCompleta={alternarCompleta}
+                            onRiegoCultivo={riegoDeCultivo}
+                            onAjustandoRejilla={setAjustandoRejilla}
+                            goteros={{ opciones: presetsGotero, valor: goteroPresetId, onCambio: setGoteroPresetId }}
+                            recomendacion={guiaInactivo?.texto ?? null}
+                            onRiegoTodos={riegoParaTodos}
+                            masOpciones={paso === 3 && isTouch ? [
+                                { texto: 'Cómo riegas cada cultivo', icono: waterOutline, alElegir: () => setHojaRiego(true) },
+                                { texto: '¿Goteo o aspersión? La diferencia', icono: informationCircleOutline, alElegir: () => setInfoRiego(true) },
+                            ] : null}
+                        />}
+                        {pasoAsentado && paso === 4 && (
+                            <>
+                                {/* "Anexar otra infraestructura" — pedido
+                                    explícito: poder tener mecates repartidos
+                                    en una geometría con suficientes bombas,
+                                    por si hay dos pozos, uno por conjunto de
+                                    mecates. Zona 1 SIEMPRE visible, aunque
+                                    no haya ninguna extra (así se ve igual
+                                    que hoy en el caso normal). */}
+                                {!pilaAbajo && filaZonas}
+                                <CuadriculaPozo
+                                    vertices={vertices}
+                                    celdas={celdas}
+                                    angulo={angulo}
+                                    expandidas={expandidas}
+                                    riegoPorCultivo={riegoPorCultivo}
+                                    metodoRiegoId={metodoRiegoId}
+                                    mapa={mapa}
+                                    onPintorMontado={onPintorMontado}
+                                    onPintorDesmontado={onPintorDesmontado}
+                                    onCapasCambian={onCapasCambian}
+                                    puntoEquipo={puntoEquipoActivo}
+                                    onCambiarPuntoEquipo={cambiarPuntoEquipoActivo}
+                                    onRedConduccion={cambiarRedActiva}
+                                    orientacionEquipo={orientacionActiva}
+                                    onCambiarOrientacion={cambiarOrientacionActiva}
+                                    otrasZonas={otrasZonas}
+                                    numeroZonaActiva={zonaActiva}
+                                    zonasManuales={zonasManuales}
+                                    onAsignarZona={asignarZonaManual}
+                                    sinTuberia={sinTuberiaPorZona[zonaActiva] ?? VACIO}
+                                    onQuitarTuberia={quitarTuberiaActiva}
+                                    completa={mapaCompleto}
+                                    onAlternarCompleta={alternarCompleta}
+                                    recomendacion={guiaInactivo?.texto ?? null}
+                                />
+                                {/* ── Sin marcar el pozo: al menos, qué tan lejos ──
+                                    Solo con la Zona 1 a la vista y sin pozo:
+                                    en cuanto se toca el mapa, la distancia se
+                                    mide del dibujo y esto desaparece. */}
+                                {pilaAbajo ? (
+                                    // Táctil: abajo, juntas y apiladas, la
+                                    // distancia al pozo MINIMIZADA (abre su
+                                    // hoja) y la fila de zonas — nada se tapa
+                                    // con nada, sin depender de medidas.
+                                    <>
+                                        <div className="alta-parcela__abajo">
+                                            {zonaActiva === 1 && !puntoEquipo && (
+                                                <BarraHoja
+                                                    icono={helpCircleOutline}
+                                                    titulo="¿No sabes dónde marcarlo?"
+                                                    resumen={distanciaPozo
+                                                        ? `${DISTANCIAS_POZO.find((d) => String(d.valor) === String(distanciaPozo))?.etiqueta ?? ''} · ${distanciaPozo} m`
+                                                        : 'Elige qué tan lejos está (opcional)'}
+                                                    onClick={() => setHojaPozo(true)}
+                                                />
+                                            )}
+                                            {filaZonas}
+                                        </div>
+                                        <HojaPaso abierta={hojaPozo && zonaActiva === 1 && !puntoEquipo} onCerrar={() => setHojaPozo(false)} titulo="¿No sabes dónde marcarlo?">
+                                            {seccionSinMarcar}
+                                        </HojaPaso>
+                                    </>
+                                ) : zonaActiva === 1 && !puntoEquipo && seccionSinMarcar}
                             </>
+                        )}
+
+                        {paso === 3 && (
+                            // En pantalla completa, panel flotante sobre el
+                            // mapa (NuevaParcelaModal.css): debajo del mapa
+                            // fijo quedaba tapado y el paso no se podía
+                            // completar.
+                            isTouch ? (
+                                // Táctil: minimizado por defecto; la barra
+                                // dice lo elegido o lo que falta, y tocarla
+                                // abre la hoja. También se elige manteniendo
+                                // presionado un cultivo en el mapa.
+                                <>
+                                    <div className="alta-parcela__abajo">
+                                        <BarraHoja
+                                            icono={waterOutline}
+                                            titulo="Cómo riegas"
+                                            resumen={resumenRiego}
+                                            tono={puedeSeguir ? 'normal' : 'pendiente'}
+                                            onClick={() => setHojaRiego(true)}
+                                        />
+                                    </div>
+                                    <HojaPaso abierta={hojaRiego} onCerrar={() => setHojaRiego(false)} titulo="Cómo riegas">
+                                        {formRiego}
+                                    </HojaPaso>
+                                    <InfoEnHoja abierta={infoRiego} onCerrar={() => setInfoRiego(false)} titulo="Goteo y aspersión">
+                                        <DiagramaRiego />
+                                    </InfoEnHoja>
+                                </>
+                            ) : (
+                            <div className="paso-riego">
+
+                                {/* SIEMPRE, no solo con método de parcela
+                                    elegido.
+                                    Estaba condicionado, y eso invertía la
+                                    relación: el método de toda la parcela
+                                    pasaba a ser un requisito para poder
+                                    repartir, cuando es justo al revés — es un
+                                    atajo para cuando todo se riega igual, y
+                                    quien quiera método por cultivo no tendría
+                                    que pasar por él. Se reportó como "debe ser
+                                    opcional, activarlo hace que ya no podamos
+                                    repartir". El backend ya lo admite sin él
+                                    (metodo_riego_id es opcional en
+                                    gis/routes.py). */}
+                                {/* ANTES de preguntar, enseñar la diferencia.
+                                    La elección decide cuánta agua hay que
+                                    mover, qué bomba cumple y cuánto cuesta el
+                                    sistema, y se estaba pidiendo con dos
+                                    palabras que sólo significan algo para
+                                    quien ya las conoce. La diferencia es
+                                    geométrica —uno moja el cuadro entero y el
+                                    otro deja seco en medio— y eso se ve en un
+                                    dibujo, no se lee. */}
+                                <InfoEnHoja texto="¿Goteo o aspersión? Ver la diferencia" titulo="Goteo y aspersión">
+                                    <DiagramaRiego />
+                                </InfoEnHoja>
+                                {formRiego}
+                            </div>
+                            )
                         )}
                     </div>
                 )}
@@ -1536,19 +1921,55 @@ const NuevaParcelaModal = ({
                 <IonFooter>
                     <IonToolbar>
                         <div className="ion-margin-horizontal">
+                            {/* Apagado de verdad solo al guardar. Si falta algo,
+                                el botón se ve apagado pero RESPONDE: vibra y
+                                dice qué falta (pedido: "dar buen feedback").
+                                Un botón muerto no explica nada. */}
+                            {/* En táctil: alto de pulgar, con el AGUA de los
+                                botones destacados (como "Dimensionar") cuando
+                                se puede seguir, y con lo que falta escrito en
+                                él cuando no. */}
                             <Boton
                                 bloque
-                                destacado
+                                tam={isTouch ? 'lg' : 'md'}
+                                // La animación dice lo que VIENE: sembrar (de
+                                // "lo que marcaste" al reparto), regar (del
+                                // reparto al riego), marcar el pozo (del riego
+                                // al pozo). Pedido.
+                                destacado={puedeSeguir ? (paso === 1 ? 'siembra' : paso === 3 ? 'pozo' : 'agua') : false}
+                                className={!puedeSeguir ? 'alta-parcela__seguir--bloqueado' : isTouch ? 'alta-parcela__seguir--listo' : undefined}
+                                aria-disabled={!puedeSeguir}
+                                aria-description={!puedeSeguir ? motivoBloqueo : undefined}
                                 cargando={esUltimo && guardando}
-                                disabled={!puedeSeguir}
-                                onClick={avanzar}
+                                disabled={guardando}
+                                // "Continúa, continúa": tres flechas que se
+                                // encienden en cascada hacia delante (un ">"
+                                // quieto no invitaba a seguir). Como ADORNO,
+                                // fuera del texto: dentro, su vaivén lo
+                                // recortaba a "Continuar…".
+                                adorno={isTouch && puedeSeguir && !esUltimo && !guardando ? (
+                                    <span className="alta-parcela__flechas" aria-hidden="true">
+                                        <IonIcon icon={chevronForward} />
+                                        <IonIcon icon={chevronForward} />
+                                        <IonIcon icon={chevronForward} />
+                                    </span>
+                                ) : null}
+                                onClick={puedeSeguir ? avanzar : avisarBloqueo}
                                 data-chispa
                             >
-                                {esUltimo && guardando ? textoTrabajando : textoAccion}
+                                {esUltimo && guardando ? textoTrabajando
+                                    : isTouch && !puedeSeguir ? motivoCorto : textoBoton}
                             </Boton>
                         </div>
-                        {!puedeSeguir && (
-                            <Nota className="ion-margin-horizontal" style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}>
+                        {/* En táctil el motivo va dentro del botón: el pie
+                            mide siempre lo mismo y nada salta encima del
+                            mapa (reportado: "conforme salen cosas, se
+                            mueven"). */}
+                        {!isTouch && !puedeSeguir && (
+                            <Nota
+                                className="ion-margin-horizontal alta-parcela__motivo"
+                                style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}
+                            >
                                 {motivoBloqueo}
                             </Nota>
                         )}

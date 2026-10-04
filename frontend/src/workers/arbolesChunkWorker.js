@@ -27,12 +27,14 @@
 //     ImageBitmap transferido. El pool manda el dosel de una tesela SIEMPRE al
 //     mismo worker, así su caché de `superficieDosel` se reusa entre tintes.
 //     `tipo: 'cancelar'` descarta un tinte que MapLibre ya no quiere.
+//   · `tipo: 'tinteCobertura'` — la cobertura global de fuera del estado,
+//     bajada, teñida y recortada contra el dato propio (utils/coberturaGlobal.js).
 //   · `tipo: 'terrarium'` — tesela de relieve de respaldo convertida a la
 //     codificación mapbox, como píxeles (utils/relieveHybrid.js).
 import { superficieDosel, usarDoselLocal, alturasDoselCrudas, memoriaDosel, FALLO_TEMPORAL } from '../utils/doselSuperficie';
 import { muestrearChunk } from '../utils/arbolesMuestreo';
 import { clasesUsoSuelo, usarUsoSueloLocal, esClaveUsoSuelo, memoriaUsoSuelo } from '../utils/usoSueloClases';
-import { tintarDosel, tintarUsoSuelo, terrariumAMapbox } from '../utils/tintesRaster';
+import { tintarDosel, tintarUsoSuelo, tintarCoberturaGlobal, terrariumAMapbox } from '../utils/tintesRaster';
 import { pixelesDeImagen, bitmapDePixeles } from '../utils/pixelesImagen';
 import { filtrarConstruido, usarVectorLocal, esClaveVectorMascara, memoriaMascara } from '../utils/mascaraTeselas';
 import { configurarPerf, observarRed, perfEvento, exportarAcumulado } from '../utils/perfLog';
@@ -178,6 +180,37 @@ async function tinteUsoSuelo(id, png) {
     return { bitmap: await bitmapDePixeles(img.data, img.width, img.height), tenidos, pxTotal: img.width * img.height };
 }
 
+// Cobertura GLOBAL fuera de Yucatán (utils/coberturaGlobal.js): se baja aquí,
+// se tiñe aquí, y en las teselas del borde se BORRA lo que cubre el dato propio
+// (`anillos`: su rectángulo en píxeles de la tesela), para no pintar debajo de
+// él. El recorte es dibujo (destination-out),
+// no lectura de lienzo: no le afecta el ruido de Safari/Brave.
+async function tinteCobertura(id, url, estilo, anillos) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`cobertura global ${res.status}`);
+    const img = await pixelesDeImagen(await res.arrayBuffer());
+    if (cancelados.has(id)) return {};
+    const tenidos = tintarCoberturaGlobal(img.data, estilo);
+    if (!tenidos) return {};
+    let bitmap = await bitmapDePixeles(img.data, img.width, img.height);
+    if (anillos?.length) {
+        const lienzo = new OffscreenCanvas(img.width, img.height);
+        const g = lienzo.getContext('2d');
+        g.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        g.globalCompositeOperation = 'destination-out';
+        g.beginPath();
+        for (const anillo of anillos) {
+            g.moveTo(anillo[0], anillo[1]);
+            for (let k = 2; k < anillo.length; k += 2) g.lineTo(anillo[k], anillo[k + 1]);
+            g.closePath();
+        }
+        g.fill('evenodd');
+        bitmap = lienzo.transferToImageBitmap();
+    }
+    return { bitmap };
+}
+
 // Terrarium → píxeles mapbox. Un reintento ante 5xx (el proveedor da 502 de
 // vez en cuando); un 404 es que la tesela no existe: `{}`.
 async function terrarium(url) {
@@ -223,10 +256,12 @@ self.onmessage = async (e) => {
         if (tipo === 'terrarium') {
             const r = await terrarium(e.data.url);
             self.postMessage({ id, ok: true, ...r }, r.pixeles ? [r.pixeles] : []);
-        } else if (tipo === 'tinteDosel' || tipo === 'tinteUsoSuelo') {
+        } else if (tipo === 'tinteDosel' || tipo === 'tinteUsoSuelo' || tipo === 'tinteCobertura') {
             const r = tipo === 'tinteDosel'
                 ? await tinteDosel(id, z, x, y, e.data.estilo)
-                : await tinteUsoSuelo(id, e.data.png);
+                : tipo === 'tinteCobertura'
+                    ? await tinteCobertura(id, e.data.url, e.data.estilo, e.data.anillos)
+                    : await tinteUsoSuelo(id, e.data.png);
             if (cancelados.delete(id)) { r.bitmap?.close(); cancelada = true; return; }
             self.postMessage({ id, ok: true, ...r }, r.bitmap ? [r.bitmap] : []);
         } else {

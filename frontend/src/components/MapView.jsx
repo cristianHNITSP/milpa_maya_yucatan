@@ -29,6 +29,8 @@ import {
     registrarProtocoloUsoSuelo, usoSueloTiles, resumenUsoSuelo,
     ZOOM_MIN_USO_SUELO, ZOOM_MAX_USO_SUELO,
 } from '../utils/usoSuelo';
+import { rotulosEstado, rotulosEstadoActuales, ESTADOS } from '../utils/rotulosEstado';
+import { registrarProtocoloCoberturaGlobal, fuenteCoberturaGlobal } from '../utils/coberturaGlobal';
 import { obtenerEstiloDosel, onCambioEstiloDosel, esModoArboles3D, paletaDeEstilo } from '../utils/doselEstilo';
 // Las tres capas 3D no se construyen aquí a mano: las da `utils/motor3d.js`.
 // Desde aquí las tres se piden y se sueltan igual.
@@ -76,10 +78,11 @@ import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { ENTORNO } from '../utils/entorno';
 import { isMobile, isPlatform } from '../utils/platform';
 import { perf, perfEvento, iniciarPulso, PERF_ACTIVO, formatoBytes } from '../utils/perfLog';
-import { mapaVivo } from '../utils/mapaVivo';
+import { mapaVivo, reajustarMapa } from '../utils/mapaVivo';
 import { toparCuadros, colocarCompletoEnReposo } from '../utils/topeCuadros';
 import { remuestreoPermitidoEnSuelo, columnasEnSuelo, firmaMundoSuelo } from '../utils/camaraSuelo';
 import { crearCielo } from '../utils/cieloCapa';
+import { colocarRotulos } from '../utils/rotulosSinChoque';
 import { conCercania, seguirCercania } from '../utils/simbolosCercanos';
 import { capasPorClase, idsPorClase } from '../utils/anchoVias';
 import { remuestreoPermitidoAPie } from '../utils/modoSuelo';
@@ -111,6 +114,7 @@ try { localStorage.removeItem('simdes:denue:celdas'); } catch { /* modo privado 
 registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
 registrarProtocoloUsoSuelo();
+registrarProtocoloCoberturaGlobal();
 registrarProtocoloRasterColor();
 
 // El relieve 3D real (`map.setTerrain()`, el mesh que de verdad inclina el
@@ -242,7 +246,85 @@ const mapColors = () => ({
     // geografía física, y por eso no comparte familia con nada que sí lo
     // sea. Ver la nota junto a las capas 'municipios-limite*'.
     limiteMunicipal: token('--map-limite-municipal', '#6f5a80'),
+    // Rótulos de zoom de estado (`capasRotulosEstado`): sobre la foto del
+    // satélite, blanco con halo oscuro (como los de Esri); sobre las bases
+    // claras, la tinta de Ciudad 3D con halo claro.
+    rotuloSatelite: token('--map-rotulo-satelite', '#ffffff'),
+    rotuloSateliteHalo: token('--map-rotulo-satelite-halo', 'rgba(12, 18, 16, 0.72)'),
 });
+
+// ── Nombres a zoom de ESTADO ────────────────────────────────────────────────
+//
+// Reportado: de lejos "casi no se ven referencias, ni los nombres de
+// municipios" (en las tres bases). El archivo de rótulos empieza en z10 y de
+// los municipios solo se pintaba el límite. Datos: utils/rotulosEstado.js.
+//
+// Jerarquía de atlas: los ESTADOS de lejos; los MUNICIPIOS en versalitas
+// espaciadas y tenues (nombran un área, no un punto); y los pueblos por
+// importancia — ciudades siempre, villas desde 7.5, pueblos desde 8.8—, con
+// la colisión de MapLibre decidiendo quién cabe (el orden del backend es la
+// prioridad). En z10 toman el relevo los rótulos de cada base.
+const ZOOM_RELEVO_ROTULOS = 10;
+const IDS_ROTULOS_ESTADO = ['estados-nombres', 'municipios-nombres', 'rotulos-pueblos', 'rotulos-villas', 'rotulos-ciudades'];
+
+function tintaRotulos(colors, baseLayer) {
+    return baseLayer === BASE_LAYERS.SATELITE
+        ? { texto: colors.rotuloSatelite, halo: colors.rotuloSateliteHalo }
+        : { texto: colors.ciudadRotulo, halo: colors.ciudadCalle };
+}
+
+function capasRotulosEstado(colors, baseLayer) {
+    const { texto, halo } = tintaRotulos(colors, baseLayer);
+    const pueblo = (id, clase, minzoom, tam, fuente) => ({
+        id, type: 'symbol', source: 'rotulos-estado', minzoom, maxzoom: ZOOM_RELEVO_ROTULOS,
+        filter: ['==', ['get', 'clase'], clase],
+        layout: {
+            'text-field': ['get', 'nombre'],
+            'text-font': [fuente],
+            'text-size': ['interpolate', ['linear'], ['zoom'], minzoom, tam[0], ZOOM_RELEVO_ROTULOS, tam[1]],
+            'text-padding': 3,
+            'text-max-width': 8,
+            // El orden del backend (clase y población): menor gana su sitio.
+            'symbol-sort-key': ['get', 'orden'],
+        },
+        paint: { 'text-color': texto, 'text-halo-color': halo, 'text-halo-width': 1.4 },
+    });
+    // De abajo arriba: MapLibre coloca primero la capa de ARRIBA. Ciudades y
+    // villas ganan su sitio; luego los MUNICIPIOS (con los pueblos por
+    // encima, a z9 no quedaba ni uno: medido) y al final los pueblos.
+    return [
+        pueblo('rotulos-pueblos', 'village', 8.8, [10, 11.5], 'Noto Sans Regular'),
+        {
+            id: 'municipios-nombres', type: 'symbol', source: 'municipios-nombres', minzoom: 7, maxzoom: 12.5,
+            layout: {
+                'text-field': ['upcase', ['get', 'nombre']],
+                'text-font': ['Noto Sans Regular'],
+                'text-size': ['interpolate', ['linear'], ['zoom'], 7, 8.5, 12, 11.5],
+                'text-letter-spacing': 0.14,
+                'text-max-width': 7,
+                'text-padding': 6,
+            },
+            paint: {
+                'text-color': texto, 'text-halo-color': halo, 'text-halo-width': 1.3,
+                // Tenue: nombra el área, no compite con los pueblos.
+                'text-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.75, 11.5, 0.75, 12.5, 0],
+            },
+        },
+        pueblo('rotulos-villas', 'town', 7.5, [11, 13], 'Noto Sans Regular'),
+        pueblo('rotulos-ciudades', 'city', 5.5, [11.5, 15], 'Noto Sans Bold'),
+        {
+            id: 'estados-nombres', type: 'symbol', source: 'estados-nombres', minzoom: 5, maxzoom: 8.5,
+            layout: {
+                'text-field': ['upcase', ['get', 'nombre']],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': ['interpolate', ['linear'], ['zoom'], 5, 11, 8.5, 15],
+                'text-letter-spacing': 0.25,
+                'text-allow-overlap': false,
+            },
+            paint: { 'text-color': texto, 'text-halo-color': halo, 'text-halo-width': 1.6, 'text-opacity': 0.85 },
+        },
+    ];
+}
 
 // ── Calidad visual: cielo, niebla y sombreado ───────────────────────────────
 //
@@ -706,6 +788,9 @@ const buildStyle = (
             // declaran a propósito: sin ellos MapLibre sobrezooma y pide
             // teselas por encima de z14 que el protocolo solo puede contestar
             // con un PNG transparente — trabajo y peticiones para nada.
+            // Lo mismo FUERA de Yucatán, de un servicio mundial: praderas,
+            // cultivo y selva más allá de la frontera (utils/coberturaGlobal.js).
+            'cobertura-global': fuenteCoberturaGlobal(paletaDeEstilo(estiloDosel)),
             usosuelo: {
                 type: 'raster',
                 tiles: usoSueloTiles(),
@@ -781,6 +866,11 @@ const buildStyle = (
             // el mapa). Pedido explícito: "límites geográficos en ver
             // mapa" — es del mapa base, no de ninguna parcela en concreto.
             'municipios': { type: 'vector', url: fuentePmtilesRemota(limitesMunicipalesUrl()) },
+            // Nombres a zoom de estado (`capasRotulosEstado`). Con lo último
+            // que se trajo: si el estilo se rehace, no se quedan en blanco.
+            'rotulos-estado': { type: 'geojson', data: rotulosEstadoActuales().lugares },
+            'municipios-nombres': { type: 'geojson', data: rotulosEstadoActuales().municipios },
+            'estados-nombres': { type: 'geojson', data: ESTADOS },
         },
         // Los íconos lejanos se sueltan con la cámara al ras: ver
         // utils/simbolosCercanos.js ("flotan en la nada").
@@ -980,6 +1070,13 @@ const buildStyle = (
             // dosel solo sabe "cuánto mide", así que un pastizal —una quinta
             // parte de la ventana medida en Sierra Papacal— dejaba de leerse
             // como "aquí faltan datos" y pasa a leerse como potrero.
+            // Debajo de las propias: donde el dato de Yucatán pinta, manda.
+            {
+                id: 'cobertura-global',
+                type: 'raster',
+                source: 'cobertura-global',
+                layout: { visibility: mostrarDosel ? 'visible' : 'none' },
+            },
             {
                 id: 'usosuelo',
                 type: 'raster',
@@ -1207,7 +1304,9 @@ const buildStyle = (
                 layout: { visibility: rasterCapa.activo ? 'visible' : 'none' },
                 paint: { 'raster-opacity': rasterCapa.opacidad },
             },
-            { id: 'etiquetas', type: 'raster', source: 'etiquetas', layout: { visibility: vis(BASE_LAYERS.SATELITE) } },
+            // Desde z10: más lejos los nombres los ponen `capasRotulosEstado`
+            // (los de Esri eran pocos y salían duplicados con los nuestros).
+            { id: 'etiquetas', type: 'raster', source: 'etiquetas', minzoom: ZOOM_RELEVO_ROTULOS, layout: { visibility: vis(BASE_LAYERS.SATELITE) } },
             // Edificios y rótulos de 'ciudad3d': AL FINAL del array a
             // propósito — por encima de hillshade/dosel/raster-capa-color,
             // igual que CapaArboles3D queda por encima de todo al añadirse
@@ -1713,6 +1812,8 @@ const buildStyle = (
                 },
                 layout: { visibility: 'visible', 'line-join': 'round' },
             },
+            // Nombres a zoom de estado, en las tres bases (ver arriba).
+            ...capasRotulosEstado(colors, baseLayer),
         ]),
         // SIN `terrain: {...}` aquí a propósito — ese campo del ESTILO es lo
         // que activa el mesh 3D en cuanto MapLibre lo carga. El relieve solo
@@ -1824,6 +1925,63 @@ class NavegacionControl extends maplibregl.NavigationControl {
             icono.style.setProperty('--brujula-rumbo', `${-bearing}deg`);
             icono.style.setProperty('--brujula-inclinacion', `${Math.min(pitch, INCLINACION_MAX_BRUJULA)}deg`);
         };
+        // Una sola vez, en el constructor: el control se quita y se vuelve a
+        // poner al cambiar de esquina (`onAdd` corre otra vez), y enganchado
+        // ahí se acumulaban bucles — el zoom sostenido corría 4× (medido).
+        this._zoomSostenido(this._zoomInButton, 1);
+        this._zoomSostenido(this._zoomOutButton, -1);
+    }
+
+    // MANTENER + o − acerca/aleja seguido mientras el dedo (o el botón del
+    // ratón) siga abajo, sin tener que tocar una y otra vez (pedido). Un
+    // toque corto sigue siendo un paso. Al soltar se detiene, y el clic de
+    // soltar no añade otro salto.
+    _zoomSostenido(boton, sentido) {
+        if (!boton) return;
+        const NIVELES_POR_SEGUNDO = 1.6;
+        let espera = 0;
+        let cuadro = 0;
+        let ultimo = 0;
+        let sostenido = false;
+        let evento = null;
+        const parar = () => {
+            clearTimeout(espera);
+            cancelAnimationFrame(cuadro);
+            espera = 0;
+            cuadro = 0;
+            boton.classList.remove('maplibregl-ctrl--sostenido');
+        };
+        const avanzar = (ahora) => {
+            const map = this._map;
+            if (!map?.style) { parar(); return; }
+            const dt = ultimo ? (ahora - ultimo) / 1000 : 0;
+            ultimo = ahora;
+            const z = Math.min(map.getMaxZoom(), Math.max(map.getMinZoom(), map.getZoom() + sentido * NIVELES_POR_SEGUNDO * dt));
+            // Con `originalEvent`: es una mano moviendo la cámara (los
+            // asistentes no la "corrigen" de vuelta).
+            map.setZoom(z, { originalEvent: evento });
+            cuadro = requestAnimationFrame(avanzar);
+        };
+        boton.addEventListener('pointerdown', (ev) => {
+            if (ev.button > 0) return;
+            parar();
+            sostenido = false;
+            evento = ev;
+            espera = setTimeout(() => {
+                sostenido = true;
+                ultimo = 0;
+                boton.classList.add('maplibregl-ctrl--sostenido');
+                navigator.vibrate?.(8);
+                cuadro = requestAnimationFrame(avanzar);
+            }, 350);
+        });
+        for (const tipo of ['pointerup', 'pointercancel', 'pointerleave']) boton.addEventListener(tipo, parar);
+        boton.addEventListener('click', (ev) => {
+            if (!sostenido) return;
+            sostenido = false;
+            ev.stopImmediatePropagation();
+            ev.preventDefault();
+        }, true);
     }
 }
 
@@ -2412,6 +2570,14 @@ const MapView = ({
     // ya guardada solo estorban: lo que ahí importa es la forma, el reparto
     // de mecates y el riego encima.
     dibujoSoloArea = false,
+    // Ni siquiera los largos de lado: dentro del asistente de alta la
+    // rejilla, el equipo y la regla ya dicen todo, y en el mapa chico del
+    // móvil los largos se encimaban con los números de zona del pozo.
+    dibujoSinRotulos = false,
+    // Callar tiendas, negocios y servicios (opacidad 0, no visibilidad: esa
+    // la gobiernan `aplicarPoiOsm` y DENUE, y dos dueños se pisan). Mientras
+    // se reparte o se marca el pozo solo estorban (reportado en móvil).
+    callarPuntosDeInteres = false,
     // Encuadrar la cámara a un polígono en vez de fijar `center`/`zoom` a
     // ojo. Un zoom fijo no puede servir a la vez para un mecate de 137 m² y
     // para una parcela de 10 ha: en la tarjeta de Mis Parcelas se usaba 11
@@ -2980,6 +3146,25 @@ const MapView = ({
     // La lluvia la decide la precipitación del mes en lo que se mira: la de
     // la parcela si el padre la trae, si no la de la capa 'Precipitación'
     // (la misma del menú de capas, pública y con copia sin conexión).
+    // ── Callar los puntos de interés (ver la prop) ──────────────────────
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+        const CAPAS = ['ciudad3d-poi-iconos', 'ciudad3d-poi-rotulos', 'denue-poi-iconos', 'denue-poi-rotulos'];
+        const valor = callarPuntosDeInteres ? 0 : 1;
+        const aplicar = () => {
+            for (const id of CAPAS) {
+                if (!map.getLayer(id)) continue;
+                if (map.getPaintProperty(id, 'icon-opacity') !== valor) map.setPaintProperty(id, 'icon-opacity', valor);
+                if (map.getPaintProperty(id, 'text-opacity') !== valor) map.setPaintProperty(id, 'text-opacity', valor);
+            }
+        };
+        cuandoEstiloUsable(map, aplicar);
+        // Cambiar de base rehace las capas con su opacidad de fábrica.
+        if (callarPuntosDeInteres) map.on('styledata', aplicar);
+        return () => map.off('styledata', aplicar);
+    }, [callarPuntosDeInteres, mapaMontado]);
+
     const cieloRef = useRef(null);
     const resolucionRef = useRef(null);
     useEffect(() => {
@@ -3993,6 +4178,22 @@ const MapView = ({
         if (!rasterCapa.activo) ocultarRasterCursorRef.current?.();
     }, [rasterCapa.activo]);
 
+    // Los nombres de zoom de estado (utils/rotulosEstado.js): se piden una
+    // vez por sesión y se ponen en sus fuentes en cuanto llegan.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+        let vivo = true;
+        rotulosEstado().then((d) => {
+            if (!vivo) return;
+            cuandoEstiloUsable(map, () => {
+                map.getSource('rotulos-estado')?.setData(d.lugares);
+                map.getSource('municipios-nombres')?.setData(d.municipios);
+            });
+        });
+        return () => { vivo = false; };
+    }, []);
+
     // Alterna la base visible (satélite ↔ topográfico ↔ ciudad 3D) sin
     // recrear el mapa ni perder el terreno 3D: solo cambia la visibilidad de
     // las capas de cada base.
@@ -4005,6 +4206,18 @@ const MapView = ({
             map.setLayoutProperty('satelite', 'visibility', sat ? 'visible' : 'none');
             if (map.getLayer('etiquetas')) map.setLayoutProperty('etiquetas', 'visibility', sat ? 'visible' : 'none');
             map.setLayoutProperty('topo', 'visibility', baseLayer === BASE_LAYERS.TOPO ? 'visible' : 'none');
+            // Los nombres de zoom de estado cambian de tinta con la base. En la
+            // TOPOGRÁFICA los pueblos ya vienen dibujados en el ráster
+            // (OpenTopoMap): con los nuestros salían dos veces (medido con
+            // captura), así que ahí solo se ponen estados y municipios.
+            const { texto, halo } = tintaRotulos(mapColors(), baseLayer);
+            IDS_ROTULOS_ESTADO.forEach((id) => {
+                if (!map.getLayer(id)) return;
+                map.setPaintProperty(id, 'text-color', texto);
+                map.setPaintProperty(id, 'text-halo-color', halo);
+                const delRaster = baseLayer === BASE_LAYERS.TOPO && id.startsWith('rotulos-');
+                map.setLayoutProperty(id, 'visibility', delRaster ? 'none' : 'visible');
+            });
             CAPAS_CIUDAD3D.forEach((id) => {
                 if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', ciudad ? 'visible' : 'none');
             });
@@ -4086,8 +4299,8 @@ const MapView = ({
         // el suelo"), así que sigue al mismo interruptor. Con uno propio, un
         // usuario que apaga la vegetación se quedaría con el tinte de
         // pastizal encendido y sin manera evidente de relacionarlos.
-            if (map.getLayer('usosuelo')) {
-                map.setLayoutProperty('usosuelo', 'visibility', doselVisible ? 'visible' : 'none');
+            for (const id of ['usosuelo', 'cobertura-global']) {
+                if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', doselVisible ? 'visible' : 'none');
             }
             // Calles redibujadas sobre la vegetación, solo en la topográfica.
             const callesTopo = doselVisible && baseLayer === BASE_LAYERS.TOPO ? 'visible' : 'none';
@@ -4194,6 +4407,16 @@ const MapView = ({
                     { id: 'dosel', type: 'raster', source: 'dosel', layout: { visibility: visibilidad } },
                     debajoDe,
                 );
+                // La selva de fuera del estado lleva el tono de la misma paleta.
+                if (map.getLayer('cobertura-global')) {
+                    map.removeLayer('cobertura-global');
+                    map.removeSource('cobertura-global');
+                    map.addSource('cobertura-global', fuenteCoberturaGlobal(paletaDeEstilo(estilo)));
+                    map.addLayer(
+                        { id: 'cobertura-global', type: 'raster', source: 'cobertura-global', layout: { visibility: visibilidad } },
+                        map.getLayer('usosuelo') ? 'usosuelo' : 'dosel',
+                    );
+                }
             };
             cuandoEstiloUsable(map, swap);
         });
@@ -4822,7 +5045,7 @@ const MapView = ({
                 // no existe.
                 if (dibujoCerrado && dibujo.length >= 3) pares.push([dibujo[dibujo.length - 1], dibujo[0]]);
 
-                if (pares.length === 0) {
+                if (pares.length === 0 || dibujoSinRotulos) {
                     for (const m of rotulosAristaRef.current) m.remove();
                     rotulosAristaRef.current = [];
                     return;
@@ -5305,7 +5528,7 @@ const MapView = ({
             // salir del modo, la mano se queda pegada por todo el mapa.
             if (map.getCanvas()) map.getCanvas().style.cursor = '';
         };
-    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, terrain, rejilla, anguloRejilla, arrastrandoTrazo, mostrarRejillaEnGesto, mapaMontado, estiloVis]);
+    }, [dibujo, dibujoCerrado, dibujoInvalido, dibujoCerrable, dibujoSoloArea, dibujoSinRotulos, terrain, rejilla, anguloRejilla, arrastrandoTrazo, mostrarRejillaEnGesto, mapaMontado, estiloVis]);
 
     // ── Rejilla de mecates (mapas SIN relieve) ──────────────────────────────
     //
@@ -7593,10 +7816,38 @@ const MapView = ({
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !mapaVivo(map)) return undefined;
+        // Las insignias NO se enciman (utils/rotulosSinChoque.js): al
+        // terminar cada movimiento, la que choca se corre arriba o abajo, y
+        // si no cabe —o repite el mismo cultivo al lado— se oculta. Reportado
+        // con captura en el detalle de una parcela grande ("Maíz / Milpa"
+        // tapando a "Calabaza").
+        const acomodar = () => {
+            const ms = insigniasCultivoRef.current;
+            if (!ms.length || !mapaVivo(map)) return;
+            const items = ms.map((m, i) => {
+                const p = map.project(m.getLngLat());
+                const el = m.getElement();
+                return { texto: el.lastChild?.textContent ?? '', x: p.x, y: p.y, i, w: el.offsetWidth, h: el.offsetHeight };
+            });
+            const alto = Math.max(20, ...items.map((it) => it.h));
+            const puestos = new Map(colocarRotulos(items, (_t, r) => r.w - 10, { alto, repetidoPx: 140 })
+                .map((r) => [r.i, r]));
+            items.forEach((it) => {
+                const el = ms[it.i].getElement();
+                const r = puestos.get(it.i);
+                el.style.visibility = r ? '' : 'hidden';
+                ms[it.i].setOffset([0, r ? r.y - it.y : 0]);
+            });
+        };
         const limpiar = () => {
             for (const m of insigniasCultivoRef.current) m.remove();
             insigniasCultivoRef.current = [];
         };
+        // La limpieza del EFECTO suelta además el oyente; `limpiar` a secas
+        // se usa también antes de recrear las insignias.
+        const soltar = () => { map.off('moveend', acomodar); limpiar(); };
+        map.on('moveend', acomodar);
+        requestAnimationFrame(acomodar);
         const rasgos = (trazadoRiego?.equipo?.features ?? [])
             .filter((f) => f.properties?.tipo === 'cultivo');
 
@@ -7629,7 +7880,7 @@ const MapView = ({
             // `limpiar` y no `undefined`: si esta rama no devolviera la
             // limpieza, al desmontar el mapa los marcadores se quedarían
             // colgados del DOM. Reutilizarlos no exime de tirarlos al final.
-            return limpiar;
+            return soltar;
         }
 
         limpiar();
@@ -7653,7 +7904,7 @@ const MapView = ({
                 pitchAlignment: 'viewport',
             }).setLngLat(f.geometry.coordinates).addTo(map);
         });
-        return limpiar;
+        return soltar;
     }, [trazadoRiego]);
 
     // ── …y solo cuando se lee ───────────────────────────────────────────
@@ -8018,7 +8269,7 @@ const MapView = ({
     useEffect(() => {
         const caja = containerRef.current;
         if (!caja) return undefined;
-        const ro = new ResizeObserver(() => mapRef.current?.resize());
+        const ro = new ResizeObserver(() => reajustarMapa(mapRef.current));
         ro.observe(caja);
         return () => ro.disconnect();
     }, []);
@@ -8026,11 +8277,11 @@ const MapView = ({
     useEffect(() => {
         if (!mapRef.current) return undefined;
         const rafId1 = requestAnimationFrame(() => {
-            mapRef.current?.resize();
-            requestAnimationFrame(() => mapRef.current?.resize());
+            reajustarMapa(mapRef.current);
+            requestAnimationFrame(() => reajustarMapa(mapRef.current));
         });
-        const t1 = setTimeout(() => mapRef.current?.resize(), 120);
-        const t2 = setTimeout(() => mapRef.current?.resize(), 350);
+        const t1 = setTimeout(() => reajustarMapa(mapRef.current), 120);
+        const t2 = setTimeout(() => reajustarMapa(mapRef.current), 350);
         return () => {
             cancelAnimationFrame(rafId1);
             clearTimeout(t1);

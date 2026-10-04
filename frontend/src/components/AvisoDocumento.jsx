@@ -4,7 +4,8 @@ import Boton from './bits/Boton';
 import SlideCommit from './bits/SlideCommit';
 import SpotlightCard from './bits/SpotlightCard';
 import BorderGlow from './bits/BorderGlow';
-import { documentTextOutline, downloadOutline } from 'ionicons/icons';
+import { documentTextOutline } from 'ionicons/icons';
+import { IconoDescarga, IconoRegenerar } from './bits/IconosVivos';
 import { cuando, peso } from '../utils/formatoAviso';
 import { descargarReporte, solicitarReporte } from '../utils/reportes';
 import { avisoError } from '../utils/avisos';
@@ -158,9 +159,14 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
                 cosas distintas y merecen dos botones. */}
             <div className="aviso__acciones">
                 {listo && (
+                    // Los dos de esta fila a 34 px ("sm"), como pidió el
+                    // usuario: antes este era chico y "Volver a generar"
+                    // mediano (42 con ratón, 44 al tacto), dos alturas en la
+                    // misma fila. Descargar es la acción a la que se viene:
+                    // la única principal.
                     <Boton
                         tam="sm"
-                        icono={downloadOutline}
+                        icono={<IconoDescarga />}
                         cargando={ocupado === 'descargando'}
                         disabled={Boolean(ocupado)}
                         onClick={async () => {
@@ -188,10 +194,22 @@ const AvisoDocumento = ({ a, onRegenerado, onDescargado = null }) => {
                     un gesto deliberado (bits/SlideCommit), no un toque que
                     se escapa. `forzar`: sin él el backend devolvía el
                     documento vivo sin encolar nada (200 `reutilizado`). */}
-                {(listo || fallo) && a.proyecto_id != null && (
+                {/* Solo si su proyecto sigue vivo: al recalcular la parcela
+                    el viejo se borra y regenerarlo acababa en "Proyecto no
+                    encontrado" (backend: `proyecto_vigente`). */}
+                {(listo || fallo) && a.proyecto_id != null && a.proyecto_vigente !== false && (
                     <SlideCommit
                         className="aviso__deslizar"
-                        height={44}
+                        // Secundario: rehacer el documento es la otra
+                        // opción, no la principal (dos sólidos juntos no
+                        // dicen cuál importa). 34 px y radio 11, los del
+                        // botón chico de al lado; al tacto, el deslizador
+                        // con la misma altura.
+                        tam="sm"
+                        variante="secundario"
+                        iconoBoton={<IconoRegenerar />}
+                        height={34}
+                        radius={11}
                         radius={14}
                         label="Desliza para volver a generar"
                         doneLabel="Se está generando de nuevo"

@@ -19,6 +19,14 @@
        El token se define una sola vez en components/MapView.css. */
     bottom: var(--map-ctrl-bottom);
     margin-bottom: 0;
+    /* Baja con el panel de trazado cuando el Dock se esconde. */
+    transition: bottom 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .map-fab-stack {
+        transition: none;
+    }
 }
 
 /* ── La franja de arriba: lectura + "Marcar parcela" ──────────────────────
@@ -384,3 +392,8 @@
     margin: -0.25rem -0.35rem -0.25rem 0.1rem;
 }
 
+
+/* Créditos: solo con el mapa en modo ver (ver MapPage.jsx). */
+.map-creditos--oculto {
+    display: none;
+}
