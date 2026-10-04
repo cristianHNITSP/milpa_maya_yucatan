@@ -1,6 +1,7 @@
 import Boton from './bits/Boton';
 import Counter from './bits/Counter';
 import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons';
+import { barraArriba } from '../utils/anclaScroll';
 import './Paginador.css';
 
 /**
@@ -27,6 +28,15 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', con
 
     const { total, pagina = 1, paginas = 1 } = meta;
     const unaSola = paginas <= 1;
+    // Otra página se lee desde arriba: la vista SUBE —suave— hasta el inicio
+    // de su sección en vez de quedarse abajo o teletransportarse al cambiar
+    // de tamaño la lista (reportado). Mismo mecanismo que las pestañas
+    // (utils/anclaScroll.js::barraArriba): si el inicio ya se ve, no se mueve.
+    const ir = (e, p) => {
+        const seccion = e.currentTarget.closest('.seccion') ?? e.currentTarget.closest('.paginador');
+        barraArriba(seccion);
+        onPagina(p);
+    };
 
     return (
         <div className={`paginador${unaSola ? ' paginador--solo-conteo' : ''}${className ? ` ${className}` : ''}`}>
@@ -47,7 +57,7 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', con
                         tam="sm"
                         icono={chevronBackOutline}
                         disabled={pagina <= 1}
-                        onClick={() => onPagina(pagina - 1)}
+                        onClick={(e) => ir(e, pagina - 1)}
                         aria-label="Página anterior"
                     />
                     {/* La página rueda (bits/Counter) al pasar. */}
@@ -59,7 +69,7 @@ const Paginador = ({ meta, onPagina, etiqueta = 'elementos', className = '', con
                         tam="sm"
                         icono={chevronForwardOutline}
                         disabled={pagina >= paginas}
-                        onClick={() => onPagina(pagina + 1)}
+                        onClick={(e) => ir(e, pagina + 1)}
                         aria-label="Página siguiente"
                     />
                 </div>

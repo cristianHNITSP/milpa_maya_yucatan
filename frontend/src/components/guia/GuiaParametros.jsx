@@ -27,6 +27,7 @@ import { animacionesActivas } from '../../utils/movimiento';
 import { Nota } from '../bits/Seccion';
 import { PERDIDAS_PANEL, esFraccion, n, valorLegible } from './formato';
 import { pedirGuiaParametros } from './datosGuia';
+import { useAncho } from './useAncho';
 import './Guia.css';
 
 const ESCENARIOS = ['neutro', 'estudio'];
@@ -58,6 +59,7 @@ function RangoMini({ p, colores }) {
     // sí funcionaba allí.
     const caja = useRef(null);
     const visto = useInView(caja, { once: true, amount: 0.2 });
+    const ancho = useAncho(caja, 280);
     const f = p.ficha ?? {};
     const k = esFraccion(p.unidad) ? 100 : 1;
     const v = ESCENARIOS.map((e) => p.escenarios[e]?.valor).filter((x) => x != null).map((x) => x * k);
@@ -73,7 +75,8 @@ function RangoMini({ p, colores }) {
     const holgura = (hi - lo || Math.abs(hi) || 1) * 0.15;
     lo -= holgura;
     hi += holgura;
-    const W = 280;
+    // El ancho real de la tarjeta: la banda ocupa todo, el texto no se escala.
+    const W = Math.max(200, ancho);
     const x = (val) => 8 + ((val - lo) / (hi - lo)) * (W - 16);
     const fmt = (val) => (k === 100 ? `${n(val, 1)} %` : n(val));
     const desc = [
@@ -84,7 +87,7 @@ function RangoMini({ p, colores }) {
     const ver = visto || !animar;
     return (
         <div ref={caja} className="guia-rango-caja">
-        <svg className="guia-rango" viewBox={`0 0 ${W} 46`} role="img" aria-label={desc}>
+        <svg className="guia-rango" viewBox={`0 0 ${W} 46`} height={46} role="img" aria-label={desc}>
             <line className="guia-rango__eje" x1={8} x2={W - 8} y1={23} y2={23} />
             {hayRango && (
                 <>

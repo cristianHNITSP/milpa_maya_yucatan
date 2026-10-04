@@ -239,3 +239,18 @@
   border-radius: 0;
   background: transparent;
 }
+
+/* Dentro de una sección la fila (bits/Seccion `Renglon`) ya trae su relleno:
+   el de la superficie se sumaba y el texto perdía 28 px de ancho en el
+   teléfono (Catálogo, Candidatos, Usuarios). */
+.swipe-row--en-seccion .swipe-row__surface {
+  padding: 0;
+}
+
+/* Y la fila ocupa TODO el ancho: la superficie es flexible y su hijo medía
+   lo que su contenido, así que en Métodos de riego (títulos cortos) la fila
+   y su pie se quedaban a media tarjeta (reportado con captura). */
+.swipe-row--en-seccion .swipe-row__surface > :not(.swipe-row__toggle) {
+  flex: 1 1 auto;
+  min-width: 0;
+}

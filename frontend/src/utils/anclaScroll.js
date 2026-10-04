@@ -80,15 +80,25 @@ const GUARDIA_MS = 1500;
  * directo. Cada cuadro mueve `scrollTop`, así que el ancla lo sigue como un
  * desplazamiento más (ver `alDesplazar`).
  */
-function deslizarA(caja, y) {
+function deslizarA(caja, y, alPaso) {
     const desde = caja.scrollTop;
     const distancia = y - desde;
     if (!animacionesActivas() || Math.abs(distancia) < 2) {
         caja.scrollTop = y;
+        alPaso?.(caja.scrollTop);
         return;
     }
     const duracion = Math.min(700, 320 + Math.abs(distancia) * 0.18);
-    const inicio = performance.now();
+    // El reloj arranca en el PRIMER CUADRO, no al pedirlo: el cambio de
+    // página o de pestaña monta la lista nueva y puede tener ocupado el
+    // navegador medio segundo; contando desde el clic, el primer cuadro ya
+    // llegaba al 80 % del camino y la subida se veía como un salto.
+    // El avance se cuenta POR CUADROS con un tope de 34 ms cada uno: si el
+    // navegador se salta cuadros mientras monta el contenido nuevo, la subida
+    // tarda un poco más en vez de recuperar el tiempo con un tirón (medido:
+    // 534–648 px en un solo cuadro).
+    let previo = null;
+    let avance = 0;
     let suelto = false;
     deslizandose.add(caja);
     // Desde YA, no desde el primer cuadro: mientras React monta la lista
@@ -99,11 +109,27 @@ function deslizarA(caja, y) {
     const soltar = () => { suelto = true; deslizandose.delete(caja); esperado.delete(caja); };
     caja.addEventListener('touchstart', soltar, { once: true, passive: true });
     caja.addEventListener('wheel', soltar, { once: true, passive: true });
-    const cuadro = (t) => {
+    const cuadro = () => {
         if (suelto) return;
-        const p = Math.min(1, (t - inicio) / duracion);
-        caja.scrollTop = desde + distancia * (1 - (1 - p) ** 3);
+        // `performance.now()` y no la marca que pasa requestAnimationFrame:
+        // tras una tarea larga Chrome entrega la de un cuadro que ya quedó
+        // atrás, y el segundo cuadro "llegaba" al 95 % (2423 → 745 px).
+        const t = performance.now();
+        avance += previo === null ? 0 : Math.min(t - previo, 34);
+        previo = t;
+        const p = Math.min(1, avance / duracion);
+        // Arranca despacio, acelera y frena (ease-in-out cúbica). Con la
+        // curva que salía a toda velocidad, el primer cuadro —justo cuando el
+        // navegador está montando la lista nueva— se veía como un tirón de
+        // 450 px.
+        const e = p < 0.5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2;
+        caja.scrollTop = desde + distancia * e;
         esperado.set(caja, caja.scrollTop);
+        // El ancla sabe en cada cuadro dónde quedó la vista, sin esperar al
+        // aviso de scroll: en WebKit llega tarde, y si en ese hueco la lista
+        // nueva acorta la página, el ancla "reponía" una posición vieja de
+        // la subida (703 → 898 al paginar).
+        alPaso?.(caja.scrollTop);
         if (p < 1) requestAnimationFrame(cuadro);
         else {
             // `esperado` se queda con el destino hasta que llegue su aviso.
@@ -126,7 +152,16 @@ function anclar(contenido) {
         // última vez que la persona tocó, arrastró o usó rueda/teclado aquí.
         let guardiaHasta = 0;
         let tocado = 0;
-        const alTocarCaja = () => { tocado = performance.now(); };
+        // En cuanto la persona toca, arrastra, usa la rueda o el teclado, la
+        // vigilancia se APAGA: el desplazamiento es suyo, también la inercia
+        // que sigue al soltar el dedo (llega sin eventos de toque). Antes la
+        // vigilancia tomaba esa inercia por un salto del navegador y frenaba
+        // en seco al bajar justo tras cambiar de pestaña (reportado: "al
+        // intentar bajar me detiene bruscamente").
+        const alTocarCaja = () => {
+            tocado = performance.now();
+            guardiaHasta = 0;
+        };
         for (const ev of ['touchstart', 'touchmove', 'wheel', 'keydown', 'pointerdown']) {
             caja.addEventListener(ev, alTocarCaja, { passive: true });
         }
@@ -139,6 +174,12 @@ function anclar(contenido) {
         // destellos a media subida). Chrome no lo hace. Si se movió, vuelve
         // a donde estaba antes de pintar.
         const poner = (alto) => {
+            // Mientras dura un cambio de pestaña/pastilla/página, el espaciador
+            // solo CRECE: quitarlo porque el contenido VIEJO ya alcanzaba dejaba
+            // la página sin aire justo antes de que React pusiera el NUEVO, más
+            // corto, y WebKit recortaba la vista (2604 → 720, medido). Lo que
+            // sobre se recoge al terminar (`recoger`).
+            if (performance.now() < guardiaHasta && alto < altoEspaciador()) return;
             const antes = caja.scrollTop;
             if (alto <= 0) {
                 espaciador?.remove();
@@ -239,6 +280,18 @@ function anclar(contenido) {
         // La barra de pestañas ya pasada: se sube a dejarla arriba (ver
         // `barraArriba`). Antes de que cambie el contenido, así el recorte
         // posterior ya parte de la posición nueva.
+        // Al terminar la vigilancia, el espaciador se deja en lo justo para la
+        // posición en que quedó la vista (sin moverla).
+        let reloj = 0;
+        const recoger = () => {
+            clearTimeout(reloj);
+            reloj = setTimeout(() => {
+                if (performance.now() < guardiaHasta) { recoger(); return; }
+                const falta = ultimo - topeNatural();
+                poner(falta > 1 ? falta : 0);
+            }, Math.max(50, guardiaHasta - performance.now() + 50));
+        };
+
         const alCambiarPestana = (e) => {
             const barra = e.detail;
             if (!barra?.isConnected) return;
@@ -252,9 +305,34 @@ function anclar(contenido) {
             // lo nuevo se mide, `alCambiar` lo deja en lo justo.
             poner(Math.max(altoEspaciador(), caja.scrollTop + caja.clientHeight));
             guardiaHasta = performance.now() + GUARDIA_MS;
-            if (caja.scrollTop > y + 1) deslizarA(caja, y);
+            recoger();
+            if (caja.scrollTop > y + 1) {
+                // La vigilancia dura mientras sube y 1.5 s DESPUÉS del último
+                // cuadro: la lista nueva tarda en montarse, y en WebKit el salto
+                // a 191 (por encima de la barra) llegaba cuando una vigilancia
+                // contada desde el clic ya había terminado.
+                deslizarA(caja, y, (v) => {
+                    ultimo = v;
+                    topeVisto = topeNatural();
+                    guardiaHasta = performance.now() + GUARDIA_MS;
+                    recoger();
+                });
+            }
         };
         contenido.addEventListener(BARRA_ARRIBA, alCambiarPestana);
+
+        // El alto VISIBLE de esta caja, publicado como `--alto-visible` en el
+        // `ion-content`: el marco mínimo de lo que cambia bajo una barra de
+        // pestañas o pastillas (`.panel-segmento`, theme/segmentos.css). En el
+        // teléfono todo se apila y cada pestaña mide algo muy distinto; al
+        // cambiar, la página se encogía por debajo de donde estabas y el
+        // navegador movía todo (reportado: "no está estandarizado un tamaño
+        // vertical"). Con el marco, lo de debajo de la barra mide al menos
+        // una pantalla y la página ya no se encoge bajo tus pies.
+        const publicarAlto = () => contenido.style.setProperty('--alto-visible', `${Math.round(caja.clientHeight)}px`);
+        publicarAlto();
+        const roVista = new ResizeObserver(publicarAlto);
+        roVista.observe(caja);
 
         const ro = new ResizeObserver(alCambiar);
         const observar = () => {
@@ -272,7 +350,9 @@ function anclar(contenido) {
         caja.addEventListener('scroll', alDesplazar, { passive: true });
 
         function soltar() {
+            clearTimeout(reloj);
             ro.disconnect();
+            roVista.disconnect();
             mo.disconnect();
             caja.removeEventListener('scroll', alDesplazar);
             contenido.removeEventListener(REINICIAR, reiniciar);

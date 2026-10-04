@@ -305,7 +305,8 @@ const CAMPOS_METODO_RIEGO = [
 // de dónde sale.
 const CAMPOS_PARAMETRO = [
     { clave: 'valor', label: 'Valor', tipo: 'numero', requerido: true },
-    { clave: 'fuente', label: 'De dónde sale este número', tipo: 'texto' },
+    // Varias líneas: las fuentes son frases largas y en una línea se cortaban.
+    { clave: 'fuente', label: 'De dónde sale este número', tipo: 'textarea' },
     { clave: 'descripcion', label: 'Descripción', tipo: 'textarea' },
 ];
 

@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useState, useCallback, useRef, startTransition } from 'react';
 import { IonIcon, useIonAlert } from '@ionic/react';
 import SpringCheck from './bits/SpringCheck';
+import { ConDeslizar } from './bits/SwipeRow';
+import { punteroFino } from '../utils/puntero';
 import {
     checkmarkCircleOutline, checkmarkDoneOutline, closeCircleOutline, locationOutline,
     pricetagOutline, alertCircleOutline, refreshOutline, openOutline, searchOutline,
@@ -343,6 +345,8 @@ const CandidatosPanel = ({ onCambio } = {}) => {
         ],
     });
 
+    // Con ratón, los botones de la fila; en táctil además el gesto de deslizar.
+    const [conRaton] = useState(punteroFino);
     const confirmarDescarte = (candidato) => presentAlert({
         header: 'Descartar candidato',
         message: `"${candidato.titulo_pagina || candidato.modelo || candidato.url}" no se va a agregar al catálogo.`,
@@ -726,6 +730,16 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                         los datos cortos (precio/tienda/región), y la fila entera
                         es el botón que despliega el panel de edición — no hace
                         falta un ícono de lápiz aparte para eso. */}
+                    {/* En táctil, deslizar a la izquierda: descartar (con su aviso) o
+                        revisar — el mismo gesto que Usuarios y Catálogo. */}
+                    <ConDeslizar
+                        activo={!conRaton}
+                        label={`Candidato ${c.marca ? `${c.marca} ` : ''}${c.modelo || c.titulo_pagina || ''}`.trim()}
+                        actions={[
+                            { id: 'descartar', label: 'Descartar', icon: closeCircleOutline, color: 'danger', onSelect: () => confirmarDescarte(c) },
+                            { id: 'revisar', label: 'Revisar', icon: checkmarkCircleOutline, color: 'success', onSelect: () => abrirRevision(c) },
+                        ]}
+                    >
                     <Renglon
                         className="renglon--pie"
                         lines="full"
@@ -997,6 +1011,7 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             {c.producto_relacionado_id ? 'Revisar y actualizar' : 'Revisar y aprobar'}
                         </Boton>
                     </Renglon>
+                    </ConDeslizar>
 
                     {/* Por dónde va la búsqueda y qué salió, bajo SU fila.
                         Fuera del <Renglon> a propósito: ion-item maqueta su

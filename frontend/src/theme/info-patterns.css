@@ -14,6 +14,7 @@
   flex-wrap: wrap;
   gap: 0.35rem;
   align-items: center;
+  max-width: 100%;
   margin: 0;
 }
 
@@ -32,7 +33,11 @@
   font-size: 0.78rem;
   line-height: 1.35;
   padding: 0.15rem 0.55rem;
-  white-space: nowrap;
+  /* Nunca más ancho que su fila: una pastilla larga (una fuente, una clave)
+     parte en líneas en vez de salirse de la tarjeta en el teléfono. Las
+     cortas siguen en una línea. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Chip secundario, más marcado: para UN dato extra que sí debe destacar. */

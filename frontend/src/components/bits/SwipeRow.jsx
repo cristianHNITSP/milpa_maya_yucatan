@@ -235,11 +235,10 @@ export default function SwipeRow({
       hist: [],
       touch: e.pointerType === 'touch'
     };
-    try {
-      surface.current?.setPointerCapture(e.pointerId);
-    } catch {
-      // Sin captura: se sigue por `window`.
-    }
+    // Sin capturar el puntero todavía: capturarlo aquí mandaba el clic de un
+    // simple TOQUE a esta capa en vez de a la fila de debajo, y tocar una
+    // fila de Catálogo o Candidatos ya no la abría. Se captura en `move`, en
+    // cuanto el gesto es de verdad un arrastre.
     unwatch.current?.();
     unwatch.current = watchWindow(live);
   };
@@ -252,6 +251,11 @@ export default function SwipeRow({
       if (Math.abs(dx) < HYST || Math.abs(dx) < Math.abs(dy)) return;
       g.grab = s * (g.x0 + Math.sign(dx) * HYST) - inv(exposed.get());
       g.moved = true;
+      try {
+        surface.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // Sin captura: se sigue por `window`.
+      }
       root.current?.setAttribute('data-dragging', '');
     }
     const ex = map(s * e.clientX - g.grab);
@@ -426,5 +430,19 @@ export default function SwipeRow({
         {say}
       </span>
     </div>
+  );
+}
+
+/**
+ * La fila tal cual con ratón; en pantalla táctil, dentro de un SwipeRow (el
+ * gesto de deslizar para eliminar de Usuarios, pedido también en Catálogo y
+ * Candidatos). `activo` lo decide quien llama (`punteroFino`, utils/puntero).
+ */
+export function ConDeslizar({ activo, children, ...props }) {
+  if (!activo) return children;
+  return (
+    <SwipeRow className="swipe-row--en-seccion" radius={0} height={56} {...props}>
+      {children}
+    </SwipeRow>
   );
 }

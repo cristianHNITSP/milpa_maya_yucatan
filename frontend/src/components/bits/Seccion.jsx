@@ -174,8 +174,22 @@ export function Campo({ label, value, onIonInput, onIonChange, readOnly, classNa
     // Mi perfil detectó "Progreso", lo guardó, y el campo seguía en "Sin
     // municipio").
     const Etiqueta = multilinea ? 'textarea' : 'input';
+    // El área de texto mide lo que su contenido TAMBIÉN al aparecer y cuando
+    // el valor llega de fuera, no solo al teclear: con sus 3 renglones fijos,
+    // la descripción de un parámetro salía cortada a media frase al abrir el
+    // panel (reportado: "el panel queda chocho en alto"). Sin nada que medir
+    // (panel plegado), no se toca.
+    const area = useRef(null);
+    const crece = multilinea && autoGrow !== false;
+    useLayoutEffect(() => {
+        const el = area.current;
+        if (!crece || !el || !el.scrollHeight) return;
+        el.style.height = 'auto';
+        el.style.height = `${el.scrollHeight}px`;
+    }, [crece, value]);
     const control = (
         <Etiqueta
+            ref={multilinea ? area : undefined}
             className={`campo__entrada${multilinea ? ' campo__entrada--multilinea' : ''}`}
             {...(onIonInput || readOnly ? { value: value ?? '' } : { defaultValue: value ?? '' })}
             readOnly={readOnly}
@@ -183,7 +197,7 @@ export function Campo({ label, value, onIonInput, onIonChange, readOnly, classNa
             rows={multilinea ? 3 : undefined}
             onChange={onIonInput ? (e) => onIonInput({ detail: { value: e.target.value }, target: e.target }) : undefined}
             onBlur={onIonChange ? (e) => onIonChange({ detail: { value: e.target.value }, target: e.target }) : undefined}
-            onInput={multilinea && autoGrow !== false ? (e) => { e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; } : undefined}
+            onInput={crece ? (e) => { e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; } : undefined}
             {...resto}
         />
     );

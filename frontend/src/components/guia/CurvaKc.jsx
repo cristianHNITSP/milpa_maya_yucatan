@@ -13,7 +13,9 @@
  * meses: se dibuja esa línea plana, punteada, y se dice qué falta.
  * Con reducir movimiento o gama baja, sin animación.
  */
+import { useRef } from 'react';
 import { motion } from 'motion/react';
+import { useAncho } from './useAncho';
 import { useTheme } from '../../context/ThemeContext';
 import { animacionesActivas } from '../../utils/movimiento';
 import { PALETA_CLARA, PALETA_OSCURA } from '../graficas/paleta';
@@ -31,10 +33,16 @@ export default function CurvaKc({ curva, anterior = null, mini = false }) {
     const color = (dark ? PALETA_OSCURA : PALETA_CLARA)[0];
     const animar = animacionesActivas();
     const puntos = curva?.puntos;
+    // La grande dibuja con el ancho que tiene: la curva ocupa todo el
+    // contenedor y el texto no se escala. La de la fila es fija.
+    const lienzo = useRef(null);
+    const ancho = useAncho(lienzo, 320);
     if (!lineaDe(curva, 1)) return null;
 
-    const W = mini ? 96 : 320;
-    const H = mini ? 26 : 150;
+    const W = mini ? 96 : Math.max(240, ancho);
+    // El alto acompaña al ancho (150 px en el teléfono, hasta 240 en una
+    // pantalla ancha): a 1 200 px de ancho, 150 de alto se veía aplastada.
+    const H = mini ? 26 : Math.round(Math.min(240, Math.max(150, W * 0.2)));
     const m = mini ? { i: 1, d: 1, a: 3, b: 3 } : { i: 30, d: 10, a: 18, b: 34 };
     const finDe = (c) => (c?.puntos ? c.puntos[c.puntos.length - 1][0] : 365);
     // Con comparación, los dos ejes son los de la mayor: si no, la vieja y la
@@ -53,7 +61,7 @@ export default function CurvaKc({ curva, anterior = null, mini = false }) {
         : textoFaltaKc(curva);
 
     return (
-        <svg className={`curva-kc${mini ? ' curva-kc--mini' : ''}`} viewBox={`0 0 ${W} ${H}`}
+        <svg ref={lienzo} className={`curva-kc${mini ? ' curva-kc--mini' : ''}`} viewBox={`0 0 ${W} ${H}`} height={H}
             role="img" aria-label={descripcion}>
             {!mini && puntos && curva.etapas.map((dias, i) => {
                 const desde = puntos[i][0];

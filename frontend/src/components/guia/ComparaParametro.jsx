@@ -29,10 +29,10 @@ import { ETIQUETA_ESCENARIO } from '../../utils/escenarios';
 import { PALETA_CLARA, PALETA_OSCURA } from '../graficas/paleta';
 import { pedirGuiaParametros, simularParametro } from './datosGuia';
 import { PERDIDAS_PANEL, esFraccion, n, valorLegible } from './formato';
+import { useAncho } from './useAncho';
 import './Guia.css';
 
 const RESORTE = { type: 'spring', stiffness: 380, damping: 32 };
-const W = 300;
 const M = 12;
 
 // Cuánto se mueve el valor por paso al arrastrar o con las flechas: un
@@ -47,6 +47,8 @@ const decimalesDe = (paso) => Math.max(0, -Math.floor(Math.log10(paso)));
 /** La gráfica de rango con el valor de antes y el nuevo, arrastrable. */
 function RangoComparado({ antes, nuevo, unidad, ficha, color, editando, onCambiar }) {
     const ref = useRef(null);
+    // Dibuja con el ancho que tiene (todo el panel, también en escritorio).
+    const W = Math.max(220, useAncho(ref, 300));
     const paso = pasoDe(unidad, antes);
     const k = esFraccion(unidad) ? 100 : 1;
     const rmin = ficha?.rango_min;
@@ -90,7 +92,7 @@ function RangoComparado({ antes, nuevo, unidad, ficha, color, editando, onCambia
     const animar = animacionesActivas();
     return (
         <svg ref={ref} className={`guia-rango guia-rango--comparado${editando ? ' guia-rango--arrastrable' : ''}`}
-            viewBox={`0 0 ${W} 56`} {...manejadores}>
+            viewBox={`0 0 ${W} 56`} height={56} {...manejadores}>
             <line className="guia-rango__eje" x1={M} x2={W - M} y1={28} y2={28} />
             {hayRango && (
                 <>

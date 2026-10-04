@@ -146,7 +146,6 @@
 
 .guia-rango {
     width: 100%;
-    max-width: 320px;
     height: auto;
     overflow: visible;
 }
@@ -254,7 +253,6 @@
 
 .curva-kc {
     width: 100%;
-    max-width: 360px;
     height: auto;
     overflow: visible;
 }
@@ -369,7 +367,6 @@
 }
 
 .guia-rango--comparado {
-    max-width: 420px;
     touch-action: none;
 }
 
@@ -472,5 +469,4 @@
    ya se ve (ver RangoMini). */
 .guia-rango-caja {
     width: 100%;
-    max-width: 320px;
 }

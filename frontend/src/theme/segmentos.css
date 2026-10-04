@@ -74,6 +74,13 @@
    (reportado). */
 .panel-segmento {
     padding-top: 16px;
+    /* El marco vertical estable: lo que hay bajo la barra de pestañas mide al
+       menos lo que se ve de pantalla (`--alto-visible`, medido en vivo por
+       utils/anclaScroll.js en cada ion-content). Al cambiar de pestaña o de
+       pastilla la página ya no se encoge por debajo de donde estás, que es
+       lo que hacía que el navegador moviera todo en el teléfono. */
+    min-height: var(--alto-visible, 0px);
+    box-sizing: border-box;
 }
 
 .panel-segmento > :first-child {

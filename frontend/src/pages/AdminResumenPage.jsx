@@ -91,7 +91,7 @@ import {
 } from '../utils/catalogoAdmin';
 import GlideSelect, { Opcion } from '../components/bits/GlideSelect';
 import FuseButton from '../components/bits/FuseButton';
-import SwipeRow from '../components/bits/SwipeRow';
+import SwipeRow, { ConDeslizar } from '../components/bits/SwipeRow';
 import { punteroFino } from '../utils/puntero';
 import Pastilla from '../components/bits/Pastilla';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from '../components/bits/Seccion';
@@ -158,18 +158,26 @@ const ResumenAgronomico = ({ recurso, item }) => {
             </div>
         );
     }
-    const partes = recurso === 'parametros'
-        ? [
-            valorLegible(item.valor, item.unidad),
-            item.clave,
-            item.fuente || 'sin fuente registrada',
-        ]
-        : [
-            item.aprovechamiento != null
-                ? `aprovecha ${Math.round(item.aprovechamiento * 100)}%`
-                : 'sin aprovechamiento',
-            item.presion_m != null ? `presión ${item.presion_m} m` : 'sin presión',
-        ];
+    // Parámetro: valor y clave en pastillas; la FUENTE, que es una frase
+    // larga, como texto que parte en líneas (en pastilla de una sola línea se
+    // salía de la tarjeta en el teléfono).
+    if (recurso === 'parametros') {
+        return (
+            <>
+                <div className="chain" style={{ marginTop: 2 }}>
+                    <span className="chain__seg">{valorLegible(item.valor, item.unidad)}</span>
+                    <span className="chain__seg mono">{item.clave}</span>
+                </div>
+                <Nota>{item.fuente || 'Sin fuente registrada'}</Nota>
+            </>
+        );
+    }
+    const partes = [
+        item.aprovechamiento != null
+            ? `aprovecha ${Math.round(item.aprovechamiento * 100)}%`
+            : 'sin aprovechamiento',
+        item.presion_m != null ? `presión ${item.presion_m} m` : 'sin presión',
+    ];
     return (
         <div className="chain" style={{ marginTop: 2 }}>
             {partes.filter(Boolean).map((t) => (
@@ -1772,21 +1780,27 @@ const AdminResumenPage = () => {
                             server-side + paginado, no recortado en memoria:
                             `cambiarFiltroMaterial` vuelve a la página 1
                             porque el filtro cambia QUÉ hay, no dónde ir. */}
+                        {/* "Guía | Editar valores", suelto como las pastillas de
+                            recurso de arriba (mismo `filtro-pildoras`): dentro de
+                            una tarjeta y un renglón llevaba dos rellenos que no
+                            aportaban nada (reportado). La guía sí va en tarjeta. */}
                         {conGuia && (
+                            <div className="filtro-pildoras">
+                                <JellyRadio
+                                    etiqueta="Cómo ver esta sección"
+                                    barge={0}
+                                    value={vistaAgro}
+                                    onChange={setVistaAgro}
+                                    items={[
+                                        { value: 'guia', label: 'Guía' },
+                                        { value: 'editar', label: 'Editar valores' },
+                                    ]}
+                                />
+                            </div>
+                        )}
+                        {enGuia && (
                             <Seccion>
-                                <Renglon lines="none">
-                                    <JellyRadio
-                                        etiqueta="Cómo ver esta sección"
-                                        barge={0}
-                                        value={vistaAgro}
-                                        onChange={setVistaAgro}
-                                        items={[
-                                            { value: 'guia', label: 'Guía' },
-                                            { value: 'editar', label: 'Editar valores' },
-                                        ]}
-                                    />
-                                </Renglon>
-                                {enGuia && (recursoVisto === 'parametros' ? <GuiaParametros /> : <GuiaCultivos />)}
+                                {recursoVisto === 'parametros' ? <GuiaParametros /> : <GuiaCultivos />}
                             </Seccion>
                         )}
                         {RECURSOS_CATALOGO[recursoVisto].filtroMaterial && (
@@ -1965,6 +1979,17 @@ const AdminResumenPage = () => {
                                 )}
                                 <FilasAnimadas clave={`${recursoVisto}-${verEliminadosCatalogo}-${paginaCatalogo}`}>{catalogoItems.map((item, i) => (
                                     <Fragment key={item.id}>
+                                    {/* En táctil, deslizar a la izquierda: a la papelera
+                                        (como la mecha del final, se puede restaurar) o
+                                        editar — el mismo gesto que Usuarios. */}
+                                    <ConDeslizar
+                                        activo={!conRaton && !verEliminadosCatalogo}
+                                        label={RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}
+                                        actions={[
+                                            { id: 'papelera', label: 'Eliminar', icon: trashOutline, color: 'danger', onSelect: () => eliminarCatalogoItem(item) },
+                                            { id: 'editar', label: 'Editar', icon: createOutline, color: 'primary', onSelect: () => alternarItemCatalogo(item.id) },
+                                        ]}
+                                    >
                                     <FilaAnimada
                                         className="lq-enter renglon--pie"
                                         style={retrasoEntrada(i)}
@@ -2138,6 +2163,7 @@ const AdminResumenPage = () => {
                                             </>
                                         )}
                                     </FilaAnimada>
+                                    </ConDeslizar>
 
                                     {/* Por dónde va la búsqueda, y qué salió.
                                         Bajo SU fila y no en un toast: el paso
