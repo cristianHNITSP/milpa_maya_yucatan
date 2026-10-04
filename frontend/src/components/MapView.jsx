@@ -94,8 +94,11 @@ import { estadoDelPool, resumenMemoriaWorkers } from '../utils/arbolesWorkerPool
 import { estadoCachePersistente } from '../utils/arbolesCachePersistente';
 import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
-import { resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS, CAPACIDAD_GPU } from '../utils/capacidadDispositivo';
-import { seguirResolucion } from '../utils/resolucionDinamica';
+import {
+    resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS, gpuEfectiva, perdidasLienzo, anotarPerdidaLienzo,
+} from '../utils/capacidadDispositivo';
+import { reportarFallo } from '../utils/reportarFallo';
+import { seguirResolucion, topeTactil } from '../utils/resolucionDinamica';
 import LatticeLoader from './bits/LatticeLoader';
 import Boton from './bits/Boton';
 import FiltroCapasMenu from './FiltroCapasMenu';
@@ -169,6 +172,8 @@ const MS_ESPERA_LIENZO = 8000;
 // ni un error de la aplicación, así que se cuenta como lo que es y con la
 // salida al lado.
 const MOTIVO_LIENZO_PERDIDO = 'El navegador se llevó el dibujo del mapa.';
+// Cuántas veces se rehízo el mapa solo tras perder el lienzo, en esta sesión.
+let reintentosLienzo = 0;
 
 
 // Lee un token del sistema de diseño como string literal. MapLibre (paint de
@@ -2459,7 +2464,7 @@ const esTactil = () => isMobile() || isPlatform('tablet')
     || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 const relacionPixeles = () => {
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    return esTactil() ? Math.min(dpr, 2) : dpr;
+    return esTactil() ? topeTactil(dpr, perdidasLienzo()) : dpr;
 };
 
 const cuandoEstiloUsable = (map, fn) => {
@@ -3000,6 +3005,8 @@ const MapView = ({
     onGeolocalizadoRef.current = onGeolocalizado;
     const onAbrirBuscadorRef = useRef(onAbrirBuscador);
     onAbrirBuscadorRef.current = onAbrirBuscador;
+    const onReintentarRef = useRef(onReintentar);
+    onReintentarRef.current = onReintentar;
     const baseLayerRef = useRef(baseLayer);
     baseLayerRef.current = baseLayer;
     const bloqueadoRef = useRef(bloqueado);
@@ -3070,8 +3077,6 @@ const MapView = ({
     const claroEquipoRef = useRef(null);
     const capaCultivosRef = useRef(null);
     const soltarCargaRef = useRef(null);
-    // Puesto justo antes de `map.remove()`: ver 'webglcontextlost'.
-    const desmontandoRef = useRef(false);
     const capaRiegoRef = useRef(null);
     const capaTrazadoRef = useRef(null);
 
@@ -3192,7 +3197,9 @@ const MapView = ({
     const resolucionRef = useRef(null);
     useEffect(() => {
         const map = mapRef.current;
-        if (!map || controles === 'ninguno') return undefined;
+        // Tras perder el lienzo (ver `anotarPerdidaLienzo`), sin cielo: son
+        // TRES contextos WebGL más que pelean por la misma memoria de GPU.
+        if (!map || controles === 'ninguno' || perdidasLienzo() > 0) return undefined;
         // La lluvia no se dibuja dentro de edificios ni puentes (al ras).
         const cielo = crearCielo(map, mapColors, {
             columnas: (lng, lat, lado, n) => columnasEnSuelo(map, lng, lat, lado, n),
@@ -3410,8 +3417,9 @@ const MapView = ({
         // Con la calidad "Detallada" elegida a mano, siempre la nativa.
         if (controles !== 'ninguno') {
             resolucionRef.current = seguirResolucion(map, {
-                gpu: CAPACIDAD_GPU,
+                gpu: gpuEfectiva(),
                 tactil: esTactil(),
+                perdidas: perdidasLienzo,
                 fija: () => obtenerCalidadVisual() === 'detallado',
                 alCambiar: (r) => perf(`[perf][resolución] ${r}x (${Math.round(map.getContainer().clientWidth * r)}×${Math.round(map.getContainer().clientHeight * r)} px)`),
             });
@@ -3908,20 +3916,39 @@ const MapView = ({
         //     controlador reiniciando). Eso SÍ importa.
         //
         // Sin distinguirlos, cada vez que aparece hay que volver a
-        // investigarlo desde cero — ya ha pasado tres veces. `desmontandoRef`
+        // investigarlo desde cero — ya ha pasado tres veces. `map.__desmontando`
         // lo pone el propio desmontaje justo antes de `map.remove()`, así que
         // aquí se sabe de cuál de los dos se trata y se dice en el registro.
         map.on('webglcontextlost', () => {
-            if (desmontandoRef.current) {
+            if (map.__desmontando) {
                 perf('[perf][lienzo] contexto WebGL soltado a propósito por map.remove() — limpieza, no un fallo');
                 return;
             }
             perf('[perf][lienzo] ⚠ contexto WebGL PERDIDO de verdad (no fue map.remove): la tarjeta lo soltó sola');
+            // Se anota (las cargas siguientes dibujan con menos: ver
+            // `anotarPerdidaLienzo`) y se cuenta al servidor con lo que hace
+            // falta para entenderlo, porque en el teléfono no queda rastro.
+            anotarPerdidaLienzo();
+            const lienzoGl = map.getCanvas();
+            reportarFallo('mapa: lienzo WebGL perdido', new Error(
+                `lienzo ${lienzoGl.width}×${lienzoGl.height} a ${map.getPixelRatio?.() ?? '?'}x`
+                + ` (dpr ${window.devicePixelRatio}), zoom ${map.getZoom().toFixed(1)} pitch ${Math.round(map.getPitch())}`,
+            ), resumenCapacidad());
             setEstadoLienzo('recuperando');
             clearTimeout(esperaLienzoRef.current);
-            esperaLienzoRef.current = setTimeout(
-                () => setEstadoLienzo('perdido'), MS_ESPERA_LIENZO,
-            );
+            esperaLienzoRef.current = setTimeout(() => {
+                // Si el navegador no lo devolvió, se rehace el mapa SOLO —ya
+                // con la resolución rebajada por la pérdida anotada— antes de
+                // pedirle al usuario que toque un botón. Dos veces por sesión
+                // como mucho: si sigue cayéndose, que lo decida él.
+                if (onReintentarRef.current && reintentosLienzo < 2) {
+                    reintentosLienzo += 1;
+                    perf(`[perf][lienzo] rehaciendo el mapa solo (intento ${reintentosLienzo})`);
+                    onReintentarRef.current();
+                    return;
+                }
+                setEstadoLienzo('perdido');
+            }, MS_ESPERA_LIENZO);
         });
 
         // Ver el comentario de `agregarCapasCustom` de arriba. La capa de
@@ -4050,7 +4077,11 @@ const MapView = ({
             // ANTES de `map.remove()`: lo que sigue suelta el contexto WebGL
             // a propósito, y el manejador de 'webglcontextlost' necesita
             // saber que fue esto y no la tarjeta rindiéndose.
-            desmontandoRef.current = true;
+            // En la INSTANCIA, no en un ref: el ref sobrevivía al mapa
+            // siguiente (StrictMode, o rehacerlo dentro del mismo
+            // componente) y entonces toda pérdida de verdad se tomaba por
+            // limpieza — ni aviso ni recuperación (reproducido en el arnés).
+            map.__desmontando = true;
             map.remove();
             mapRef.current = null;
             markerRef.current = null;
@@ -6786,9 +6817,22 @@ const MapView = ({
 
         // Lo que hay bajo un punto de la pantalla: primero lo 3D (lo que se
         // ve), luego las capas planas con un margen de `holgura` px.
+        // ¿El último gesto fue con el DEDO? El `click` de un toque llega como
+        // evento de ratón de compatibilidad; esto lo distingue para darle
+        // margen de dedo (un dedo cubre ~44 px; la mitad, 22-26) en vez del
+        // de un puntero.
+        const MARGEN_DEDO = 26;
+        let ultimoToque = -Infinity;
+        const alToque = () => { ultimoToque = performance.now(); };
+        const esToque = () => performance.now() - ultimoToque < 1200;
         const piezaBajo = (punto, holgura) => {
             if (terrain) {
-                const p3d = capaRiegoRef.current?.piezaEn?.(punto, holgura / 2);
+                // Al modelo 3D, con TODO el margen al tacto: es lo que se ve, y
+                // de cerca un aspersor es un tubo delgado. Con la mitad (7 px)
+                // un dedo que caía al lado pasaba a los iconos planos del suelo
+                // (un gotero, la tubería) o a "nada" — reportado: "a zoom alto
+                // se vuelve impreciso".
+                const p3d = capaRiegoRef.current?.piezaEn?.(punto, esToque() ? holgura : holgura / 2);
                 if (p3d?.props) return { props: p3d.props, lngLat: p3d.lngLat };
             }
             const capas = (terrain ? CAPAS_PLANAS_EN_3D : CAPAS_PIEZA).filter((id) => map.getLayer(id));
@@ -6849,14 +6893,33 @@ const MapView = ({
             if (reloj !== null) return;
             reloj = setTimeout(atender, Math.max(0, MS_GLOBO - (performance.now() - ultima)));
         };
+        // ── Tocar ────────────────────────────────────────────────────────
+        //
+        // Margen de dedo (ya medido en el `click` del mapa, ver `piezaEnRef`).
+        // Reportado: "si presiono se abre y se cierra", sobre todo a zoom
+        // alto. Medido en el arnés (Chromium y WebKit): el primer toque abre
+        // bien; lo que lo cerraba era el SEGUNDO —repetir el toque por si no
+        // había entrado, o un dedo que cae unos píxeles fuera del tubo—, que
+        // contaba como "la misma pieza otra vez" (y la cerraba) o como
+        // "nada". Ahora la misma pieza lo deja abierto, y un toque CASI encima
+        // de la pieza abierta (a ≤ 48 px) se entiende como un intento de
+        // tocarla. Se cierra con su botón, con Escape o tocando lejos.
+        const claveDe = (h, e) => {
+            const ll = h.lngLat ?? [e.lngLat.lng, e.lngLat.lat];
+            return `${h.props?.tipo}|${ll[0].toFixed(7)}|${ll[1].toFixed(7)}|${h.props?.etiqueta ?? ''}`;
+        };
         const alTocar = (e) => {
-            // Al tocar, margen de dedo (ya medido en el `click` del mapa, ver
-            // `piezaEnRef`); tocar donde no hay nada, o la misma pieza que ya
-            // está fija, lo cierra.
-            const hallada = e.pieza !== undefined ? e.pieza : piezaBajo(e.point, 14);
-            const lngLat = hallada ? (hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat]) : null;
-            const clave = hallada && `${hallada.props?.tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${hallada.props?.etiqueta ?? ''}`;
-            if (!hallada || (fijo && clave === abierto) || !mostrar(hallada.props, lngLat, true)) soltar();
+            const hallada = e.pieza !== undefined ? e.pieza : piezaBajo(e.point, MARGEN_DEDO);
+            if (hallada) {
+                if (fijo && claveDe(hallada, e) === abierto) return;
+                if (!mostrar(hallada.props, hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat], true)) soltar();
+                return;
+            }
+            if (fijo) {
+                const cerca = piezaBajo(e.point, 48);
+                if (cerca && claveDe(cerca, e) === abierto) return;
+            }
+            soltar();
         };
         // Moverse o girar la cámara con el globo abierto lo dejaba colgado
         // en su sitio mientras la pieza se iba; con el ratón se reabre solo
@@ -6875,7 +6938,8 @@ const MapView = ({
         };
 
         const conCapas = () => {
-            piezaEnRef.current = (punto) => piezaBajo(punto, 14);
+            piezaEnRef.current = (punto) => piezaBajo(punto, esToque() ? MARGEN_DEDO : 14);
+            map.on('touchstart', alToque);
             map.on('mousemove', alMover);
             map.on('mouseout', alSalir);
             map.on('click', alTocar);
@@ -6888,6 +6952,7 @@ const MapView = ({
             map.off('mouseout', alSalir);
             map.off('click', alTocar);
             map.off('movestart', alArrastrar);
+            map.off('touchstart', alToque);
             if (piezaEnRef.current) piezaEnRef.current = null;
             soltar();
         };
@@ -7358,7 +7423,13 @@ const MapView = ({
         const TOPE_MS = 4000;
         const LADO = 96;
         const animar = animacionesActivas();
-        const t0 = performance.now();
+        // Desde el PRIMER CUADRO en que se ve, no desde que se pidió. Tocar
+        // la parcela arma sus capas en una sola tarea de 0.8 s (arnés) a 2 s
+        // (Android): el esqueleto llegaba a la pantalla con su mínimo ya
+        // gastado, en el mismo cuadro que el contenido, y se iba al instante.
+        // Reportado: "se muestra cargado, de la nada su esqueleto y vuelve a
+        // mostrarse" — el orden tiene que ser nada → esqueleto → parcela.
+        let t0 = 0;
         let raf = 0;
         let fin = 0;
         const quitar = () => {
@@ -7410,8 +7481,12 @@ const MapView = ({
                 id: `${ID}-linea`, type: 'line', source: ID, layout: { 'line-join': 'round' },
                 paint: { 'line-color': c.dibujoFilo, 'line-width': 2.5, 'line-opacity': 0.9, 'line-opacity-transition': { duration: 320 } },
             });
-            const cuadro = (ahora) => {
+            const cuadro = () => {
                 if (!mapaVivo(map) || !map.getSource(ID)) return;
+                // `performance.now()` y no la marca del rAF: tras una tarea
+                // larga Chrome la entrega VIEJA (de antes de la tarea).
+                const ahora = performance.now();
+                if (!t0) t0 = ahora;
                 const t = ahora - t0;
                 if ((t >= MINIMO_MS && listo()) || t >= TOPE_MS) {
                     // Fundido de salida y fuera.

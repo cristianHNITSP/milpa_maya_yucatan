@@ -31,6 +31,7 @@
 // Coste en reposo: cero. Por cada cambio de cámara al ras, ~0.05 ms.
 import * as THREE from 'three';
 import { configurarSuelo } from './arbolesDatos';
+import { mapaVivo } from './mapaVivo';
 import { medidasTronco } from './arbolesModelos';
 import { crearMundo, agregarCirculo, agregarPoligono, mover, resolver, hornearColumnas } from './colisionSuelo';
 import { decodificarEje, anchoVisualM } from './puentesGeometria';
@@ -545,7 +546,10 @@ export function crearCamaraSuelo(map) {
             arrastre = null;
             if (idleEdificios) (window.cancelIdleCallback ?? clearTimeout)(idleEdificios);
             configurarSuelo(map, null);
-            map.getLayer('arboles-3d')?.implementation?.desvanecerCercanos?.(0);
+            // El mapa pudo irse ANTES (se rehízo tras perder el lienzo: MapView
+            // lo retira y esto se suelta cuando llega el nuevo). `getLayer`
+            // sobre un mapa retirado lanza, y tumbaba MapPage entera.
+            if (mapaVivo(map)) map.getLayer('arboles-3d')?.implementation?.desvanecerCercanos?.(0);
             map.transformCameraUpdate = anterior ?? null;
             window.removeEventListener('mousemove', cortarMovimiento, true);
             contenedor.removeEventListener('touchmove', cortarMovimiento, { capture: true });

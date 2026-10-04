@@ -284,13 +284,46 @@ export const PUNTAJE_GPU = puntajeGpu(GPU_RENDERER);
  */
 export const CAPACIDAD_CPU = minimoConocido(puntajeCpu(MS_CPU), puntajeHilos(NUCLEOS), puntajeMemoria(MEMORIA_GB));
 
+// ── Lo que el aparato demostró: las pérdidas del lienzo ─────────────────
+//
+// El nombre de la GPU no dice cuánta memoria de video le deja el navegador a
+// la página. En Android el proceso de GPU se queda sin ella y se lleva el
+// lienzo del mapa ("el navegador se llevó el dibujo", pantalla que se
+// oscurece un instante), mientras que un iPhone con lo mismo aguanta. La
+// única medida fiable es que ya pasó: cada pérdida real se anota aquí y baja
+// la capacidad de dibujo de las cargas siguientes (resolución, árboles,
+// chunks, teselas en caché). Caduca a los 3 días: un mal rato no condena al
+// aparato para siempre.
+const CLAVE_PERDIDAS = 'simdes.lienzo.perdidas';
+const VENTANA_PERDIDAS_MS = 3 * 24 * 3600 * 1000;
+function perdidasRecientes() {
+    try {
+        const ahora = Date.now();
+        const lista = JSON.parse(localStorage.getItem(CLAVE_PERDIDAS) ?? '[]');
+        return Array.isArray(lista) ? lista.filter((t) => ahora - t < VENTANA_PERDIDAS_MS) : [];
+    } catch { return []; }
+}
+/** Cuántas veces se perdió el lienzo del mapa en los últimos 3 días. */
+export const perdidasLienzo = () => perdidasRecientes().length;
+export function anotarPerdidaLienzo() {
+    try {
+        localStorage.setItem(CLAVE_PERDIDAS, JSON.stringify([...perdidasRecientes(), Date.now()].slice(-5)));
+    } catch { /* modo privado: sin memoria, sin rebaja */ }
+}
+/** 1 sin pérdidas, 0.6 con una, 0.35 con dos o más. */
+export function factorPerdidas() {
+    return [1, 0.6, 0.35][Math.min(2, perdidasLienzo())];
+}
+/** La capacidad de dibujo AHORA (la constante se fijó al cargar la página). */
+export const gpuEfectiva = () => (PUNTAJE_GPU ?? CAPACIDAD_CPU) * factorPerdidas();
+
 /**
  * Capacidad de DIBUJO: de ella cuelga cuánto se pinta (árboles, plantas,
  * chunks a la vista, teselas retenidas en GPU, calidad visual). Sin GPU
  * conocida se asume a la par del procesador: en un iPhone el chip gráfico es
  * de la misma generación que la CPU que sí se midió.
  */
-export const CAPACIDAD_GPU = PUNTAJE_GPU ?? CAPACIDAD_CPU;
+export const CAPACIDAD_GPU = (PUNTAJE_GPU ?? CAPACIDAD_CPU) * factorPerdidas();
 
 /**
  * Un solo número de 0 a 1 que resume "cuánto aguanta este aparato": el menor
@@ -454,4 +487,5 @@ export const resumenCapacidad = () => (
     + `, enVuelo ${EN_VUELO_MAX}, chunks ${CHUNKS_A_LA_VEZ}`
     + `, RAM ${PRESUPUESTO_RAM_MB} MB (árboles ${TOPE_ARBOLES_MEMORIA}, dosel ${TOPE_CACHE_DOSEL}/worker), disco ${TOPE_CACHE_DISCO}`
     + `, caché teselas ${NIVELES_CACHE_TESELAS} niveles`
+    + `${perdidasLienzo() ? `, lienzo perdido ${perdidasLienzo()}× en 3 días (dibujo ×${factorPerdidas()})` : ''}`
 );

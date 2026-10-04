@@ -30,9 +30,16 @@ const MUESTRAS_MIN = 20;
 
 const redondear = (r) => Math.round(r * 100) / 100;
 
+// Tope en pantallas táctiles: 2 (lo que hacen Mapbox y Google Maps), y menos
+// si el navegador ya se llevó el lienzo por falta de memoria de GPU
+// (`perdidas`, ver capacidadDispositivo.js): el lienzo, su profundidad y
+// los búferes del tamaño de la pantalla crecen con el CUADRADO de esto.
+const TOPE_TACTIL = [2, 1.5, 1.25];
+export const topeTactil = (dpr, perdidas = 0) => Math.min(dpr, TOPE_TACTIL[Math.min(2, perdidas)]);
+
 /** Relación de píxeles de arranque. `gpu` 0..1 (CAPACIDAD_GPU). Pura. */
-export function relacionInicial({ dpr, anchoCss, altoCss, gpu, tactil }) {
-    const max = tactil ? Math.min(dpr, 2) : dpr;
+export function relacionInicial({ dpr, anchoCss, altoCss, gpu, tactil, perdidas = 0 }) {
+    const max = tactil ? topeTactil(dpr, perdidas) : dpr;
     const min = Math.min(max, RELACION_MIN);
     // Megapíxeles que una GPU de esa clase mueve con holgura en este mapa:
     // ~2 una integrada modesta (0.3), 3 la del usuario (0.5), 6.7 una buena
@@ -62,7 +69,7 @@ const clave = (w, h, dpr) => `simdes.resolucion:${w}x${h}@${dpr}`;
  * Sigue la resolución de `map`. `gpu` 0..1; `fija()` → true si NO hay que
  * tocarla (calidad "Detallada"). Devuelve `{ relacion, destruir }`.
  */
-export function seguirResolucion(map, { gpu, tactil, fija = () => false, alCambiar } = {}) {
+export function seguirResolucion(map, { gpu, tactil, perdidas = () => 0, fija = () => false, alCambiar } = {}) {
     if (typeof map?.setPixelRatio !== 'function') return { relacion: () => null, destruir() {} };
     const dpr = window.devicePixelRatio || 1;
     let limites = null;
@@ -87,9 +94,9 @@ export function seguirResolucion(map, { gpu, tactil, fija = () => false, alCambi
         const w = lienzo.clientWidth; const h = lienzo.clientHeight;
         if (!w || !h) return;
         tamano = `${w}x${h}`;
-        const ini = relacionInicial({ dpr, anchoCss: w, altoCss: h, gpu, tactil });
+        const ini = relacionInicial({ dpr, anchoCss: w, altoCss: h, gpu, tactil, perdidas: perdidas() });
         limites = ini;
-        if (fija()) { aplicar(tactil ? Math.min(dpr, 2) : dpr); return; }
+        if (fija()) { aplicar(ini.max); return; }
         const guardada = leerGuardada(w, h);
         aplicar(guardada ? Math.min(ini.max, Math.max(ini.min, guardada)) : ini.relacion);
     };

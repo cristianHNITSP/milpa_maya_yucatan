@@ -779,18 +779,6 @@ const AdminResumenPage = () => {
     // sesión), una eliminada desaparece de ahí y solo vive en "Eliminados".
     // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
     // deshacer mientras arde, y esto corre cuando se consume.
-    const eliminarUsuario = async (u) => {
-        try {
-            await apiFetch(`/api/auth/admin/usuarios/${u.id}`, { method: 'DELETE' });
-            // Se vuelve a pedir la página (utils/paginacion.js): recortar la
-            // lista en memoria dejaba la hoja a medias y el paginador viejo.
-            recargarTrasQuitar({ meta: metaUsuarios, quitados: 1, pagina: paginaUsuarios, irAPagina: setPaginaUsuarios, recargar: cargarUsuarios });
-            avisoOk('Usuario eliminado.');
-        } catch (err) {
-            avisoError(err, 'No se pudo eliminar.');
-        }
-    };
-
     const restaurarUsuario = async (u) => {
         try {
             await apiFetch(`/api/auth/admin/usuarios/${u.id}/restaurar`, { method: 'POST' });
@@ -801,6 +789,22 @@ const AdminResumenPage = () => {
             avisoError(err, 'No se pudo restaurar.');
         }
     };
+
+    const eliminarUsuario = async (u) => {
+        try {
+            await apiFetch(`/api/auth/admin/usuarios/${u.id}`, { method: 'DELETE' });
+            // Se vuelve a pedir la página (utils/paginacion.js): recortar la
+            // lista en memoria dejaba la hoja a medias y el paginador viejo.
+            recargarTrasQuitar({ meta: metaUsuarios, quitados: 1, pagina: paginaUsuarios, irAPagina: setPaginaUsuarios, recargar: cargarUsuarios });
+            // Con DESHACER: también cuando llega por el gesto de deslizar, que no
+            // tiene la mecha del botón (reportado: "si elimino por deslizar no
+            // sale un undo"). Está en la papelera, así que deshacer es restaurar.
+            avisoOk('Usuario eliminado.', { texto: 'Deshacer', onClick: () => restaurarUsuario(u) });
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar.');
+        }
+    };
+
 
     // Sin alerta: el botón es de MANTENER PULSADO (bits/HoldButton), que ya
     // es la confirmación.
@@ -998,16 +1002,6 @@ const AdminResumenPage = () => {
 
     // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
     // deshacer mientras arde, y esto corre cuando se consume.
-    const eliminarCatalogoItem = async (item) => {
-        try {
-            await eliminarItemCatalogo(recursoActivo, item.id);
-            catalogoTrasQuitar(1);
-            avisoOk('Eliminado.');
-        } catch (err) {
-            avisoError(err, 'No se pudo eliminar.');
-        }
-    };
-
     const restaurarCatalogoItem = async (item) => {
         try {
             await restaurarItemCatalogo(recursoActivo, item.id);
@@ -1020,6 +1014,18 @@ const AdminResumenPage = () => {
             avisoError(err, 'No se pudo restaurar.');
         }
     };
+
+    const eliminarCatalogoItem = async (item) => {
+        try {
+            await eliminarItemCatalogo(recursoActivo, item.id);
+            catalogoTrasQuitar(1);
+            // Con DESHACER, venga del botón o del gesto (ver `eliminarUsuario`).
+            avisoOk('Eliminado.', { texto: 'Deshacer', onClick: () => restaurarCatalogoItem(item) });
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar.');
+        }
+    };
+
 
     // Mantener pulsado = confirmado (bits/HoldButton). Si alguna parcela
     // aún usa el cultivo/método, el servidor lo rechaza y lo dice en el aviso.
@@ -1655,7 +1661,10 @@ const AdminResumenPage = () => {
                                                 />
                                             </Boton>
                                         )}
-                                        {!esUnoMismo && !fueraDeAlcance && (
+                                        {/* La papelera, solo con RATÓN: en táctil
+                                            ya está "Eliminar" al deslizar la fila,
+                                            y tener las dos era redundante (reportado). */}
+                                        {conRaton && !esUnoMismo && !fueraDeAlcance && (
                                             <FuseButton soloIcono size="sm" slot="end" aria-label={`Eliminar a ${u.nombre || u.email}`} onCommit={() => eliminarUsuario(u)} />
                                         )}
                                     </Renglon>
@@ -2159,7 +2168,8 @@ const AdminResumenPage = () => {
                                                     aria-label={`Buscar más tiendas de ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
                                                     label={busquedaTiendas.buscando(claveTiendas(recursoVisto, item.id)) ? 'Buscando…' : 'Buscar más tiendas'}
                                                 />
-                                                <FuseButton soloIcono size="sm" slot="end" aria-label="Eliminar" onCommit={() => eliminarCatalogoItem(item)} />
+                                                {/* Solo con ratón: en táctil, "Eliminar" va al deslizar. */}
+                                                {conRaton && <FuseButton soloIcono size="sm" slot="end" aria-label="Eliminar" onCommit={() => eliminarCatalogoItem(item)} />}
                                             </>
                                         )}
                                     </FilaAnimada>

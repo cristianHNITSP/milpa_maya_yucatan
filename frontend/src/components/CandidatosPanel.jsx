@@ -1011,10 +1011,13 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                             cual: "presiono para aceptar al candidato... no pasa
                             nada" — sí pasaba (abría el panel), solo que el botón
                             no se veía como algo que se pudiera pulsar. */}
+{/* Solo con ratón: en táctil, "Descartar" va al deslizar. */}
+                        {conRaton && (
                         <Boton variante="claro" tam="sm" icono={closeCircleOutline} slot="end" onClick={(e) => { e.stopPropagation(); confirmarDescarte(c); }} aria-label="Descartar" className="boton--tinta-peligro">
                             
                             Descartar
                         </Boton>
+                        )}
                         {/* La etiqueta dice DE ANTEMANO qué va a pasar al
                             tocarla — antes las dos rutas ("alta nueva" vs
                             "actualizar un producto que ya existe", ver el

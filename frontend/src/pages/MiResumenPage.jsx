@@ -3,6 +3,7 @@ import KpiCard, { RejillaKpi } from '../components/KpiCard';
 import { avisoOk, avisoError, accionVerAvisos } from '../utils/avisos';
 import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import Paginador from '../components/Paginador';
+import { punteroFino } from '../utils/puntero';
 import { usePaginaLocal, POR_PAGINA } from '../utils/paginarLocal';
 import { usePantallaVisible } from '../utils/cargaPerezosa';
 import useSeleccionMasiva from '../hooks/useSeleccionMasiva';
@@ -118,6 +119,9 @@ const prefiereMenosMovimiento = () =>
 const MiResumenPage = () => {
     const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
+    // Con ratón, los botones del final de cada fila; en táctil, el gesto de
+    // deslizar hace lo mismo y los botones sobraban (ver bits/Lista.jsx).
+    const [conRaton] = useState(punteroFino);
     // ¿Se está VIENDO esta pantalla? No es lo mismo que estar montada: Ionic
     // mantiene vivas las páginas de las otras pestañas (utils/cargaPerezosa.js).
     const visible = usePantallaVisible();
@@ -343,12 +347,26 @@ const MiResumenPage = () => {
         try {
             const r = await eliminarProyecto(p.id, { conParcela: conPar });
             setProyectos((prev) => prev.filter((x) => x.id !== p.id));
+            // Con DESHACER (el gesto de deslizar no tenía forma de volver atrás):
+            // restaura lo mismo que se mandó, con o sin su parcela.
             avisoOk(fraseDeResultado({
                 verbo: 'a la papelera', cuantas: 1,
                 singular: `«${p.nombre_proyecto}»`, plural: 'proyectos',
                 pares: r?.parcelas ?? 0,
                 parSingular: 'su parcela', parPlural: 'sus parcelas',
-            }));
+            }), {
+                texto: 'Deshacer',
+                onClick: async () => {
+                    try {
+                        await restaurarProyecto(p.id, { conParcela: conPar });
+                        setProyectosElim((prev) => prev?.filter((x) => x.id !== p.id) ?? prev);
+                        cargarProyectos();
+                        avisoOk(`«${p.nombre_proyecto}» recuperado.`);
+                    } catch (err) {
+                        avisoError(err, 'No se pudo deshacer.');
+                    }
+                },
+            });
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
         }
@@ -828,19 +846,6 @@ const MiResumenPage = () => {
         }
     }, []);
 
-    // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
-    // deshacer mientras arde, y esto corre cuando se consume.
-    const eliminarDocumento = useCallback(async (doc) => {
-        try {
-            await eliminarReporte(doc.id);
-            cargarDocumentos();
-            if (documentosElim) await cargarDocumentosElim();
-            avisoOk('Documento eliminado. Se puede restaurar.');
-        } catch (err) {
-            avisoError(err, 'No se pudo eliminar el documento.');
-        }
-    }, [cargarDocumentos, cargarDocumentosElim, documentosElim]);
-
     // Restaurar, sin alerta: el documento vuelve a la lista principal y a
     // contarse como "ya generado" para su proyecto, y el aviso lo dice; se
     // deshace volviendo a eliminarlo. Lo llaman el botón y el gesto de la
@@ -860,6 +865,21 @@ const MiResumenPage = () => {
             avisoError(err, 'No se pudo restaurar el documento.');
         }
     }, [cargarDocumentos, cargarDocumentosElim]);
+
+    // A la papelera sin alerta: el botón es de MECHA (bits/FuseButton): se puede
+    // deshacer mientras arde, y esto corre cuando se consume.
+    const eliminarDocumento = useCallback(async (doc) => {
+        try {
+            await eliminarReporte(doc.id);
+            cargarDocumentos();
+            if (documentosElim) await cargarDocumentosElim();
+            // Con DESHACER: también por el gesto, que no tiene la mecha del botón.
+            avisoOk('Documento eliminado.', { texto: 'Deshacer', onClick: () => restaurarDocumento(doc) });
+        } catch (err) {
+            avisoError(err, 'No se pudo eliminar el documento.');
+        }
+    }, [cargarDocumentos, cargarDocumentosElim, documentosElim, restaurarDocumento]);
+
 
     // Sin alerta: el botón es de MANTENER PULSADO (bits/HoldButton), que ya
     // es la confirmación. Se llama cuando el relleno llega al final.
@@ -1573,14 +1593,17 @@ const MiResumenPage = () => {
                                                                     ? `Generando el documento de ${p.nombre_proyecto}`
                                                                     : `Generar documento de ${p.nombre_proyecto}`}
                                                             />
-                                                            <Boton
-                                                                variante="claro"
-                                                                tam="sm"
-                                                                className="boton--tinta-peligro"
-                                                                icono={trashOutline}
-                                                                onClick={() => eliminarProyectoAccion(p)}
-                                                                aria-label={`Eliminar ${p.nombre_proyecto}`}
-                                                            />
+                                                            {/* Solo con ratón: en táctil, "A la papelera" va al deslizar. */}
+                                                            {conRaton && (
+                                                                <Boton
+                                                                    variante="claro"
+                                                                    tam="sm"
+                                                                    className="boton--tinta-peligro"
+                                                                    icono={trashOutline}
+                                                                    onClick={() => eliminarProyectoAccion(p)}
+                                                                    aria-label={`Eliminar ${p.nombre_proyecto}`}
+                                                                />
+                                                            )}
                                                         </>
                                                     )}
                                                 />
@@ -1751,7 +1774,8 @@ const MiResumenPage = () => {
                                                 aria-label={`Seleccionar documento de ${d.proyecto || d.titulo}`}
                                             />
                                         )}
-                                        fin={<FuseButton soloIcono size="sm" aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`} onCommit={() => eliminarDocumento(d)} />}
+                                        // Solo con ratón: en táctil, "A la papelera" va al deslizar.
+                                        fin={conRaton ? <FuseButton soloIcono size="sm" aria-label={`Eliminar documento de ${d.proyecto || d.titulo}`} onCommit={() => eliminarDocumento(d)} /> : null}
                                         acciones={[
                                             { id: 'papelera', label: 'A la papelera', icon: trashOutline, color: 'danger', onSelect: () => eliminarDocumento(d) },
                                             { id: 'descargar', label: 'Descargar', icon: downloadOutline, color: 'primary', onSelect: () => descargarDocumento(d) },

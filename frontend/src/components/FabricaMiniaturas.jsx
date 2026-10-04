@@ -88,6 +88,14 @@ const dataUrlDe = (blob) => new Promise((ok, mal) => {
 // convertirse en una espera eterna si de plano el DEM nunca llega.
 const MS_MAXIMO = 20000;
 
+// Cuánto vive el mapa SIN encargos antes de soltarlo. Mis Parcelas se queda
+// montada (Ionic guarda las pestañas), así que el mapa de la fábrica seguía
+// vivo al volver al principal: otro contexto WebGL y ~45 MB de GPU (medido,
+// Android emulado) para nada. En Android eso empujaba al navegador a matar el
+// lienzo del mapa principal ("se llevó el dibujo del mapa"). Unos segundos de
+// gracia para que una ráfaga de encargos no lo monte y desmonte en bucle.
+const MS_SOLTAR = 4000;
+
 
 // El centro de un polígono, para nacer ya encima de él. La media de los
 // vértices basta: no hace falta el centroide exacto para elegir dónde abre
@@ -126,6 +134,9 @@ const FabricaMiniaturas = () => {
     // para siempre. En estado, la llegada del mapa vuelve a disparar el
     // efecto, que es justo lo que hacía falta.
     const [mapa, setMapa] = useState(null);
+    // El mapa solo existe mientras hay encargos (ver MS_SOLTAR).
+    const [montada, setMontada] = useState(false);
+    const soltarRef = useRef(0);
     const ocupadoRef = useRef(false);
     const [encargo, setEncargo] = useState(null);
     // Cuántos encargos van. Sirve de clave de encuadre: la firma de la
@@ -156,7 +167,12 @@ const FabricaMiniaturas = () => {
     const tomarSiguiente = useCallback(() => {
         if (ocupadoRef.current) return;
         const siguiente = siguienteEncargo();
-        if (!siguiente) return;
+        clearTimeout(soltarRef.current);
+        if (!siguiente) {
+            soltarRef.current = setTimeout(() => { setMontada(false); setMapa(null); }, MS_SOLTAR);
+            return;
+        }
+        setMontada(true);
         ocupadoRef.current = true;
         vegetacionRef.current = false;
         ultimoArbolesRef.current = null;
@@ -167,6 +183,7 @@ const FabricaMiniaturas = () => {
     }, []);
 
     useEffect(() => registrarFabrica(tomarSiguiente), [tomarSiguiente]);
+    useEffect(() => () => clearTimeout(soltarRef.current), []);
 
     // Captura cuando el mapa se queda quieto con el encargo puesto.
     useEffect(() => {
@@ -389,6 +406,7 @@ const FabricaMiniaturas = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- el catálogo cambia los nombres
         [parcela, vertices, cultivosCatalogo]);
 
+    if (!montada) return null;
     return (
         <div style={FUERA_DE_PANTALLA} aria-hidden="true">
             <MapView

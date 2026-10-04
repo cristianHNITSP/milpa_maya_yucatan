@@ -223,6 +223,12 @@ export default function SwipeRow({
   }, [open, D]);
 
   const down = e => {
+    // Solo con el DEDO (o lápiz). Con ratón una fila no se arrastra: en PC
+    // sus controles están a la vista, y deslizar ahí "no debería salir"
+    // (reportado). Se decide por el EVENTO y no por el aparato: un portátil
+    // con pantalla táctil, o la vista de móvil de las herramientas de
+    // desarrollo, colaban el gesto aunque la fila se creyera en PC.
+    if (e.pointerType === 'mouse') return;
     if (disabled || n === 0 || phase !== 'idle' || grip.current || e.button !== 0) return;
     x.stop();
     heading.current = null;

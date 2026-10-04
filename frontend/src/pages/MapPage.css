@@ -104,6 +104,25 @@
     display: contents;
 }
 
+/* ── Las leyendas ocupan el hueco de la columna de controles si no está ────
+   Se anclan a la IZQUIERDA de la columna (botones de capas, zoom…). Mientras
+   esa columna aún no existe (el mapa cargando) o la tapa el aviso de lienzo
+   perdido, ese hueco quedaba vacío junto al borde. Reportado: "debería
+   acomodarse para ocuparlo". Se corren al borde, y vuelven con la misma
+   transición cuando la columna aparece. */
+.pagina-columnas {
+    --leyenda-derecha: calc(var(--map-ctrl-size) + 1.25rem);
+}
+
+.pagina-columnas:not(:has(.maplibregl-ctrl-bottom-right > .maplibregl-ctrl)),
+.pagina-columnas:has(.mapa-lienzo-perdido) {
+    --leyenda-derecha: var(--map-gutter, 10px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .leyendas-mapa { transition: none; }
+}
+
 /* En pantalla angosta, las dos leyendas (11rem de max-width cada una) ya no
    caben lado a lado y se solapaban en el centro (reportado con captura). Se
    apilan por FLUJO — flex column, raster arriba (primero en el DOM, ver
@@ -119,10 +138,11 @@
         flex-direction: column;
         gap: 0.5rem;
         position: absolute;
-        right: calc(var(--map-ctrl-size) + 1.25rem);
+        right: var(--leyenda-derecha, calc(var(--map-ctrl-size) + 1.25rem));
         bottom: var(--map-ctrl-bottom);
         z-index: 900;
         align-items: flex-end;
+        transition: right 320ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .leyendas-mapa .leyenda-raster,
