@@ -162,6 +162,16 @@ function anclar(contenido) {
         // Tras un cambio de pestaña, hasta cuándo se vigila la posición, y la
         // última vez que la persona tocó, arrastró o usó rueda/teclado aquí.
         let guardiaHasta = 0;
+        // Un cambio de pestaña/pastilla/página PENDIENTE: hasta que el
+        // contenido nuevo se asienta, la página no puede encoger bajo los
+        // pies de nadie. A diferencia de la vigilancia, tocar NO lo cancela:
+        // mientras se ve aún la lista anterior (atenuada) se puede bajar por
+        // ella, y al llegar la nueva —más corta— el navegador empujaba la
+        // vista hacia arriba: el "rebote" reportado al bajar justo tras
+        // cambiar de sección.
+        let pendienteHasta = 0;
+        const PENDIENTE_MS = 1500;
+        const enCambio = () => performance.now() < Math.max(guardiaHasta, pendienteHasta);
         let tocado = 0;
         // En cuanto la persona toca, arrastra, usa la rueda o el teclado, la
         // vigilancia se APAGA: el desplazamiento es suyo, también la inercia
@@ -196,7 +206,7 @@ function anclar(contenido) {
             // la página sin aire justo antes de que React pusiera el NUEVO, más
             // corto, y WebKit recortaba la vista (2604 → 720, medido). Lo que
             // sobre se recoge al terminar (`recoger`).
-            if (performance.now() < guardiaHasta && alto < altoEspaciador()) return;
+            if (enCambio() && alto < altoEspaciador()) return;
             const antes = caja.scrollTop;
             if (alto <= 0) {
                 espaciador?.remove();
@@ -233,6 +243,8 @@ function anclar(contenido) {
         // El contenido cambió de tamaño (tras el layout, antes de pintar).
         const alCambiar = () => {
             if (!contenido.isConnected) { soltar(); return; }
+            // Lo nuevo aún se está acomodando: el cambio sigue pendiente.
+            if (performance.now() < pendienteHasta) pendienteHasta = performance.now() + 600;
             if (personaDesplaza(caja)) {
                 // Solo que no falte sitio bajo su dedo; mover, nada.
                 const sitio = caja.scrollTop - topeNatural();
@@ -251,6 +263,18 @@ function anclar(contenido) {
         // posición baja Y el tope también bajó; tú, al subir, no cambias el
         // tope. Este evento se atiende antes de pintar, así que el recorte
         // tampoco llega a verse.
+        // Al terminar la vigilancia, el espaciador se deja en lo justo para la
+        // posición en que quedó la vista (sin moverla).
+        let reloj = 0;
+        const recoger = () => {
+            clearTimeout(reloj);
+            reloj = setTimeout(() => {
+                if (enCambio() || personaDesplaza(caja)) { recoger(); return; }
+                const falta = ultimo - topeNatural();
+                poner(falta > 1 ? falta : 0);
+            }, Math.max(50, Math.max(guardiaHasta, pendienteHasta) - performance.now() + 50));
+        };
+
         // Al soltar del todo (sin más scroll de la persona), el espaciador se
         // deja en lo justo para donde quedó.
         let relojPersona = 0;
@@ -260,9 +284,16 @@ function anclar(contenido) {
                 desplazadoPorPersona.set(caja, performance.now());
                 ultimo = caja.scrollTop;
                 topeVisto = topeNatural();
+                // Con un cambio pendiente, por corto que llegue lo nuevo, a
+                // esta altura no se le puede recortar nada: aire hasta aquí.
+                if (performance.now() < pendienteHasta) {
+                    const aire = caja.scrollTop + caja.clientHeight;
+                    if (aire > altoEspaciador()) poner(aire);
+                }
                 clearTimeout(relojPersona);
                 relojPersona = setTimeout(() => {
                     if (personaDesplaza(caja)) return;
+                    if (enCambio()) { recoger(); return; }
                     const falta = ultimo - topeNatural();
                     poner(falta > 1 ? falta : 0);
                 }, ENCADENA_MS + 50);
@@ -319,24 +350,13 @@ function anclar(contenido) {
         // La barra de pestañas ya pasada: se sube a dejarla arriba (ver
         // `barraArriba`). Antes de que cambie el contenido, así el recorte
         // posterior ya parte de la posición nueva.
-        // Al terminar la vigilancia, el espaciador se deja en lo justo para la
-        // posición en que quedó la vista (sin moverla).
-        let reloj = 0;
-        const recoger = () => {
-            clearTimeout(reloj);
-            reloj = setTimeout(() => {
-                if (performance.now() < guardiaHasta) { recoger(); return; }
-                const falta = ultimo - topeNatural();
-                poner(falta > 1 ? falta : 0);
-            }, Math.max(50, guardiaHasta - performance.now() + 50));
-        };
-
         const alCambiarPestana = (e) => {
             const barra = e.detail;
             if (!barra?.isConnected) return;
             // El toque que ELIGIÓ la pestaña no es un desplazamiento: se olvida,
             // o la subida que sigue se cancelaría sola.
             desplazadoPorPersona.delete(caja);
+            pendienteHasta = performance.now() + PENDIENTE_MS;
             const margen = 8;
             const y = Math.max(0, Math.round(caja.scrollTop + barra.getBoundingClientRect().top - caja.getBoundingClientRect().top - margen));
             // Aire DE SOBRA antes de que cambie el contenido, medido desde

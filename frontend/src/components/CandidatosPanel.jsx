@@ -36,6 +36,8 @@ import GlideSelect, { Opcion } from './bits/GlideSelect';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
 import Pastilla from './bits/Pastilla';
+import OpcionFiltro from './bits/OpcionFiltro';
+import Counter from './bits/Counter';
 import { recargarTrasQuitar } from '../utils/paginacion';
 
 // tipo_producto (backend, singular) → recurso (frontend, plural) — mismo
@@ -282,9 +284,16 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // Cambiar un filtro y quedarse en la página 3 de un resultado que ya
     // no existe deja la lista vacía sin explicación — se vuelve a la 1.
     const cambiarTipoFiltro = (v) => { setTipoFiltro(v); setPagina(1); };
-    const alternarPeninsula = () => { setSoloPeninsula((v) => !v); setPagina(1); };
-    const alternarListos = () => { setSoloListos((v) => !v); setPagina(1); };
-    const alternarVariasTiendas = () => { setSoloVariasTiendas((v) => !v); setPagina(1); };
+    // Cuántos filtros hay puestos, y quitarlos todos de una vez.
+    const filtrosActivos = [tipoFiltro, desde, soloPeninsula, soloListos, soloVariasTiendas].filter(Boolean).length;
+    const quitarFiltros = () => {
+        setTipoFiltro('');
+        setDesde(null);
+        setSoloPeninsula(false);
+        setSoloListos(false);
+        setSoloVariasTiendas(false);
+        setPagina(1);
+    };
 
     // Un `listarCatalogo` por RECURSO presente en esta página (no por
     // candidato — varios candidatos del mismo tipo comparten la misma
@@ -595,10 +604,28 @@ const CandidatosPanel = ({ onCambio } = {}) => {
     // lista en cero, tiene que quedar a la mano para quitarlo, no
     // desaparecer junto con la lista. Reportado: "no me muestra filtros
     // de candidatos".
+    // Cada filtro es una TARJETA que se enciende (bits/OpcionFiltro): al
+    // tocarla se hunde, echa chispas y vibra, y encendida queda tintada con
+    // el icono relleno y su insignia ✓. Antes fue una fila con palomita y
+    // luego un interruptor; ninguno daba retro suficiente al presionar
+    // (reportado: "más que una simple palomita").
+    // Las cifras ruedan al cambiar (bits/Counter) en vez de saltar.
     const filtros = (
         <Seccion>
             <SeccionTitulo>
-                <Rotulo>Filtros</Rotulo>
+                <Rotulo>
+                    Filtros
+                    {filtrosActivos > 0 && (
+                        <Pastilla className="chip-tint chip-tint--primary filtro-cuenta">
+                            <Counter value={filtrosActivos} /> {filtrosActivos === 1 ? 'activo' : 'activos'}
+                        </Pastilla>
+                    )}
+                </Rotulo>
+                {filtrosActivos > 0 && (
+                    <Boton variante="claro" tam="sm" icono={closeCircleOutline} onClick={quitarFiltros}>
+                        Quitar filtros
+                    </Boton>
+                )}
             </SeccionTitulo>
             <Renglon lines="none">
                 <GlideSelect
@@ -614,57 +641,48 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     ))}
                 </GlideSelect>
             </Renglon>
-            {/* Solo aparece cuando se llegó desde el aviso de una búsqueda;
-                se quita tocándolo, y con él vuelve la cola entera. */}
-            {desde && (
-                <Renglon lines="none" button detail={false} onClick={() => { setDesde(null); setPagina(1); }}>
-                    <IonIcon slot="start" icon={searchOutline} color="success" />
-                    <Rotulo>
-                        Solo los de la última búsqueda
-                        <Nota className="ion-text-wrap" style={{ display: 'block' }}>
-                            {`Encontrados desde ${cuando(desde)?.toLowerCase() ?? 'que arrancó'}. Toca para ver la cola entera.`}
-                        </Nota>
-                    </Rotulo>
-                    <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />
-                </Renglon>
-            )}
-            <Renglon lines="none" button detail={false} onClick={alternarPeninsula}>
-                <IonIcon slot="start" icon={locationOutline} color={soloPeninsula ? 'success' : 'medium'} />
-                <Rotulo>Solo Península de Yucatán</Rotulo>
-                {soloPeninsula && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </Renglon>
-            <Renglon lines="none" button detail={false} onClick={alternarListos}>
-                <IonIcon slot="start" icon={checkmarkCircleOutline} color={soloListos ? 'success' : 'medium'} />
-                <Rotulo>
-                    Listos para aprobar
-                    {/* La CUENTA, no solo el nombre del filtro: es el
-                        número que decide a qué dedicar el rato. Un
-                        candidato completo se aprueba de un tirón (el
-                        formulario sale prellenado, solo falta ponerle su
-                        clave interna); uno incompleto pide salir a buscar
-                        datos. Sin la cuenta había que activar el filtro y
-                        leer el total para saber si valía la pena. */}
-                    {meta?.listos != null && (
-                        <Nota style={{ marginInlineStart: 6 }}>
-                            {`${meta.listos} de ${meta.total ?? '?'}`}
-                        </Nota>
+            <div className="filtro-mosaico">
+                {/* Solo aparece cuando se llegó desde el aviso de una
+                    búsqueda; al apagarlo vuelve la cola entera. */}
+                {desde && (
+                    <OpcionFiltro
+                        activo
+                        onCambiar={(v) => { if (!v) { setDesde(null); setPagina(1); } }}
+                        icono={searchOutline}
+                        titulo="Solo los de la última búsqueda"
+                        nota={`Encontrados desde ${cuando(desde)?.toLowerCase() ?? 'que arrancó'}. Apágalo para ver la cola entera.`}
+                    />
+                )}
+                <OpcionFiltro
+                    activo={soloPeninsula}
+                    onCambiar={(v) => { setSoloPeninsula(v); setPagina(1); }}
+                    icono={locationOutline}
+                    titulo="Solo Península de Yucatán"
+                />
+                {/* La CUENTA, no solo el nombre del filtro: es el número que
+                    decide a qué dedicar el rato. Un candidato completo se
+                    aprueba de un tirón; uno incompleto pide salir a buscar
+                    datos. */}
+                <OpcionFiltro
+                    activo={soloListos}
+                    onCambiar={(v) => { setSoloListos(v); setPagina(1); }}
+                    icono={checkmarkCircleOutline}
+                    titulo="Listos para aprobar"
+                    nota="Ya traen todos los datos obligatorios, sin nada que completar a mano."
+                    extra={meta?.listos != null && (
+                        <Pastilla className={`chip-tint ${soloListos ? 'chip-tint--success' : ''} filtro-cuenta`}>
+                            <Counter value={meta.listos} /> de <Counter value={meta.total ?? 0} />
+                        </Pastilla>
                     )}
-                    <Nota className="ion-text-wrap" style={{ display: 'block' }}>
-                        Ya traen todos los datos obligatorios, sin nada que completar a mano.
-                    </Nota>
-                </Rotulo>
-                {soloListos && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </Renglon>
-            <Renglon lines="none" button detail={false} onClick={alternarVariasTiendas}>
-                <IonIcon slot="start" icon={pricetagOutline} color={soloVariasTiendas ? 'success' : 'medium'} />
-                <Rotulo>
-                    Vistos en más de una tienda
-                    <Nota className="ion-text-wrap" style={{ display: 'block' }}>
-                        Tienen al menos un enlace agregado además del que encontró la búsqueda automática.
-                    </Nota>
-                </Rotulo>
-                {soloVariasTiendas && <IonIcon slot="end" icon={checkmarkCircleOutline} color="success" />}
-            </Renglon>
+                />
+                <OpcionFiltro
+                    activo={soloVariasTiendas}
+                    onCambiar={(v) => { setSoloVariasTiendas(v); setPagina(1); }}
+                    icono={pricetagOutline}
+                    titulo="Vistos en más de una tienda"
+                    nota="Tienen al menos un enlace agregado además del que encontró la búsqueda automática."
+                />
+            </div>
         </Seccion>
     );
 

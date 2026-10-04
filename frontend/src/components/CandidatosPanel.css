@@ -10,3 +10,24 @@
     --padding-top: 64px;
     --padding-bottom: 64px;
 }
+
+/* ── Filtros de Candidatos ─────────────────────────────────────────────────
+   Tarjetas que se encienden (bits/OpcionFiltro): una columna en el
+   teléfono, dos donde cabe. */
+.filtro-mosaico {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    gap: 10px;
+    padding: 4px 16px 12px;
+}
+
+.filtro-cuenta {
+    margin-inline-start: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Junto a un título la separa el `gap`; con margen, al bajar de línea
+   quedaba sangrada. */
+.opcion-filtro__titulo .filtro-cuenta {
+    margin-inline-start: 0;
+}

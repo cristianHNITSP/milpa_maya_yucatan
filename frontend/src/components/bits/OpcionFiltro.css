@@ -1,0 +1,123 @@
+/* bits/OpcionFiltro: un filtro como tarjeta seleccionable. Todo el estado
+   se lee en la tarjeta (tinte, icono relleno, insignia ✓, rótulo), sin
+   franjas ni bordes de acento (§3.1): el tinte es de los tokens `--tint-*`. */
+.opcion-filtro {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: start;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    color: var(--text-strong);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.opcion-filtro:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+}
+
+.opcion-filtro--activa {
+    border-color: transparent;
+    background: var(--tint-success);
+    box-shadow: var(--shadow-sm);
+}
+
+/* El icono: círculo apagado → círculo relleno del tono de "hecho". */
+.opcion-filtro__icono {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 50%;
+    background: var(--surface-sunken);
+    color: var(--text-muted);
+    font-size: 1.2rem;
+    transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.opcion-filtro--activa .opcion-filtro__icono {
+    background: var(--ion-color-success);
+    color: var(--ion-color-success-contrast);
+}
+
+/* La insignia ✓ en la esquina del icono, que entra con rebote. */
+.opcion-filtro__insignia {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    border: 2px solid var(--tint-success);
+    border-radius: 50%;
+    background: var(--surface-raised);
+    color: var(--ion-color-success);
+    font-size: 0.7rem;
+}
+
+.opcion-filtro__textos {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.opcion-filtro__titulo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.opcion-filtro__nota {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-secondary);
+}
+
+.opcion-filtro--activa .opcion-filtro__nota {
+    color: var(--tint-success-fg);
+}
+
+/* El rótulo del estado, a la derecha: "Filtrando" / "Apagado". */
+.opcion-filtro__estado {
+    align-self: start;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.opcion-filtro--activa .opcion-filtro__estado {
+    background: var(--ion-color-success);
+    color: var(--ion-color-success-contrast);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .opcion-filtro,
+    .opcion-filtro__icono,
+    .opcion-filtro__estado {
+        transition: none;
+    }
+}
