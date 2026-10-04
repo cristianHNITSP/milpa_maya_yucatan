@@ -13,6 +13,8 @@
 //     ES el dato. Premultiplicar o convertir de espacio de color altera los
 //     valores de cualquier píxel con alfa parcial o perfil de color.
 
+import { decodificarPng } from './pngCrudo';
+
 const OPCIONES_BITMAP = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
 
 // ── Lectura ALTERADA por el navegador ───────────────────────────────────────
@@ -71,8 +73,16 @@ async function leerConVideoFrame(bitmap) {
     }
 }
 
-/** Decodifica bytes de imagen (PNG/WebP) a `ImageData`. */
+/** Decodifica bytes de imagen (PNG/WebP) a `ImageData`.
+ *
+ *  PRIMERO sin lienzo (utils/pngCrudo.js): la detección de abajo y el
+ *  `VideoFrame` no bastaron en el iPhone — seguían los cuadritos del relieve
+ *  y el moteado de la vegetación lejana (reportado con captura en Safari de
+ *  iOS 26). Un PNG decodificado en JS no tiene lienzo que alterar. El lienzo
+ *  queda de respaldo para lo que no sea un PNG de 8 bits sin entrelazar. */
 export async function pixelesDeImagen(bytes) {
+    const propio = await decodificarPng(bytes);
+    if (propio) return propio;
     const bitmap = await createImageBitmap(new Blob([bytes]), OPCIONES_BITMAP);
     const { width, height } = bitmap;
     if (lienzoAlterado()) {

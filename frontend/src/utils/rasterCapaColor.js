@@ -81,7 +81,10 @@ function mascaraTile(z, x, y) {
 
     const rgba = ctx.getImageData(0, 0, 256, 256).data;
     const mascara = new Uint8Array(256 * 256);
-    for (let p = 0; p < mascara.length; p++) mascara[p] = rgba[p * 4 + 3]; // canal alpha
+    // A UMBRAL y no tal cual: en Safari de iOS 26 y en Brave la lectura del
+    // lienzo trae ruido (±1), y un píxel de fuera con alfa 1 dejaba de ser 0
+    // y se pintaba fuera de Yucatán. El borde suavizado se redondea.
+    for (let p = 0; p < mascara.length; p++) mascara[p] = rgba[p * 4 + 3] > 127 ? 255 : 0;
     cacheMascara.set(clave, mascara);
     if (cacheMascara.size > 4000) cacheMascara.delete(cacheMascara.keys().next().value);
     return mascara;

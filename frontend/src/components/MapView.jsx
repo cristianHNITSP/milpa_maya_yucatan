@@ -525,7 +525,7 @@ function aplicarPoiOsm(map, visible) {
 // esa línea no hacía nada y los íconos de POI de OSM nunca se apagaban al
 // cambiar de base — se quedaban encima de la vista satélite o del relieve.
 const CAPAS_CIUDAD3D = [
-    'ciudad3d-fondo', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
+    'ciudad3d-fondo', 'ciudad3d-mundo-mar', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
     'ciudad3d-humedal-osm', 'ciudad3d-agua',
     // Cada capa de vía va partida por clase (utils/anchoVias.js::capasPorClase).
     ...idsPorClase(['ciudad3d-calles-tunel', 'ciudad3d-calles-filo', 'ciudad3d-calles',
@@ -871,6 +871,8 @@ const buildStyle = (
             'rotulos-estado': { type: 'geojson', data: rotulosEstadoActuales().lugares },
             'municipios-nombres': { type: 'geojson', data: rotulosEstadoActuales().municipios },
             'estados-nombres': { type: 'geojson', data: ESTADOS },
+            // El océano del mundo fuera de nuestra zona (ver 'mundo-mar').
+            'mundo-mar': { type: 'geojson', data: `${import.meta.env.BASE_URL}mundo-mar.geojson`, maxzoom: 8 },
         },
         // Los íconos lejanos se sueltan con la cámara al ras: ver
         // utils/simbolosCercanos.js ("flotan en la nada").
@@ -919,6 +921,20 @@ const buildStyle = (
                 'source-layer': 'humedal',
                 paint: { 'fill-opacity': 0 },
             },
+            // ── El mundo de lejos, en todas las bases ──────────────────────
+            //
+            // Reportado: inclinando la cámara hacia el Golfo o el Caribe, en
+            // Ciudad 3D y topográfico el horizonte se quedaba en el color de
+            // fondo — nuestro mar (31_oceano.pmtiles) solo cubre de 97° a 82°
+            // O y de 14.5° a 27° N. Fuera de ese rectángulo, el océano de
+            // Natural Earth a baja resolución (1:110 M, public/mundo-mar.geojson,
+            // generado con ese rectángulo de HUECO para no tocar nuestra costa
+            // detallada): de lejos la resolución no importa, solo que no se vea
+            // vacío. Aquí, DEBAJO de los rásters: es el respaldo si una tesela
+            // de satélite o topográfico no llega; Ciudad 3D lo pinta sobre su
+            // fondo (`ciudad3d-mundo-mar`).
+            { id: 'fondo-mundo', type: 'background', paint: { 'background-color': colors.ciudadFondo } },
+            { id: 'mundo-mar', type: 'fill', source: 'mundo-mar', paint: { 'fill-color': colors.ciudadAgua } },
             { id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: vis(BASE_LAYERS.SATELITE) } },
             { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: vis(BASE_LAYERS.TOPO) } },
             // "Suelo" de la base vectorial: al MISMO nivel que satélite/topo
@@ -935,6 +951,8 @@ const buildStyle = (
             // hillshade (ver más abajo) y el dosel siguen activos encima de
             // esta base también, sombreando y tiñendo el terreno vectorial.
             { id: 'ciudad3d-fondo', type: 'background', paint: { 'background-color': colors.ciudadFondo }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
+            // El mar del mundo fuera de nuestro rectángulo (ver 'mundo-mar').
+            { id: 'ciudad3d-mundo-mar', type: 'fill', source: 'mundo-mar', paint: { 'fill-color': colors.ciudadAgua }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
             // 'ciudad3d-verde' (relleno de bosque/pastizal/parque/cultivo,
             // esquema OpenMapTiles 'landcover') se quitó junto con
             // OpenFreeMap — no se generó un dataset propio para eso en esta

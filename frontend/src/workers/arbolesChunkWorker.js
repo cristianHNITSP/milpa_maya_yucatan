@@ -180,35 +180,37 @@ async function tinteUsoSuelo(id, png) {
     return { bitmap: await bitmapDePixeles(img.data, img.width, img.height), tenidos, pxTotal: img.width * img.height };
 }
 
-// Cobertura GLOBAL fuera de Yucatán (utils/coberturaGlobal.js): se baja aquí,
-// se tiñe aquí, y en las teselas del borde se BORRA lo que cubre el dato propio
-// (`anillos`: su rectángulo en píxeles de la tesela), para no pintar debajo de
-// él. El recorte es dibujo (destination-out),
-// no lectura de lienzo: no le afecta el ruido de Safari/Brave.
+// Cobertura GLOBAL fuera de Yucatán (utils/coberturaGlobal.js): se baja, se
+// tiñe y se recorta aquí. Llega en CRUDO (`format=bsq`: un byte de clase por
+// píxel, fila a fila; detrás viene una máscara de validez que no se usa): ni
+// PNG ni lienzo. Leer píxeles de un lienzo en Safari de iOS 26 y en Brave
+// devuelve RUIDO (protección contra huellas), y las clases ±1 salían como un
+// moteado amarillo pasado el borde (reportado desde un iPhone). El recorte del
+// dato propio (`anillos`: su rectángulo en píxeles) se hace poniendo el alfa a
+// cero, sin `transferToImageBitmap`: WebKit sube ese bitmap mal premultiplicado
+// (ver pixelesImagen.js::bitmapDePixeles).
 async function tinteCobertura(id, url, estilo, anillos) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`cobertura global ${res.status}`);
-    const img = await pixelesDeImagen(await res.arrayBuffer());
-    if (cancelados.has(id)) return {};
-    const tenidos = tintarCoberturaGlobal(img.data, estilo);
-    if (!tenidos) return {};
-    let bitmap = await bitmapDePixeles(img.data, img.width, img.height);
-    if (anillos?.length) {
-        const lienzo = new OffscreenCanvas(img.width, img.height);
-        const g = lienzo.getContext('2d');
-        g.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        g.globalCompositeOperation = 'destination-out';
-        g.beginPath();
-        for (const anillo of anillos) {
-            g.moveTo(anillo[0], anillo[1]);
-            for (let k = 2; k < anillo.length; k += 2) g.lineTo(anillo[k], anillo[k + 1]);
-            g.closePath();
-        }
-        g.fill('evenodd');
-        bitmap = lienzo.transferToImageBitmap();
+    const crudo = new Uint8Array(await res.arrayBuffer());
+    const lado = 256;
+    if (crudo.length < lado * lado || cancelados.has(id)) return {};
+    const rgba = new Uint8ClampedArray(lado * lado * 4);
+    for (let i = 0, k = 0; i < lado * lado; i++, k += 4) {
+        rgba[k] = crudo[i]; rgba[k + 1] = crudo[i]; rgba[k + 2] = crudo[i]; rgba[k + 3] = 255;
     }
-    return { bitmap };
+    if (!tintarCoberturaGlobal(rgba, estilo)) return {};
+    for (const a of anillos ?? []) {
+        let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+        for (let k = 0; k < a.length; k += 2) {
+            x0 = Math.min(x0, a[k]); x1 = Math.max(x1, a[k]);
+            y0 = Math.min(y0, a[k + 1]); y1 = Math.max(y1, a[k + 1]);
+        }
+        const xa = Math.max(0, Math.round(x0)); const xb = Math.min(lado, Math.round(x1));
+        const ya = Math.max(0, Math.round(y0)); const yb = Math.min(lado, Math.round(y1));
+        for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) rgba[(y * lado + x) * 4 + 3] = 0;
+    }
+    return { bitmap: await bitmapDePixeles(rgba, lado, lado) };
 }
 
 // Terrarium → píxeles mapbox. Un reintento ante 5xx (el proveedor da 502 de

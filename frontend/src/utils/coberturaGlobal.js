@@ -80,15 +80,17 @@ function recorteEnTesela(z, x, y, [o, s, e, n], lado = 256) {
     return [new Float32Array([px(o), py(n), px(e), py(n), px(e), py(s), px(o), py(s)])];
 }
 
-// La tesela z/x/y como imagen de CLASES (gris, la clase en cada píxel), en
-// Web Mercator, del tamaño exacto de la tesela del mapa.
+// La tesela z/x/y como CLASES en crudo (un byte por píxel), en Web Mercator,
+// del tamaño exacto de la tesela del mapa.
 function urlTesela(z, x, y, lado = 256) {
     const R = 6378137 * Math.PI;
     const t = (2 * R) / 2 ** z;
     const bbox = [-R + x * t, R - (y + 1) * t, -R + (x + 1) * t, R - y * t].map((v) => v.toFixed(2)).join(',');
     const q = new URLSearchParams({
         bbox, bboxSR: '3857', imageSR: '3857', size: `${lado},${lado}`,
-        format: 'png', pixelType: 'U8', interpolation: 'RSP_NearestNeighbor',
+        // En CRUDO (un byte por píxel), no PNG: decodificar un PNG lee un
+        // lienzo, y en Safari de iOS 26 eso devuelve ruido (ver el worker).
+        format: 'bsq', pixelType: 'U8', interpolation: 'RSP_NearestNeighbor',
         renderingRule: '{"rasterFunction":"None"}', f: 'image',
     });
     return `${ENTORNO.COBERTURA_GLOBAL}/exportImage?${q}`;
