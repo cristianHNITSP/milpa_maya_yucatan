@@ -401,11 +401,37 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             alcances = [float(a["alcance_m"]) for a in (parte.get("cumplen") or [])
                         if a.get("alcance_m")]
             alcance = _est.mediana(alcances) if alcances else None
+            # ── Qué aspersor es, en palabras ────────────────────────────
+            #
+            # Reportado (un instalador de la zona): "el modelo de aspersor
+            # es más grande… por hectárea son 9 de 15 m de radio". La app
+            # no decía con QUÉ aspersor contaba ni a qué presión salía su
+            # alcance: el mismo Truper de 1" llega a 12 m a 40 psi y a 15 m
+            # a 90 psi. Se manda en el rasgo para que el globo lo diga.
+            # 1 m de columna de agua = 1.4219 psi.
+            modelos = []
+            for a in parte.get("cumplen") or []:
+                # Sin repetir la marca si el modelo ya la trae ("Truper
+                # Aspersor agricola Truper ASP-3/4BR").
+                marca, modelo = a.get("marca") or "", a.get("modelo") or ""
+                nombre = modelo if marca and marca.lower() in modelo.lower() else f"{marca} {modelo}".strip()
+                if not nombre or not a.get("alcance_m"):
+                    continue
+                psi = (round(float(a["presion_operacion_m"]) * 1.4219)
+                       if a.get("presion_operacion_m") else None)
+                modelos.append(f"{nombre}: llega {float(a['alcance_m']):g} m"
+                               + (f" a {psi} psi" if psi else ""))
             medida_de_tipo["aspersor"] = {
                 "marco_m": round(marco, 3),
                 "alcance_m": round(alcance, 3) if alcance else None,
                 "radio_mojado_m": round(alcance if alcance else marco * math.sqrt(2) / 2, 3),
                 "origen_radio": "catalogo" if alcance else "marco",
+                # Texto plano (no lista): las propiedades de un rasgo de
+                # MapLibre llegan como texto si no son primitivas.
+                "modelos_texto": "\n".join(modelos) or None,
+                "marco_min_m": parte.get("marco_min_m"),
+                "marco_max_m": parte.get("marco_max_m"),
+                "traslape": parte.get("traslape"),
             }
             for punto in _puntos_de_aspersor(superficie, marco, lat, angulo):
                 piezas.append((cultivo_id, punto, "aspersor"))
@@ -460,10 +486,33 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
                     **(medida_de_tipo.get(tipo) or {}),
                 },
             })
+        # Cuántos son y cómo se turnan, en CADA aspersor: el globo del mapa
+        # explica el turno con números ("turno 3 de 8: se abren 8 a la
+        # vez") en vez de un "Turno 3" suelto que no se entendía
+        # (reportado). Por hectárea, sobre la tierra que riegan.
+        if tipo == "aspersor" and sectores:
+            from app.gis.services import calcular_area_ha
+            area_ha = sum(
+                calcular_area_ha(mapping(superficies[cid]))
+                for cid in {c for c, _ in del_tipo} if cid in superficies)
+            total = len(del_tipo)
+            por_turno_real = max(sum(1 for x in sectores if x == s) for s in set(sectores))
+            for f in features[-total:]:
+                f["properties"].update({
+                    "aspersores_total": total,
+                    "por_hectarea": round(total / area_ha, 1) if area_ha > 0 else None,
+                    "por_turno": por_turno_real,
+                })
         # Sin hueco entre métodos: con `+ 1` las cintas iban 1–2 y los
         # aspersores empezaban en 4, y el resumen contaba un turno que no
         # existe.
         sector_base += (max(sectores) if sectores else 0)
+
+    # Turnos de TODA la parcela (cintas y aspersores no se mezclan, van
+    # seguidos): "turno 3 de 8" se lee contra el horario y el presupuesto.
+    # `sector` ya viene contado desde 1.
+    for f in features:
+        f["properties"]["turnos_total"] = sector_base
 
     return {
         "type": "FeatureCollection",

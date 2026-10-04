@@ -309,6 +309,14 @@ function TarjetaZona({ zona, mesNum, conVarias, resaltada = false }) {
                             <Nota className="horario__pie ion-text-wrap">
                                 {`Cada turno riega ${num(mes.horario_turnos[0].m3, 2)} m³. Los primeros duran más porque a esa hora el sol da menos.`}
                             </Nota>
+                            {/* Qué ES un turno: "turnos" a secas no se
+                                entendía (reportado). */}
+                            <Nota className="horario__pie ion-text-wrap">
+                                Un turno es un grupo de aspersores o mangueras que se abren
+                                juntos: la bomba no da agua para todos a la vez, así que se
+                                riega por partes, una tras otra, cerrando una llave y abriendo
+                                la siguiente.
+                            </Nota>
                         </div>
                     )}
                     <Renglon lines="none" className="horario__lluvia">

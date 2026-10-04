@@ -1501,8 +1501,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         const que = r.metodo === 'goteo' ? 'líneas de cinta' : 'aspersores';
         // Coma y no punto medio: es una frase corta, y §3.1 deja el punto
         // medio para datos sueltos del mismo rango puestos en fila.
+        // "turnos", la MISMA palabra que el globo del mapa y el horario:
+        // "sectores" aquí y "turnos" allá parecían dos cosas distintas.
         return `${r.piezas} ${que}, en ${r.sectores} `
-            + `sector${r.sectores === 1 ? '' : 'es'}`;
+            + `turno${r.sectores === 1 ? '' : 's'}`;
     })();
 
     // El pie (ver IonFooter más abajo): Recalcular y la nota del documento,

@@ -1547,3 +1547,53 @@ def test_la_tarea_semanal_captura_o_apaga_emisores_sin_presion(app):
                 if fila is not None:
                     db.session.delete(fila)
             db.session.commit()
+
+
+def test_el_globo_del_aspersor_dice_modelo_cuantos_y_turnos(app):
+    """Cada aspersor del trazado dice con QUÉ aspersor se contó (y a qué
+    presión sale su alcance), cuántos hay, cuántos por hectárea y cómo se
+    turnan. Reportado por un instalador: "el modelo de aspersor es más
+    grande… por hectárea son 9", y "Turno 3" suelto no se entendía (además
+    salía corrido en uno: el globo sumaba 1 a un turno ya contado desde 1).
+    """
+    from app.calculos.reparto import reparto_por_cultivo
+    from app.calculos.trazado import trazado_riego
+    from app.parcelas.models import Parcela
+
+    with app.app_context():
+        parcela = None
+        for p in (Parcela.query.filter(Parcela.deleted_at.is_(None))
+                  .order_by(Parcela.id.desc()).limit(200)):
+            reparto = reparto_por_cultivo(p)
+            if any(c.metodo_riego_clave == "aspersion" for c in reparto):
+                parcela = p
+                break
+        if parcela is None:
+            pytest.skip("hace falta una parcela con algún cultivo por aspersión")
+
+        truper = {"marca": "Truper", "modelo": "ASP-1BR", "alcance_m": 12.0,
+                  "presion_operacion_m": 28.12, "caudal_lph": 2700.0}
+        distribucion = {
+            "metodo": "mixto",
+            "partes": {
+                "goteo": {"metodo": "goteo", "separacion_cintas_m": 0.75,
+                          "caudal_cinta_lph_m": 3.33, "sectores": 2},
+                "aspersion": {"metodo": "aspersion", "marco_m": 14.4,
+                              "caudal_emisor_lph": 2700.0, "cumplen": [truper],
+                              "aspersores_por_turno": 3},
+            },
+            "caudal_bomba_m3h": 8.0,
+        }
+        salida = trazado_riego(parcela, reparto, "goteo", distribucion, 0.75)
+        aspersores = [f["properties"] for f in salida["features"]
+                      if f["properties"]["tipo"] == "aspersor"]
+        assert aspersores, "la parcela riega por aspersión: debe haber aspersores"
+        p0 = aspersores[0]
+        assert "Truper ASP-1BR: llega 12 m a 40 psi" in p0["modelos_texto"]
+        assert p0["aspersores_total"] == len(aspersores)
+        assert p0["por_hectarea"] and p0["por_hectarea"] > 0
+        assert p0["por_turno"] <= 3
+        total = salida["resumen"]["sectores"]
+        assert all(1 <= a["sector"] <= total for a in aspersores), (
+            "los turnos se cuentan desde 1 y no pasan del total")
+        assert all(a["turnos_total"] == total for a in aspersores)

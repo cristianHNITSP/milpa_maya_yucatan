@@ -6615,12 +6615,31 @@ const MapView = ({
         const detalleEmisor = (p) => {
             const r = [];
             if (p.tipo === 'aspersor') {
+                // Qué aspersor es y a qué presión sale su alcance: el mismo
+                // modelo llega más lejos con más presión, y sin decirlo se
+                // leía como "la app pone aspersores chicos" (reportado por un
+                // instalador). Viene del trazado (`modelos_texto`).
+                for (const m of String(p.modelos_texto ?? '').split('\n').filter(Boolean)) r.push(m);
                 const radio = Number(p.radio_mojado_m);
+                const marco = Number(p.marco_m);
                 if (radio > 0) {
                     r.push(`Moja ${radio.toFixed(1)} m alrededor`
-                        + (p.origen_radio === 'catalogo' ? ' (del catálogo)' : ' (estimado del marco)'));
+                        + (p.origen_radio === 'catalogo' ? '' : ' (estimado)'));
                 }
-                if (Number(p.marco_m) > 0) r.push(`Uno cada ${Number(p.marco_m).toFixed(1)} m`);
+                if (marco > 0) {
+                    const rango = Number(p.marco_min_m) > 0 && Number(p.marco_max_m) > 0
+                        ? ` (de ${Number(p.marco_min_m).toFixed(0)} a ${Number(p.marco_max_m).toFixed(0)} m según el modelo)` : '';
+                    r.push(`Uno cada ${marco.toFixed(1)} m${rango}: el chorro de uno alcanza al de al lado y no quedan huecos secos`);
+                }
+                if (Number(p.aspersores_total) > 0) {
+                    r.push(`${p.aspersores_total} aspersores en esta parte`
+                        + (Number(p.por_hectarea) > 0 ? `, unos ${Math.round(Number(p.por_hectarea))} por hectárea` : ''));
+                }
+                // Por qué no salen menos: con uno más grande irían menos, pero
+                // cada uno pide más agua y la bomba de esta zona no la da.
+                if (Number(p.por_hectarea) > 20) {
+                    r.push('Con aspersores más grandes (cañón) irían menos, pero cada uno pide más agua y una bomba mayor');
+                }
             }
             if (p.tipo === 'cinta' && Number(p.separacion_goteros_m) > 0) {
                 r.push(`Un gotero cada ${Math.round(Number(p.separacion_goteros_m) * 100)} cm`
@@ -6628,7 +6647,15 @@ const MapView = ({
                         : p.origen_separacion_goteros === 'preset' ? ' (elegido al trazar)' : ''));
             }
             if (p.cultivo) r.push(`Riega ${p.cultivo}`);
-            if (Number.isFinite(Number(p.sector)) && p.sector != null) r.push(`Turno ${Number(p.sector) + 1}`);
+            // El turno YA viene contado desde 1 (trazado.py): se le sumaba
+            // otro y el primero salía como "Turno 2". Y se explica: un
+            // "Turno 3" suelto no se entendía (reportado).
+            if (Number.isFinite(Number(p.sector)) && p.sector != null) {
+                const total = Number(p.turnos_total);
+                const deTotal = total > 0 ? ` de ${total}` : '';
+                const juntos = Number(p.por_turno) > 0 ? ` La bomba abre ${p.por_turno} a la vez` : ' La bomba no alcanza para todos a la vez';
+                r.push(`Turno ${Number(p.sector)}${deTotal}.${total > 1 ? `${juntos}; los demás esperan cerrados su turno.` : ''}`);
+            }
             return r;
         };
 
@@ -6693,6 +6720,10 @@ const MapView = ({
             if (detalle.length) {
                 const datos = document.createElement('ul');
                 datos.className = 'globo-pieza__datos';
+                // Tope según el ALTO DEL MAPA, no de la pantalla: en el mapa
+                // bajo del detalle de una parcela el globo largo se salía
+                // por abajo y se cortaba (medido). Desplaza por dentro.
+                datos.style.maxHeight = `${Math.max(96, Math.round(map.getContainer().clientHeight * 0.3))}px`;
                 for (const r of detalle) {
                     const li = document.createElement('li');
                     li.className = 'globo-pieza__dato';
