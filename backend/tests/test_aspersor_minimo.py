@@ -100,3 +100,24 @@ def test_la_cobertura_alcanza_para_toda_la_pieza():
         assert len(puntos) * MARCO * MARCO >= lado * lado
         for p in puntos:
             assert pieza.contains(p), "ninguno fuera del terreno"
+
+
+def test_un_lado_multiplo_del_marco_no_pide_una_fila_de_mas():
+    """60 m con marco de 12 son cinco columnas, aunque el paso a grados deje
+    el lado en 60.0003 m.
+
+    Los mecates miden múltiplos de 20 m y así salen de la base de datos: un
+    cuadro de 3 x 3 mecates daba 6 x 5 = 30 aspersores en vez de 25 (medido
+    en «el apra»). Pero un lado que se pasa de verdad —61 m— sí pide su fila,
+    o el borde se queda seco.
+    """
+    from app.calculos.trazado import metros_por_grado
+
+    m_lat, m_lng = metros_por_grado(LAT)
+
+    def rect(ancho_m, alto_m):
+        return Polygon([(0, 0), (ancho_m / m_lng, 0),
+                        (ancho_m / m_lng, alto_m / m_lat), (0, alto_m / m_lat)])
+
+    assert len(_puntos_de_aspersor(rect(60.0003, 60.0), 12.0, LAT)) == 25
+    assert len(_puntos_de_aspersor(rect(61.0, 60.0), 12.0, LAT)) == 30

@@ -179,7 +179,8 @@ def _escenarios():
     return ["neutro"] + sorted(set(ESCENARIOS) - {"neutro"})
 
 
-def calcular_zonas(parcela) -> dict:
+def calcular_zonas(parcela, ajustes: dict | None = None, escenarios: list | None = None,
+                   con_alternativa: bool = True) -> dict:
     """Cada zona, con los dos escenarios completos.
 
     Una zona sin mecates sembrados (`vacia`) o sin lo mínimo para calcular
@@ -214,13 +215,14 @@ def calcular_zonas(parcela) -> dict:
             zonas.append(fila)
             continue
         fila["area_ha"] = round(float(ctx["area_ha"]), 4)
-        for clave in _escenarios():
+        for clave in escenarios or _escenarios():
             fila["resultados"][clave] = calcular_escenario(
                 clave, municipio_id=ctx["municipio_id"], lat=ctx["lat"], lng=ctx["lng"],
                 kc=ctx["kc"], area_ha=ctx["area_ha"], tipo_riego=ctx["tipo_riego"],
                 fraccion_riego=ctx["fraccion_riego"], fecha_siembra=ctx["fecha_siembra"],
                 etapas_cultivo=ctx["etapas_cultivo"], de_parcela=ctx, reparto=reparto_z,
-                parcela_obj=parcela, zona=z,
+                parcela_obj=parcela, zona=z, ajustes=ajustes,
+                con_alternativa=con_alternativa,
             )
             detallar_equipo(fila["resultados"][clave])
             _detallar_goteo(fila["resultados"][clave], ctx)

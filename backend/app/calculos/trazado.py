@@ -41,6 +41,11 @@ from shapely.ops import unary_union
 
 from app import db
 
+# Lo que un lado puede pasarse de un múltiplo exacto del marco sin pedir otra
+# fila de aspersores: el ruido de convertir grados a metros (ver
+# `_puntos_de_aspersor`), no terreno que se quede sin agua.
+_HOLGURA_M = 0.05
+
 
 def metros_por_grado(lat: float) -> tuple[float, float]:
     """(metros por grado de latitud, de longitud) en este paralelo.
@@ -188,8 +193,13 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float,
         # Contando hacia abajo salía UN aspersor para 225 m² cuando su
         # cobertura son 144: la cuenta no cerraba y el mecate se regaba a
         # medias. Se reportó preguntando justamente eso, cuántos dan.
-        nx = max(1, math.ceil(ancho / paso_x))
-        ny = max(1, math.ceil(alto / paso_y))
+        #
+        # Con 5 cm de holgura: los mecates miden múltiplos de 20 m, y un lado
+        # de 60 m salía como 60.0003 por el paso a grados — `ceil` lo subía a
+        # SEIS columnas con marco de 12, una fila entera de más (30 aspersores
+        # donde caben 25) por menos de un milímetro.
+        nx = max(1, math.ceil(ancho / paso_x - _HOLGURA_M / marco_m))
+        ny = max(1, math.ceil(alto / paso_y - _HOLGURA_M / marco_m))
 
         # Repartidos por igual dentro de la pieza, con medio hueco en los
         # bordes: así el primero y el último riegan su franja entera en vez

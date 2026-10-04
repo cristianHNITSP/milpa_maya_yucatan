@@ -525,7 +525,7 @@ function aplicarPoiOsm(map, visible) {
 // esa línea no hacía nada y los íconos de POI de OSM nunca se apagaban al
 // cambiar de base — se quedaban encima de la vista satélite o del relieve.
 const CAPAS_CIUDAD3D = [
-    'ciudad3d-fondo', 'ciudad3d-mundo-mar', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
+    'ciudad3d-fondo', 'ciudad3d-mundo-tierra', 'ciudad3d-oceano', 'ciudad3d-humedal-wc',
     'ciudad3d-humedal-osm', 'ciudad3d-agua',
     // Cada capa de vía va partida por clase (utils/anchoVias.js::capasPorClase).
     ...idsPorClase(['ciudad3d-calles-tunel', 'ciudad3d-calles-filo', 'ciudad3d-calles',
@@ -871,8 +871,9 @@ const buildStyle = (
             'rotulos-estado': { type: 'geojson', data: rotulosEstadoActuales().lugares },
             'municipios-nombres': { type: 'geojson', data: rotulosEstadoActuales().municipios },
             'estados-nombres': { type: 'geojson', data: ESTADOS },
-            // El océano del mundo fuera de nuestra zona (ver 'mundo-mar').
-            'mundo-mar': { type: 'geojson', data: `${import.meta.env.BASE_URL}mundo-mar.geojson`, maxzoom: 8 },
+            // La tierra del mundo, para que de lejos nunca se vea vacío (ver
+            // 'fondo-mundo'). maxzoom 12: más cerca ya mandan las capas propias.
+            'mundo-tierra': { type: 'geojson', data: `${import.meta.env.BASE_URL}mundo-tierra.geojson`, maxzoom: 12 },
         },
         // Los íconos lejanos se sueltan con la cámara al ras: ver
         // utils/simbolosCercanos.js ("flotan en la nada").
@@ -923,18 +924,22 @@ const buildStyle = (
             },
             // ── El mundo de lejos, en todas las bases ──────────────────────
             //
-            // Reportado: inclinando la cámara hacia el Golfo o el Caribe, en
-            // Ciudad 3D y topográfico el horizonte se quedaba en el color de
-            // fondo — nuestro mar (31_oceano.pmtiles) solo cubre de 97° a 82°
-            // O y de 14.5° a 27° N. Fuera de ese rectángulo, el océano de
-            // Natural Earth a baja resolución (1:110 M, public/mundo-mar.geojson,
-            // generado con ese rectángulo de HUECO para no tocar nuestra costa
-            // detallada): de lejos la resolución no importa, solo que no se vea
-            // vacío. Aquí, DEBAJO de los rásters: es el respaldo si una tesela
-            // de satélite o topográfico no llega; Ciudad 3D lo pinta sobre su
-            // fondo (`ciudad3d-mundo-mar`).
-            { id: 'fondo-mundo', type: 'background', paint: { 'background-color': colors.ciudadFondo } },
-            { id: 'mundo-mar', type: 'fill', source: 'mundo-mar', paint: { 'fill-color': colors.ciudadAgua } },
+            // Reportado dos veces: inclinando la cámara hacia el Golfo o el
+            // Caribe el mar "desaparecía" y quedaba el color de fondo. Nuestro
+            // mar (31_oceano.pmtiles) cubre solo de 97° a 82° O y de 14.5° a
+            // 27° N, y además empieza en z6: mirando lejos, el mapa pide
+            // teselas de zoom más bajo y ahí no había nada.
+            //
+            // Al revés, entonces: el FONDO es agua en todas partes y la TIERRA
+            // se pinta (public/mundo-tierra.geojson): Yucatán con el límite de
+            // INEGI (costa exacta), el Golfo y el Caribe con Natural Earth
+            // 1:10 M y el resto del mundo a 1:110 M. Sin ninguna capa encima,
+            // se sigue viendo tierra y mar con su color, nunca el vacío; el mar
+            // propio, encima, afina la costa. Aquí van DEBAJO de los rásters
+            // (respaldo si una tesela de satélite o topográfico no llega);
+            // Ciudad 3D los repite sobre su fondo (`ciudad3d-mundo-tierra`).
+            { id: 'fondo-mundo', type: 'background', paint: { 'background-color': colors.ciudadAgua } },
+            { id: 'mundo-tierra', type: 'fill', source: 'mundo-tierra', paint: { 'fill-color': colors.ciudadFondo } },
             { id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: vis(BASE_LAYERS.SATELITE) } },
             { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: vis(BASE_LAYERS.TOPO) } },
             // "Suelo" de la base vectorial: al MISMO nivel que satélite/topo
@@ -950,9 +955,9 @@ const buildStyle = (
             // relieve/vegetación reales se sienten igual sin la foto: el
             // hillshade (ver más abajo) y el dosel siguen activos encima de
             // esta base también, sombreando y tiñendo el terreno vectorial.
-            { id: 'ciudad3d-fondo', type: 'background', paint: { 'background-color': colors.ciudadFondo }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
-            // El mar del mundo fuera de nuestro rectángulo (ver 'mundo-mar').
-            { id: 'ciudad3d-mundo-mar', type: 'fill', source: 'mundo-mar', paint: { 'fill-color': colors.ciudadAgua }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
+            // El fondo es AGUA y la tierra se pinta encima (ver 'fondo-mundo').
+            { id: 'ciudad3d-fondo', type: 'background', paint: { 'background-color': colors.ciudadAgua }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
+            { id: 'ciudad3d-mundo-tierra', type: 'fill', source: 'mundo-tierra', paint: { 'fill-color': colors.ciudadFondo }, layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) } },
             // 'ciudad3d-verde' (relleno de bosque/pastizal/parque/cultivo,
             // esquema OpenMapTiles 'landcover') se quitó junto con
             // OpenFreeMap — no se generó un dataset propio para eso en esta
@@ -6635,10 +6640,13 @@ const MapView = ({
                     r.push(`${p.aspersores_total} aspersores en esta parte`
                         + (Number(p.por_hectarea) > 0 ? `, unos ${Math.round(Number(p.por_hectarea))} por hectárea` : ''));
                 }
-                // Por qué no salen menos: con uno más grande irían menos, pero
-                // cada uno pide más agua y la bomba de esta zona no la da.
-                if (Number(p.por_hectarea) > 20) {
-                    r.push('Con aspersores más grandes (cañón) irían menos, pero cada uno pide más agua y una bomba mayor');
+                // La alternativa a más presión, solo cuando el cálculo la
+                // ofrece: los umbrales viven en `calculos.parametro` y los
+                // aplica el backend (desde_parcela.py::alternativa_aspersion).
+                if (p.usando_alta) {
+                    r.push('Esta zona riega a más presión: aspersores más separados y una bomba mayor (elegido en «Otra forma de regar»)');
+                } else if (Number(p.alternativa_piezas) > 0) {
+                    r.push(`A más presión irían ${p.alternativa_piezas} en toda la zona, pero cada uno pide más agua y una bomba mayor: compáralo en «Otra forma de regar»`);
                 }
             }
             if (p.tipo === 'cinta' && Number(p.separacion_goteros_m) > 0) {

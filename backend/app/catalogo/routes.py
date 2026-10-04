@@ -36,7 +36,7 @@ from app.catalogo.schemas import (
     BombaCreateSchema, BombaUpdateSchema,
     PanelSolarCreateSchema, PanelSolarUpdateSchema,
     ControladorCreateSchema, ControladorUpdateSchema,
-    TuberiaCreateSchema, TuberiaUpdateSchema,
+    TuberiaCreateSchema, TuberiaUpdateSchema, PuntoCurvaSchema,
     EnlaceCreateSchema, EnlaceUpdateSchema,
 )
 from app.common.audit import log_accion
@@ -807,6 +807,17 @@ def listar_tuberias_admin():
     return jsonify({"tuberias": _serializar("tuberia", filas), "meta": meta}), 200
 
 
+def _normalizar_curva(data: dict) -> None:
+    """La tabla de la ficha ya validada, como NÚMEROS y ordenada por presión.
+
+    `validate` acepta "40" como número pero no lo convierte, y lo que no se
+    convierte llega tal cual al JSONB: el motor compararía textos. Una tabla
+    vacía es lo mismo que no tenerla."""
+    if "curva_operacion" in data:
+        filas = PuntoCurvaSchema(many=True).load(data["curva_operacion"] or [])
+        data["curva_operacion"] = sorted(filas, key=lambda f: f["presion_m"]) or None
+
+
 @catalogo_bp.post("/tuberias")
 @jwt_required()
 @investigador_required
@@ -818,6 +829,7 @@ def crear_tuberia():
     if Tuberia.query.filter_by(modelo=data["modelo"]).first():
         return jsonify({"error": "Ya existe una tubería con ese modelo"}), 409
 
+    _normalizar_curva(data)
     tub = Tuberia(**data)
     db.session.add(tub)
     db.session.flush()
@@ -845,6 +857,7 @@ def editar_tuberia(tuberia_id: int):
         if Tuberia.query.filter_by(modelo=data["modelo"]).first():
             return jsonify({"error": "Ya existe una tubería con ese modelo"}), 409
 
+    _normalizar_curva(data)
     guardar_version("tuberia", tub, motivo="edicion",
                     usuario_id=int(get_jwt_identity()))
     antes = tub.to_dict()

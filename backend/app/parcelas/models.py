@@ -100,7 +100,41 @@ class Cultivo(db.Model):
             "dias_final": self.dias_final,
             "color": self.color,
             "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
+            "curva_kc": self.curva_kc(),
         }
+
+    def curva_kc(self) -> dict:
+        """La curva de Kc que usa el motor, para DIBUJARLA en la guía.
+
+        `puntos`: los vértices `[día desde la siembra, Kc]` de la curva de
+        FAO-56 (inicio, fin de la etapa inicial, de desarrollo, de la media
+        y del ciclo), evaluados con `engine.kc_del_dia` — la misma función
+        que dimensiona, así que lo que se ve es lo que se calcula.
+
+        Con la misma condición del motor (`brain.py`/`engine.py`): las
+        cuatro duraciones presentes y distintas de cero. Si falta alguna,
+        `puntos` es None y `falta` dice cuáles: el motor usa entonces el Kc
+        medio plano los doce meses, y eso tiene que verse, no pasar callado.
+        """
+        from app.calculos.desde_parcela import etapas_de
+        from app.calculos.engine import kc_del_dia
+
+        etapas = etapas_de(self)
+        if etapas is None:
+            return {"puntos": None, "falta": ["kc_medio"], "kc_plano": None}
+        duraciones = ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
+        falta = [k for k in duraciones if not etapas.get(k)]
+        if falta:
+            return {"puntos": None, "falta": falta, "kc_plano": etapas["kc_medio"]}
+        di, dd, dm, df = (int(etapas[k]) for k in duraciones)
+        args = (etapas["kc_inicial"], etapas["kc_medio"], etapas["kc_final"], di, dd, dm, df)
+        cortes = [0, di, di + dd, di + dd + dm]
+        puntos = [[d, round(kc_del_dia(d, *args), 4)] for d in cortes]
+        # El último vértice es el FIN del tramo final, que por definición
+        # llega a kc_final (al día siguiente ya no hay planta: Kc 0).
+        puntos.append([di + dd + dm + df, etapas["kc_final"]])
+        return {"puntos": puntos, "falta": [], "kc_plano": None,
+                "etapas": [di, dd, dm, df]}
 
     def __repr__(self):
         return f"<Cultivo {self.clave}>"
@@ -306,6 +340,11 @@ class Parcela(db.Model):
     # en el asistente), para que el bloque quede alineado con el mapa que
     # el agricultor está mirando.
     orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
+    # La zona eligió "Usar esta" en la tarjeta de aspersión a más presión:
+    # se dimensiona con el punto ALTO de la ficha de cada aspersor (y los
+    # `solo_alternativa`). Ver desde_parcela.py::calcular_escenario.
+    aspersion_alta = db.Column(db.Boolean, nullable=False, default=False,
+                               server_default="false")
     # ── El tendido de la conducción, tal como lo trazó la interfaz ───────
     #
     # `{"tramos": [[[lng, lat], ...], ...], "longitud_m", "codos", "bloques"}`.
@@ -453,6 +492,7 @@ class Parcela(db.Model):
             "orientacion_equipo_grados": (
                 float(self.orientacion_equipo_grados)
                 if self.orientacion_equipo_grados is not None else None),
+            "aspersion_alta": self.aspersion_alta,
             "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
@@ -502,6 +542,7 @@ class Parcela(db.Model):
             red_borrada_en=None,
             fila_bd=None,
             parcela_id=self.id,
+            aspersion_alta=self.aspersion_alta,
         )]
         for z in sorted(self.zonas_extra, key=lambda z: z.numero):
             zonas.append(ZonaVista(
@@ -511,6 +552,7 @@ class Parcela(db.Model):
                 red_borrada_en=z.red_borrada_en,
                 fila_bd=z,
                 parcela_id=self.id,
+                aspersion_alta=z.aspersion_alta,
             ))
         return zonas
 
@@ -558,7 +600,8 @@ class ZonaVista:
     `ParcelaZona` para las demás, por si hace falta escribir en ella."""
 
     def __init__(self, *, numero, punto_equipo, orientacion_equipo_grados,
-                red_conduccion, red_borrada_en, fila_bd, parcela_id=None):
+                red_conduccion, red_borrada_en, fila_bd, parcela_id=None,
+                aspersion_alta=False):
         self.numero = numero
         self.punto_equipo = punto_equipo
         self.orientacion_equipo_grados = orientacion_equipo_grados
@@ -566,6 +609,7 @@ class ZonaVista:
         self.red_borrada_en = red_borrada_en
         self.fila_bd = fila_bd
         self.parcela_id = parcela_id
+        self.aspersion_alta = bool(aspersion_alta)
 
     def _claves_propias(self) -> set[str] | None:
         """Las `clave_celda` que hoy son de esta zona. `None` sin parcela
@@ -619,6 +663,11 @@ class ZonaVista:
                 if self.orientacion_equipo_grados is not None else None),
             "red_conduccion": red,
             "red_borrada": self.red_borrada_en is not None,
+            # Solo cuando se eligió: esto entra en la huella de las propuestas
+            # guardadas (`por_zona.firma_de_instalacion`), y una clave nueva
+            # SIEMPRE presente las daría a todas por desactualizadas sin que
+            # nada hubiera cambiado.
+            **({"aspersion_alta": True} if self.aspersion_alta else {}),
         }
 
 
@@ -657,6 +706,11 @@ class ParcelaZona(db.Model):
     # sola en cuanto alguien pide "Volver a trazar la tubería" o mueve el
     # pozo de esta zona.
     red_borrada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Igual que `Parcela.aspersion_alta` (la zona 1): la zona eligió "Usar esta" en la tarjeta de aspersión a más presión:
+    # se dimensiona con el punto ALTO de la ficha de cada aspersor (y los
+    # `solo_alternativa`). Ver desde_parcela.py::calcular_escenario.
+    aspersion_alta = db.Column(db.Boolean, nullable=False, default=False,
+                               server_default="false")
     created_at = db.Column(
         db.DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),

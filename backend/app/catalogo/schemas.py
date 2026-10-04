@@ -246,6 +246,14 @@ class EnlaceUpdateSchema(Schema):
 # velocidad que se acepte. Ver catalogo/models.py::Tuberia.
 # ─────────────────────────────────────────────────────────────
 
+class PuntoCurvaSchema(Schema):
+    """Una fila de la tabla de la ficha de un aspersor (ver
+    catalogo/models.py::Tuberia.curva_operacion)."""
+    presion_m = fields.Float(required=True, validate=validate.Range(min=0.1, max=200))
+    alcance_m = fields.Float(required=True, validate=validate.Range(min=0, min_inclusive=False, max=200))
+    caudal_lph = fields.Float(required=True, validate=validate.Range(min=0, min_inclusive=False))
+
+
 class TuberiaCreateSchema(Schema):
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=200))
     # 'estructura' faltaba en esta lista (y en las dos de abajo) aunque la
@@ -272,6 +280,9 @@ class TuberiaCreateSchema(Schema):
     presion_operacion_m = fields.Float(allow_none=True, validate=validate.Range(min=0.1, max=200))
     # Fracción del diámetro mojado usada como separación (aspersores).
     traslape = fields.Float(allow_none=True, validate=validate.Range(min=0.3, max=1.0))
+    # La tabla de la ficha y si solo entra a la alternativa a más presión.
+    curva_operacion = fields.List(fields.Nested(PuntoCurvaSchema), allow_none=True)
+    solo_alternativa = fields.Bool()
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
@@ -316,6 +327,9 @@ class TuberiaUpdateSchema(Schema):
     presion_operacion_m = fields.Float(allow_none=True, validate=validate.Range(min=0.1, max=200))
     # Fracción del diámetro mojado usada como separación (aspersores).
     traslape = fields.Float(allow_none=True, validate=validate.Range(min=0.3, max=1.0))
+    # La tabla de la ficha y si solo entra a la alternativa a más presión.
+    curva_operacion = fields.List(fields.Nested(PuntoCurvaSchema), allow_none=True)
+    solo_alternativa = fields.Bool()
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)

@@ -1,0 +1,81 @@
+/* La tarjeta "Otra forma de regar" (OtraFormaDeRegar.jsx). Mismo lenguaje
+   que la tabla de la memoria de cálculo (MemoriaCalculo.css): filas finas,
+   números tabulares, sin franjas de acento. La columna en uso va en
+   negrita sobre la superficie hundida, no con un borde de color. */
+.otra-forma {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 8px 16px 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.otra-forma__cabeza {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.otra-forma__titulo {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.otra-forma__motivos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.otra-forma__scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.otra-forma__tabla {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.otra-forma__tabla th,
+.otra-forma__tabla td {
+    padding: 6px 8px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.otra-forma__tabla thead th {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.otra-forma__tabla tbody th {
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.otra-forma__tabla td {
+    color: var(--text-primary);
+}
+
+/* La columna de la forma con la que está calculada la zona ahora mismo:
+   en negrita y sobre la superficie hundida, sin borde de color. */
+.otra-forma__tabla .otra-forma__actual {
+    font-weight: 600;
+    color: var(--text-strong);
+    background: var(--surface-sunken);
+}
+
+.otra-forma__acciones {
+    display: flex;
+    justify-content: flex-end;
+}

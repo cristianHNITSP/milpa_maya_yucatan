@@ -76,6 +76,8 @@ import {
     CATEGORIAS,
 } from '../utils/dimensionamiento';
 import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
+import { actualizarZona } from '../utils/zonas';
+import OtraFormaDeRegar from './OtraFormaDeRegar';
 import useCalculoParcela from '../hooks/useCalculoParcela';
 import {
     claveDeDetalle, pedirDetalleZona, trazadoDelResumen, zonasConDatos,
@@ -993,6 +995,25 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const alGuardarEntrada = () => {
         setGuardado(false);
         calculo.recargar();
+    };
+
+    // "Usar esta" / "Volver a la de siempre" de la tarjeta Otra forma de
+    // regar: se guarda en la ZONA (la 1 es la parcela) y se recalcula,
+    // porque la elección cambia la bomba, los paneles y el costo. El botón
+    // dice "y recalcular": no es el guardar-que-calcula-solo que se quitó.
+    const [eligiendoForma, setEligiendoForma] = useState(false);
+    const elegirFormaDeRegar = async (alta) => {
+        setEligiendoForma(true);
+        try {
+            const idNumerico = Number(parcela.id.split('-')[1]);
+            if (zonaVista > 1) await actualizarZona(idNumerico, zonaVista, { aspersionAlta: alta });
+            else await actualizarParcelaTrazada(idNumerico, { aspersion_alta: alta });
+            await calcular();
+        } catch (err) {
+            avisoError(err, 'No se pudo cambiar la forma de regar.');
+        } finally {
+            setEligiendoForma(false);
+        }
     };
 
 
@@ -2467,6 +2488,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     </Rotulo>
                                 </Renglon>
                             ))}
+                            {/* La misma zona a más presión, cuando el cálculo
+                                la ofrece (umbrales en calculos.parametro). Sin
+                                `onEditar` (parcela que no se puede editar desde
+                                aquí) solo se enseña, sin botón. */}
+                            <OtraFormaDeRegar
+                                alternativa={detalleZona?.resultado?.alternativa_aspersion}
+                                zona={tieneVariasZonas ? zonaVista : null}
+                                eligiendo={eligiendoForma || calculando}
+                                onElegir={onEditar ? elegirFormaDeRegar : undefined}
+                            />
                             {/* Cuánto se puede creer el número de agua.
                                 Va junto al resto de los orígenes y no
                                 pegado al KPI: es una lectura sobre el

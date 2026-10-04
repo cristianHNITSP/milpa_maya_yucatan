@@ -110,6 +110,16 @@ class Tuberia(db.Model):
     # borde y necesita más encimado— así que es del producto, no del
     # sistema. Sin valor, manda el parámetro del escenario.
     traslape = db.Column(db.Numeric(4, 3), nullable=True)
+    # La tabla de la ficha: a más presión el aspersor llega más lejos y
+    # traga más agua. `[{presion_m, alcance_m, caudal_lph}, ...]`. Los tres
+    # campos de arriba siguen siendo el punto con el que se calcula siempre
+    # (el bajo, el más conservador); la tabla solo alimenta la alternativa
+    # de "a más presión" (calculos/tuberia.py::al_punto_alto).
+    curva_operacion = db.Column(JSONB, nullable=True)
+    # Solo entra al calcular la ALTERNATIVA a más presión (un cañón, por
+    # ejemplo): la propuesta de siempre no lo ve. Ver calculos/brain.py.
+    solo_alternativa = db.Column(db.Boolean, nullable=False, default=False,
+                                 server_default="false")
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
 
     proveedor = db.Column(db.String(200), nullable=True)
@@ -168,6 +178,7 @@ class Tuberia(db.Model):
                                     if self.presion_operacion_m is not None else None),
             "traslape": (float(self.traslape)
                          if self.traslape is not None else None),
+            "curva_operacion": self.curva_operacion,
             "precio_mxn": float(self.precio_mxn) if self.precio_mxn else None,
             "precio_por_metro_mxn": self.precio_por_metro(),
             # Derivado, no guardado. Viaja con la velocidad que lo produjo
@@ -186,6 +197,7 @@ class Tuberia(db.Model):
             "specs_verificadas_en": (self.specs_verificadas_en.isoformat()
                                      if self.specs_verificadas_en else None),
             "descontinuado": self.descontinuado,
+            "solo_alternativa": self.solo_alternativa,
         }
         base.update(resumen_enlaces("tuberia", self.id, self.precio_mxn, enlaces, candidatos_pendientes))
         return base

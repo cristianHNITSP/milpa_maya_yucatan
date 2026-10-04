@@ -17,14 +17,16 @@ export async function crearZona(parcelaId, puntoEquipo = null) {
     return parcela;
 }
 
-/** Mueve el pozo, fija la orientación o guarda la tubería trazada de una
- *  zona (2 en adelante — la 1 se edita con `actualizarParcelaTrazada`).
+/** Mueve el pozo, fija la orientación, elige la forma de regar por
+ *  aspersión (`aspersionAlta`) o guarda la tubería trazada de una zona (2
+ *  en adelante — la 1 se edita con `actualizarParcelaTrazada`).
  *  `redConduccion: null` con `redBorrada: true` es "el agricultor la
  *  borró a mano, no se vuelve a trazar sola". */
 export async function actualizarZona(parcelaId, numero, {
-    puntoEquipo, orientacion, redConduccion, redBorrada,
+    puntoEquipo, orientacion, redConduccion, redBorrada, aspersionAlta,
 } = {}) {
     const body = {};
+    if (aspersionAlta !== undefined) body.aspersion_alta = aspersionAlta;
     if (puntoEquipo !== undefined) body.punto_equipo = puntoEquipo;
     if (orientacion !== undefined) body.orientacion_equipo_grados = orientacion;
     if (redConduccion !== undefined) {

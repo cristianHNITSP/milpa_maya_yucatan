@@ -839,6 +839,19 @@ class AccesoriosPresetAdminView(_PresetAdminView):
                    "accesorios", "activo"]
 
 
+class ParametroFichaAdminView(_AccesoMixin, ModelView):
+    """La ficha de cada parámetro (nombre, tema, qué mueve, rango esperado)
+    que lee la Guía del panel. La `clave` es la de `calculos.parametro`: se
+    fija al crear y no se edita, por la misma razón que allá."""
+    can_create = True
+    can_delete = True
+    column_list = ["clave", "nombre", "grupo", "orden", "rango_min", "rango_max", "afecta"]
+    column_default_sort = ("orden", False)
+    form_columns = ["clave", "nombre", "grupo", "orden", "rango_min", "rango_max",
+                    "rango_fuente", "afecta", "efecto"]
+    form_edit_rules = form_columns[1:]
+
+
 class ParametroAdminView(_AccesoMixin, ModelView):
     """Los números con los que calcula el motor.
 
@@ -936,7 +949,7 @@ def init_admin_panel(app):
     from app.auth.models import Usuario, Rol
     from app.audit.models import Auditoria
     from app.calculos.models import ProyectoDimensionamiento
-    from app.calculos.modelos_parametro import ParametroIngenieria
+    from app.calculos.modelos_parametro import ParametroFicha, ParametroIngenieria
     from app.catalogo.models import (
         Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio,
         EnlaceProducto, VersionProducto, ProductoCandidato,
@@ -985,6 +998,7 @@ def init_admin_panel(app):
         AccesoriosPreset, db.session,
         name="Accesorios de la conducción", category="Agronomía"))
     admin.add_view(ParametroAdminView(ParametroIngenieria, db.session, name="Parámetros del cálculo", category="Agronomía"))
+    admin.add_view(ParametroFichaAdminView(ParametroFicha, db.session, name="Guía de parámetros", category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
     admin.add_view(ParcelaCultivoAdminView(ParcelaCultivo, db.session,
                                            name="Riego por cultivo",

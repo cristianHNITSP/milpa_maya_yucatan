@@ -96,6 +96,19 @@ import { punteroFino } from '../utils/puntero';
 import Pastilla from '../components/bits/Pastilla';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from '../components/bits/Seccion';
 import Boton from '../components/bits/Boton';
+import GuiaParametros from '../components/guia/GuiaParametros';
+import GuiaCultivos from '../components/guia/GuiaCultivos';
+import CurvaKc from '../components/guia/CurvaKc';
+import { valorLegible } from '../components/guia/formato';
+import ComparaParametro from '../components/guia/ComparaParametro';
+import ComparaCultivo from '../components/guia/ComparaCultivo';
+import { olvidarGuiaParametros } from '../components/guia/datosGuia';
+
+// La comparación que cada recurso enseña en su panel de edición.
+const VISTA_PREVIA = {
+    parametros: (ctx) => <ComparaParametro {...ctx} />,
+    cultivos: (ctx) => <ComparaCultivo {...ctx} />,
+};
 
 // Un icono POR RECURSO. Faltaban dos —`tuberias` y `parametros`—, y un
 // `<IonIcon icon={undefined}>` no falla ni avisa: deja un hueco donde
@@ -129,15 +142,26 @@ const pesosMxn = (n) => `$${Number(n).toLocaleString('es-MX', { maximumFractionD
 // presión. Enseñarles "Sin precio ni tiendas registradas" era ruido, y
 // además falso: no es que les falte el dato, es que no aplica.
 const ResumenAgronomico = ({ recurso, item }) => {
-    const partes = recurso === 'cultivos'
+    // Cultivo: la curva de Kc por etapas en chiquito y lo que el motor SÍ
+    // lee (Kc medio y el ciclo que suman sus etapas). `ciclo_dias` y la raíz
+    // ya no entran al cálculo (ver CAMPOS_CULTIVO) y enseñarlos aquí era
+    // fingir que pesan.
+    if (recurso === 'cultivos') {
+        const etapas = item.curva_kc?.etapas;
+        return (
+            <div className="chain" style={{ marginTop: 2, alignItems: 'center' }}>
+                <CurvaKc curva={item.curva_kc} mini />
+                <span className="chain__seg">{item.kc_medio != null ? `Kc medio ${item.kc_medio}` : 'sin Kc registrado'}</span>
+                <span className="chain__seg">
+                    {etapas ? `ciclo ${etapas.reduce((a, b) => a + b, 0)} días` : 'sin etapas: Kc plano todo el año'}
+                </span>
+            </div>
+        );
+    }
+    const partes = recurso === 'parametros'
         ? [
-            item.kc_medio != null ? `Kc ${item.kc_medio}` : 'sin Kc registrado',
-            item.ciclo_dias ? `ciclo ${item.ciclo_dias} días` : null,
-            item.profundidad_raiz_m ? `raíz ${item.profundidad_raiz_m} m` : null,
-        ]
-        : recurso === 'parametros'
-        ? [
-            `${item.valor}${item.unidad ? ` ${item.unidad}` : ''}`,
+            valorLegible(item.valor, item.unidad),
+            item.clave,
             item.fuente || 'sin fuente registrada',
         ]
         : [
@@ -424,6 +448,10 @@ const AdminResumenPage = () => {
     // recurso: un filtro de "aspersor" quedándose puesto al entrar a
     // Bombas dejaría esa lista vacía sin ninguna explicación a la vista.
     const [filtroMaterial, setFiltroMaterial] = useState('');
+    // Cultivos y Parámetros abren en su GUÍA (qué es cada número, con
+    // gráficas) y no en la lista de edición: un técnico que entra a leer
+    // veía claves y números sueltos que parecían puestos al azar.
+    const [vistaAgro, setVistaAgro] = useState('guia');
     const cambiarFiltroMaterial = (valor) => {
         setFiltroMaterial(valor);
         setPaginaCatalogo(1);
@@ -546,16 +574,21 @@ const AdminResumenPage = () => {
     // saltaba el aviso de descartar cambios que sí dan la X y "Cerrar" de
     // adentro del panel. Reportado tal cual.
     const panelesCatalogoRef = useRef(new Map());
+    // La fila abierta se recuerda con su RECURSO: los ids se repiten entre
+    // tablas (el parámetro 1 y el cultivo 1), y con el id solo, abrir un
+    // parámetro y pasar a Cultivos dejaba el cultivo 1 "abierto" y el clic en
+    // él lo cerraba en vez de abrirlo.
+    const claveFila = (id) => `${recursoActivo}:${id}`;
     const alternarItemCatalogo = (id) => {
-        if (itemsCatalogoAbiertos.has(id)) {
-            panelesCatalogoRef.current.get(id)?.cerrar();
+        if (itemsCatalogoAbiertos.has(claveFila(id))) {
+            panelesCatalogoRef.current.get(claveFila(id))?.cerrar();
             return;
         }
-        setItemsCatalogoAbiertos((prev) => new Set(prev).add(id));
+        setItemsCatalogoAbiertos((prev) => new Set(prev).add(claveFila(id)));
     };
     const cerrarItemCatalogo = (id) => setItemsCatalogoAbiertos((prev) => {
         const siguiente = new Set(prev);
-        siguiente.delete(id);
+        siguiente.delete(claveFila(id));
         return siguiente;
     });
     // Qué productos tienen desplegadas sus tiendas. Un Set y no un id solo:
@@ -848,6 +881,8 @@ const AdminResumenPage = () => {
     if (listaCatalogo && claveCatalogoVista !== claveCatalogo) setClaveCatalogoVista(claveCatalogo);
     const listaVista = listaCatalogo ?? (claveCatalogoVista ? catalogoCargado[claveCatalogoVista] ?? null : null);
     const recursoVisto = listaCatalogo ? recursoActivo : (claveCatalogoVista?.split('|')[0] ?? recursoActivo);
+    const conGuia = recursoVisto === 'parametros' || recursoVisto === 'cultivos';
+    const enGuia = conGuia && vistaAgro === 'guia';
     const esperandoCatalogo = !listaCatalogo && Boolean(listaVista);
     const catalogoItems = listaVista?.items ?? [];
     const metaCatalogo = listaVista?.meta ?? null;
@@ -945,6 +980,10 @@ const AdminResumenPage = () => {
     const guardarItemCatalogo = async (datos, item) => {
         if (item) await actualizarItemCatalogo(recursoActivo, item.id, datos);
         else await crearItemCatalogo(recursoActivo, datos);
+        // La guía y las vistas previas comparten una copia de los parámetros
+        // (components/guia/datosGuia.js): lo guardado tiene que ser lo próximo
+        // que lean.
+        olvidarGuiaParametros();
         cargarCatalogo();
         avisoOk(item ? 'Guardado.' : 'Creado.');
     };
@@ -1733,6 +1772,23 @@ const AdminResumenPage = () => {
                             server-side + paginado, no recortado en memoria:
                             `cambiarFiltroMaterial` vuelve a la página 1
                             porque el filtro cambia QUÉ hay, no dónde ir. */}
+                        {conGuia && (
+                            <Seccion>
+                                <Renglon lines="none">
+                                    <JellyRadio
+                                        etiqueta="Cómo ver esta sección"
+                                        barge={0}
+                                        value={vistaAgro}
+                                        onChange={setVistaAgro}
+                                        items={[
+                                            { value: 'guia', label: 'Guía' },
+                                            { value: 'editar', label: 'Editar valores' },
+                                        ]}
+                                    />
+                                </Renglon>
+                                {enGuia && (recursoVisto === 'parametros' ? <GuiaParametros /> : <GuiaCultivos />)}
+                            </Seccion>
+                        )}
                         {RECURSOS_CATALOGO[recursoVisto].filtroMaterial && (
                             <Seccion>
                                 <Renglon lines="none">
@@ -1752,7 +1808,7 @@ const AdminResumenPage = () => {
                             </Seccion>
                         )}
 
-                        <Cargado cargando={!listaVista} esqueleto={<SkeletonList
+                        {!enGuia && (<Cargado cargando={!listaVista} esqueleto={<SkeletonList
                                 title={RECURSOS_CATALOGO[recursoVisto].titulo}
                                 rows={4}
                                 seleccionable
@@ -2127,14 +2183,18 @@ const AdminResumenPage = () => {
                                         // que la animación de abrir/cerrar sí se vea.
                                         key={`cat-${recursoVisto}-${item.id}`}
                                         ref={(el) => {
-                                            if (el) panelesCatalogoRef.current.set(item.id, el);
-                                            else panelesCatalogoRef.current.delete(item.id);
+                                            if (el) panelesCatalogoRef.current.set(claveFila(item.id), el);
+                                            else panelesCatalogoRef.current.delete(claveFila(item.id));
                                         }}
-                                        abierto={itemsCatalogoAbiertos.has(item.id)}
+                                        abierto={itemsCatalogoAbiertos.has(claveFila(item.id))}
                                         tituloEditar={`Editar ${RECURSOS_CATALOGO[recursoVisto].tituloItem(item)}`}
                                         campos={RECURSOS_CATALOGO[recursoVisto].campos}
                                         item={item}
                                         recurso={recursoVisto}
+                                        // Al abrir un parámetro o un cultivo, lo
+                                        // guardado contra lo que se escribe, con
+                                        // gráfica (components/guia/Compara*.jsx).
+                                        vistaPrevia={VISTA_PREVIA[recursoVisto]}
                                         onGuardar={(datos) => guardarItemCatalogo(datos, item)}
                                         onCerrar={() => cerrarItemCatalogo(item.id)}
                                         onRestaurado={cargarCatalogo}
@@ -2147,7 +2207,7 @@ const AdminResumenPage = () => {
                                     etiqueta={RECURSOS_CATALOGO[recursoVisto].titulo.toLowerCase()}
                                 />
                             </Seccion>
-</Cargado>
+</Cargado>)}
                         </Filtrado>
                         {/* FUERA del IonList: ver el comentario largo sobre
                             `position: sticky` en MiParcelasPage.jsx. */}

@@ -1,3 +1,4 @@
+import { ETIQUETA_ESCENARIO } from '../../utils/escenarios';
 // Config de campos del catálogo por recurso — mismo espíritu que
 // perfil.data.js::ROLES: un solo lugar para agregar/quitar un campo del
 // formulario (CatalogoItemModal.jsx los recorre para pintarse), en vez de
@@ -195,6 +196,25 @@ export const CAMPOS_TUBERIA = [
         tipo: 'numero',
         ayuda: 'Fracción del diámetro mojado que se usa como separación entre aspersores. Sin valor, manda el parámetro del escenario.',
     },
+    // La tabla entera de la ficha de un aspersor. Los tres campos de arriba
+    // siguen siendo el punto con el que se calcula SIEMPRE (el bajo); esta
+    // tabla solo alimenta la alternativa a más presión (tarjeta "Otra forma
+    // de regar"). Ver backend/app/calculos/tuberia.py::al_punto_alto.
+    {
+        clave: 'curva_operacion', label: 'Tabla de la ficha de aspersores (presión, alcance, caudal)',
+        tipo: 'tabla',
+        columnas: [
+            { clave: 'presion_m', label: 'Presión (m.c.a.)' },
+            { clave: 'alcance_m', label: 'Alcance (m)' },
+            { clave: 'caudal_lph', label: 'Caudal (L/h)' },
+        ],
+        ayuda: 'Una fila por presión de la ficha. 1 psi = 0.7031 m. La de más presión es la que usa la alternativa "a más presión"; sin tabla, el aspersor no tiene alternativa.',
+    },
+    {
+        clave: 'solo_alternativa',
+        label: 'Solo para la alternativa a más presión (no entra en la propuesta de siempre)',
+        tipo: 'toggle',
+    },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
@@ -297,8 +317,9 @@ const CAMPOS_PARAMETRO = [
 // mismo motivo que la API responde 400 a cualquier otro
 // (backend/app/calculos/routes.py::crear_parametro): un texto libre podría
 // crear una fila que `cargar()` nunca va a consultar.
-// Espejo de las 15 claves que `app/calculos/parametros.py::cargar()` sí
-// reconoce (y de `_RESPALDO` ahí mismo) — cualquier otra clave se guarda
+// Espejo de las claves que el motor sí lee: las 15 de
+// `app/calculos/parametros.py::_RESPALDO` más las tres de la alternativa de
+// aspersión (sin respaldo a propósito: sin fila no se ofrece) — cualquier otra clave se guarda
 // pero el motor nunca la busca, así que la fila queda inerte sin que nada
 // lo avise. Antes esto era texto libre y el propio comentario del backend
 // ya advertía el riesgo ("un texto libre podría crear una fila que
@@ -322,6 +343,11 @@ const CLAVES_PARAMETRO = [
     { valor: 'abatimiento_pozo_m', label: 'Abatimiento del nivel del pozo al bombear (m)' },
     { valor: 'kp_cubeta', label: 'Kp de la cubeta evaporimétrica, para contrastar la ET0 calculada' },
     { valor: 'costo_montaje_por_panel_mxn', label: 'Costo de montaje por panel solar (MXN)' },
+    // Cuándo se ofrece "Otra forma de regar" (aspersión a más presión). Los
+    // lee backend/app/calculos/desde_parcela.py::motivos_alternativa.
+    { valor: 'alternativa_aspersion_turnos', label: 'Aspersión: con MÁS turnos que esto se ofrece regar a más presión' },
+    { valor: 'alternativa_aspersion_por_turno', label: 'Aspersión: si la bomba abre esto o MENOS a la vez, se ofrece regar a más presión' },
+    { valor: 'alternativa_aspersion_por_ha', label: 'Aspersión: con MÁS aspersores por hectárea que esto se ofrece regar a más presión' },
 ];
 
 const CAMPOS_PARAMETRO_ALTA = [
@@ -429,7 +455,10 @@ export const RECURSOS_CATALOGO = {
         // Solo aquí: el panel de ALTA pide clave/escenario/unidad además de
         // lo que ya pide editar — ver el comentario de CAMPOS_PARAMETRO_ALTA.
         camposAlta: CAMPOS_PARAMETRO_ALTA,
-        tituloItem: (p) => `${p.clave} · ${p.escenario}`,
+        // El nombre de su ficha (calculos.parametro_ficha) y el escenario como
+        // lo dice la app; la clave sigue a la vista en la fila, para quien la
+        // necesite. Antes: "abatimiento_pozo_m · estudio".
+        tituloItem: (p) => `${p.ficha?.nombre ?? p.clave} (${ETIQUETA_ESCENARIO[p.escenario] ?? p.escenario})`,
     },
 };
 

@@ -1553,6 +1553,13 @@ def actualizar_parcela(parcela_id: int):
             return error
         parcela.orientacion_equipo_grados = rumbo
 
+    # "Usar esta" / "Volver" en la tarjeta de aspersión a más presión de la
+    # zona 1. Booleano estricto: un "false" en texto sería verdadero.
+    if "aspersion_alta" in data:
+        if not isinstance(data["aspersion_alta"], bool):
+            return jsonify({"error": "aspersion_alta tiene que ser true o false"}), 400
+        parcela.aspersion_alta = data["aspersion_alta"]
+
     # El tendido de la conducción que trazó la interfaz. Se comprueba antes
     # de guardarlo —forma, largo y que no parta la siembra— porque de ese
     # número sale la pérdida de carga: ver `_validar_red_conduccion`.
@@ -1738,8 +1745,9 @@ def crear_zona(parcela_id: int):
 @gis_bp.patch("/parcelas/<int:parcela_id>/zonas/<int:numero>")
 @jwt_required()
 def actualizar_zona(parcela_id: int, numero: int):
-    """Mueve el pozo de esta zona, fija su orientación, guarda su tubería
-    trazada, o la borra a mano (`red_conduccion: null` con
+    """Mueve el pozo de esta zona, fija su orientación, elige su forma de
+    regar por aspersión (`aspersion_alta`), guarda su tubería trazada, o la
+    borra a mano (`red_conduccion: null` con
     `red_borrada: true` — el recálculo NO la vuelve a trazar sola hasta que
     se pida "Volver a trazar", pedido explícito).
 
@@ -1778,6 +1786,10 @@ def actualizar_zona(parcela_id: int, numero: int):
         if error_or:
             return error_or
         zona.orientacion_equipo_grados = orientacion
+    if "aspersion_alta" in data:
+        if not isinstance(data["aspersion_alta"], bool):
+            return jsonify({"error": "aspersion_alta tiene que ser true o false"}), 400
+        zona.aspersion_alta = data["aspersion_alta"]
     if "red_conduccion" in data:
         if data["red_conduccion"] is None:
             zona.red_conduccion = None

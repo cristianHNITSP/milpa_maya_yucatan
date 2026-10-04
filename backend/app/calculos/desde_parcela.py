@@ -762,7 +762,8 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
 def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
                        tipo_riego, fraccion_riego, fecha_siembra, etapas_cultivo,
                        de_parcela: dict, reparto, parcela_obj=None,
-                       zona=None) -> dict:
+                       zona=None, ajustes: dict | None = None,
+                       con_alternativa: bool = True) -> dict:
     """`dimensionar_proyecto()` para UN escenario, con el resto de los
     argumentos ya armados — el mismo bloque de kwargs que antes vivía
     escrito DOS VECES en `calculos/routes.py` (una para el escenario
@@ -780,23 +781,138 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
     """
     from app.calculos.brain import dimensionar_proyecto
 
-    return dimensionar_proyecto(
-        municipio_id=municipio_id, lat=lat, lng=lng, kc=kc, area_ha=area_ha,
-        tipo_riego=tipo_riego, escenario=escenario,
-        fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
-        etapas_cultivo=etapas_cultivo,
-        longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
-        origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
-        longitud_hidraulica_m=de_parcela.get("longitud_hidraulica_m"),
-        origen_longitud_hidraulica=de_parcela.get("origen_longitud_hidraulica"),
-        fraccion_mojada=de_parcela.get("fraccion_mojada"),
-        origen_fraccion_mojada=de_parcela.get("origen_fraccion_mojada"),
-        suelo=(de_parcela.get("_origen") or {}).get("suelo"),
-        diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
-        accesorios=de_parcela.get("accesorios"),
-        separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
-        reparto=reparto, parcela_obj=parcela_obj,
-        # Solo para el TRAZADO: que el dibujo salga de esta zona y no de la
-        # parcela entera. Ver `dimensionar_proyecto(zona=...)`.
-        zona=zona,
-    )
+    def calcular(aspersion_alta: bool) -> dict:
+        return dimensionar_proyecto(
+            municipio_id=municipio_id, lat=lat, lng=lng, kc=kc, area_ha=area_ha,
+            tipo_riego=tipo_riego, escenario=escenario,
+            fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
+            etapas_cultivo=etapas_cultivo,
+            longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
+            origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
+            longitud_hidraulica_m=de_parcela.get("longitud_hidraulica_m"),
+            origen_longitud_hidraulica=de_parcela.get("origen_longitud_hidraulica"),
+            fraccion_mojada=de_parcela.get("fraccion_mojada"),
+            origen_fraccion_mojada=de_parcela.get("origen_fraccion_mojada"),
+            suelo=(de_parcela.get("_origen") or {}).get("suelo"),
+            diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
+            accesorios=de_parcela.get("accesorios"),
+            separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+            reparto=reparto, parcela_obj=parcela_obj,
+            # Solo para el TRAZADO: que el dibujo salga de esta zona y no de la
+            # parcela entera. Ver `dimensionar_proyecto(zona=...)`.
+            zona=zona,
+            aspersion_alta=aspersion_alta,
+            ajustes=ajustes,
+        )
+
+    # La forma de regar que eligió la zona ("Usar esta" en la tarjeta de la
+    # alternativa). Sin zona, la de la parcela, que es la zona 1.
+    alta = bool(getattr(zona if zona is not None else parcela_obj, "aspersion_alta", False))
+    resultado = calcular(alta)
+    if not con_alternativa:
+        return resultado
+    try:
+        resultado["alternativa_aspersion"] = alternativa_aspersion(
+            resultado, calcular, alta, escenario, area_ha)
+    except Exception:
+        # La alternativa es una sugerencia: si falla, la propuesta sigue.
+        logger.exception("No se pudo calcular la alternativa de aspersión")
+        resultado["alternativa_aspersion"] = None
+    _avisar_en_el_mapa(resultado)
+    return resultado
+
+
+def _avisar_en_el_mapa(resultado: dict) -> None:
+    """Cada aspersor del trazado lleva lo que dice la tarjeta, para que su
+    globo hable de la alternativa solo cuando la hay — antes lo decía con
+    un umbral fijo escrito en el mapa, la hubiera o no."""
+    alt = resultado.get("alternativa_aspersion")
+    emisores = (resultado.get("trazado") or {}).get("emisores") or {}
+    for f in emisores.get("features") or []:
+        props = f.get("properties") or {}
+        if props.get("tipo") != "aspersor":
+            continue
+        props["usando_alta"] = bool(resultado.get("aspersion_alta"))
+        if alt and not alt["usando_alta"]:
+            props["alternativa_piezas"] = alt["otra"]["piezas"]
+
+
+def _parte_aspersion(distribucion: dict | None) -> tuple[dict | None, float | None]:
+    """La parte por aspersión de una distribución y su superficie (ha), sea
+    de un solo método o mixta. `(None, None)` si no hay aspersión."""
+    d = distribucion or {}
+    if d.get("metodo") == "aspersion":
+        return d, None
+    parte = (d.get("partes") or {}).get("aspersion")
+    return parte, (d.get("area_por_metodo_ha") or {}).get("aspersion")
+
+
+def _nombre_aspersor(a: dict) -> str:
+    """"Truper ASP-1BR" y no "Truper Aspersor agricola Truper ASP-1BR": la
+    marca solo si el modelo no la trae ya (igual que el globo del mapa)."""
+    marca, modelo = a.get("marca") or "", a.get("modelo") or ""
+    return modelo if marca and marca.lower() in modelo.lower() else f"{marca} {modelo}".strip()
+
+
+def resumen_aspersion(resultado: dict, area_ha: float | None) -> dict | None:
+    """Lo que hace falta para comparar dos formas de regar con aspersión:
+    cuántos aspersores, cuántos turnos, qué bomba y cuánto cuesta."""
+    parte, area_asp = _parte_aspersion(resultado.get("distribucion"))
+    if not parte or not parte.get("piezas"):
+        return None
+    area = area_asp or area_ha
+    hidraulica = resultado.get("hidraulica") or {}
+    propuesta = resultado.get("propuesta") or {}
+    piezas = int(parte["piezas"])
+    return {
+        "piezas": piezas,
+        "por_ha": round(piezas / float(area), 1) if area else None,
+        "turnos": parte.get("sectores"),
+        "por_turno": parte.get("aspersores_por_turno"),
+        "marco_m": parte.get("marco_m"),
+        "presion_emisor_m": (hidraulica.get("desglose_presion") or {}).get("emisor_m"),
+        "cdt_m": hidraulica.get("cdt_calculada_m"),
+        "caudal_m3h": hidraulica.get("caudal_diseno_m3h"),
+        "potencia_fv_kwp": propuesta.get("potencia_fv_kwp"),
+        "costo_total_mxn": propuesta.get("costo_total_mxn"),
+        "hay_bomba": bool((propuesta.get("cumplen") or {}).get("bombas")),
+        "modelos": [_nombre_aspersor(c) for c in parte.get("cumplen") or []],
+    }
+
+
+def motivos_alternativa(resumen: dict, parametros: dict) -> list[dict]:
+    """Qué umbral de `calculos.parametro` se pasó. Sin el parámetro en la
+    base, ese motivo no cuenta: no hay número escrito aquí que lo supla."""
+    motivos = []
+    for clave, campo, pasa in (
+            ("alternativa_aspersion_turnos", "turnos", lambda v, u: v > u),
+            ("alternativa_aspersion_por_turno", "por_turno", lambda v, u: v <= u),
+            ("alternativa_aspersion_por_ha", "por_ha", lambda v, u: v > u)):
+        umbral, valor = parametros.get(clave), resumen.get(campo)
+        if umbral is not None and valor is not None and pasa(float(valor), float(umbral)):
+            motivos.append({"motivo": campo, "valor": valor, "umbral": umbral})
+    return motivos
+
+
+def alternativa_aspersion(resultado: dict, calcular, alta: bool, escenario: str,
+                          area_ha: float | None) -> dict | None:
+    """La otra forma de regar por aspersión, para la tarjeta del resultado.
+
+    Con la de siempre: se ofrece a más presión solo si la zona pasa algún
+    umbral (ver `motivos_alternativa`) Y la alternativa pide menos
+    aspersores. Con la alternativa ya elegida: siempre se ofrece volver.
+    `calcular(aspersion_alta)` es el MISMO cálculo con la otra forma — la
+    bomba, los paneles y el costo salen de ahí, no de una regla de tres.
+    """
+    from app.calculos.parametros import cargar as cargar_parametros
+
+    actual = resumen_aspersion(resultado, area_ha)
+    if actual is None:
+        return None
+    motivos = [] if alta else motivos_alternativa(actual, cargar_parametros(escenario))
+    if not alta and not motivos:
+        return None
+    otra = resumen_aspersion(calcular(not alta), area_ha)
+    if otra is None or (not alta and otra["piezas"] >= actual["piezas"]):
+        return None
+    return {"usando_alta": alta, "motivos": motivos, "actual": actual, "otra": otra}

@@ -163,3 +163,26 @@
         justify-self: end;
     }
 }
+
+/* Un campo `tabla` (catalogoCampos.data.js): la tabla de la ficha de un
+   aspersor. Una columna por dato y una estrecha para quitar la fila; los
+   encabezados con el mismo tono que la etiqueta de los campos. */
+.campo--tabla {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+}
+
+.campo-tabla {
+    display: grid;
+    grid-template-columns: repeat(var(--columnas, 3), minmax(0, 1fr)) auto;
+    gap: 0.25rem 0.6rem;
+    align-items: center;
+    width: 100%;
+}
+
+.campo-tabla__cabeza {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}

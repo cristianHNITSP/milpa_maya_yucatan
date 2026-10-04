@@ -2129,14 +2129,22 @@ def listar_parametros():
         # edita sola. El agrupado de abajo es para LEER —de un parámetro lo
         # que se quiere ver es en qué se diferencian los dos escenarios— y
         # no sirve para editar porque no tiene un id por fila.
+        # La ficha de cada clave (nombre, tema, qué mueve, rango esperado):
+        # lo que necesita quien LEE el parámetro sin conocer el motor. Ver
+        # `ParametroFicha`. Sin ficha, `None`: la pantalla cae a la clave.
+        from app.calculos.modelos_parametro import ParametroFicha
+        fichas = {f.clave: f.to_dict() for f in ParametroFicha.query.all()}
+
         if request.args.get("plano") == "1":
-            return jsonify({"parametros": [f.to_dict() for f in filas]}), 200
+            return jsonify({"parametros": [{**f.to_dict(), "ficha": fichas.get(f.clave)}
+                                           for f in filas]}), 200
 
         agrupados: dict[str, dict] = {}
         for f in filas:
             entrada = agrupados.setdefault(f.clave, {
                 "clave": f.clave, "unidad": f.unidad,
                 "descripcion": f.descripcion, "fuente": f.fuente,
+                "ficha": fichas.get(f.clave),
                 "escenarios": {},
             })
             entrada["escenarios"][f.escenario] = {
@@ -2145,7 +2153,16 @@ def listar_parametros():
                 "actualizado_en": (f.actualizado_en.isoformat()
                                    if f.actualizado_en else None),
             }
-        return jsonify({"parametros": list(agrupados.values())}), 200
+        # Lo que el motor DERIVA de varios parámetros a la vez, calculado con
+        # las mismas funciones que usa al dimensionar — la guía no repite
+        # las fórmulas.
+        from app.calculos.parametros import cargar, eficiencia_panel
+        derivados = {"eficiencia_panel": {}, "eficiencia_bombeo": {}}
+        for esc in ESCENARIOS:
+            p = cargar(esc)
+            derivados["eficiencia_panel"][esc] = round(eficiencia_panel(p), 6)
+            derivados["eficiencia_bombeo"][esc] = round(p["eta_bomba"] * p["eta_transporte"], 6)
+        return jsonify({"parametros": list(agrupados.values()), "derivados": derivados}), 200
     except Exception:
         return safe_500("listar_parametros")
 
@@ -2254,6 +2271,94 @@ def editar_parametro(parametro_id: int):
     )
     db.session.commit()
     return jsonify({"parametro": parametro.to_dict()}), 200
+
+
+def _resumen_simulacion(calculo: dict, escenario: str) -> dict | None:
+    """Lo que un técnico quiere comparar de una parcela entera: agua del mes
+    crítico, paneles y costo (sumados por zona) y la carga de la bomba más
+    exigente."""
+    zonas = [r for r in ((z.get("resultados") or {}).get(escenario) for z in calculo["zonas"]) if r]
+    if not zonas:
+        return None
+
+    def suma(sacar):
+        vals = [v for v in (sacar(r) for r in zonas) if v is not None]
+        return round(sum(vals), 3) if vals else None
+
+    return {
+        "zonas": len(zonas),
+        "agua_m3_dia": suma(lambda r: (r.get("ingenieria") or {}).get("demanda_max_m3_dia")),
+        "potencia_fv_kwp": suma(lambda r: (r.get("propuesta") or {}).get("potencia_fv_kwp")),
+        "cdt_m": max((r["hidraulica"]["cdt_calculada_m"] for r in zonas if r.get("hidraulica")), default=None),
+        "costo_total_mxn": suma(lambda r: (r.get("propuesta") or {}).get("costo_total_mxn")),
+    }
+
+
+@calculos_bp.post("/parametros/simular")
+@jwt_required()
+@investigador_required
+def simular_parametro():
+    """"Así cambiaría tu parcela": la misma parcela calculada con el valor de
+    siempre y con el que se está escribiendo, SIN guardar nada.
+
+    Es la vista previa del panel de edición: antes de cambiar un parámetro
+    que mueve la propuesta de todos, quien lo edita ve qué le hace a una
+    parcela real (agua, paneles, carga de la bomba, costo). El valor nuevo
+    entra como `ajustes` de `dimensionar_proyecto`; la base no se toca.
+
+    Cuerpo: `{clave, escenario, valor, parcela_id?}`. Sin `parcela_id`, la
+    parcela propia más reciente que tenga algo sembrado.
+    """
+    from app.calculos.por_zona import calcular_zonas
+    from app.calculos.reparto import reparto_por_cultivo
+
+    datos = request.get_json(silent=True) or {}
+    clave = (datos.get("clave") or "").strip()
+    escenario = datos.get("escenario")
+    if escenario not in ESCENARIOS:
+        return jsonify({"error": f"El escenario tiene que ser uno de: {', '.join(ESCENARIOS)}"}), 400
+    fila = ParametroIngenieria.query.filter_by(clave=clave, escenario=escenario).first()
+    if fila is None:
+        return jsonify({"error": "Ese parámetro no existe"}), 404
+    try:
+        valor = float(datos.get("valor"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "El valor tiene que ser un número"}), 400
+    # Las mismas cotas que al guardar (ver `editar_parametro`).
+    if fila.unidad == "fracción" and not (0.0 <= valor <= 1.0):
+        return jsonify({"error": f"'{clave}' es una fracción: tiene que ir entre 0 y 1"}), 400
+    if fila.unidad == "m" and not (0.0 <= valor <= 500.0):
+        return jsonify({"error": "Una carga en metros va entre 0 y 500"}), 400
+
+    if datos.get("parcela_id") is not None:
+        try:
+            parcela, error = _parcela_propia(int(datos["parcela_id"]))
+        except (TypeError, ValueError):
+            return jsonify({"error": "parcela_id no es válido"}), 400
+        if error:
+            return error
+    else:
+        parcela = next((p for p in Parcela.query.filter(
+            Parcela.usuario_id == int(get_jwt_identity()), Parcela.deleted_at.is_(None))
+            .order_by(Parcela.updated_at.desc()).limit(20) if reparto_por_cultivo(p)), None)
+        if parcela is None:
+            return jsonify({"error": "Para ver el efecto en una parcela, traza y siembra una primero.",
+                            "codigo": "sin_parcela"}), 404
+
+    try:
+        antes = _resumen_simulacion(calcular_zonas(
+            parcela, escenarios=[escenario], con_alternativa=False), escenario)
+        nuevo = _resumen_simulacion(calcular_zonas(
+            parcela, ajustes={clave: valor}, escenarios=[escenario], con_alternativa=False), escenario)
+    except ValueError as exc:
+        return jsonify({"error": str(exc), "codigo": "no_calculable"}), 422
+    if antes is None or nuevo is None:
+        return jsonify({"error": "Esa parcela no tiene zonas que se puedan calcular todavía.",
+                        "codigo": "no_calculable"}), 422
+    return jsonify({"parcela": {"id": parcela.id, "nombre": parcela.nombre},
+                    "escenario": escenario, "clave": clave,
+                    "valor_actual": float(fila.valor), "valor_nuevo": valor,
+                    "antes": antes, "nuevo": nuevo}), 200
 
 
 def _eliminar_parametro(parametro_id: int, *, actor_id: int) -> None:

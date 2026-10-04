@@ -335,6 +335,24 @@ def _aspersores_disponibles(componentes: list[dict]) -> list[dict]:
             and not c.get("descontinuado") and c.get("alcance_m")]
 
 
+def al_punto_alto(aspersor: dict) -> dict:
+    """El mismo aspersor trabajando a la presión MÁS ALTA de su ficha.
+
+    El catálogo calcula con el punto bajo (el de menos energía). A más
+    presión la pieza llega más lejos —menos aspersores por hectárea— pero
+    traga más agua y pide más bomba. Esto da la variante para comparar; el
+    cálculo de siempre no la usa. Sin tabla en la ficha, devuelve el mismo.
+    """
+    curva = aspersor.get("curva_operacion") or []
+    if not curva:
+        return aspersor
+    # `float`: la tabla también se puede escribir desde el admin de Flask,
+    # que no pasa por la normalización de catalogo/routes.py.
+    alto = max(curva, key=lambda f: float(f["presion_m"]))
+    return {**aspersor, "presion_operacion_m": float(alto["presion_m"]),
+            "alcance_m": float(alto["alcance_m"]), "caudal_lph": float(alto["caudal_lph"])}
+
+
 def caudal_minimo_de_turno(componentes: list[dict],
                            metodos: list[str]) -> float | None:
     """El caudal por debajo del cual un turno de riego no puede funcionar.

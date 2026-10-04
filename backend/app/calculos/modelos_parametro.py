@@ -209,6 +209,47 @@ class ParametroIngenieria(db.Model):
         return f"<ParametroIngenieria {self.clave}/{self.escenario}={self.valor}>"
 
 
+class ParametroFicha(db.Model):
+    """Lo que explica un parámetro y NO depende del escenario: su nombre para
+    una persona, de qué tema es, qué mueve si sube y qué rango se espera.
+
+    Una fila por clave (los valores siguen en `ParametroIngenieria`, uno por
+    escenario). El rango solo existe donde la fuente lo da: sin él, la guía
+    del panel no dibuja banda en vez de inventarla. Ver la migración
+    b7d3f1a9c2e4.
+    """
+
+    __tablename__ = "parametro_ficha"
+    __table_args__ = (
+        db.CheckConstraint("rango_min IS NULL OR rango_max IS NULL OR rango_min <= rango_max",
+                           name="ck_parametro_ficha_rango"),
+        {"schema": "calculos"},
+    )
+
+    clave = db.Column(db.String(40), primary_key=True)
+    nombre = db.Column(db.String(80), nullable=False)
+    grupo = db.Column(db.String(40), nullable=False)
+    orden = db.Column(db.SmallInteger, nullable=False, default=0, server_default="0")
+    rango_min = db.Column(db.Numeric(10, 4), nullable=True)
+    rango_max = db.Column(db.Numeric(10, 4), nullable=True)
+    rango_fuente = db.Column(db.Text, nullable=True)
+    afecta = db.Column(db.String(60), nullable=True)
+    efecto = db.Column(db.Text, nullable=True)
+
+    def to_dict(self) -> dict:
+        def num(v):
+            return float(v) if v is not None else None
+        return {
+            "clave": self.clave, "nombre": self.nombre, "grupo": self.grupo,
+            "orden": self.orden, "rango_min": num(self.rango_min),
+            "rango_max": num(self.rango_max), "rango_fuente": self.rango_fuente,
+            "afecta": self.afecta, "efecto": self.efecto,
+        }
+
+    def __repr__(self):
+        return f"<ParametroFicha {self.clave}>"
+
+
 class AccesorioK(db.Model):
     """Factor de pérdida local por accesorio: hl = K·v²/(2g).
 

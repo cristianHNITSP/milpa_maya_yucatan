@@ -15,6 +15,25 @@ import Boton from './bits/Boton';
 // Cómo se llegó a archivar cada versión, en palabras. 'restauracion' es el
 // estado que había JUSTO ANTES de restaurar otra — se guarda para que
 // restaurar por error tampoco sea definitivo.
+// Para comparar valores del formulario: una `tabla` es una lista de filas, y
+// `String()` de dos listas distintas da el mismo "[object Object]".
+const comoTexto = (v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
+
+// Las filas de una `tabla` con TODAS sus columnas como número; las vacías
+// del todo se descartan. `null` si alguna quedó a medias o no es número.
+function filasNumericas(filas, columnas) {
+    const salida = [];
+    for (const fila of filas ?? []) {
+        const vacias = columnas.filter((c) => fila?.[c.clave] === '' || fila?.[c.clave] == null);
+        if (vacias.length === columnas.length) continue;
+        if (vacias.length) return null;
+        const numeros = Object.fromEntries(columnas.map((c) => [c.clave, Number(fila[c.clave])]));
+        if (Object.values(numeros).some((v) => !Number.isFinite(v))) return null;
+        salida.push(numeros);
+    }
+    return salida;
+}
+
 const MOTIVO_VERSION = {
     edicion: 'antes de editar',
     baja: 'al dar de baja',
@@ -51,6 +70,11 @@ const MOTIVO_VERSION = {
  */
 const CatalogoItemPanel = forwardRef(({
     abierto, titulo, tituloEditar, campos, item, prefill, recurso, onGuardar, onCerrar, onRestaurado,
+    // `({ item, form, editando, cambiar }) => nodo`: lo que se enseña arriba
+    // de los campos al editar un ítem que ya existe — la comparación de lo
+    // guardado contra lo que se escribe (AdminResumenPage: parámetros y
+    // cultivos). `cambiar(clave, valor)` escribe en el formulario.
+    vistaPrevia = null,
     // Texto del botón de acción (por defecto "Guardar"). CandidatosPanel lo
     // pasa como "Aprobar" en "Revisar y aprobar": ahí el clic no guarda un
     // borrador, aprueba el candidato — el verbo tiene que decir eso.
@@ -84,7 +108,8 @@ const CatalogoItemPanel = forwardRef(({
         const base = {};
         for (const { clave, tipo } of campos) {
             const valor = item ? item[clave] : prefill?.[clave];
-            base[clave] = tipo === 'toggle' ? (valor ?? false) : (valor ?? '');
+            base[clave] = tipo === 'toggle' ? (valor ?? false)
+                : tipo === 'tabla' ? (valor ?? []) : (valor ?? '');
         }
         return base;
     }, [campos, item, prefill]);
@@ -96,7 +121,7 @@ const CatalogoItemPanel = forwardRef(({
     // existen enseña a la gente a descartar el aviso sin leerlo — y entonces
     // no sirve el día que sí hay algo que perder.
     const hayCambios = useMemo(
-        () => campos.some(({ clave }) => String(form[clave] ?? '') !== String(inicial[clave] ?? '')),
+        () => campos.some(({ clave }) => comoTexto(form[clave]) !== comoTexto(inicial[clave])),
         [campos, form, inicial],
     );
 
@@ -107,7 +132,7 @@ const CatalogoItemPanel = forwardRef(({
     // que yo quiera".
     const hayCambiosSiempreEditable = useMemo(
         () => campos.some(({ clave, siempreEditable }) =>
-            siempreEditable && String(form[clave] ?? '') !== String(inicial[clave] ?? '')),
+            siempreEditable && comoTexto(form[clave]) !== comoTexto(inicial[clave])),
         [campos, form, inicial],
     );
 
@@ -208,6 +233,15 @@ const CatalogoItemPanel = forwardRef(({
         });
     };
     const setToggle = (clave) => (e) => setForm((f) => ({ ...f, [clave]: e.detail.checked }));
+    // Una celda de una `tabla`, añadir una fila vacía o quitar una.
+    const setCelda = (clave, i, col) => (e) => setForm((f) => ({
+        ...f,
+        [clave]: (f[clave] ?? []).map((fila, j) => (j === i ? { ...fila, [col]: e.detail.value } : fila)),
+    }));
+    const anadirFila = (clave) => setForm((f) => ({ ...f, [clave]: [...(f[clave] ?? []), {}] }));
+    const quitarFila = (clave, i) => setForm((f) => ({
+        ...f, [clave]: (f[clave] ?? []).filter((_, j) => j !== i),
+    }));
 
     const requeridosVacios = campos
         .filter((c) => c.requerido)
@@ -218,9 +252,16 @@ const CatalogoItemPanel = forwardRef(({
         // Los numéricos vacíos van como `null`, no como cadena vacía: el backend
         // los declara `allow_none=True` y no acepta ''.
         const datos = {};
-        for (const { clave, tipo } of campos) {
+        for (const { clave, tipo, columnas, label } of campos) {
             const valor = form[clave];
-            if (tipo === 'numero') {
+            if (tipo === 'tabla') {
+                const filas = filasNumericas(valor, columnas);
+                if (filas === null) {
+                    setError(`${label}: completa cada fila con números o bórrala`);
+                    return;
+                }
+                datos[clave] = filas.length ? filas : null;
+            } else if (tipo === 'numero') {
                 datos[clave] = valor === '' || valor === null || valor === undefined ? null : Number(valor);
             } else if (tipo === 'toggle') {
                 datos[clave] = Boolean(valor);
@@ -257,7 +298,7 @@ const CatalogoItemPanel = forwardRef(({
         }
     };
 
-    const campo = ({ clave, label, tipo, opciones, requerido, ayuda, placeholder, siempreEditable }) => {
+    const campo = ({ clave, label, tipo, opciones, requerido, ayuda, placeholder, siempreEditable, columnas }) => {
         const etiqueta = (
             <span className="campo__etiqueta">
                 {label}{requerido && <span className="campo__req" aria-hidden="true"> *</span>}
@@ -274,6 +315,43 @@ const CatalogoItemPanel = forwardRef(({
                     <SquishSwitch checked={Boolean(form[clave])} disabled={soloLectura} onIonChange={setToggle(clave)}>
                         {label}
                     </SquishSwitch>
+                </div>
+            );
+        }
+
+        if (tipo === 'tabla') {
+            // Varias entradas: <div> y no <label>, que solo puede envolver una.
+            const filas = form[clave] ?? [];
+            return (
+                <div className="campo campo--ancho campo--tabla" key={clave} role="group" aria-label={label}>
+                    {etiqueta}
+                    {filas.length === 0 && soloLectura && <Nota>Sin datos.</Nota>}
+                    {filas.length > 0 && (
+                        <div className="campo-tabla" style={{ '--columnas': columnas.length }}>
+                            {columnas.map((c) => (
+                                <span key={c.clave} className="campo-tabla__cabeza">{c.label}</span>
+                            ))}
+                            <span aria-hidden="true" />
+                            {filas.map((fila, i) => [
+                                ...columnas.map((c) => (
+                                    <InputNumero
+                                        key={`${i}-${c.clave}`}
+                                        aria-label={`${c.label}, fila ${i + 1}`}
+                                        disabled={soloLectura}
+                                        value={fila?.[c.clave] ?? ''}
+                                        onIonInput={setCelda(clave, i, c.clave)}
+                                    />
+                                )),
+                                <Boton key={`${i}-quitar`} variante="claro" tam="sm" icono={closeOutline}
+                                    disabled={soloLectura} onClick={() => quitarFila(clave, i)}
+                                    aria-label={`Quitar la fila ${i + 1}`} />,
+                            ])}
+                        </div>
+                    )}
+                    {!soloLectura && (
+                        <Boton variante="claro" tam="sm" onClick={() => anadirFila(clave)}>Añadir fila</Boton>
+                    )}
+                    {ayuda && <Nota className="campo__ayuda">{ayuda}</Nota>}
                 </div>
             );
         }
@@ -351,6 +429,15 @@ const CatalogoItemPanel = forwardRef(({
                             </p>
                             <Boton variante="claro" tam="sm" icono={closeOutline} className="sin-medallon" aria-label="Cerrar el formulario" onClick={cerrarConAviso} />
                         </header>
+
+                        {/* Solo ABIERTO: el panel vive montado bajo cada fila, y
+                            con la vista previa siempre puesta serían decenas de
+                            gráficas ocultas. Montarla al abrir hace además que
+                            entre animada mientras el panel se despliega. */}
+                        {vistaPrevia && item && abierto && vistaPrevia({
+                            item, form, editando: !soloLectura,
+                            cambiar: (clave, valor) => setForm((f) => ({ ...f, [clave]: valor })),
+                        })}
 
                         <div className={`panel-edicion__campos panel-catalogo__campos${soloLectura ? ' panel-edicion__campos--lectura' : ''}`}>
                             {campos.map(campo)}

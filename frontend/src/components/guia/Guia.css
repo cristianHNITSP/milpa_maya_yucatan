@@ -1,0 +1,469 @@
+/* Las guías de Agronomía (GuiaParametros.jsx, GuiaCultivos.jsx, CurvaKc.jsx).
+ *
+ * Todo el color estructural sale de los tokens, como en graficas/Graficas.css:
+ * claro, oscuro y alto contraste sin reglas duplicadas. Lo único literal es el
+ * color de cada serie (escenario o curva), que llega por `style` desde
+ * graficas/paleta.js porque esa paleta está validada para daltonismo. */
+
+.guia {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 4px 16px 16px;
+}
+
+.guia__leyenda {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.guia__grupo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.guia__grupo-titulo {
+    margin: 6px 0 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+
+.guia__dato {
+    color: var(--text-primary);
+}
+
+.guia__tarjetas {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+}
+
+.guia__tarjetas--anchas {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+
+/* ── Una tarjeta ────────────────────────────────────────────────────────── */
+
+.guia-tarjeta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.guia-tarjeta header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    width: 100%;
+}
+
+.guia-tarjeta__nombre {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.guia-tarjeta__clave {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    color: var(--text-muted);
+}
+
+.guia-tarjeta__valores {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-tarjeta__valores strong {
+    color: var(--text-strong);
+}
+
+.guia-tarjeta__efecto {
+    display: flex;
+    gap: 6px;
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--text-primary);
+}
+
+.guia-tarjeta__efecto ion-icon {
+    flex: none;
+    margin-top: 2px;
+    color: var(--text-secondary);
+}
+
+.guia-tarjeta__mas {
+    width: 100%;
+    font-size: 0.8125rem;
+}
+
+.guia-tarjeta__mas summary {
+    cursor: pointer;
+    color: var(--ion-color-primary);
+}
+
+.guia-valor {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.guia-valor__punto {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.guia-valor__banda {
+    width: 18px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--tint-success);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint-success-fg) 45%, transparent);
+}
+
+/* ── Mini gráfica de rango ─────────────────────────────────────────────── */
+
+.guia-rango {
+    width: 100%;
+    max-width: 320px;
+    height: auto;
+    overflow: visible;
+}
+
+.guia-rango__eje {
+    stroke: var(--border);
+    stroke-width: 1;
+}
+
+/* El tinte solo se pierde contra la tarjeta en tema claro: el borde, en el
+   tono de texto de ese mismo tinte, la hace visible sin otro color. */
+.guia-rango__banda {
+    fill: var(--tint-success);
+    stroke: var(--tint-success-fg);
+    stroke-opacity: 0.45;
+}
+
+.guia-rango__punto {
+    stroke: var(--surface-raised);
+    stroke-width: 2;
+}
+
+.guia-rango__texto {
+    font-size: 10px;
+    fill: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-rango__texto--valor {
+    fill: var(--text-secondary);
+}
+
+/* ── Cascada del panel ─────────────────────────────────────────────────── */
+
+.guia-cascada {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.guia-cascada figcaption {
+    margin-bottom: 8px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.guia-cascada__fila {
+    display: grid;
+    grid-template-columns: minmax(96px, 1fr) 1fr 1fr;
+    gap: 10px;
+    align-items: center;
+    padding: 3px 0;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-cascada__fila--cabeza {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.guia-cascada__fila--total {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-light);
+    color: var(--text-strong);
+}
+
+.guia-cascada__celda {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Ancho fijo: si el texto decide cuánto mide la barra, 87.3 % salía más
+   corta que 78.6 % en móvil, y la gráfica mentía. */
+.guia-cascada__pct {
+    flex: none;
+    width: 3.6em;
+    text-align: right;
+}
+
+.guia-cascada__barra {
+    flex: 1;
+    min-width: 24px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    overflow: hidden;
+}
+
+.guia-cascada__barra > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+}
+
+/* ── Curva de Kc ───────────────────────────────────────────────────────── */
+
+.curva-kc {
+    width: 100%;
+    max-width: 360px;
+    height: auto;
+    overflow: visible;
+}
+
+.curva-kc--mini {
+    width: 96px;
+    height: 26px;
+    vertical-align: middle;
+}
+
+.curva-kc__etapa {
+    fill: var(--surface-sunken);
+}
+
+.curva-kc__rejilla {
+    stroke: var(--border-light);
+    stroke-width: 1;
+}
+
+.curva-kc__rotulo {
+    font-size: 10px;
+    fill: var(--text-muted);
+}
+
+.curva-kc__rotulo--dias {
+    fill: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.curva-kc__valor {
+    font-size: 11px;
+    font-weight: 600;
+    fill: var(--text-strong);
+    font-variant-numeric: tabular-nums;
+}
+
+/* En pantallas angostas el nombre del paso va en su propia línea y las dos
+   barras debajo, a media pantalla cada una: en tres columnas la pista se
+   quedaba en ~27 px y no se veía la diferencia entre un paso y otro. */
+@media (max-width: 480px) {
+    .guia-cascada__fila {
+        grid-template-columns: 1fr 1fr;
+        row-gap: 2px;
+    }
+
+    .guia-cascada__fila > :first-child {
+        grid-column: 1 / -1;
+    }
+
+    .guia-cascada__fila--cabeza > :first-child {
+        display: none;
+    }
+}
+
+/* La curva GUARDADA detrás de la que se está escribiendo (comparación al
+   editar un cultivo): punteada y apagada, se lee como "antes". */
+.curva-kc__anterior {
+    stroke: var(--text-muted);
+    stroke-width: 1.6;
+    stroke-dasharray: 5 4;
+}
+
+/* ── Comparación al editar (ComparaParametro, ComparaCultivo) ──────────── */
+
+.guia-compara {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+}
+
+.guia-compara__cifras {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-compara__antes {
+    color: var(--text-muted);
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+.guia-compara__nuevo {
+    font-size: 1.25rem;
+    color: var(--text-strong);
+}
+
+.guia-compara__derivado {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-compara__derivado strong {
+    color: var(--text-strong);
+}
+
+.guia-compara ion-icon {
+    color: var(--text-secondary);
+}
+
+.guia-rango--comparado {
+    max-width: 420px;
+    touch-action: none;
+}
+
+.guia-rango--arrastrable {
+    cursor: ew-resize;
+    user-select: none;
+}
+
+.guia-rango__antes {
+    fill: var(--surface-raised);
+    stroke: var(--text-muted);
+    stroke-width: 2;
+}
+
+.guia-rango__tramo {
+    stroke-width: 3;
+    stroke-linecap: round;
+    opacity: 0.45;
+}
+
+.guia-rango__nuevo {
+    cursor: grab;
+}
+
+/* El anillo del navegador es la CAJA del círculo (un cuadrado alrededor de
+   un punto redondo): fuera, y en su lugar un trazo redondo, solo con
+   teclado. */
+.guia-rango__nuevo:focus {
+    outline: none;
+}
+
+.guia-rango__nuevo:focus-visible {
+    stroke: var(--text-strong);
+    stroke-width: 3;
+}
+
+.guia-valor__linea {
+    width: 18px;
+    height: 0;
+    border-top: 2px solid var(--ion-color-primary);
+}
+
+.guia-valor__linea--antes {
+    border-top: 2px dashed var(--text-muted);
+}
+
+/* "Así cambiaría tu parcela" */
+.guia-impacto {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-light);
+}
+
+.guia-impacto__cabeza {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.guia-impacto__fila {
+    display: grid;
+    grid-template-columns: minmax(110px, 1fr) auto auto auto auto;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.guia-impacto__fila strong {
+    color: var(--text-strong);
+}
+
+.guia-impacto__fila > :not(.guia-impacto__rotulo) {
+    white-space: nowrap;
+}
+
+.guia-impacto__fila > :last-child {
+    justify-self: start;
+}
+
+@media (max-width: 480px) {
+    .guia-impacto__fila {
+        grid-template-columns: auto auto auto 1fr;
+    }
+
+    .guia-impacto__rotulo {
+        grid-column: 1 / -1;
+    }
+}
