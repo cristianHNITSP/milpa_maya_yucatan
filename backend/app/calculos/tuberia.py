@@ -378,21 +378,38 @@ def caudal_minimo_de_turno(componentes: list[dict],
     return round(min(caudales), 4) if caudales else None
 
 
-def laterales_que_cumplen(metros: float, componentes: list[dict]) -> dict | None:
-    """La manguera de los laterales de aspersión: todo el poliducto del
-    catálogo, con los rollos que pide cada uno para `metros`.
+def laterales_que_cumplen(metros: float, componentes: list[dict],
+                          caudal_m3h: float | None = None,
+                          velocidad_max_m_s: float | None = None) -> dict | None:
+    """La tubería de los laterales de aspersión, con los rollos o tramos que
+    pide cada opción para `metros`.
 
     Los metros salen de `trazado.laterales_de_aspersores` —una línea por
     fila de aspersores hasta su cabezal—, la misma cuenta que dibuja el plano
-    del documento. Sin poliducto con precio en el catálogo no se inventa
-    nada: `None`, y el gasto queda en la lista de lo que no se incluye.
+    del documento.
+
+    El DIÁMETRO sale del caudal del lateral (`caudal_m3h`: los aspersores que
+    abren a la vez) contra `velocidad_max_m_s`, con los mismos materiales y
+    la misma regla que la conducción (`candidatas`): el más chico que lo
+    mueve y que tiene precio. Antes era cualquier poliducto, y el único con
+    precio era de 1": un cañón (7.5 m³/h) iba a casi 4 m/s.
+
+    Sin nada que sirva y tenga precio: `cumplen` vacío, y el presupuesto lo
+    dice como gasto sin dato en el catálogo en vez de cotizar un tubo que no
+    sirve. `None` solo sin metros.
     """
     if not metros or metros <= 0:
         return None
-    disponibles = [c for c in componentes
-                   if c.get("material") == "poliducto"
-                   and c.get("activo", True) and not c.get("deleted_at")
-                   and not c.get("descontinuado")]
+    if caudal_m3h and velocidad_max_m_s:
+        aptas = [c for c in candidatas(componentes, caudal_m3h, velocidad_max_m_s)
+                 if c[2].get("precio_referencia_mxn", c[2].get("precio_mxn")) is not None]
+        diametro = aptas[0][0] if aptas else None
+        disponibles = [t for d, _, t in aptas if d == diametro]
+    else:
+        disponibles = [c for c in componentes
+                       if c.get("material") == "poliducto"
+                       and c.get("activo", True) and not c.get("deleted_at")
+                       and not c.get("descontinuado")]
     cumplen = []
     for c in disponibles:
         rollo = float(c.get("longitud_tramo_m") or 0)
@@ -405,11 +422,11 @@ def laterales_que_cumplen(metros: float, componentes: list[dict]) -> dict | None
             "costo_total_mxn": (round(float(precio) * piezas, 2)
                                 if precio is not None and piezas else None),
         })
-    if not cumplen:
-        return None
     cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
                                str(x.get("modelo") or "").lower()))
-    return {"cumplen": cumplen, "metros_necesarios": round(float(metros), 1)}
+    return {"cumplen": cumplen, "metros_necesarios": round(float(metros), 1),
+            "caudal_lateral_m3h": round(float(caudal_m3h), 2) if caudal_m3h else None,
+            "diametro_nominal_pulg": (cumplen[0].get("diametro_nominal_pulg") if cumplen else None)}
 
 
 def _por_aspersion(componentes: list[dict], area_ha: float,

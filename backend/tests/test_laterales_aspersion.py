@@ -46,9 +46,29 @@ def test_se_cotiza_por_rollo_con_el_poliducto_del_catalogo():
     assert [c["id"] for c in r["cumplen"]] == [1]  # solo poliducto
     assert r["cumplen"][0]["piezas"] == 6
     assert r["cumplen"][0]["costo_total_mxn"] == pytest.approx(6 * 1784.0)
-    # Sin poliducto no se inventa un precio.
-    assert laterales_que_cumplen(506.5, catalogo[1:]) is None
+    # Sin poliducto no se inventa un precio: la partida va vacía (y el total
+    # avisa que ese gasto no está sumado).
+    assert laterales_que_cumplen(506.5, catalogo[1:])["cumplen"] == []
     assert laterales_que_cumplen(0, catalogo) is None
+
+
+def test_el_diametro_del_lateral_sale_de_su_caudal():
+    catalogo = [
+        {"id": 1, "material": "poliducto", "diametro_interior_mm": 25.4,
+         "longitud_tramo_m": 100, "precio_mxn": 1784.0, "diametro_nominal_pulg": 1},
+        {"id": 2, "material": "pvc", "diametro_interior_mm": 51.0,
+         "longitud_tramo_m": 6, "precio_mxn": 277.92, "diametro_nominal_pulg": 2},
+        {"id": 3, "material": "poliducto", "diametro_interior_mm": 50.8,
+         "longitud_tramo_m": 50, "precio_mxn": None, "diametro_nominal_pulg": 2},
+    ]
+    # Dos aspersores chicos a la vez (2.6 m³/h): cabe en 1".
+    chico = laterales_que_cumplen(100, catalogo, 2.6, 1.5)
+    assert [c["id"] for c in chico["cumplen"]] == [1]
+    # Un cañón (7.5 m³/h) en 1" iría a ~4 m/s: el de 2" CON precio.
+    canon = laterales_que_cumplen(100, catalogo, 7.5, 1.5)
+    assert [c["id"] for c in canon["cumplen"]] == [2] and canon["cumplen"][0]["piezas"] == 17
+    # Nada que lo mueva con precio: vacía, no un tubo que no sirve.
+    assert laterales_que_cumplen(100, catalogo[:1], 7.5, 1.5)["cumplen"] == []
 
 
 def _cuadro(lado_m, lng0=-89.6, lat0=21.0):

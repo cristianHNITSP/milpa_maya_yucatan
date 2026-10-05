@@ -936,7 +936,16 @@ def dimensionar_proyecto(
                 (emisores_riego or {}).get("features") or [], red.get("tramos") or [],
                 float((parcela_obj.rejilla_meta or {}).get("angulo") or 0.0))
             if tendido:
-                laterales = laterales_que_cumplen(tendido["longitud_m"], tuberias)
+                # Lo que lleva UN lateral: los aspersores que abren a la vez.
+                partes = (reparto_riego or {}).get("partes") or {
+                    (reparto_riego or {}).get("metodo"): reparto_riego}
+                asp = (partes or {}).get("aspersion") or {}
+                q_asp = estimacion.mediana([float(a["caudal_lph"]) for a in asp.get("cumplen") or []
+                                            if a.get("caudal_lph")])
+                caudal_lateral = (q_asp / 1000.0 * float(asp.get("aspersores_por_turno") or 1)
+                                  if q_asp else None)
+                laterales = laterales_que_cumplen(tendido["longitud_m"], tuberias,
+                                                  caudal_lateral, velocidad_max)
                 if laterales:
                     laterales.update(filas=tendido["filas"], cabezales=tendido["cabezales"])
         except Exception:

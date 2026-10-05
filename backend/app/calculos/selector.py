@@ -764,8 +764,10 @@ def equipo_que_cumple(
     # aspersión y poliducto en el catálogo: con la clave vacía la categoría
     # se leería como "falta en el catálogo", y aquí lo que pasa es que no
     # aplica (goteo) o que se dice en "no incluye".
-    if (laterales or {}).get("cumplen"):
-        cumplen["laterales"] = laterales["cumplen"]
+    # Con metros pero sin tubería que sirva (o sin precio), la categoría va
+    # VACÍA: el total avisa que ese gasto existe y no está sumado.
+    if laterales is not None:
+        cumplen["laterales"] = laterales.get("cumplen") or []
 
     # Las DOS cifras, lado a lado. `costo_estimado` sigue siendo la de
     # siempre (comprando en la tienda más barata de cada producto) para no
@@ -883,7 +885,7 @@ def equipo_que_cumple(
         "estructura": estructura,
         # Los metros de laterales (y lo que los cumple), para el documento.
         "laterales": ({k: v for k, v in laterales.items() if k != "cumplen"}
-                      if (laterales or {}).get("cumplen") else None),
+                      if laterales is not None else None),
         # El total, para quien solo necesita la cifra (la tarjeta, la
         # columna `costo_total_mxn`). Es la MEDIANA del sistema completo.
         "costo_total_mxn": costo_estimado["total_mxn"],

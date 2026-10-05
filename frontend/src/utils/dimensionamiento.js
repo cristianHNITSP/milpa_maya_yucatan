@@ -495,8 +495,12 @@ function materialesDe(resultado) {
                 clave: 'laterales',
                 que: 'Laterales de aspersión',
                 cuanto: `${Math.round(tendido.metros_necesarios)} m`,
-                porque: `una manguera por fila de aspersores (${tendido.filas} filas) hasta `
-                    + 'su cabezal y la tubería principal',
+                porque: `una línea de tubería por fila de aspersores (${tendido.filas} filas) `
+                    + 'hasta su cabezal y la tubería principal'
+                    + (tendido.diametro_nominal_pulg
+                        ? `, de ${tendido.diametro_nominal_pulg}" por el agua que lleva a la entrada `
+                          + '(en campo se puede reducir hacia el final)'
+                        : ''),
             });
         }
         if (metodo === 'goteo' && parte.metros_necesarios) {

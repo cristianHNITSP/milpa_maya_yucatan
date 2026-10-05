@@ -1693,8 +1693,11 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
     if tendido.get("metros_necesarios"):
         filas.append(["Laterales de aspersión", _num(tendido["metros_necesarios"], 0, " m"),
                       f"Una manguera por fila de aspersores ({int(tendido.get('filas') or 0)} "
-                      "filas) hasta su cabezal y la tubería principal; poliducto del "
-                      "catálogo. Es el tendido del plano de abajo"])
+                      "filas) hasta su cabezal y la tubería principal"
+                      + (f", de {_num(tendido.get('diametro_nominal_pulg'), 2)}\" por el agua "
+                         "que lleva a la entrada (en campo se puede reducir hacia el final)"
+                         if tendido.get("diametro_nominal_pulg") else "")
+                      + ". Es el tendido del plano de abajo"])
     if mat.get("turnos"):
         por_turno = (f", {int(mat['aspersores_por_turno'])} aspersores por turno"
                      if mat.get("aspersores_por_turno") else "")
