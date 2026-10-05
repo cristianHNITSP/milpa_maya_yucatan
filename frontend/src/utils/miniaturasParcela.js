@@ -60,7 +60,9 @@ const miniaturaStore = createStore('simdes-miniaturas', 'por-firma');
 // vuelven a capturar.
 // 2: los árboles se aplastan bajo la malla con riego o celdas, y la captura
 // espera a que termine la animación (antes salían de pie encima del goteo).
-const VERSION_DIBUJO = 2;
+// 3: solo se guardan capturas COMPLETAS (ver `entregar`); las de antes
+// pueden ser fotos a medias o fallos guardados para siempre.
+const VERSION_DIBUJO = 3;
 let limpiezaHecha = false;
 function limpiarVersionesViejas() {
     if (limpiezaHecha) return;
@@ -103,6 +105,9 @@ export function firmaDeParcela(parcela) {
         parcela?.id,
         JSON.stringify(parcela?.vertices ?? null),
         celdas,
+        // La rejilla también se dibuja (ángulo, mecates expandidos): girarla
+        // o expandir dejaba la foto de la etapa anterior.
+        JSON.stringify(parcela?.rejilla_meta ?? null),
         // ── CUÁL trazado, no solo SI hay uno ────────────────────────────
         //
         // Aquí ponía `parcela?.trazado ? 'T' : '-'`, y con eso la firma solo
@@ -156,8 +161,10 @@ export function miniaturaDe(parcela) {
         // correcto: solo el primero re-encola, el segundo respeta el "no
         // reintentar sin que algo haya cambiado" que ya tenía la caché en
         // memoria.
+        // Un `null` guardado por versiones anteriores ya no cuenta: solo se
+        // guardan capturas completas (ver `entregar`), así que se reintenta.
         const guardada = await get(firma, miniaturaStore).catch(() => undefined);
-        if (guardada !== undefined) {
+        if (guardada) {
             cache.set(firma, guardada);
             enCurso.delete(firma);
             return guardada;
@@ -205,10 +212,10 @@ export function registrarFabrica(fn) {
 export const siguienteEncargo = () => (pausada ? null : (cola.shift() ?? null));
 
 /** La fábrica entrega una miniatura terminada. */
-export function entregar(firma, dataUrl) {
-    // `null` también se guarda: significa "se intentó y no salió". Sin esto,
-    // una parcela cuya captura falla se volvería a encolar cada vez que su
-    // tarjeta aparece en pantalla, y la cola no se vaciaría nunca.
+export function entregar(firma, dataUrl, completa = true) {
+    // `null` también se guarda EN MEMORIA: significa "se intentó y no salió".
+    // Sin esto, una parcela cuya captura falla se volvería a encolar cada vez
+    // que su tarjeta aparece en pantalla, y la cola no se vaciaría nunca.
     cache.set(firma, dataUrl);
     enCurso.delete(firma);
     // A disco, en segundo plano — no bloquea a quien ya está esperando esta
@@ -216,7 +223,9 @@ export function entregar(firma, dataUrl) {
     // almacenamiento, modo privado), la miniatura sigue funcionando esta
     // sesión igual: solo se pierde la persistencia entre sesiones, no la
     // miniatura en sí.
-    set(firma, dataUrl, miniaturaStore).catch(() => {});
+    // Solo lo COMPLETO: una foto a medias o un fallo guardados en disco no se
+    // volvían a intentar nunca (`miniaturaDe` da por buena cualquier entrada).
+    if (completa && dataUrl) set(firma, dataUrl, miniaturaStore).catch(() => {});
 }
 
 /** Cuántos encargos quedan — para que la lista pueda decir "preparando". */

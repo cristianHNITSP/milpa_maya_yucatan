@@ -277,3 +277,29 @@ class AccesorioK(db.Model):
 
     def __repr__(self):
         return f"<AccesorioK {self.clave}={self.factor_k}>"
+
+
+class NotaPresupuesto(db.Model):
+    """Una línea de "Este presupuesto no incluye": lo que el cálculo no
+    cotiza porque no hay con qué (conexiones, mano de obra, pozo, trámites,
+    IVA, apoyos). La leen el documento y la app; se edita desde el panel.
+    Ver la migración c3e9a7b2d415."""
+
+    __tablename__ = "nota_presupuesto"
+    __table_args__ = {"schema": "calculos"}
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    texto = db.Column(db.Text, nullable=False)
+    orden = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    activo = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+
+
+def notas_presupuesto() -> list[str]:
+    """Los textos activos, en su orden. Vacía si la tabla aún no existe."""
+    try:
+        return [n.texto for n in NotaPresupuesto.query.filter_by(activo=True)
+                .order_by(NotaPresupuesto.orden, NotaPresupuesto.id)]
+    except Exception:  # base sin la migración: sin lista, no sin documento
+        db.session.rollback()
+        return []
+

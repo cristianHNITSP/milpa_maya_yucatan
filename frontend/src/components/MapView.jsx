@@ -4556,6 +4556,11 @@ const MapView = ({
             // y durante ese tiempo lo que entraba en pantalla no se pintaba:
             // "zonas que entran dentro del view y no se renderiza la capa".
             // El ritmo lo sigue acotando `alMover` (uno cada 500 ms).
+            // CUÁNDO empezó este muestreo, para quien espera la señal de
+            // vegetación: la fábrica de miniaturas descarta la que empezó
+            // antes de encuadrar la parcela nueva (la de la ANTERIOR, que
+            // llegaba ya con el encargo cambiado).
+            const desde = performance.now();
             const capa = capaArbolesRef.current;
             if (!capa) {
                 // Sin capa de árboles NO hay vegetación que esperar, y hay
@@ -4565,7 +4570,14 @@ const MapView = ({
                 // colgado hasta agotar su techo de nueve segundos por cada
                 // tarjeta. Una espera sin fin es peor que no haber
                 // esperado.
-                onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true });
+                //
+                // Pero SOLO sin relieve. Con relieve la capa se crea en el
+                // 'load', un instante después, y remuestrea al crearse (ver
+                // `agregarCapaArboles`): avisar aquí de "no habrá vegetación"
+                // hacía que la fábrica de miniaturas tomara la foto SIN
+                // árboles y la guardara como completa (medido con el dosel
+                // lento: arboles=0 a los 2 s, guardada en disco).
+                if (!terrain) onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true, desde });
                 return;
             }
             if (!esReintento) intentosElevacion = 0; // vista nueva de verdad (moveend/montaje), no un reintento — arranca de cero
@@ -4593,7 +4605,7 @@ const MapView = ({
                 // También aquí: quien espera vegetación tiene que enterarse
                 // de que no va a haber ninguna, o se queda esperando hasta
                 // agotar su propio techo de tiempo.
-                onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true });
+                onVegetacionListaRef.current?.({ arboles: 0, elevacionCompleta: true, desde });
                 return;
             }
             // `alProgresar`: pinta lo que ya llegó SIN esperar a los chunks
@@ -4676,7 +4688,7 @@ const MapView = ({
                     if (cancelado || mia !== generacion) return;
                 }
                 onVegetacionListaRef.current?.({
-                    arboles: puntos.length, elevacionCompleta,
+                    arboles: puntos.length, elevacionCompleta, desde,
                 });
             })();
 
@@ -4785,7 +4797,7 @@ const MapView = ({
             map.off('move', alMover);
             remuestrearRef.current = null;
         };
-    }, [modo3D, doselVisible]);
+    }, [modo3D, doselVisible, terrain]);
 
 
 

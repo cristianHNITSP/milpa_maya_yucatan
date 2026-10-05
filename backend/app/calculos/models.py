@@ -642,7 +642,7 @@ class ProyectoProducto(db.Model):
                             name="uq_proyecto_producto"),
         db.CheckConstraint(
             "categoria IN ('bombas','paneles','controladores','conduccion',"
-            "'aspersores','goteo','estructura')",
+            "'aspersores','goteo','estructura','laterales')",
             name="ck_proyecto_producto_categoria",
         ),
         db.Index("ix_proyecto_producto_proyecto_id", "proyecto_id"),

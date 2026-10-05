@@ -1408,9 +1408,12 @@ def test_la_propuesta_solo_lleva_emisores_que_trabajan_a_su_presion(app):
     from app.gis.models import Municipio
 
     with app.app_context():
+        # Los de la propuesta de siempre: los pesados (cañones) y los de solo
+        # la alternativa no entran a este cálculo, ni para avisar.
         asps = (Tuberia.query.filter_by(activo=True, material="aspersor")
                 .filter(Tuberia.deleted_at.is_(None), Tuberia.descontinuado.is_(False),
-                        Tuberia.presion_operacion_m.isnot(None)).all())
+                        Tuberia.presion_operacion_m.isnot(None),
+                        Tuberia.pesado.is_(False), Tuberia.solo_alternativa.is_(False)).all())
         if len(asps) < 2:
             pytest.skip("hacen falta dos aspersores activos con presión distinta")
         presiones = sorted(float(a.presion_operacion_m) for a in asps)

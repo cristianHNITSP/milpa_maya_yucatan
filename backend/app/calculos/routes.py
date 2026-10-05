@@ -144,6 +144,7 @@ _PRECIO_GUARDADO = {
     "aspersores": "costo_total_mxn",
     "goteo": "costo_total_mxn",
     "estructura": "costo_total_mxn",
+    "laterales": "costo_total_mxn",
 }
 
 
@@ -2107,6 +2108,16 @@ def marcar_proyectos_vistos():
 # calcula el sistema no es información sensible, es lo contrario — es lo que
 # permite discutir el resultado. La escritura, también investigador: es
 # quien mantiene el catálogo agronómico.
+
+
+@calculos_bp.get("/no-incluye")
+@jwt_required()
+def no_incluye():
+    """Lo que el presupuesto NO cotiza (`calculos.nota_presupuesto`), para
+    decirlo junto al costo. Cualquiera con sesión: es parte de leer bien su
+    propio presupuesto, también el invitado."""
+    from app.calculos.modelos_parametro import notas_presupuesto
+    return {"notas": notas_presupuesto()}
 
 
 @calculos_bp.get("/parametros")

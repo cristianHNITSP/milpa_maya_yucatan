@@ -378,6 +378,40 @@ def caudal_minimo_de_turno(componentes: list[dict],
     return round(min(caudales), 4) if caudales else None
 
 
+def laterales_que_cumplen(metros: float, componentes: list[dict]) -> dict | None:
+    """La manguera de los laterales de aspersión: todo el poliducto del
+    catálogo, con los rollos que pide cada uno para `metros`.
+
+    Los metros salen de `trazado.laterales_de_aspersores` —una línea por
+    fila de aspersores hasta su cabezal—, la misma cuenta que dibuja el plano
+    del documento. Sin poliducto con precio en el catálogo no se inventa
+    nada: `None`, y el gasto queda en la lista de lo que no se incluye.
+    """
+    if not metros or metros <= 0:
+        return None
+    disponibles = [c for c in componentes
+                   if c.get("material") == "poliducto"
+                   and c.get("activo", True) and not c.get("deleted_at")
+                   and not c.get("descontinuado")]
+    cumplen = []
+    for c in disponibles:
+        rollo = float(c.get("longitud_tramo_m") or 0)
+        piezas = tramos_necesarios(metros, rollo) if rollo else 0
+        precio = c.get("precio_referencia_mxn", c.get("precio_mxn"))
+        cumplen.append({
+            **c,
+            "piezas": piezas,
+            "metros_comprados": round(piezas * rollo, 1),
+            "costo_total_mxn": (round(float(precio) * piezas, 2)
+                                if precio is not None and piezas else None),
+        })
+    if not cumplen:
+        return None
+    cumplen.sort(key=lambda x: (str(x.get("marca") or "").lower(),
+                               str(x.get("modelo") or "").lower()))
+    return {"cumplen": cumplen, "metros_necesarios": round(float(metros), 1)}
+
+
 def _por_aspersion(componentes: list[dict], area_ha: float,
                    caudal_bomba_m3h: float | None,
                    traslape: float, contar=None) -> dict | None:

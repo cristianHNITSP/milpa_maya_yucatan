@@ -1,0 +1,34 @@
+/* "Este presupuesto no incluye": tarjeta tintada de aviso (§ chips tintados,
+   cero franjas de acento, cero hex). */
+.no-incluye {
+    margin: 4px 16px 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius-lg);
+    background: var(--tint-warning);
+    color: var(--tint-warning-fg);
+}
+
+.no-incluye__titulo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px;
+    font-size: 0.9375rem;
+    font-weight: 700;
+}
+
+.no-incluye__titulo ion-icon {
+    flex: none;
+    font-size: 1.2rem;
+}
+
+.no-incluye__lista {
+    margin: 0;
+    padding-inline-start: 1.15rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+}
+
+.no-incluye__lista li + li {
+    margin-top: 3px;
+}

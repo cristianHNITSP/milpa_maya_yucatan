@@ -1559,6 +1559,11 @@ def actualizar_parcela(parcela_id: int):
         if not isinstance(data["aspersion_alta"], bool):
             return jsonify({"error": "aspersion_alta tiene que ser true o false"}), 400
         parcela.aspersion_alta = data["aspersion_alta"]
+    # "Usar aspersores pesados" / "Volver" (cañones). Igual de estricto.
+    if "aspersion_pesada" in data:
+        if not isinstance(data["aspersion_pesada"], bool):
+            return jsonify({"error": "aspersion_pesada tiene que ser true o false"}), 400
+        parcela.aspersion_pesada = data["aspersion_pesada"]
 
     # El tendido de la conducción que trazó la interfaz. Se comprueba antes
     # de guardarlo —forma, largo y que no parta la siembra— porque de ese
@@ -1790,6 +1795,10 @@ def actualizar_zona(parcela_id: int, numero: int):
         if not isinstance(data["aspersion_alta"], bool):
             return jsonify({"error": "aspersion_alta tiene que ser true o false"}), 400
         zona.aspersion_alta = data["aspersion_alta"]
+    if "aspersion_pesada" in data:
+        if not isinstance(data["aspersion_pesada"], bool):
+            return jsonify({"error": "aspersion_pesada tiene que ser true o false"}), 400
+        zona.aspersion_pesada = data["aspersion_pesada"]
     if "red_conduccion" in data:
         if data["red_conduccion"] is None:
             zona.red_conduccion = None

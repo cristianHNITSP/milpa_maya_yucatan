@@ -195,11 +195,21 @@ def _specs_controlador(texto: str) -> dict:
 
 
 _MATERIALES_TUBERIA = {
+    # PRIMERO: el anuncio de un cañón o aspersor casi siempre menciona la
+    # manguera o el PVC al que se conecta ("conexión manguera 2 pulg"), y
+    # con esas antes salía clasificado como tubería.
+    "aspersor": ["aspersor", "cañón de riego", "cañon de riego", "cañón aspersor",
+                 "cañon aspersor", "mini cañón", "mini cañon", "big gun", "rain gun"],
+    # Antes que "manguera": la manguera CON gotero integrado es el emisor
+    # del goteo (el cálculo la trata como la cinta), y con "manguera" primero
+    # se guardaba como manguera lisa, que el cálculo no usa.
+    "cinta_goteo": ["cinta de goteo", "cinta goteo", "manguera de goteo", "manguera goteo",
+                    "manguera con gotero", "gotero integrado", "goteo", "drip tape",
+                    "drip line", "drip irrigation"],
     "pvc": ["pvc"],
     "pead": ["pead", "polietileno de alta densidad", "hdpe", "high density polyethylene"],
     "poliducto": ["poliducto", "poly pipe", "polytube"],
     "manguera": ["manguera", "hose"],
-    "cinta_goteo": ["cinta de goteo", "cinta goteo", "goteo", "drip tape", "drip line", "drip irrigation"],
 }
 
 

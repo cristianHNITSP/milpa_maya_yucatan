@@ -161,6 +161,8 @@ const FabricaMiniaturas = () => {
     // encargo, como la vegetación: lo que valía para la parcela anterior no
     // vale para la siguiente.
     const encuadradoRef = useRef(false);
+    // Cuándo se encuadró (ver `onVegetacionLista`).
+    const encuadradoEnRef = useRef(Infinity);
     // La captura que quedó esperando.
     const pendienteRef = useRef(null);
 
@@ -177,6 +179,7 @@ const FabricaMiniaturas = () => {
         vegetacionRef.current = false;
         ultimoArbolesRef.current = null;
         encuadradoRef.current = false;
+        encuadradoEnRef.current = Infinity;
         pendienteRef.current = null;
         setNEncargo((n) => n + 1);
         setEncargo(siguiente);
@@ -196,6 +199,8 @@ const FabricaMiniaturas = () => {
         const tEncargo0 = performance.now();
 
         let cerrado = false;
+        let reloj = 0; // reintento mientras faltan teselas
+        let reencuadrado = false;
         const terminar = (dataUrl, motivo) => {
             if (cerrado) return;
             cerrado = true;
@@ -210,7 +215,11 @@ const FabricaMiniaturas = () => {
                 + ` arboles=${ultimoArbolesRef.current}`
                 + ` encuadrado=${encuadradoRef.current}`
                 + ` tardo=${(performance.now() - tEncargo0).toFixed(0)}ms`);
-            entregar(encargo.firma, dataUrl);
+            // Solo la captura COMPLETA va a disco. La forzada por el techo
+            // (teselas o árboles a medio llegar) o la fallida sirven para
+            // esta sesión, pero guardadas eran para siempre: la tarjeta se
+            // quedaba con la foto a medias en esa etapa de la parcela.
+            entregar(encargo.firma, dataUrl, motivo === 'vegetacion-lista');
             encargo.resolve(dataUrl);
             ocupadoRef.current = false;
             setEncargo(null);
@@ -293,7 +302,21 @@ const FabricaMiniaturas = () => {
                 // más chico (un cuadro de WebGL, no una animación de
                 // cientos de ms) — capturando en el mismo instante que la
                 // señal llega, el lienzo podía traer el pintado ANTERIOR.
-                encuadrarAhora();
+                // Una vez por encargo: cada `fitBounds` es un movimiento de
+                // cámara y un remuestreo, y repetirlo en la espera de abajo
+                // atascaba el hilo principal (medido: página colgada a 25 s).
+                if (!reencuadrado) { reencuadrado = true; encuadrarAhora(); }
+                // Y con TODAS sus teselas: sin esto, la foto salía con media
+                // parcela borrosa (la imagen de fondo aún llegando).
+                // `areTilesLoaded` y no `loaded()`: este último exige además
+                // un estilo sin cambios, y las capas animadas lo mantienen
+                // "sucio" para siempre. El techo de MS_MAXIMO sigue mandando
+                // si alguna tesela no llega nunca.
+                if (!forzar && !map.areTilesLoaded()) {
+                    clearTimeout(reloj);
+                    reloj = setTimeout(() => { if (!cerrado) capturar(false); }, 150);
+                    return;
+                }
                 if (!forzar) {
                     await new Promise((r) => {
                         requestAnimationFrame(() => requestAnimationFrame(r));
@@ -380,6 +403,7 @@ const FabricaMiniaturas = () => {
 
         return () => {
             clearTimeout(techo);
+            clearTimeout(reloj);
             if (raf) cancelAnimationFrame(raf);
             map.off('idle', alQuedarQuieto);
         };
@@ -489,9 +513,10 @@ const FabricaMiniaturas = () => {
                 onReady={(map) => { setMapa(map); tomarSiguiente(); }}
                 onEncuadrado={() => {
                     encuadradoRef.current = true;
+                    encuadradoEnRef.current = performance.now();
                     pendienteRef.current?.();
                 }}
-                onVegetacionLista={({ arboles, elevacionCompleta }) => {
+                onVegetacionLista={({ arboles, elevacionCompleta, desde }) => {
                     // Se guarda SIEMPRE, encaje o no la condición de abajo —
                     // es lo único que permite ver, en la traza final, cuántos
                     // árboles había la ÚLTIMA vez que MapView avisó, sin
@@ -525,6 +550,12 @@ const FabricaMiniaturas = () => {
                     // y ya funciona) o, si de verdad nunca llega, al techo
                     // de MS_MAXIMO de siempre, que sigue cubriendo ese caso.
                     if (!elevacionCompleta) return;
+                    // De ESTA parcela: el aviso de la anterior llegaba ya
+                    // con el encargo nuevo puesto y disparaba la foto en
+                    // ~1 s, con el mismo número de árboles que la otra
+                    // (medido: arboles=2052 en las dos). Vale solo un
+                    // muestreo que EMPEZÓ con la cámara ya encuadrada.
+                    if (desde != null && desde < encuadradoEnRef.current) return;
                     vegetacionRef.current = true;
                     // Si la captura ya había llegado y se aplazó por falta de
                     // árboles, ahora sí.

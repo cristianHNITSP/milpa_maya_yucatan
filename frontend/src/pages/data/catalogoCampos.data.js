@@ -215,6 +215,11 @@ export const CAMPOS_TUBERIA = [
         label: 'Solo para la alternativa a más presión (no entra en la propuesta de siempre)',
         tipo: 'toggle',
     },
+    {
+        clave: 'pesado',
+        label: 'Aspersor pesado (cañón): solo entra en "¿Quieres regar más fuerte?"',
+        tipo: 'toggle',
+    },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },

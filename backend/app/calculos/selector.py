@@ -689,6 +689,7 @@ def equipo_que_cumple(
     conduccion: dict | None = None,
     distribucion: dict | None = None,
     estructura_de_paneles=None,
+    laterales: dict | None = None,
 ) -> dict:
     """Los requisitos del sistema y TODO lo del catálogo que los cumple.
 
@@ -759,6 +760,12 @@ def equipo_que_cumple(
         **_reparto_del_riego(distribucion),
         "estructura": (estructura or {}).get("cumplen") or [],
     }
+    # La manguera que une los aspersores con la principal. Solo si hay
+    # aspersión y poliducto en el catálogo: con la clave vacía la categoría
+    # se leería como "falta en el catálogo", y aquí lo que pasa es que no
+    # aplica (goteo) o que se dice en "no incluye".
+    if (laterales or {}).get("cumplen"):
+        cumplen["laterales"] = laterales["cumplen"]
 
     # Las DOS cifras, lado a lado. `costo_estimado` sigue siendo la de
     # siempre (comprando en la tienda más barata de cada producto) para no
@@ -874,6 +881,9 @@ def equipo_que_cumple(
         # metros dependen de los paneles que cumplen, y eso sólo se sabe
         # dentro.
         "estructura": estructura,
+        # Los metros de laterales (y lo que los cumple), para el documento.
+        "laterales": ({k: v for k, v in laterales.items() if k != "cumplen"}
+                      if (laterales or {}).get("cumplen") else None),
         # El total, para quien solo necesita la cifra (la tarjeta, la
         # columna `costo_total_mxn`). Es la MEDIANA del sistema completo.
         "costo_total_mxn": costo_estimado["total_mxn"],
@@ -935,16 +945,20 @@ _PRECIO_DE_CATEGORIA = {
     "aspersores": "costo_total_mxn",
     "goteo": "costo_total_mxn",
     "estructura": "costo_total_mxn",
+    "laterales": "costo_total_mxn",
 }
 
 _NOMBRE_CATEGORIA = {
     "bombas": "Bomba",
     "paneles": "Paneles",
     "controladores": "Controlador",
-    "conduccion": "Tubería del pozo a la parcela",
+    # La red marcada, del pozo a cada bloque (no a cada aspersor: eso son
+    # los laterales).
+    "conduccion": "Tubería principal (del pozo a los bloques)",
     "aspersores": "Aspersores",
     "goteo": "Cinta o manguera de goteo",
     "estructura": "Estructura de montaje",
+    "laterales": "Laterales de aspersión",
 }
 
 

@@ -46,9 +46,32 @@ const FILAS = [
         : (hay(r.costo_total_mxn) ? `$${n(r.costo_total_mxn)}` : null))],
 ];
 
-export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiendo = false }) {
+// Los textos de cada variante. `alta`: los mismos aspersores a la presión
+// alta de su ficha. `pesados`: "regar más fuerte" con aspersores pesados
+// (cañones), su propio apartado (`aspersores_pesados` del backend), que solo
+// llega si caben en el terreno y alguna bomba los mueve.
+const TEXTOS = {
+    alta: {
+        usando: (z) => `${z ? `Zona ${z}: ` : ''}riegas a más presión`,
+        ofrece: (z) => `Otra forma de regar${z ? ` la Zona ${z}` : ''}`,
+        notaUsando: 'Elegiste los aspersores a la presión alta de su ficha: llegan más lejos, así que van menos y más separados, pero cada uno pide más agua y la bomba sube.',
+        notaOfrece: 'Los mismos aspersores a la presión alta de su ficha llegan más lejos: irían menos y más separados. A cambio cada uno pide más agua, así que la bomba abre menos a la vez y necesita más carga.',
+        columna: 'A más presión',
+    },
+    pesados: {
+        usando: (z) => `${z ? `Zona ${z}: ` : ''}riegas con aspersores pesados`,
+        ofrece: (z) => `¿Quieres regar más fuerte?${z ? ` Zona ${z}` : ''}`,
+        notaUsando: 'Elegiste aspersores pesados (cañones): muy pocos, con mucho alcance y mucha agua cada uno. Se riega uno por turno y la bomba trabaja a más presión.',
+        notaOfrece: 'Con aspersores pesados (cañones) irían muy pocos, cada uno mojando un círculo grande. Pide una bomba más fuerte y se riega uno por turno; con viento el riego queda menos parejo. Solo sale cuando tu terreno es lo bastante grande para que su agua caiga en el cultivo.',
+        columna: 'Aspersores pesados',
+    },
+};
+
+export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiendo = false, variante = 'alta' }) {
     if (!alternativa?.actual || !alternativa?.otra) return null;
-    const { usando_alta: usandoAlta, motivos = [], actual, otra } = alternativa;
+    const texto = TEXTOS[variante] ?? TEXTOS.alta;
+    const usandoAlta = Boolean(alternativa.usando_alta ?? alternativa.usando);
+    const { motivos = [], actual, otra } = alternativa;
     // Las columnas siempre en el mismo orden (la de siempre a la izquierda),
     // se esté usando una u otra; la que está en uso va resaltada.
     const [normal, alta] = usandoAlta ? [otra, actual] : [actual, otra];
@@ -59,16 +82,12 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
             <div className="otra-forma__cabeza">
                 <IonIcon icon={swapHorizontalOutline} color="primary" aria-hidden="true" />
                 <h3 id="otra-forma-titulo" className="otra-forma__titulo">
-                    {usandoAlta
-                        ? `${zona ? `Zona ${zona}: ` : ''}riegas a más presión`
-                        : `Otra forma de regar${zona ? ` la Zona ${zona}` : ''}`}
+                    {usandoAlta ? texto.usando(zona) : texto.ofrece(zona)}
                 </h3>
             </div>
 
             <Nota>
-                {usandoAlta
-                    ? 'Elegiste los aspersores a la presión alta de su ficha: llegan más lejos, así que van menos y más separados, pero cada uno pide más agua y la bomba sube.'
-                    : 'Los mismos aspersores a la presión alta de su ficha llegan más lejos: irían menos y más separados. A cambio cada uno pide más agua, así que la bomba abre menos a la vez y necesita más carga.'}
+                {usandoAlta ? texto.notaUsando : texto.notaOfrece}
             </Nota>
 
             {motivos.length > 0 && (
@@ -87,7 +106,7 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
                         <tr>
                             <td />
                             <th scope="col" className={usandoAlta ? undefined : 'otra-forma__actual'}>La de siempre</th>
-                            <th scope="col" className={usandoAlta ? 'otra-forma__actual' : undefined}>A más presión</th>
+                            <th scope="col" className={usandoAlta ? 'otra-forma__actual' : undefined}>{texto.columna}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -108,7 +127,7 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
             </div>
 
             {(alta.modelos?.length ?? 0) > 0 && (
-                <Nota>{`A más presión: ${alta.modelos.join(', ')}.`}</Nota>
+                <Nota>{`${texto.columna}: ${alta.modelos.join(', ')}.`}</Nota>
             )}
             {!puedeUsar && (
                 <Nota>Con el catálogo de hoy no hay bomba para esa forma; cuando la haya se podrá elegir.</Nota>

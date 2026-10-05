@@ -234,6 +234,10 @@ CONSULTAS_POR_TIPO = {
         "bomba agua solar DC brushless 1 HP 2 HP",
         "bomba solar superficie riego agrícola",
         "bomba solar sumergible ficha técnica pdf",
+        # Las que mueven aspersores pesados (cañones): mucha agua a mucha
+        # presión. El catálogo tenía tres; sin ellas los pesados no se ofrecen.
+        "bomba solar sumergible alta presión 20 m3/h riego",
+        "bomba solar sumergible 3 HP 4 HP 5 HP riego agrícola",
     ],
     "panel_solar": [
         "panel solar monocristalino 450W 550W",
@@ -253,7 +257,18 @@ CONSULTAS_POR_TIPO = {
         "tubería PVC riego agrícola",
         "manguera riego agrícola",
         "cinta de goteo riego agrícola",
+        # La otra forma del emisor de goteo (el cálculo la trata como cinta).
+        "manguera de goteo con gotero integrado 16 mm rollo",
         "poliducto riego agrícola",
+        # Entra en la conducción (`tuberia.MATERIALES_CONDUCCION`) y el
+        # catálogo no tiene ni una.
+        "tubería PEAD polietileno alta densidad riego precio",
+        # Aspersores: nunca se buscaban (la categoría era solo tubería y
+        # cinta). Los chicos de impacto y los PESADOS (cañones).
+        "aspersor agrícola de impacto riego precio",
+        "cañón de riego aspersor agrícola precio",
+        "cañón de riego Nelson Komet ficha técnica",
+        "mini cañón aspersor 1 1/2 pulgadas riego",
     ],
     # 'estructura' es donde va montado el arreglo de paneles —
     # `calculos/tuberia.py::estructura()` ya calcula cuánto hace falta

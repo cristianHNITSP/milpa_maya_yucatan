@@ -440,7 +440,7 @@ function materialesDe(resultado) {
     if (cond?.metros_comprados) {
         filas.push({
             clave: 'conduccion',
-            que: 'Tubería del pozo a la parcela',
+            que: 'Tubería principal (del pozo a los bloques)',
             cuanto: `${cond.metros_comprados} m`,
             porque: cond.diametro_interior_mm
                 ? `${cond.tramos} tramos de ${Math.round(cond.diametro_interior_mm)} mm `
@@ -484,6 +484,19 @@ function materialesDe(resultado) {
                       + 'que no queden zonas secas'
                     : `uno cada ${parte.marco_m} m en cuadro, para que los `
                       + 'chorros se encimen y no queden zonas secas'),
+            });
+        }
+        // La manguera que une cada fila de aspersores con la principal
+        // (`trazado.laterales_de_aspersores`, la misma cuenta del plano del
+        // documento).
+        const tendido = resultado?.propuesta?.laterales;
+        if (metodo === 'aspersion' && tendido?.metros_necesarios) {
+            filas.push({
+                clave: 'laterales',
+                que: 'Laterales de aspersión',
+                cuanto: `${Math.round(tendido.metros_necesarios)} m`,
+                porque: `una manguera por fila de aspersores (${tendido.filas} filas) hasta `
+                    + 'su cabezal y la tubería principal',
             });
         }
         if (metodo === 'goteo' && parte.metros_necesarios) {
@@ -579,8 +592,11 @@ export const CATEGORIAS = [
     ['controladores', 'Controladores'],
     ['paneles', 'Paneles'],
     ['estructura', 'Estructura de montaje'],
-    ['conduccion', 'Tubería del pozo a la parcela'],
+    // La red marcada, del pozo a cada bloque. Lo que une los aspersores de
+    // cada fila con ella son los laterales, aparte.
+    ['conduccion', 'Tubería principal (del pozo a los bloques)'],
     ['aspersores', 'Aspersores'],
+    ['laterales', 'Laterales de aspersión'],
     ['goteo', 'Cinta de goteo'],
 ];
 

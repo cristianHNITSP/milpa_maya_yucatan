@@ -345,6 +345,10 @@ class Parcela(db.Model):
     # `solo_alternativa`). Ver desde_parcela.py::calcular_escenario.
     aspersion_alta = db.Column(db.Boolean, nullable=False, default=False,
                                server_default="false")
+    # La zona eligió "Usar aspersores pesados" (cañones): se dimensiona solo
+    # con los `pesado` del catálogo. Manda sobre `aspersion_alta`.
+    aspersion_pesada = db.Column(db.Boolean, nullable=False, default=False,
+                                 server_default="false")
     # ── El tendido de la conducción, tal como lo trazó la interfaz ───────
     #
     # `{"tramos": [[[lng, lat], ...], ...], "longitud_m", "codos", "bloques"}`.
@@ -493,6 +497,7 @@ class Parcela(db.Model):
                 float(self.orientacion_equipo_grados)
                 if self.orientacion_equipo_grados is not None else None),
             "aspersion_alta": self.aspersion_alta,
+            "aspersion_pesada": self.aspersion_pesada,
             "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
@@ -543,6 +548,7 @@ class Parcela(db.Model):
             fila_bd=None,
             parcela_id=self.id,
             aspersion_alta=self.aspersion_alta,
+            aspersion_pesada=self.aspersion_pesada,
         )]
         for z in sorted(self.zonas_extra, key=lambda z: z.numero):
             zonas.append(ZonaVista(
@@ -553,6 +559,7 @@ class Parcela(db.Model):
                 fila_bd=z,
                 parcela_id=self.id,
                 aspersion_alta=z.aspersion_alta,
+                aspersion_pesada=z.aspersion_pesada,
             ))
         return zonas
 
@@ -601,7 +608,7 @@ class ZonaVista:
 
     def __init__(self, *, numero, punto_equipo, orientacion_equipo_grados,
                 red_conduccion, red_borrada_en, fila_bd, parcela_id=None,
-                aspersion_alta=False):
+                aspersion_alta=False, aspersion_pesada=False):
         self.numero = numero
         self.punto_equipo = punto_equipo
         self.orientacion_equipo_grados = orientacion_equipo_grados
@@ -610,6 +617,7 @@ class ZonaVista:
         self.fila_bd = fila_bd
         self.parcela_id = parcela_id
         self.aspersion_alta = bool(aspersion_alta)
+        self.aspersion_pesada = bool(aspersion_pesada)
 
     def _claves_propias(self) -> set[str] | None:
         """Las `clave_celda` que hoy son de esta zona. `None` sin parcela
@@ -668,6 +676,7 @@ class ZonaVista:
             # SIEMPRE presente las daría a todas por desactualizadas sin que
             # nada hubiera cambiado.
             **({"aspersion_alta": True} if self.aspersion_alta else {}),
+            **({"aspersion_pesada": True} if self.aspersion_pesada else {}),
         }
 
 
@@ -711,6 +720,10 @@ class ParcelaZona(db.Model):
     # `solo_alternativa`). Ver desde_parcela.py::calcular_escenario.
     aspersion_alta = db.Column(db.Boolean, nullable=False, default=False,
                                server_default="false")
+    # La zona eligió "Usar aspersores pesados" (cañones): se dimensiona solo
+    # con los `pesado` del catálogo. Manda sobre `aspersion_alta`.
+    aspersion_pesada = db.Column(db.Boolean, nullable=False, default=False,
+                                 server_default="false")
     created_at = db.Column(
         db.DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),

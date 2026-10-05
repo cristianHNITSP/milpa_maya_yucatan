@@ -667,6 +667,204 @@ def _croquis_de_zonas(parcela, ancho):
     return d
 
 
+def _hex(color) -> str:
+    """'#RRGGBB' de un color del documento, para el marcado de un párrafo."""
+    return "#" + color.hexval()[2:].upper()
+
+
+def _cota(d, x0, y0, x1, y1, texto, vertical=False):
+    """Una cota de plano: línea con topes y la medida en medio."""
+    from reportlab.graphics.shapes import Group, Line, String
+
+    d.add(Line(x0, y0, x1, y1, strokeColor=GRIS, strokeWidth=0.5))
+    t = 2.6
+    for x, y in ((x0, y0), (x1, y1)):
+        if vertical:
+            d.add(Line(x - t, y, x + t, y, strokeColor=GRIS, strokeWidth=0.5))
+        else:
+            d.add(Line(x, y - t, x, y + t, strokeColor=GRIS, strokeWidth=0.5))
+    if vertical:
+        g = Group(String(0, 0, texto, fontName=REGULAR, fontSize=6.5,
+                         fillColor=TINTA, textAnchor="middle"))
+        g.transform = (0, 1, -1, 0, x0 - 3, (y0 + y1) / 2)
+        d.add(g)
+    else:
+        _texto(d, (x0 + x1) / 2, y0 + 3, texto, tam=6.5, ancla="middle")
+
+
+def _plano_aspersores(trazado, parcela, zona_numero, ancho):
+    """El plano de instalación de la aspersión, como lo entrega un
+    instalador: cada aspersor en su sitio con su turno, los laterales que
+    los unen, la tubería principal, un alcance de muestra y las cotas que
+    hacen falta para replantearlo en campo (separación entre aspersores,
+    entre filas y el total). Vectorial: escala sin pixelarse al imprimir.
+
+    `None` si la zona no riega con aspersores. Devuelve (dibujo, leyenda).
+    Los laterales salen de `trazado.laterales_de_aspersores`, la MISMA
+    cuenta que los cotiza: el dibujo y el presupuesto no pueden diferir.
+    """
+    import math
+
+    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect
+    from sqlalchemy import text as _sql
+
+    from app import db
+    from app.calculos.trazado import laterales_de_aspersores, marco_de_rejilla
+
+    emisores = ((trazado or {}).get("emisores") or {}).get("features") or []
+    asp = [f for f in emisores if (f.get("properties") or {}).get("tipo") == "aspersor"
+           and (f.get("geometry") or {}).get("type") == "Point"]
+    if not asp:
+        return None
+    props = asp[0].get("properties") or {}
+    marco = float(props.get("marco_m") or 0) or None
+    alcance = float(props.get("alcance_m") or props.get("radio_mojado_m") or 0) or None
+    angulo = float((getattr(parcela, "rejilla_meta", None) or {}).get("angulo") or 0.0)
+
+    equipo = ((trazado or {}).get("equipo") or {}).get("features") or []
+    tuberia = []
+    bomba = None
+    for f in equipo:
+        tipo = (f.get("properties") or {}).get("tipo")
+        g = f.get("geometry") or {}
+        if tipo == "tuberia":
+            tuberia += (g.get("coordinates") or []) if g.get("type") == "MultiLineString" \
+                else [g.get("coordinates") or []]
+        elif tipo == "bomba" and g.get("type") == "Point":
+            bomba = g["coordinates"]
+    laterales = laterales_de_aspersores(asp, tuberia, angulo) or {"tramos": [], "longitud_m": 0}
+
+    lngs = [f["geometry"]["coordinates"][0] for f in asp]
+    lats = [f["geometry"]["coordinates"][1] for f in asp]
+    a_plano, _ = marco_de_rejilla(sum(lngs) / len(lngs), sum(lats) / len(lats), angulo)
+
+    # Los mecates de la zona: el contorno de lo que se riega.
+    anillos = []
+    if parcela is not None:
+        filas = db.session.execute(_sql("""
+            SELECT ST_AsText(ST_ExteriorRing(geom::geometry)) AS anillo
+              FROM parcelas.parcela_celda
+             WHERE parcela_id = :p AND COALESCE(zona_numero, 1) = :z
+        """), {"p": parcela.id, "z": zona_numero or 1}).all()
+        for f in filas:
+            try:
+                dentro = f.anillo[f.anillo.index("(") + 1:f.anillo.rindex(")")]
+                anillos.append([a_plano(*(float(v) for v in par.split()[:2]))
+                                for par in dentro.split(",")])
+            except (ValueError, AttributeError):
+                continue
+
+    pts = [a_plano(*f["geometry"]["coordinates"][:2]) for f in asp]
+    turnos = [(f.get("properties") or {}).get("sector") for f in asp]
+    tub = [[a_plano(*c[:2]) for c in t] for t in tuberia if len(t) >= 2]
+    lat_pl = [[a_plano(*c[:2]) for c in t] for t in laterales["tramos"]]
+    bomba_pl = a_plano(*bomba[:2]) if bomba else None
+
+    todos = pts + [p for a in anillos for p in a] + [p for t in tub for p in t]
+    if bomba_pl:
+        todos.append(bomba_pl)
+    x0 = min(p[0] for p in todos); x1 = max(p[0] for p in todos)
+    y0 = min(p[1] for p in todos); y1 = max(p[1] for p in todos)
+    if alcance:  # que el círculo de muestra quepa
+        x0 = min(x0, min(p[0] for p in pts) - alcance)
+        y1 = max(y1, max(p[1] for p in pts) + alcance)
+    w, hgt = max(x1 - x0, 1.0), max(y1 - y0, 1.0)
+    m_izq, m_der, m_aba, m_arr = 30, 30, 26, 18
+    alto = min(max((ancho - m_izq - m_der) * hgt / w + m_aba + m_arr, 150), 330)
+    k = min((ancho - m_izq - m_der) / w, (alto - m_aba - m_arr) / hgt)
+    ox = m_izq + ((ancho - m_izq - m_der) - w * k) / 2
+    oy = m_aba + ((alto - m_aba - m_arr) - hgt * k) / 2
+
+    def px(p):
+        return ox + (p[0] - x0) * k, oy + (p[1] - y0) * k
+
+    d = Drawing(ancho, alto)
+    for a in anillos:
+        d.add(Polygon([v for p in a for v in px(p)], fillColor=GRIS_SUAVE,
+                      strokeColor=FILO, strokeWidth=0.5))
+    for t in lat_pl:
+        (ax, ay), (bx, by) = px(t[0]), px(t[1])
+        d.add(Line(ax, ay, bx, by, strokeColor=MILPA, strokeWidth=0.8))
+    for t in tub:
+        for a, b in zip(t, t[1:]):
+            d.add(Line(*px(a), *px(b), strokeColor=AZUL, strokeWidth=1.6))
+    if bomba_pl:
+        bx, by = px(bomba_pl)
+        d.add(Rect(bx - 3.5, by - 3.5, 7, 7, fillColor=AZUL, strokeColor=colors.white,
+                   strokeWidth=0.8))
+        # Con fondo: la tubería sale justo de aquí y el rótulo caía encima.
+        d.add(Rect(bx + 5, by - 4.5, 50, 9, fillColor=colors.white, strokeColor=None))
+        _texto(d, bx + 6, by - 2.5, "Pozo y bomba", tam=6.5, color=AZUL, fuente=NEGRITA)
+
+    # Un alcance de muestra, rayado, en el aspersor de arriba a la izquierda.
+    if alcance:
+        mx, my = min(pts, key=lambda p: (-round(p[1], 1), p[0]))
+        cx, cy = px((mx, my))
+        r = alcance * k
+        d.add(Circle(cx, cy, r, fillColor=_transparente(AZUL, 0.08),
+                     strokeColor=AZUL, strokeWidth=0.6))
+        paso = max(r / 6, 2.5)
+        c = -2 * r
+        while c <= 2 * r:  # rectas x - y = c a 45°, recortadas al círculo
+            disc = 2 * r * r - c * c
+            if disc > 0:
+                raiz = math.sqrt(disc)
+                xa, xb = (c - raiz) / 2, (c + raiz) / 2
+                d.add(Line(cx + xa, cy + xa - c, cx + xb, cy + xb - c,
+                           strokeColor=_transparente(AZUL, 0.45), strokeWidth=0.4))
+            c += paso
+        ang = math.radians(-35)
+        d.add(Line(cx, cy, cx + r * math.cos(ang), cy + r * math.sin(ang),
+                   strokeColor=TINTA, strokeWidth=0.5))
+        _texto(d, cx + r * math.cos(ang) + 2, cy + r * math.sin(ang) - 7,
+               f"R{_num(alcance, 0)} m", tam=6.5, fuente=NEGRITA)
+
+    rad = 2.2 if len(pts) <= 120 else 1.4
+    con_numero = len(pts) <= 90
+    for (x, y), t in zip(pts, turnos):
+        cx, cy = px((x, y))
+        d.add(Circle(cx, cy, rad, fillColor=TINTA, strokeColor=None))
+        if con_numero and t is not None:
+            _texto(d, cx + rad + 0.8, cy + rad + 0.6, str(t), tam=5.5, color=NARANJA,
+                   fuente=NEGRITA)
+
+    # Cotas: separación en la fila de arriba, entre las dos filas de arriba
+    # y el total de lo regado.
+    filas_y = sorted({round(p[1], 1) for p in pts}, reverse=True)
+    arriba = sorted(p[0] for p in pts if round(p[1], 1) == filas_y[0])
+    if len(arriba) >= 2:
+        # Las dos ÚLTIMAS de la fila: las primeras quedan bajo el círculo
+        # de muestra, que va arriba a la izquierda.
+        xa, ya = px((arriba[-2], filas_y[0]))
+        xb, _ = px((arriba[-1], filas_y[0]))
+        _cota(d, xa, min(ya + 9, alto - 9), xb, min(ya + 9, alto - 9),
+              f"{_num(arriba[-1] - arriba[-2], 1)} m")
+    if len(filas_y) >= 2:
+        xd = px((x1, 0))[0] + 10
+        _cota(d, xd, px((0, filas_y[1]))[1], xd, px((0, filas_y[0]))[1],
+              f"{_num(filas_y[0] - filas_y[1], 1)} m", vertical=True)
+    if anillos:
+        ax0 = min(p[0] for a in anillos for p in a); ax1 = max(p[0] for a in anillos for p in a)
+        ay0 = min(p[1] for a in anillos for p in a); ay1 = max(p[1] for a in anillos for p in a)
+        _cota(d, px((ax0, 0))[0], 10, px((ax1, 0))[0], 10, f"{_num(ax1 - ax0, 0)} m")
+        xi = 12
+        _cota(d, xi, px((0, ay0))[1], xi, px((0, ay1))[1], f"{_num(ay1 - ay0, 0)} m",
+              vertical=True)
+
+    n_turnos = len({t for t in turnos if t is not None})
+    leyenda = (
+        f"<b>●</b> Aspersor ({len(pts)}): {escape(props.get('modelos_texto') or 'del catálogo')}"
+        + (f", a {_num(marco, 1)} m como máximo entre sí: dentro de cada mecate se "
+           "reparten parejos, así que la separación real es la de las cotas" if marco else "")
+        + ". "
+        + (f"El número junto a cada uno es su <b>turno</b> ({n_turnos} en total). " if con_numero and n_turnos else "")
+        + f"<font color='{_hex(MILPA)}'><b>—</b></font> Laterales: "
+        f"{_num(laterales['longitud_m'], 0)} m (una línea por fila hasta el cabezal). "
+        f"<font color='{_hex(AZUL)}'><b>—</b></font> Tubería principal desde el pozo. "
+        "El círculo rayado es el alcance de un aspersor. Las cotas son de centro a centro.")
+    return d, leyenda
+
+
 def _grafica_barras(valores, etiquetas, ancho, alto, destacar=None, unidad=""):
     """Barras de los doce meses. El mes que dimensiona lleva su etiqueta en
     negrita: es el que decide el equipo y tiene que encontrarse de un
@@ -995,6 +1193,7 @@ def _filas_equipo(cumplen) -> dict:
         "aspersores": [riego(x) for x in recorta("aspersores")],
         "goteo": [riego(x) for x in recorta("goteo")],
         "estructura": [riego(x) for x in recorta("estructura")],
+        "laterales": [riego(x) for x in recorta("laterales")],
     }
 
 
@@ -1005,7 +1204,7 @@ _TABLAS_EQUIPO = {
                 [2.6, 4.2, 2.0, 1.6, 2.4, 2.9], {2: "RIGHT", 3: "RIGHT", 4: "RIGHT", 5: "RIGHT"}),
     "controladores": ("Controladores", ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"],
                       [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
-    "conduccion": ("Tubería del pozo a la parcela", ["Marca", "Modelo", "Tramos", "Costo"],
+    "conduccion": ("Tubería principal (del pozo a los bloques)", ["Marca", "Modelo", "Tramos", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
     "aspersores": ("Aspersores", ["Marca", "Modelo", "Piezas", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
@@ -1013,6 +1212,8 @@ _TABLAS_EQUIPO = {
               [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
     "estructura": ("Estructura de montaje", ["Marca", "Modelo", "Tramos", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
+    "laterales": ("Laterales de aspersión", ["Marca", "Modelo", "Rollos", "Costo"],
+                  [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
 }
 
 
@@ -1258,6 +1459,29 @@ def _cap_compra(cap, zonas, resumenes, escenarios, con_rotulo) -> list:
     return h
 
 
+def _no_incluye() -> list:
+    """El recuadro "Este presupuesto no incluye", con la lista editable del
+    panel (`calculos.nota_presupuesto`). A la vista y no en letra chica: un
+    instalador suma esas partidas, y sin decirlo el total se lee como el
+    precio de la obra entera."""
+    from app.calculos.modelos_parametro import notas_presupuesto
+
+    notas = notas_presupuesto()
+    if not notas:
+        return []
+    filas = [[_p("<b>Este presupuesto no incluye</b>", "aviso")]]
+    filas += [[_p(f"•&nbsp;&nbsp;{escape(n)}", "cuerpo")] for n in notas]
+    tabla = Table(filas, colWidths=[ANCHO_UTIL])
+    tabla.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), _transparente(NARANJA, 0.08)),
+        ("BOX", (0, 0), (-1, -1), 0.8, NARANJA),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING", (0, 0), (-1, 0), 7), ("BOTTOMPADDING", (0, -1), (-1, -1), 7),
+    ]))
+    return [Spacer(1, 6), KeepTogether([tabla]), Spacer(1, 8)]
+
+
 def _tabla_costo(costo_estimado, costo_tipico, sin_bomba) -> list:
     """El precio de en medio de cada parte, el total, el total a precio
     normal y, si no se marcó el pozo, qué parte del costo depende de eso."""
@@ -1292,6 +1516,7 @@ def _tabla_costo(costo_estimado, costo_tipico, sin_bomba) -> list:
         texto += (f"Esa cifra supone la tienda más barata de cada equipo; a precio "
                   f"normal el total sería <b>{_mxn(tipico)}</b>.")
     h.append(_p(texto))
+    h.extend(_no_incluye())
     if sin_bomba and sin_bomba.get("costo_total_mxn") is not None and total is not None:
         h.append(_p("Qué parte de este costo depende del pozo", "rotulo"))
         h.append(_p(escape(sin_bomba.get("porque") or "")))
@@ -1304,7 +1529,7 @@ def _tabla_costo(costo_estimado, costo_tipico, sin_bomba) -> list:
     return h
 
 
-def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
+def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> list:
     res = zona["resultados"].get(principal) or {}
     agro = res.get("agronomia") or {}
     hid = res.get("hidraulica") or {}
@@ -1464,6 +1689,12 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
         filas.append(["Cinta de goteo", f"{_num(mat['cinta_m'], 0, ' m')}{rollos}",
                       f"Una línea cada {_num(mat.get('separacion_cintas_m'), 2, ' m')} sobre lo "
                       f"sembrado{goteros}{caudal}"])
+    tendido = prop.get("laterales") or {}
+    if tendido.get("metros_necesarios"):
+        filas.append(["Laterales de aspersión", _num(tendido["metros_necesarios"], 0, " m"),
+                      f"Una manguera por fila de aspersores ({int(tendido.get('filas') or 0)} "
+                      "filas) hasta su cabezal y la tubería principal; poliducto del "
+                      "catálogo. Es el tendido del plano de abajo"])
     if mat.get("turnos"):
         por_turno = (f", {int(mat['aspersores_por_turno'])} aspersores por turno"
                      if mat.get("aspersores_por_turno") else "")
@@ -1480,6 +1711,10 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera) -> list:
                     "pozo en el mapa ni la midió. Se usó un valor de referencia para no "
                     "quedarse corto de presión, pero no es la medida real. Verifíquela "
                     "en campo antes de comprar la bomba.", "aviso"))
+    # El plano de instalación de la aspersión, como el de un instalador.
+    plano = _plano_aspersores(res.get("trazado"), parcela, zona.get("numero"), ANCHO_UTIL)
+    if plano is not None:
+        h.append(_figura("Distribución de los aspersores", plano[0], plano[1]))
     if primera:
         # Una sola vez en el documento: es genérico, sin un dato de la zona.
         h.append(_figura("Aspersión y goteo, a la misma escala", _diagrama_riego(ANCHO_UTIL),
@@ -1980,7 +2215,8 @@ def construir_pdf(proyecto, zonas: list, tipo: str = "propuesta",
                                       zona_numero, zonas_totales)
     h += _cap_compra(cap, zonas, resumenes, escenarios, con_rotulo)
     for i, z in enumerate(zonas):
-        h += _cap_zona(cap, z, principal, otro, con_rotulo, primera=(i == 0))
+        h += _cap_zona(cap, z, principal, otro, con_rotulo, primera=(i == 0),
+                       parcela=proyecto.parcela)
     h += _cap_horario(cap, zonas, principal, con_rotulo)
     if tipo == "tecnico":
         h += _cap_memoria(cap, zonas, principal, con_rotulo)

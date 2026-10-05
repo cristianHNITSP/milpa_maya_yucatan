@@ -230,6 +230,177 @@ def _puntos_de_aspersor(superficie, marco_m: float, lat: float,
     return puntos
 
 
+def marco_de_rejilla(lng0: float, lat0: float, angulo: float = 0.0):
+    """(a_plano, a_lnglat): de grados al plano de la rejilla, en METROS, y
+    vuelta. En el plano las filas de aspersores quedan horizontales.
+
+    Se gira en GRADOS y después se escala, en ese orden, porque así colocó
+    los aspersores `_puntos_de_aspersor`: girar ya en metros dejaría las
+    filas un pelo torcidas en cuanto la rejilla tiene ángulo.
+    """
+    m_lat, m_lng = metros_por_grado(lat0)
+    m_lat = m_lat or 111_320.0
+    c, s = math.cos(-angulo), math.sin(-angulo)
+
+    def a_plano(lng, lat):
+        dx, dy = lng - lng0, lat - lat0
+        return ((dx * c - dy * s) * m_lng, (dx * s + dy * c) * m_lat)
+
+    def a_lnglat(x, y):
+        dx, dy = x / m_lng, y / m_lat
+        return (lng0 + dx * c + dy * s, lat0 - dx * s + dy * c)
+
+    return a_plano, a_lnglat
+
+
+def laterales_de_aspersores(emisores: list, tuberia: list | None,
+                            angulo: float = 0.0) -> dict | None:
+    """La manguera que une los aspersores de cada pieza con la tubería
+    principal: un LATERAL por fila y un CABEZAL que los junta.
+
+    `emisores`: rasgos del trazado (`tipo='aspersor'`, con `marco_m`);
+    `tuberia`: los tramos de la red principal, listas de [lng, lat]. Devuelve
+    `{tramos: [[[lng, lat], [lng, lat]], …], longitud_m, filas, cabezales}`
+    o `None` si no hay aspersores.
+
+    Es lo que en el plano de un instalador va entre la tubería principal y
+    cada aspersor, y lo que el presupuesto no contaba: con 140 aspersores a
+    12 m son más de 1.5 km de manguera. No se traza el recorrido exacto de
+    campo; se tiende como lo haría un instalador en una rejilla regular:
+
+      · las filas de la rejilla son los laterales (se cortan donde falta un
+        aspersor, p. ej. entre dos mecates separados);
+      · cada grupo de filas contiguas es una pieza, con su cabezal en
+        perpendicular a la altura del final de la tubería principal más
+        cercano (dentro de la pieza);
+      · cada lateral llega hasta el cabezal, y el cabezal hasta ese final.
+    """
+    puntos = [f for f in emisores or []
+              if (f.get("properties") or {}).get("tipo") == "aspersor"
+              and (f.get("geometry") or {}).get("type") == "Point"]
+    if not puntos:
+        return None
+    marco = float((puntos[0].get("properties") or {}).get("marco_m") or 0) or 10.0
+    lngs = [f["geometry"]["coordinates"][0] for f in puntos]
+    lats = [f["geometry"]["coordinates"][1] for f in puntos]
+    a_plano, a_lnglat = marco_de_rejilla(sum(lngs) / len(lngs), sum(lats) / len(lats), angulo)
+
+    # Finales de la tubería principal (donde la red entrega a un bloque).
+    finales = []
+    for tramo in tuberia or []:
+        if len(tramo) >= 2:
+            finales.append(a_plano(*tramo[-1]))
+            finales.append(a_plano(*tramo[0]))
+
+    # Filas: por cultivo, la misma altura en el plano (con tolerancia).
+    por_cultivo: dict = {}
+    for f in puntos:
+        x, y = a_plano(*f["geometry"]["coordinates"][:2])
+        por_cultivo.setdefault((f.get("properties") or {}).get("cultivo_id"), []).append((x, y))
+    segmentos = []  # (y, x0, x1)
+    for pts in por_cultivo.values():
+        pts.sort(key=lambda p: p[1])
+        filas, actual = [], [pts[0]]
+        for p in pts[1:]:
+            if abs(p[1] - actual[-1][1]) <= 0.3 * marco:
+                actual.append(p)
+            else:
+                filas.append(actual)
+                actual = [p]
+        filas.append(actual)
+        for fila in filas:
+            y = sum(p[1] for p in fila) / len(fila)
+            xs = sorted(p[0] for p in fila)
+            x0 = xs[0]
+            for a, b in zip(xs, xs[1:]):
+                if b - a > 1.6 * marco:
+                    segmentos.append((y, x0, a))
+                    x0 = b
+            segmentos.append((y, x0, xs[-1]))
+
+    # Piezas: filas vecinas (a un marco y poco) que se solapan en x.
+    padre = list(range(len(segmentos)))
+
+    def raiz(i):
+        while padre[i] != i:
+            padre[i] = padre[padre[i]]
+            i = padre[i]
+        return i
+    for i, (yi, ai, bi) in enumerate(segmentos):
+        for j in range(i + 1, len(segmentos)):
+            yj, aj, bj = segmentos[j]
+            if abs(yi - yj) <= 1.6 * marco and ai <= bj + marco and aj <= bi + marco:
+                padre[raiz(i)] = raiz(j)
+    piezas: dict = {}
+    for i, seg in enumerate(segmentos):
+        piezas.setdefault(raiz(i), []).append(seg)
+
+    tramos, total = [], 0.0
+    for segs in piezas.values():
+        y0, y1 = min(s[0] for s in segs), max(s[0] for s in segs)
+        x0, x1 = min(s[1] for s in segs), max(s[2] for s in segs)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        fin = min(finales, key=lambda p: math.hypot(p[0] - cx, p[1] - cy)) if finales else (cx, cy)
+        xh = min(max(fin[0], x0), x1)
+        for y, a, b in segs:
+            a, b = min(a, xh), max(b, xh)
+            if b - a > 1e-6:
+                tramos.append([list(a_lnglat(a, y)), list(a_lnglat(b, y))])
+                total += b - a
+        # El cabezal, de la primera a la última fila y hasta el final de la
+        # tubería si queda fuera de ese tramo.
+        c0, c1 = min(y0, fin[1]) if finales else y0, max(y1, fin[1]) if finales else y1
+        if c1 - c0 > 1e-6:
+            tramos.append([list(a_lnglat(xh, c0)), list(a_lnglat(xh, c1))])
+            total += c1 - c0
+    return {"tramos": tramos, "longitud_m": round(total, 1),
+            "filas": len(segmentos), "cabezales": len(piezas)}
+
+
+def fraccion_mojada_dentro(emisores: list, superficies: dict) -> float | None:
+    """Qué fracción del área que mojan los aspersores cae sobre lo sembrado.
+
+    `emisores`: rasgos del trazado (`tipo='aspersor'`, con `alcance_m` y
+    `cultivo_id`); `superficies`: `{cultivo_id: geometría en grados}`, la de
+    `_union_por_cultivo`. Se une el círculo de cada aspersor (en metros) y
+    se compara con lo que de él cae dentro. `None` si no hay con qué.
+
+    Es lo que dice si un aspersor es demasiado grande para el terreno: en
+    una parcela chica el círculo de un aspersor grande sale casi entero
+    fuera, y el agua que cae fuera se paga en bomba y paneles sin regar
+    nada. Ver `desde_parcela.alternativa_aspersion`.
+    """
+    puntos = [f for f in emisores or []
+              if (f.get("properties") or {}).get("tipo") == "aspersor"
+              and (f.get("geometry") or {}).get("type") == "Point"
+              and (f.get("properties") or {}).get("alcance_m")]
+    zonas = [g for g in (superficies or {}).values() if g is not None and not g.is_empty]
+    if not puntos or not zonas:
+        return None
+    lngs = [f["geometry"]["coordinates"][0] for f in puntos]
+    lats = [f["geometry"]["coordinates"][1] for f in puntos]
+    a_plano, _ = marco_de_rejilla(sum(lngs) / len(lngs), sum(lats) / len(lats), 0.0)
+
+    def a_metros(geom):
+        return affinity.affine_transform(geom, _afin_de(a_plano))
+
+    mojado = unary_union([
+        Point(*a_plano(*f["geometry"]["coordinates"][:2]))
+        .buffer(float(f["properties"]["alcance_m"]), 32) for f in puntos])
+    sembrado = unary_union([a_metros(g) for g in zonas])
+    if mojado.area <= 0:
+        return None
+    return round(mojado.intersection(sembrado).area / mojado.area, 3)
+
+
+def _afin_de(a_plano):
+    """La transformación afín de `a_plano` (sin giro), para shapely."""
+    x0, y0 = a_plano(0.0, 0.0)
+    x1, _ = a_plano(1.0, 0.0)
+    _, y1 = a_plano(0.0, 1.0)
+    return [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]
+
+
 def contador_de_aspersores(parcela, reparto, zona_numero: int | None = None,
                            sin_tuberia: set[str] | None = None):
     """Una función `marco_m -> cuántos aspersores hacen falta` sobre los

@@ -839,6 +839,17 @@ class AccesoriosPresetAdminView(_PresetAdminView):
                    "accesorios", "activo"]
 
 
+class NotaPresupuestoAdminView(_AccesoMixin, ModelView):
+    """Las líneas de "Este presupuesto no incluye" que salen en el
+    documento y en la app. `orden` decide el orden; `activo` la oculta sin
+    borrarla."""
+    can_create = True
+    can_delete = True
+    column_list = ["orden", "texto", "activo"]
+    column_default_sort = ("orden", False)
+    form_columns = ["orden", "texto", "activo"]
+
+
 class ParametroFichaAdminView(_AccesoMixin, ModelView):
     """La ficha de cada parámetro (nombre, tema, qué mueve, rango esperado)
     que lee la Guía del panel. La `clave` es la de `calculos.parametro`: se
@@ -949,7 +960,7 @@ def init_admin_panel(app):
     from app.auth.models import Usuario, Rol
     from app.audit.models import Auditoria
     from app.calculos.models import ProyectoDimensionamiento
-    from app.calculos.modelos_parametro import ParametroFicha, ParametroIngenieria
+    from app.calculos.modelos_parametro import NotaPresupuesto, ParametroFicha, ParametroIngenieria
     from app.catalogo.models import (
         Bomba, PanelSolar, Controlador, Tuberia, HistorialPrecio,
         EnlaceProducto, VersionProducto, ProductoCandidato,
@@ -999,6 +1010,9 @@ def init_admin_panel(app):
         name="Accesorios de la conducción", category="Agronomía"))
     admin.add_view(ParametroAdminView(ParametroIngenieria, db.session, name="Parámetros del cálculo", category="Agronomía"))
     admin.add_view(ParametroFichaAdminView(ParametroFicha, db.session, name="Guía de parámetros", category="Agronomía"))
+    admin.add_view(NotaPresupuestoAdminView(NotaPresupuesto, db.session,
+                                            name="Lo que no incluye el presupuesto",
+                                            category="Agronomía"))
     admin.add_view(ParcelaAdminView(Parcela, db.session, name="Parcelas", category="Operación"))
     admin.add_view(ParcelaCultivoAdminView(ParcelaCultivo, db.session,
                                            name="Riego por cultivo",

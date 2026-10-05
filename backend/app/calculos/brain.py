@@ -75,7 +75,8 @@ from app.catalogo.models import Bomba, PanelSolar, Controlador, Tuberia
 _MATERIAL_EMISOR = {"goteo": "cinta_goteo", "aspersion": "aspersor"}
 
 
-def presion_emisor_del_catalogo(clave: str, alta: bool = False) -> tuple[float | None, list[str]]:
+def presion_emisor_del_catalogo(clave: str, alta: bool = False,
+                                pesada: bool = False) -> tuple[float | None, list[str]]:
     """A qué presión trabajan los emisores ACTIVOS de este método, según su
     ficha (`catalogo.tuberia.presion_operacion_m`).
 
@@ -99,12 +100,19 @@ def presion_emisor_del_catalogo(clave: str, alta: bool = False) -> tuple[float |
     # su punto ALTO de la ficha, y entran los `solo_alternativa`. Sin ella,
     # esos no cuentan: la propuesta de siempre no los ve.
     alta = alta and clave == "aspersion"
+    # `pesada` ("aspersores pesados": cañones y aspersores grandes): SOLO
+    # esos, a su punto bajo de la ficha —el de menos energía—. Fuera de ese
+    # modo nunca cuentan: ni en la propuesta de siempre ni a más presión.
+    pesada = pesada and clave == "aspersion"
     consulta = (Tuberia.query
                 .filter_by(activo=True, material=material)
                 .filter(Tuberia.deleted_at.is_(None),
                         Tuberia.descontinuado.is_(False),
-                        Tuberia.presion_operacion_m.isnot(None)))
-    if not alta:
+                        Tuberia.presion_operacion_m.isnot(None),
+                        Tuberia.pesado.is_(pesada)))
+    if pesada:
+        alta = False
+    elif not alta:
         consulta = consulta.filter(Tuberia.solo_alternativa.is_(False))
     filas = consulta.order_by(Tuberia.id).all()
     if not filas:
@@ -116,7 +124,7 @@ def presion_emisor_del_catalogo(clave: str, alta: bool = False) -> tuple[float |
     return round(estimacion.mediana(presiones), 2), [f.modelo for f in filas]
 
 
-def caracteristicas_riego(clave: str, alta: bool = False) -> dict:
+def caracteristicas_riego(clave: str, alta: bool = False, pesada: bool = False) -> dict:
     """Aprovechamiento y presión del método, LEÍDOS DE LA BASE.
 
     La presión es emisor + filtrado + distribución. El EMISOR la pone el
@@ -149,7 +157,7 @@ def caracteristicas_riego(clave: str, alta: bool = False) -> dict:
             "(filtrado y distribución) o sin aprovechamiento: corre el seed o complétalo en la base. "
             "No se dimensiona con valores supuestos."
         )
-    emisor_m, modelos = presion_emisor_del_catalogo(clave, alta)
+    emisor_m, modelos = presion_emisor_del_catalogo(clave, alta, pesada)
     if emisor_m is None:
         raise ValueError(
             f"Ningún {'gotero' if clave == 'goteo' else 'aspersor' if clave == 'aspersion' else 'emisor'} "
@@ -289,6 +297,9 @@ def dimensionar_proyecto(
     # ficha (y los `solo_alternativa`). Falso, el cálculo de siempre. Ver
     # `desde_parcela.calcular_escenario`, que lo lee de la zona.
     aspersion_alta: bool = False,
+    # "Aspersores pesados" (cañones): solo esos aspersores, en su punto bajo.
+    # Manda sobre `aspersion_alta`. Ver `presion_emisor_del_catalogo`.
+    aspersion_pesada: bool = False,
     # Parámetros que se SUSTITUYEN solo en este cálculo, sin tocar la base:
     # la vista previa del panel ("así cambiaría tu parcela con este valor",
     # POST /api/calculos/parametros/simular). None, los de siempre.
@@ -337,7 +348,7 @@ def dimensionar_proyecto(
     if not datos_clima:
         raise ValueError("No se pudieron obtener datos climáticos para la ubicación")
 
-    metodo = caracteristicas_riego(tipo_riego, aspersion_alta)
+    metodo = caracteristicas_riego(tipo_riego, aspersion_alta, aspersion_pesada)
     if not metodo:
         from app.parcelas.models import MetodoRiego
         disponibles = [
@@ -405,7 +416,7 @@ def dimensionar_proyecto(
         from app.calculos.reparto import (
             avisos_de_metodo, eficiencia_ponderada, metodos_presentes)
         metodos_de_la_parcela = metodos_presentes(reparto)
-        fichas = {clave: caracteristicas_riego(clave, aspersion_alta)
+        fichas = {clave: caracteristicas_riego(clave, aspersion_alta, aspersion_pesada)
                   for clave in metodos_de_la_parcela}
         ficha_mayor_presion = max(fichas.values(), key=lambda f: f["presion_m"])
         presion_riego_m = ficha_mayor_presion["presion_m"]
@@ -502,12 +513,17 @@ def dimensionar_proyecto(
     # La misma regla que `presion_emisor_del_catalogo`: a más presión, cada
     # aspersor con su punto alto y entran los `solo_alternativa`; si no,
     # esos se quedan fuera.
-    if aspersion_alta:
+    # Los pesados solo en su modo, y en su modo solo ellos (de aspersores).
+    if aspersion_pesada:
+        tuberias = [t for t in tuberias
+                    if t.get("material") != "aspersor" or t.get("pesado")]
+    elif aspersion_alta:
         from app.calculos.tuberia import al_punto_alto
         tuberias = [al_punto_alto(t) if t.get("material") == "aspersor" else t
-                    for t in tuberias]
+                    for t in tuberias if not t.get("pesado")]
     else:
-        tuberias = [t for t in tuberias if not t.get("solo_alternativa")]
+        tuberias = [t for t in tuberias
+                    if not t.get("solo_alternativa") and not t.get("pesado")]
     # Los paneles se cargan aquí y no más abajo porque la elección de
     # tubería necesita saber cuánto cuesta un kWp.
     paneles = [p.to_dict() for p in PanelSolar.query.filter_by(activo=True).filter(
@@ -846,7 +862,7 @@ def dimensionar_proyecto(
     # tuberia.py::emisores_a_la_presion.
     from app.calculos.tuberia import emisores_a_la_presion
     _fichas_metodos = ({metodo["clave"]: metodo} if len(metodos_de_la_parcela) <= 1
-                       else {k: caracteristicas_riego(k, aspersion_alta) for k in metodos_de_la_parcela})
+                       else {k: caracteristicas_riego(k, aspersion_alta, aspersion_pesada) for k in metodos_de_la_parcela})
     _presion_emisor = {k: (f.get("desglose_presion") or {}).get("emisor_m")
                        for k, f in _fichas_metodos.items()}
     tuberias, emisores_apartados = emisores_a_la_presion(tuberias, _presion_emisor)
@@ -893,6 +909,40 @@ def dimensionar_proyecto(
             traslape=traslape_asp,
             contar_aspersores=contar_aspersores)
 
+    # ── Los aspersores en su sitio, ANTES de elegir equipo ──────────────
+    #
+    # Su posición no depende del equipo (solo los sprites de paneles y
+    # bomba lo necesitan), y de ella salen los LATERALES: la manguera que
+    # une cada fila de aspersores con la tubería principal. Esos metros se
+    # cotizan con el poliducto del catálogo, y el plano del documento los
+    # dibuja con la MISMA cuenta (`trazado.laterales_de_aspersores`).
+    emisores_riego = None
+    laterales = None
+    if parcela_obj is not None:
+        try:
+            from app.calculos.trazado import laterales_de_aspersores, trazado_riego
+            from app.calculos.tuberia import laterales_que_cumplen
+            emisores_riego = trazado_riego(
+                parcela_obj, reparto, metodo.get("clave") or tipo_riego,
+                reparto_riego, separacion,
+                zona_numero=getattr(zona, "numero", None),
+                # Sin emisores donde no llega la tubería: el agricultor
+                # quitó esa conexión a mano (paso 4).
+                sin_tuberia=(zona.celdas_sin_tuberia()
+                             if zona is not None else None))
+            red = ((zona.red_conduccion if zona is not None
+                    else parcela_obj.red_conduccion) or {})
+            tendido = laterales_de_aspersores(
+                (emisores_riego or {}).get("features") or [], red.get("tramos") or [],
+                float((parcela_obj.rejilla_meta or {}).get("angulo") or 0.0))
+            if tendido:
+                laterales = laterales_que_cumplen(tendido["longitud_m"], tuberias)
+                if laterales:
+                    laterales.update(filas=tendido["filas"], cabezales=tendido["cabezales"])
+        except Exception:
+            logger.exception("No se pudieron calcular los laterales de la parcela %s",
+                             getattr(parcela_obj, "id", None))
+
     propuesta = equipo_que_cumple(
         bombas=bombas,
         paneles=paneles,
@@ -917,6 +967,7 @@ def dimensionar_proyecto(
             parametros.get("costo_montaje_por_panel_mxn") or 0.0),
         conduccion=conduccion,
         distribucion=reparto_riego,
+        laterales=laterales,
         # Se pasa la FUNCIÓN, no el resultado: los metros de riel dependen
         # del ancho de los módulos, así que la estructura no se puede
         # calcular hasta saber qué paneles cumplen, y eso lo sabe el motor.
@@ -938,12 +989,12 @@ def dimensionar_proyecto(
     if parcela_obj is not None:
         try:
             from app.calculos.trazado import sprites_equipo, trazado_riego
-            emisores = trazado_riego(
+            # Los mismos de arriba (los de los laterales); solo se rehacen
+            # si allí fallaron.
+            emisores = emisores_riego if emisores_riego is not None else trazado_riego(
                 parcela_obj, reparto, metodo.get("clave") or tipo_riego,
                 reparto_riego, separacion,
                 zona_numero=getattr(zona, "numero", None),
-                # Sin emisores donde no llega la tubería: el agricultor
-                # quitó esa conexión a mano (paso 4).
                 sin_tuberia=(zona.celdas_sin_tuberia()
                              if zona is not None else None))
             # El plano se dibuja con magnitudes REPRESENTATIVAS, no con
@@ -1008,6 +1059,7 @@ def dimensionar_proyecto(
         # Con qué forma de regar se calculó: la de siempre o la alternativa
         # a más presión que eligió la zona.
         "aspersion_alta": bool(aspersion_alta),
+        "aspersion_pesada": bool(aspersion_pesada),
         "hidraulica": {
             "cdt_calculada_m": cdt,
             "profundidad_estimada_m": profundidad_pozo_m,

@@ -78,6 +78,7 @@ import {
 import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { actualizarZona } from '../utils/zonas';
 import OtraFormaDeRegar from './OtraFormaDeRegar';
+import NoIncluye from './NoIncluye';
 import useCalculoParcela from '../hooks/useCalculoParcela';
 import {
     claveDeDetalle, pedirDetalleZona, trazadoDelResumen, zonasConDatos,
@@ -119,6 +120,7 @@ const PRECIO_POR_CATEGORIA = {
     aspersores: 'costo_total_mxn',
     goteo: 'costo_total_mxn',
     estructura: 'costo_total_mxn',
+    laterales: 'costo_total_mxn',
 };
 
 function precioDeOpcion(categoria, producto) {
@@ -183,6 +185,10 @@ const FICHA_POR_CATEGORIA = {
         x.longitud_tramo_m != null && `tramos de ${x.longitud_tramo_m} m`,
         x.material === 'estructura' ? null : x.material,
     ],
+    laterales: (x) => [
+        x.diametro_nominal_pulg != null && `${x.diametro_nominal_pulg}"`,
+        x.longitud_tramo_m != null && `rollos de ${x.longitud_tramo_m} m`,
+    ],
 };
 
 function fichaDe(categoria, producto) {
@@ -199,7 +205,7 @@ function fichaDe(categoria, producto) {
  * tramos enteros pero se compra por metro.
  */
 function cantidadDe(categoria, producto) {
-    if (['conduccion', 'goteo', 'estructura'].includes(categoria)
+    if (['conduccion', 'goteo', 'estructura', 'laterales'].includes(categoria)
         && producto.metros_comprados) {
         return `${producto.metros_comprados} m`;
     }
@@ -584,6 +590,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // esté listo — antes de eso no hay nada que mostrar de verdad (ver el
     // esqueleto donde se pinta, más abajo).
     const [detalleTecnico, setDetalleTecnico] = useState(false);
+    // "Cuándo regar" se monta al abrirlo por primera vez (ver su <details>).
+    const [horarioVisto, setHorarioVisto] = useState(false);
     const detalleTecnicoSembradoRef = useRef(false);
     useEffect(() => {
         if (cargandoSesion || detalleTecnicoSembradoRef.current) return;
@@ -1002,6 +1010,20 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // porque la elección cambia la bomba, los paneles y el costo. El botón
     // dice "y recalcular": no es el guardar-que-calcula-solo que se quitó.
     const [eligiendoForma, setEligiendoForma] = useState(false);
+    // Lo mismo para "Usar aspersores pesados" / "Volver".
+    const elegirPesados = async (pesada) => {
+        setEligiendoForma(true);
+        try {
+            const idNumerico = Number(parcela.id.split('-')[1]);
+            if (zonaVista > 1) await actualizarZona(idNumerico, zonaVista, { aspersionPesada: pesada });
+            else await actualizarParcelaTrazada(idNumerico, { aspersion_pesada: pesada });
+            await calcular();
+        } catch (err) {
+            avisoError(err, 'No se pudo cambiar la forma de regar.');
+        } finally {
+            setEligiendoForma(false);
+        }
+    };
     const elegirFormaDeRegar = async (alta) => {
         setEligiendoForma(true);
         try {
@@ -2498,6 +2520,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 eligiendo={eligiendoForma || calculando}
                                 onElegir={onEditar ? elegirFormaDeRegar : undefined}
                             />
+                            {/* "¿Quieres regar más fuerte?": aspersores pesados
+                                (cañones), solo si caben en el terreno y alguna
+                                bomba los mueve (lo decide el backend). */}
+                            <OtraFormaDeRegar
+                                variante="pesados"
+                                alternativa={detalleZona?.resultado?.aspersores_pesados}
+                                zona={tieneVariasZonas ? zonaVista : null}
+                                eligiendo={eligiendoForma || calculando}
+                                onElegir={onEditar ? elegirPesados : undefined}
+                            />
                             {/* Cuánto se puede creer el número de agua.
                                 Va junto al resto de los orígenes y no
                                 pegado al KPI: es una lectura sobre el
@@ -2621,17 +2653,31 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             </Seccion>
                         )}
 
-                        {/* CUÁNDO REGAR, siempre abierto y de TODA la
-                            parcela: el sol se comparte y cada zona trae su
-                            tarjeta con su bomba, sus turnos y su lluvia. En
-                            un plegable dentro de la zona abierta nadie lo
-                            veía, y no decía de qué bomba era. */}
+                        {/* CUÁNDO REGAR, de TODA la parcela: el sol se
+                            comparte y cada zona trae su tarjeta con su bomba,
+                            sus turnos y su lluvia. Plegado al abrir (pedido:
+                            "los horarios, que salgan colapsados"), con su
+                            propio título y no dentro de la zona, donde nadie
+                            lo veía. Se monta al abrirlo por primera vez: sin
+                            eso pedía su horario y dibujaba sus gráficas para
+                            nadie. */}
                         <Seccion>
-                            <SeccionTitulo>
-                                <Rotulo>Cuándo regar</Rotulo>
-                            </SeccionTitulo>
-                            <HorarioRiego resumen={calculo.resumen} escenario={escenarioVisto || 'neutro'}
-                                          mesCritico={p?.mesCritico ?? null} zonaVista={zonaVista} />
+                            <details className="plegable"
+                                     onToggle={(e) => { if (e.currentTarget.open) setHorarioVisto(true); }}>
+                                <summary className="renglon plegable__cabecera">
+                                    <span className="renglon__inicio">
+                                        <IonIcon icon={sunnyOutline} color="primary" />
+                                    </span>
+                                    <span className="renglon__cuerpo">
+                                        <Rotulo>Cuándo regar</Rotulo>
+                                    </span>
+                                    <IonIcon className="plegable__flecha" icon={chevronDown} aria-hidden="true" />
+                                </summary>
+                                {horarioVisto && (
+                                    <HorarioRiego resumen={calculo.resumen} escenario={escenarioVisto || 'neutro'}
+                                                  mesCritico={p?.mesCritico ?? null} zonaVista={zonaVista} />
+                                )}
+                            </details>
                         </Seccion>
                         {tieneVariasZonas && (
                             <CompraPorZonas
@@ -2969,6 +3015,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         tal cual: "esa sección se quita y se deja el botón
                         que abre el modal, y mejorar el modal para
                         seccionarlo mejor". */}
+                    {/* Lo que el presupuesto no cotiza, junto a las cifras
+                        y a la vista: guardada o no, toda propuesta lo lleva. */}
+                    {p && <NoIncluye />}
                     {((p && !hayPropuestaGuardadaYVigente) || parcela.mantenimientoDias != null) && (
                     <Seccion>
                         {p && !hayPropuestaGuardadaYVigente && (

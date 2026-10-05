@@ -283,6 +283,7 @@ class TuberiaCreateSchema(Schema):
     # La tabla de la ficha y si solo entra a la alternativa a más presión.
     curva_operacion = fields.List(fields.Nested(PuntoCurvaSchema), allow_none=True)
     solo_alternativa = fields.Bool()
+    pesado = fields.Bool()
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)
@@ -330,6 +331,7 @@ class TuberiaUpdateSchema(Schema):
     # La tabla de la ficha y si solo entra a la alternativa a más presión.
     curva_operacion = fields.List(fields.Nested(PuntoCurvaSchema), allow_none=True)
     solo_alternativa = fields.Bool()
+    pesado = fields.Bool()
     precio_mxn = fields.Float(allow_none=True)
     proveedor = fields.Str(validate=validate.Length(max=200), allow_none=True)
     proveedor_telefono = fields.Str(validate=validate.Length(max=50), allow_none=True)

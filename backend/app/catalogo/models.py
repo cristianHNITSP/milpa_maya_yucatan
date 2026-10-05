@@ -120,6 +120,10 @@ class Tuberia(db.Model):
     # ejemplo): la propuesta de siempre no lo ve. Ver calculos/brain.py.
     solo_alternativa = db.Column(db.Boolean, nullable=False, default=False,
                                  server_default="false")
+    # "Aspersor pesado" (cañón): solo entra al calcular con aspersores
+    # pesados, y en ese cálculo solo entran ellos. Ver calculos/brain.py y
+    # la migración d5b8e2c7a913.
+    pesado = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     precio_mxn = db.Column(db.Numeric(10, 2), nullable=True)
 
     proveedor = db.Column(db.String(200), nullable=True)
@@ -198,6 +202,7 @@ class Tuberia(db.Model):
                                      if self.specs_verificadas_en else None),
             "descontinuado": self.descontinuado,
             "solo_alternativa": self.solo_alternativa,
+            "pesado": self.pesado,
         }
         base.update(resumen_enlaces("tuberia", self.id, self.precio_mxn, enlaces, candidatos_pendientes))
         return base

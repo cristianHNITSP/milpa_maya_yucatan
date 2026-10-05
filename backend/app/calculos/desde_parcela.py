@@ -781,7 +781,7 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
     """
     from app.calculos.brain import dimensionar_proyecto
 
-    def calcular(aspersion_alta: bool) -> dict:
+    def calcular(aspersion_alta: bool, aspersion_pesada: bool = False) -> dict:
         return dimensionar_proyecto(
             municipio_id=municipio_id, lat=lat, lng=lng, kc=kc, area_ha=area_ha,
             tipo_riego=tipo_riego, escenario=escenario,
@@ -802,22 +802,40 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
             # parcela entera. Ver `dimensionar_proyecto(zona=...)`.
             zona=zona,
             aspersion_alta=aspersion_alta,
+            aspersion_pesada=aspersion_pesada,
             ajustes=ajustes,
         )
 
     # La forma de regar que eligió la zona ("Usar esta" en la tarjeta de la
     # alternativa). Sin zona, la de la parcela, que es la zona 1.
-    alta = bool(getattr(zona if zona is not None else parcela_obj, "aspersion_alta", False))
-    resultado = calcular(alta)
+    elige = zona if zona is not None else parcela_obj
+    alta = bool(getattr(elige, "aspersion_alta", False))
+    # "Usar aspersores pesados" manda sobre la otra elección.
+    pesada = bool(getattr(elige, "aspersion_pesada", False))
+    resultado = calcular(alta and not pesada, pesada)
     if not con_alternativa:
         return resultado
+    superficies = None
     try:
-        resultado["alternativa_aspersion"] = alternativa_aspersion(
-            resultado, calcular, alta, escenario, area_ha)
+        if parcela_obj is not None:
+            from app.calculos.trazado import _union_por_cultivo
+            superficies = _union_por_cultivo(
+                parcela_obj.id, getattr(zona, "numero", None),
+                zona.celdas_sin_tuberia() if zona is not None else None)
+        # A más presión con el aspersor de siempre: no mientras se usan los
+        # pesados (sería la alternativa de otra forma de regar).
+        resultado["alternativa_aspersion"] = (None if pesada else alternativa_aspersion(
+            resultado, calcular, alta, escenario, area_ha, superficies))
     except Exception:
         # La alternativa es una sugerencia: si falla, la propuesta sigue.
         logger.exception("No se pudo calcular la alternativa de aspersión")
         resultado["alternativa_aspersion"] = None
+    try:
+        resultado["aspersores_pesados"] = aspersores_pesados(
+            resultado, calcular, pesada, escenario, area_ha, superficies)
+    except Exception:
+        logger.exception("No se pudo calcular la opción de aspersores pesados")
+        resultado["aspersores_pesados"] = None
     _avisar_en_el_mapa(resultado)
     return resultado
 
@@ -894,8 +912,56 @@ def motivos_alternativa(resumen: dict, parametros: dict) -> list[dict]:
     return motivos
 
 
+def _agua_dentro(res: dict, superficies) -> float | None:
+    from app.calculos.trazado import fraccion_mojada_dentro
+    return fraccion_mojada_dentro(
+        ((res.get("trazado") or {}).get("emisores") or {}).get("features") or [],
+        superficies)
+
+
+def _cabe_en_el_terreno(res_otra, otra, res_actual, actual, superficies, parametros) -> bool:
+    """La otra forma de regar deja dentro de lo sembrado al menos
+    `alternativa_aspersion_dentro_min` del agua que deja la actual. Anota
+    las dos fracciones en los resúmenes. Sin parámetro o sin geometría, sí."""
+    dentro, dentro_actual = _agua_dentro(res_otra, superficies), _agua_dentro(res_actual, superficies)
+    otra["agua_dentro"], actual["agua_dentro"] = dentro, dentro_actual
+    umbral = parametros.get("alternativa_aspersion_dentro_min")
+    return not (umbral is not None and dentro is not None and dentro_actual
+                and dentro / dentro_actual < float(umbral))
+
+
+def aspersores_pesados(resultado: dict, calcular, pesada: bool, escenario: str,
+                       area_ha: float | None, superficies: dict | None) -> dict | None:
+    """"¿Quieres regar más fuerte?": el mismo cálculo con ASPERSORES PESADOS
+    (cañones, `catalogo.tuberia.pesado`), para su apartado en el resultado.
+
+    No es una recomendación sino una opción, así que no la disparan los
+    umbrales de la otra alternativa. Pero tampoco se ofrece lo imposible o lo
+    sobrado: solo si algún equipo del catálogo los mueve (hay bomba) y si
+    caben en el terreno (`_cabe_en_el_terreno`: en una parcela chica su
+    chorro moja sobre todo fuera, y sería sobredimensionar). Con los pesados
+    ya elegidos, siempre se ofrece volver.
+    """
+    from app.calculos.parametros import cargar as cargar_parametros
+
+    actual = resumen_aspersion(resultado, area_ha)
+    if actual is None:
+        return None
+    if pesada:
+        otra = resumen_aspersion(calcular(False, False), area_ha)
+        return {"usando": True, "actual": actual, "otra": otra} if otra else None
+    res_pesados = calcular(False, True)
+    otra = resumen_aspersion(res_pesados, area_ha)
+    if otra is None or not otra.get("hay_bomba"):
+        return None
+    if not _cabe_en_el_terreno(res_pesados, otra, resultado, actual, superficies,
+                               cargar_parametros(escenario)):
+        return None
+    return {"usando": False, "actual": actual, "otra": otra}
+
+
 def alternativa_aspersion(resultado: dict, calcular, alta: bool, escenario: str,
-                          area_ha: float | None) -> dict | None:
+                          area_ha: float | None, superficies: dict | None = None) -> dict | None:
     """La otra forma de regar por aspersión, para la tarjeta del resultado.
 
     Con la de siempre: se ofrece a más presión solo si la zona pasa algún
@@ -909,10 +975,24 @@ def alternativa_aspersion(resultado: dict, calcular, alta: bool, escenario: str,
     actual = resumen_aspersion(resultado, area_ha)
     if actual is None:
         return None
-    motivos = [] if alta else motivos_alternativa(actual, cargar_parametros(escenario))
+    parametros = cargar_parametros(escenario)
+    motivos = [] if alta else motivos_alternativa(actual, parametros)
     if not alta and not motivos:
         return None
-    otra = resumen_aspersion(calcular(not alta), area_ha)
+    resultado_otra = calcular(not alta)
+    otra = resumen_aspersion(resultado_otra, area_ha)
     if otra is None or (not alta and otra["piezas"] >= actual["piezas"]):
+        return None
+    # ── Que el aspersor quepa en el terreno ──────────────────────────────
+    #
+    # Pedido: "para algo chico no debería siquiera recomendarlo, estamos
+    # sobredimensionando". En una parcela chica el círculo de un aspersor
+    # grande moja sobre todo FUERA del cultivo. Se mide (no se adivina por
+    # hectáreas) contra la forma de siempre —los aspersores chicos también
+    # mojan algo fuera en los bordes— y, si la alternativa deja dentro menos
+    # de `alternativa_aspersion_dentro_min` de lo que deja la actual, no se
+    # ofrece. Sin el parámetro en la base, no se filtra.
+    if not alta and not _cabe_en_el_terreno(resultado_otra, otra, resultado, actual,
+                                            superficies, parametros):
         return None
     return {"usando_alta": alta, "motivos": motivos, "actual": actual, "otra": otra}
