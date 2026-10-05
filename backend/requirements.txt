@@ -21,11 +21,9 @@ geopandas==1.0.1
 # 2.2, 2.3 y 2.5; 2.1.2 con 2.5 pasa la suite completa.
 shapely==2.1.2
 pyproj==3.6.1
-fiona==1.10.1
 
 # Validation / Serialization
 marshmallow==3.26.2
-marshmallow-geojson==1.0.0
 
 # Server (producción)
 gunicorn==22.0.0

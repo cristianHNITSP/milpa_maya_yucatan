@@ -304,7 +304,19 @@ def listar_metodos_riego():
         if request.args.get("todos") != "1":
             consulta = consulta.filter_by(activo=True)
         metodos, meta = paginar(consulta.order_by(MetodoRiego.nombre))
-        return jsonify({"metodos_riego": [m.to_dict() for m in metodos], "meta": meta}), 200
+        # Los que el cálculo sabe usar (tienen emisor en el catálogo) y hoy
+        # NO se ofrecen: el asistente lo dice en vez de esconderlos sin
+        # explicación. Reportado: «Aspersión» apagado por accidente y el
+        # paso de riego solo enseñaba goteo. Manual y microaspersión están
+        # fuera a propósito y no cuentan.
+        from app.calculos.brain import _MATERIAL_EMISOR
+        no_disponibles = [
+            {"clave": m.clave, "nombre": m.nombre,
+             "motivo": "en la papelera" if m.deleted_at is not None else "desactivado"}
+            for m in MetodoRiego.query.filter(MetodoRiego.clave.in_(list(_MATERIAL_EMISOR)))
+            if m.deleted_at is not None or not m.activo]
+        return jsonify({"metodos_riego": [m.to_dict() for m in metodos], "meta": meta,
+                        "no_disponibles": no_disponibles}), 200
     except Exception:
         return safe_500("listar_metodos_riego")
 

@@ -731,6 +731,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const [guardando, setGuardando] = useState(false);
     const [guardado, setGuardado] = useState(false);
     const [error, setError] = useState(null);
+    // Lo que le falta al SISTEMA para calcular (503 con `faltantes`): cada
+    // uno con su arreglo —activar, restaurar de la papelera o agregar—.
+    // Antes solo se enseñaba la frase general y la lista se tiraba.
+    const [faltantesSistema, setFaltantesSistema] = useState([]);
     // Cuántas parcelas dimensionadas caben. El límite lo HACE CUMPLIR el
     // backend (dos veces: al dimensionar y al guardar); esto es para poder
     // decirlo a tiempo, porque enterarse al pulsar el botón es enterarse
@@ -773,6 +777,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         Promise.resolve().then(() => {
             setGuardado(false);
             setError(null);
+            setFaltantesSistema([]);
             setVerReferencias(false);
         });
     }, [isOpen]);
@@ -969,6 +974,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         // respetar lo mismo. Ver `datosFaltantes` para el porqué de cada uno.
         if (faltantes.length > 0) return;
         setError(null);
+        setFaltantesSistema([]);
         try {
             await calculo.calcular();
             setGuardado(false);
@@ -981,6 +987,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 : 'Cálculo listo. Se conserva aunque cierres; guárdalo como propuesta para quedártelo.');
         } catch (err) {
             setError(err.data?.error || err.message || 'No se pudo calcular el dimensionamiento.');
+            setFaltantesSistema(Array.isArray(err.data?.faltantes) ? err.data.faltantes : []);
         }
     };
 
@@ -1310,6 +1317,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const guardar = async () => {
         if (!hayPrecalculo) return;
         setError(null);
+        setFaltantesSistema([]);
         setGuardando(true);
         // `parcela.id` viene normalizado como "PRC-<id numérico>" (ver
         // utils/parcelasGuardadas.js) — el backend necesita el numérico.
@@ -2858,10 +2866,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
 
                     {error && (
                         <Seccion>
-                            <Renglon lines="none">
+                            <Renglon lines={faltantesSistema.length ? 'full' : 'none'}>
                                 <IonIcon slot="start" icon={alertCircleOutline} color="danger" />
                                 <Nota color="danger" className="ion-text-wrap">{error}</Nota>
                             </Renglon>
+                            {faltantesSistema.map((f, i) => (
+                                <Renglon key={f.clave} lines={i === faltantesSistema.length - 1 ? 'none' : 'full'}>
+                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" aria-hidden="true" />
+                                    <Rotulo className="ion-text-wrap">
+                                        <h3>{f.que}</h3>
+                                        {f.quien && <Nota>{f.quien}</Nota>}
+                                    </Rotulo>
+                                </Renglon>
+                            ))}
                         </Seccion>
                     )}
 

@@ -316,7 +316,96 @@ def _costos_por_partida(propuesta: dict) -> dict:
     return partidas
 
 
-def faltantes_del_sistema(municipio_id=None, lat=None, lng=None) -> list[dict]:
+def _faltante_de_catalogo(consulta, clave: str, que_falta: str, seccion: str,
+                          extra_activo=None) -> dict | None:
+    """Si `consulta` (un modelo del catálogo) no tiene nada USABLE, el
+    faltante —diciendo si hay ejemplares apagados o en la papelera que se
+    pueden reactivar o restaurar— o `None` si hay con qué.
+
+    Usable = activo, fuera de la papelera, no descontinuado, y lo que pida
+    `extra_activo` (p. ej. un emisor con su presión). Antes solo se
+    preguntaba si EXISTÍA una fila: con todas las bombas en la papelera la
+    revisión decía que todo estaba listo y el cálculo salía sin bomba.
+    """
+    modelo = consulta.column_descriptions[0]["entity"]
+    usables = consulta.filter(modelo.activo.is_(True), modelo.deleted_at.is_(None))
+    if hasattr(modelo, "descontinuado"):
+        usables = usables.filter(modelo.descontinuado.is_(False))
+    if extra_activo is not None:
+        usables = usables.filter(extra_activo)
+    if usables.first() is not None:
+        return None
+    en_papelera = consulta.filter(modelo.deleted_at.isnot(None)).count()
+    apagados = consulta.filter(modelo.deleted_at.is_(None)).count()
+    partes = []
+    if apagados:
+        partes.append(f"{apagados} desactivado{'s' if apagados != 1 else ''} o incompleto"
+                      f"{'s' if apagados != 1 else ''}")
+    if en_papelera:
+        partes.append(f"{en_papelera} en la papelera")
+    quien = (f"Hay {' y '.join(partes)} en Catálogo → {seccion}: actívalo, complétalo o "
+             "restáuralo, o agrega uno nuevo." if partes
+             else f"Agrega uno en Catálogo → {seccion}.")
+    return {"clave": clave, "que": que_falta, "quien": quien,
+            "seccion": seccion, "recuperable": bool(partes)}
+
+
+def _faltantes_de_metodos(metodos) -> list[dict]:
+    """Para cada método que usa la parcela: que el método esté activo y que
+    haya al menos un emisor (aspersor o cinta) con el que calcular.
+
+    Reportado: con «Aspersión» apagado por accidente el asistente dejó de
+    ofrecerlo sin decir por qué.
+    """
+    from app.calculos.brain import _MATERIAL_EMISOR
+    from app.catalogo.models import Tuberia
+    from app.parcelas.models import MetodoRiego
+
+    faltan = []
+    for clave in sorted(set(metodos or [])):
+        metodo = MetodoRiego.query.filter_by(clave=clave).first()
+        nombre = getattr(metodo, "nombre", None) or clave
+        if metodo is None:
+            faltan.append({"clave": f"metodo_{clave}", "seccion": "Métodos de riego",
+                           "que": f"El método «{nombre}» no está en el catálogo",
+                           "quien": "Agrégalo en Catálogo → Métodos de riego.",
+                           "recuperable": False})
+            continue
+        if metodo.deleted_at is not None or not metodo.activo:
+            donde = "en la papelera" if metodo.deleted_at is not None else "desactivado"
+            faltan.append({"clave": f"metodo_{clave}", "seccion": "Métodos de riego",
+                           "que": f"El método «{nombre}» está {donde}",
+                           "quien": ("Restáuralo y actívalo" if metodo.deleted_at is not None
+                                     else "Actívalo") + " en Catálogo → Métodos de riego.",
+                           "recuperable": True})
+        material = _MATERIAL_EMISOR.get(clave)
+        if material:
+            # Los de la propuesta de siempre: con presión, ni pesados ni de
+            # solo la alternativa (ver `presion_emisor_del_catalogo`).
+            emisor = _faltante_de_catalogo(
+                Tuberia.query.filter(Tuberia.material == material),
+                f"emisor_{clave}",
+                (f"No hay aspersores activos para regar por {nombre.lower()}"
+                 if material == "aspersor"
+                 else f"No hay cinta de goteo activa para regar por {nombre.lower()}"),
+                "Tubería", extra_activo=(
+                    Tuberia.presion_operacion_m.isnot(None) & Tuberia.pesado.is_(False)
+                    & Tuberia.solo_alternativa.is_(False)))
+            if emisor:
+                faltan.append(emisor)
+    return faltan
+
+
+def _metodos_de(parcela) -> list[str]:
+    """Las claves de método que usan los cultivos de la parcela."""
+    from app.calculos.reparto import metodos_presentes, reparto_por_cultivo
+    try:
+        return metodos_presentes(reparto_por_cultivo(parcela))
+    except Exception:  # sin reparto aún: no hay métodos que revisar
+        return []
+
+
+def faltantes_del_sistema(municipio_id=None, lat=None, lng=None, metodos=None) -> list[dict]:
     """Qué le falta a la INSTALACIÓN para poder dimensionar. Vacío = todo listo.
 
     ── Por qué existe ──────────────────────────────────────────────────
@@ -343,20 +432,18 @@ def faltantes_del_sistema(municipio_id=None, lat=None, lng=None) -> list[dict]:
 
     faltan: list[dict] = []
 
-    # 1. Catálogo: sin equipo no hay nada que proponer ni que costear.
-    vacios = [
-        nombre for nombre, modelo in (
-            ("bombas", Bomba), ("paneles solares", PanelSolar),
-            ("controladores", Controlador),
-        )
-        if not db.session.query(modelo.id).first()
-    ]
-    if vacios:
-        faltan.append({
-            "clave": "catalogo",
-            "que": f"No hay {', '.join(vacios)} en el catálogo",
-            "quien": "Lo carga quien administra el sistema, desde el panel.",
-        })
+    # 1. Catálogo: sin equipo USABLE no hay nada que proponer ni que costear.
+    for clave, modelo, plural, seccion in (
+            ("catalogo_bombas", Bomba, "bombas", "Bombas"),
+            ("catalogo_paneles", PanelSolar, "paneles solares", "Paneles"),
+            ("catalogo_controladores", Controlador, "controladores", "Controladores")):
+        falta = _faltante_de_catalogo(modelo.query, clave,
+                                      f"No hay {plural} activos en el catálogo", seccion)
+        if falta:
+            faltan.append(falta)
+
+    # 1b. Los métodos que usa la parcela y sus emisores.
+    faltan.extend(_faltantes_de_metodos(metodos))
 
     # 2. Parámetros de ingeniería: eficiencias, factores y respaldos. Sin
     #    ellos el motor cae a constantes del código, que son un respaldo
@@ -772,7 +859,8 @@ def dimensionar():
         # es al agricultor. 503 y no 400: no es que la petición esté mal,
         # es que el servicio todavía no está en condiciones de contestar.
         faltan_sistema = faltantes_del_sistema(municipio_id=municipio_id,
-                                               lat=lat, lng=lng)
+                                               lat=lat, lng=lng,
+                                               metodos=[m for m in [request.args.get("tipo_riego")] if m])
         if faltan_sistema:
             return jsonify({
                 "error": "El sistema todavía no tiene los datos para dimensionar",
@@ -1063,7 +1151,8 @@ def dimensionar_por_zona(parcela_id: int):
             return jsonify({"error": "Sin permisos sobre esta parcela"}), 403
 
         faltan_sistema = faltantes_del_sistema(
-            municipio_id=parcela.municipio_id, lat=None, lng=None)
+            municipio_id=parcela.municipio_id, lat=None, lng=None,
+            metodos=_metodos_de(parcela))
         if faltan_sistema:
             return jsonify({
                 "error": "El sistema todavía no tiene los datos para dimensionar",
@@ -1151,7 +1240,7 @@ def calcular_parcela(parcela_id: int):
             return tope
         lat, lng = _centroide(parcela)
         faltan_sistema = faltantes_del_sistema(municipio_id=parcela.municipio_id,
-                                               lat=lat, lng=lng)
+                                               lat=lat, lng=lng, metodos=_metodos_de(parcela))
         if faltan_sistema:
             return jsonify({"error": "El sistema todavía no tiene los datos para dimensionar",
                             "faltantes": faltan_sistema}), 503
@@ -1617,7 +1706,8 @@ def guardar_proyecto():
     # persistir una propuesta calculada sobre supuestos que nadie cargó.
     faltan_sistema = faltantes_del_sistema(
         municipio_id=de_parcela.get("municipio_id"),
-        lat=de_parcela.get("lat"), lng=de_parcela.get("lng"))
+        lat=de_parcela.get("lat"), lng=de_parcela.get("lng"),
+        metodos=_metodos_de(parcela))
     if faltan_sistema:
         return jsonify({
             "error": "El sistema todavía no tiene los datos para dimensionar",

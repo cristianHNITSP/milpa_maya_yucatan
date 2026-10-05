@@ -1015,9 +1015,25 @@ def test_sin_datos_en_el_sistema_no_se_puede_dimensionar(app):
             faltan = faltantes_del_sistema(lat=20.55, lng=-89.05)
 
     claves = {f["clave"] for f in faltan}
-    assert claves == {"catalogo", "parametros", "clima"}
+    assert {"parametros", "clima"} <= claves
     for f in faltan:
         assert f["que"] and f["quien"], "cada faltante dice qué es y a quién le toca"
+
+    # El catálogo se mira por lo USABLE: con todas las bombas en la papelera
+    # ya no basta con que existan filas, y se dice que se pueden restaurar.
+    from datetime import datetime, timezone
+
+    from app.catalogo.models import Bomba
+    with app.app_context():
+        try:
+            for b in Bomba.query.all():
+                b.deleted_at = datetime.now(timezone.utc)
+            _db.session.flush()
+            bombas = [f for f in faltantes_del_sistema(lat=20.55, lng=-89.05)
+                      if f["clave"] == "catalogo_bombas"]
+            assert bombas and bombas[0]["recuperable"] and "papelera" in bombas[0]["quien"]
+        finally:
+            _db.session.rollback()
 
 
 def test_la_red_que_dibuja_la_interfaz_es_la_que_dimensiona(app):

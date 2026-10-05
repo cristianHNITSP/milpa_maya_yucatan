@@ -1,17 +1,16 @@
-import { createElement } from 'react';
-import { sileo } from 'sileo';
+import { ponerAviso, quitarAviso } from './avisosTienda';
 
 let idEspera = 0;
 
 /**
- * Aviso de ESPERA ligado a quien lo usa (components/ui/AvisosTrabajo.jsx
- * pinta Sileo con la piel del sistema de diseño).
+ * Aviso de ESPERA ligado a quien lo usa (lo pinta components/ui/AvisosTrabajo.jsx,
+ * con el logo llenándose).
  *
  * `empezar()` arranca la cuenta: si en `esperaMs` no se llamó a `terminar()`,
  * aparece "cargando". `terminar()` y `cerrar()` lo quitan. Sin avisos de
  * éxito ni de error: el resultado ya se ve en pantalla, y una petición
  * REEMPLAZADA por otra más nueva no es un fallo. La primera versión
- * encadenaba cada petición a `sileo.promise`: las reemplazadas salían como
+ * encadenaba cada petición a una promesa de aviso: las reemplazadas salían como
  * error y, si el componente se desmontaba a medias, el "cargando" se quedaba
  * para siempre (reportado con captura, tras guardar la parcela).
  */
@@ -21,21 +20,16 @@ export function crearAvisoDeEspera({ cargando, esperaMs = 1200 }) {
     const quitar = () => {
         clearTimeout(temporizador);
         temporizador = 0;
-        if (id) { sileo.dismiss(id); id = null; }
+        if (id) { quitarAviso(id); id = null; }
     };
     return {
         empezar() {
             if (temporizador || id) return;
             temporizador = setTimeout(() => {
                 temporizador = 0;
-                // Con id y `data-aviso-id` propios, como los de avisos.js.
-                const propio = `espera-${++idEspera}`;
-                id = sileo.show({
-                    id: propio,
-                    type: 'loading',
-                    title: createElement('span', { 'data-aviso-id': propio }, cargando),
-                    duration: null,
-                });
+                id = `espera-${++idEspera}`;
+                // Sin ×: se va sola cuando termina lo que se espera.
+                ponerAviso({ id, estado: 'cargando', texto: cargando, duracion: null });
             }, esperaMs);
         },
         terminar: quitar,

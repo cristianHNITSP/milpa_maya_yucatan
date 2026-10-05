@@ -1,5 +1,4 @@
-import { createElement } from 'react';
-import { sileo } from 'sileo';
+import { ponerAviso, quitarAviso } from './avisosTienda';
 
 /**
  * Avisos de resultado, en un solo sitio.
@@ -71,33 +70,28 @@ export const AVISO_DESCARTABLE = {
     buttons: [CERRAR],
 };
 
-// ── Todos los avisos van por Sileo ──────────────────────────────────────────
+// ── Todos los avisos, en un solo dibujo ─────────────────────────────────────
 //
-// Pedido explícito: "migra todos los toast de Ionic a Sileo, según contexto".
-// Se pinta con components/ui/AvisosTrabajo.jsx (piel del sistema de diseño) y
-// se monta en `body`, por encima de `ion-app`: así se ve también sobre los
-// modales, cosa que un aviso dentro del árbol de la app no conseguía.
+// Los pinta components/ui/AvisosTrabajo.jsx (piel del sistema de diseño, con
+// las piezas del kit) en un portal sobre `ion-app`, así que se ven también
+// sobre los modales. Antes iban por Sileo: ver utils/avisosTienda.js para por
+// qué se dejó.
 //
 // `presentarAviso` recibe LAS MISMAS opciones que un toast de Ionic
 // (`message`, `header`, `color`, `duration`, `buttons`) para que ninguna
-// pantalla tenga que reaprender nada, y las traduce según el contexto:
+// pantalla tenga que reaprender nada:
 //   · color → estado: success, danger → error, warning; lo demás, info.
-//   · Mensaje corto → cabe en la píldora. Largo → la píldora lleva un
-//     título por estado y el texto completo se despliega debajo.
-//   · El primer botón que no sea "Cerrar" es la acción de Sileo (un botón).
-//     "Cerrar" es una TACHITA en la propia píldora, junto al título: el botón
-//     ancho de "Cerrar" se veía pesado (reportado), y deslizar para quitar
-//     existe pero no se descubre mirando (ver `CERRAR` arriba).
+//   · El MENSAJE es el contenido. Sin título genérico ("Atención", "No se
+//     pudo"): repetía con otras palabras lo que el mensaje ya dice. Solo hay
+//     título si la pantalla da `header`.
+//   · El primer botón que no sea "Cerrar" es la acción ("Deshacer", "Ver en
+//     avisos"). Siempre hay ×: deslizar para quitar existe, pero no se
+//     descubre mirando (ver `CERRAR` arriba).
 //
 // ── Uno a la vez, en COLA ───────────────────────────────────────────────
-// Sileo apila varios, pero despliega solo uno por posición y el desplegado
-// crece encima de los demás (medido con cuatro seguidos sobre un modal: el
-// texto y el botón quedaban tapados). Como hacía la app con los de Ionic, el
-// siguiente espera a que el anterior se vaya.
+// Varios encimados tapaban el texto y el botón del de debajo (medido). Como
+// hacía la app con los de Ionic, el siguiente espera a que el anterior se vaya.
 const ESTADO_POR_COLOR = { success: 'success', danger: 'error', warning: 'warning' };
-const TITULO_POR_ESTADO = { success: 'Listo', error: 'No se pudo', warning: 'Atención', info: 'Aviso' };
-// Lo que cabe en la píldora (350 px de Sileo, menos icono y márgenes).
-const LARGO_PILDORA = 34;
 let idAviso = 0;
 
 /**
@@ -116,74 +110,20 @@ export function presentarAviso(opciones) {
 
 function mostrarAhora(opciones) {
     const o = typeof opciones === 'string' ? { message: opciones } : (opciones ?? {});
-    const estado = ESTADO_POR_COLOR[o.color] ?? 'info';
-    const texto = String(o.message ?? '').trim();
-    const cabecera = o.header ? String(o.header).trim() : '';
-    const corto = !cabecera && texto.length <= LARGO_PILDORA;
-    const id = `aviso-${++idAviso}`;
     const botones = Array.isArray(o.buttons) ? o.buttons.filter((b) => b && typeof b === 'object') : [];
     const accion = botones.find((b) => b.role !== 'cancel' && b.text);
-    const conCerrar = botones.some((b) => b.role === 'cancel');
-    const duracion = o.duration && o.duration > 0 ? o.duration : null;
-
+    const id = `aviso-${++idAviso}`;
     return new Promise((resolver) => {
-        let resuelto = false;
-        const terminar = () => { if (!resuelto) { resuelto = true; resolver(); } };
-        // Quitar SIEMPRE quita, aunque la promesa ya se hubiera resuelto: la
-        // primera versión miraba la misma marca y, si el aviso seguía en
-        // pantalla pasado su tiempo, "Cerrar" no hacía nada (reportado).
-        const quitar = () => { sileo.dismiss(id); terminar(); };
-        const alTeclado = (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            e.stopPropagation();
-            quitar();
-        };
-        const textoPildora = cabecera || (corto ? texto : TITULO_POR_ESTADO[estado]);
-        const titulo = conCerrar || accion
-            ? createElement('span', { className: 'aviso-titulo' },
-                createElement('span', null, textoPildora),
-                // `data-sileo-button`: Sileo no arranca el gesto de deslizar
-                // (que captura el puntero y se come el clic) sobre ese atributo.
-                createElement('span', {
-                    className: 'aviso-cerrar',
-                    'data-sileo-button': '',
-                    'data-aviso-id': id,
-                    role: 'button',
-                    tabIndex: 0,
-                    'aria-label': 'Cerrar aviso',
-                    onClick: (e) => { e.preventDefault(); e.stopPropagation(); quitar(); },
-                    onKeyDown: alTeclado,
-                }, createElement('svg', { viewBox: '0 0 24 24', width: 14, height: 14, 'aria-hidden': 'true' },
-                    createElement('path', { d: 'M6 6l12 12M18 6L6 18', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', fill: 'none' }))))
-            : createElement('span', { 'data-aviso-id': id }, textoPildora);
-        // Siempre ARRIBA, en toda la app (lo fija el Toaster, ver
-        // AvisosTrabajo.jsx): nada de decidirlo por contexto.
-        sileo.show({
+        const cerrar = () => { quitarAviso(id); resolver(); };
+        ponerAviso({
             id,
-            type: estado,
-            title: titulo,
-            description: corto ? undefined : texto,
-            duration: duracion,
-            button: accion ? { title: accion.text, onClick: () => { accion.handler?.(); quitar(); } } : undefined,
-            // Con algo que leer o decidir, desplegado casi en el acto y hasta
-            // que se va.
-            ...(corto && !accion ? {} : { autopilot: { expand: 150, collapse: duracion ?? 0 } }),
+            estado: ESTADO_POR_COLOR[o.color] ?? 'info',
+            titulo: o.header ? String(o.header).trim() : null,
+            texto: String(o.message ?? '').trim(),
+            accion: accion ? { texto: accion.text, alPulsar: () => { accion.handler?.(); cerrar(); } } : null,
+            duracion: o.duration && o.duration > 0 ? o.duration : null,
+            alCerrar: cerrar,
         });
-        if (!duracion) return;
-        // ── Que caduque DE VERDAD ────────────────────────────────────────
-        // Sileo pausa sus temporizadores mientras el puntero está encima, con
-        // UNA marca para todos: si un aviso desaparece bajo el cursor (al
-        // pulsar su botón) nunca le llega el "mouseleave", la marca se queda
-        // puesta y ningún aviso vuelve a caducar (reportado: "no caducan").
-        // Cumplido su tiempo, se quita en cuanto el puntero no esté encima.
-        const vigilar = () => {
-            const el = document.querySelector(`[data-aviso-id="${id}"]`)?.closest('[data-sileo-toast]');
-            if (!el) { terminar(); return; }
-            if (!el.matches(':hover')) { quitar(); return; }
-            setTimeout(vigilar, 400);
-        };
-        setTimeout(vigilar, duracion + 50);
     });
 }
 

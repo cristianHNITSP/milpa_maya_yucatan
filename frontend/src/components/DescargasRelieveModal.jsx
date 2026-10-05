@@ -91,7 +91,7 @@ function eliminarPorCapaEstado(capa) {
  * sombreado del mapa, que va en streaming.
  */
 const DescargasRelieveModal = ({ isOpen, onDidDismiss }) => {
-    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
+    const presentToast = presentarAviso; // ver utils/avisos.js
     // Capas de datos GIS (irradiación/precipitación/ET0/evaporación/nivel
     // freático/aptitud) — paquete único, estatal (ver utils/rasterOffline.js).
     const [capasDescargadas, setCapasDescargadas] = useState(false);

@@ -302,3 +302,41 @@ comprobar "/api/health"  200 "El API responde"
 paso "Despliegue correcto"
 verde "  https://${DOMINIO}"
 "${COMPOSE[@]}" ps
+
+# ── Rotación: las imágenes de los últimos N despliegues, nada más ────────
+#
+# Cada despliegue deja sus imágenes etiquetadas `deploy-AAAAMMDDHHMM-<commit>`
+# para poder volver a ellas (ver scripts/rollback.sh), y borra las de
+# despliegues más viejos que `DESPLIEGUES_GUARDADOS`. La caché de
+# construcción de Docker se recorta a `CACHE_MAX`: crecía sin límite (14.9 GB
+# en la droplet el 2026-10-05) y una parte basta para construir rápido.
+#
+# Va DESPUÉS de dar el despliegue por bueno, y si falla solo avisa: rotar
+# nunca debe tumbar ni revertir un despliegue que ya funciona.
+DESPLIEGUES_GUARDADOS="${DESPLIEGUES_GUARDADOS:-3}"
+CACHE_MAX="${CACHE_MAX:-5gb}"
+rotar_imagenes() {
+    local marca svc cid nombre repo viejo
+    marca="deploy-$(date +%Y%m%d%H%M)-$(git rev-parse --short HEAD 2>/dev/null || echo sin-commit)"
+    for svc in $("${COMPOSE[@]}" config --services); do
+        cid="$("${COMPOSE[@]}" ps -q "$svc" 2>/dev/null || true)"
+        [[ -n "$cid" ]] || continue
+        nombre="$(docker inspect -f '{{.Config.Image}}' "$cid")"
+        repo="${nombre%%:*}"
+        # Solo lo que se construye aquí; las imágenes públicas (postgres,
+        # redis, nginx…) no cambian con cada despliegue.
+        [[ "$repo" == simdes-* && "$repo" != simdes-rollback-* ]] || continue
+        docker tag "$(docker inspect -f '{{.Image}}' "$cid")" "$repo:$marca"
+        { docker images "$repo" --format '{{.Tag}}' | grep '^deploy-' || true; } \
+            | sort -r | tail -n +"$((DESPLIEGUES_GUARDADOS + 1))" \
+            | while read -r viejo; do docker rmi "$repo:$viejo" >/dev/null 2>&1 || true; done
+    done
+    docker image prune -f >/dev/null
+    docker builder prune -f --max-used-space "$CACHE_MAX" >/dev/null
+}
+paso "Rotando imágenes (se guardan las de los últimos ${DESPLIEGUES_GUARDADOS} despliegues)"
+if rotar_imagenes; then
+    verde "✓ Imágenes de los últimos ${DESPLIEGUES_GUARDADOS} despliegues; caché de construcción de ${CACHE_MAX} como mucho"
+else
+    rojo "⚠ No se pudo rotar las imágenes (el despliegue sí quedó bien)."
+fi

@@ -36,3 +36,7 @@ scripts/data/
 # Binarios vendorizados que solo usan esos scripts de generación
 # (go-pmtiles, duckdb); no se ejecutan dentro del contenedor.
 scripts/.vendor-bin/
+
+# Herramientas locales para generar teselas (scripts/dosel_canopy.py): 209 MB
+# que no son de la app ni están en git; no deben entrar a la imagen.
+scripts/.vendor/

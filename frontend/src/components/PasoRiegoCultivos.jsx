@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { IonIcon } from '@ionic/react';
 import { Hueso } from './LoadingSkeletons';
-import { bulbOutline, waterOutline } from 'ionicons/icons';
+import { alertCircleOutline, bulbOutline, waterOutline } from 'ionicons/icons';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import { cultivoPorNombre } from '../utils/cultivos';
 import Pastilla from './bits/Pastilla';
@@ -34,9 +34,11 @@ const PasoRiegoCultivos = ({
 }) => {
     const [metodos, setMetodos] = useState(() => obtenerCatalogos().metodosRiego);
     const [cargando, setCargando] = useState(() => obtenerCatalogos().cargando);
+    const [noDisponibles, setNoDisponibles] = useState(() => obtenerCatalogos().metodosNoDisponibles ?? []);
 
-    useEffect(() => onCambioCatalogos(({ metodosRiego, cargando: c }) => {
+    useEffect(() => onCambioCatalogos(({ metodosRiego, metodosNoDisponibles, cargando: c }) => {
         setMetodos(metodosRiego);
+        setNoDisponibles(metodosNoDisponibles ?? []);
         setCargando(c);
     }), []);
 
@@ -93,6 +95,21 @@ const PasoRiegoCultivos = ({
                         </Nota>
                     </Rotulo>
                 </Renglon>
+                {/* Un método que el cálculo sabe usar y hoy no se ofrece:
+                    se dice, con el arreglo, en vez de esconderlo. */}
+                {noDisponibles.map((m) => (
+                    <Renglon key={m.clave} lines="none">
+                        <IonIcon slot="start" icon={alertCircleOutline} color="warning" aria-hidden="true" />
+                        <Rotulo className="ion-text-wrap">
+                            <Nota>
+                                {`«${m.nombre}» no se puede elegir ahora: está ${m.motivo} en el catálogo. `}
+                                {m.motivo === 'en la papelera'
+                                    ? 'Quien administra puede restaurarlo y activarlo en Catálogo → Métodos de riego.'
+                                    : 'Quien administra puede activarlo en Catálogo → Métodos de riego.'}
+                            </Nota>
+                        </Rotulo>
+                    </Renglon>
+                ))}
 
                 {grupos.map((g) => {
                     const cultivo = cultivoPorNombre(g.cultivo);

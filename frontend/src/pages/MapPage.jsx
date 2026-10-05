@@ -118,7 +118,7 @@ const MODO_A_PIE = false;
 const YUCATAN_CENTER = [-89.624, 20.967];
 const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; 
 const MapPage = () => {
-    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
+    const presentToast = presentarAviso; // ver utils/avisos.js
     // El invitado no puede marcar parcelas: Mis Parcelas está detrás de
     // "Necesitas una cuenta", así que si pudiera trazar guardaría algo en una
     // pantalla que no puede abrir. Se sigue el mismo criterio que con

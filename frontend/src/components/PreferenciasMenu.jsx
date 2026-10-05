@@ -140,7 +140,7 @@ const PreferenciasMenu = () => {
         restablecer, enDefecto, reinicioPendiente,
     } = useAccessibility();
     const [presentAlert] = useIonAlert();
-    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
+    const presentToast = presentarAviso; // ver utils/avisos.js
 
     // Compartidas con el panel de Avisos (hooks/usePreferenciasGenerales.js).
     const [general, setGeneral] = usePreferenciasGenerales();

@@ -179,7 +179,7 @@ createRoot(document.getElementById('root')).render(
                   <App />
                 )}
               </AuthProvider>
-              {/* Avisos de trabajo en curso (Sileo con la piel del sistema):
+              {/* Avisos de trabajo en curso (components/ui/AvisosTrabajo.jsx):
                   uno para toda la app, fuera del router, para que un cálculo
                   que sigue al cambiar de pantalla no pierda su aviso. */}
               <AvisosTrabajo />

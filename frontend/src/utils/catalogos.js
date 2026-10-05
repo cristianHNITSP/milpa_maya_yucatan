@@ -12,6 +12,9 @@ import { apiFetch } from './apiCliente';
 
 let cultivos = [];
 let metodosRiego = [];
+// Métodos que el cálculo sabe usar y hoy están apagados o en la papelera
+// (`no_disponibles` de /metodos-riego): para decirlo, no para ofrecerlos.
+let metodosNoDisponibles = [];
 let cargando = true;
 const oyentes = new Set();
 
@@ -21,7 +24,7 @@ const avisar = () => {
 };
 
 export function obtenerCatalogos() {
-    return { cultivos, metodosRiego, cargando };
+    return { cultivos, metodosRiego, metodosNoDisponibles, cargando };
 }
 
 export function onCambioCatalogos(cb) {
@@ -53,6 +56,7 @@ export async function cargarCatalogos() {
         // el comentario grande de ese archivo sobre por qué).
         cultivos = (rCultivos.cultivos ?? []).map((c) => ({ ...c, kc: c.kc_medio }));
         metodosRiego = rRiego.metodos_riego ?? [];
+        metodosNoDisponibles = rRiego.no_disponibles ?? [];
     } catch {
         // Sin red o el backend no respondió: se deja vacío en vez de
         // trabar la pantalla — el pintor mostrará "sin cultivos" en vez de

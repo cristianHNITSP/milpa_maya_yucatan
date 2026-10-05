@@ -158,7 +158,7 @@ const CambiarPasswordModal = ({ isOpen, onDidDismiss, esMobile }) => {
     // visible y otro no, justo cuando se cuelan las erratas que este juego
     // de campos existe para atrapar.
     const [verPassword, setVerPassword] = useState(false);
-    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
+    const presentToast = presentarAviso; // ver utils/avisos.js
 
     const errores = {
         actual: requerido(form.actual, 'La contraseña actual'),
@@ -294,7 +294,7 @@ const ProfilePage = () => {
     const confirmLogout = useLogoutConfirm();
     const { isMobile } = useBreakpoint();
     const [presentAlert] = useIonAlert();
-    const presentToast = presentarAviso; // Sileo, ver utils/avisos.js
+    const presentToast = presentarAviso; // ver utils/avisos.js
     const [presentActionSheet] = useIonActionSheet();
 
     // `original` es lo último confirmado por el servidor; `form` lo que edita

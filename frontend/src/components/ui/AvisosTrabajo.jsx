@@ -1,46 +1,133 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Toaster } from 'sileo';
-import '../../theme/sileo-simdes.css';
-import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { AnimatePresence, motion } from 'motion/react';
+import { IonIcon } from '@ionic/react';
+import { closeOutline, informationCircleOutline, warningOutline } from 'ionicons/icons';
+import Boton from '../bits/Boton';
+import StatusMark from '../bits/StatusMark';
+import LatticeLoader from '../bits/LatticeLoader';
+import { suscribirAvisos, avisosActuales } from '../../utils/avisosTienda';
+import { animacionesActivas } from '../../utils/movimiento';
+import '../../theme/avisos-flotantes.css';
 
 /**
- * TODOS los avisos de la app (Sileo): los de resultado de `utils/avisos.js`
+ * TODOS los avisos de la app: los de resultado de `utils/avisos.js`
  * (`avisoOk`/`avisoError`/`avisoInfo`/`presentarAviso`) y los de espera de
  * `utils/avisosTrabajo.js`.
  *
- * En un PORTAL a `body`, fuera de `ion-app`: los modales de Ionic se montan
- * dentro de `ion-app` con z-index 20000+, y un aviso en el mismo árbol quedaba
- * por DEBAJO de ellos (reportado: "sale pero no se pone encima de los
- * modales"). Desde `body`, por encima de todo.
+ * ── Una tarjeta de la app, no una píldora ajena ──────────────────────────
  *
- * ── Dónde salen: SIEMPRE arriba ──────────────────────────────────────────
+ * Eran de Sileo: una píldora con "cuello" (forma de pestaña de carpeta),
+ * texto centrado bajo un título genérico y la acción a todo lo ancho. Nada
+ * de eso existe en el resto de la app, y se notaba (reportado: "no están
+ * bien integrados, no me terminan de convencer"). Ahora es la misma pieza que
+ * las tarjetas, el globo del mapa y las hojas: superficie mate, filo claro,
+ * radio 14, sombra corta. El tipo lo dice el chip del icono —los tintes de
+ * siempre—, el mensaje va alineado como cualquier renglón, y la acción es un
+ * botón chico del kit al lado de la ×.
  *
- * Arriba en toda la app, también sobre el mapa grande. Antes salían abajo en
- * el mapa y arriba en lo demás, decidido por contexto al crearse y recolocado
- * al abrirse o cerrarse un modal; el cambio de lado según la pantalla se leía
- * como inconsistente. Pedido explícito: "todos los toast en el top, nada de
- * abajo según el contexto".
+ * Hecho con las piezas de la app (React Bits + Ionic, pedido): `Boton`,
+ * `StatusMark` (la palomita o la cruz se trazan al aparecer), `LatticeLoader`
+ * (el logo llenándose en las esperas) e `IonIcon`.
  *
- * Lo demás es del sistema de diseño (docs/SISTEMA-DE-DISENO-REFERENCIA.md),
- * tema en `theme/sileo-simdes.css`: colores por tokens (claro, oscuro, alto
- * contraste y las dos paletas), movimiento solo con escala y opacidad —sus
- * `translateY` de entrada y salida quedan anulados (§11, cero `translate`)—
- * y sin el filtro *gooey* de fábrica (§1.8, la app no usa liquid glass).
+ * Arriba en toda la app (pedido: "todos los toast en el top"), bajo el área
+ * segura del teléfono. En un PORTAL a `body`, fuera de `ion-app`: así quedan
+ * por encima de los modales de Ionic (20000+).
  */
 export default function AvisosTrabajo() {
-    const { isDesktop } = useBreakpoint();
-
-    // ── Las esquinas, las del kit ───────────────────────────────────────
-    // Radio 14, el de las losetas, el HUD del mapa y los modales (bits/,
-    // theme/overlays-bits.css), igual en todas las pieles. Antes eran 8 en
-    // Material y 16 en iOS: con el resto de la app ya unificado, un aviso
-    // con otro radio se leía como pegado de otra aplicación.
-    const roundness = 14;
-
-    // Debajo del área segura del notch en el teléfono.
-    const offset = { top: isDesktop ? 24 : 'calc(var(--ion-safe-area-top, 0px) + 8px)' };
+    const avisos = useSyncExternalStore(suscribirAvisos, avisosActuales);
     return createPortal(
-        <Toaster position="top-center" offset={offset} options={{ roundness }} />,
+        <div className="avisos-flotantes" aria-live="polite">
+            <AnimatePresence initial={false}>
+                {avisos.map((a) => <Aviso key={a.id} aviso={a} />)}
+            </AnimatePresence>
+        </div>,
         document.body,
+    );
+}
+
+const ICONO = { warning: warningOutline, info: informationCircleOutline };
+
+function Aviso({ aviso }) {
+    const { estado, titulo, texto, accion, duracion, alCerrar } = aviso;
+    const [anim] = useState(animacionesActivas);
+    // La marca se monta "en curso" y pasa a su estado en el cuadro siguiente:
+    // así el aro se cierra y la palomita o la cruz se TRAZAN al aparecer.
+    const [marca, setMarca] = useState('running');
+    useEffect(() => {
+        if (estado !== 'success' && estado !== 'error') return undefined;
+        const r = requestAnimationFrame(() => setMarca(estado === 'success' ? 'done' : 'failed'));
+        return () => cancelAnimationFrame(r);
+    }, [estado]);
+
+    // ── El tiempo, con pausa ─────────────────────────────────────────────
+    // Con el puntero encima (o arrastrándolo) no caduca: hay algo que leer o
+    // un "Deshacer" a medio decidir. Al salir, sigue donde iba.
+    const [pausado, setPausado] = useState(false);
+    const restante = useRef(duracion);
+    useEffect(() => {
+        if (!duracion || pausado || !alCerrar) return undefined;
+        const inicio = performance.now();
+        const t = setTimeout(alCerrar, restante.current);
+        return () => {
+            clearTimeout(t);
+            restante.current = Math.max(0, restante.current - (performance.now() - inicio));
+        };
+    }, [duracion, pausado, alCerrar]);
+
+    const icono = estado === 'cargando'
+        ? <LatticeLoader soloGlifo cellSize={4} color="var(--aviso-tono)" />
+        : estado === 'success' || estado === 'error'
+            ? <StatusMark status={marca} size={20} label={null} color="var(--aviso-tono)" doneColor="var(--aviso-tono)" errorColor="var(--aviso-tono)" fillOpacity={0} />
+            : <IonIcon icon={ICONO[estado] ?? informationCircleOutline} aria-hidden="true" />;
+
+    const quieto = anim ? undefined : false;
+    return (
+        <motion.div
+            layout={false}
+            className={`aviso-flotante aviso-flotante--${estado}`}
+            role={estado === 'error' ? 'alert' : 'status'}
+            initial={quieto ?? { opacity: 0, scale: 0.94, filter: 'blur(6px)' }}
+            animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+            exit={quieto ?? { opacity: 0, scale: 0.96, filter: 'blur(4px)', transition: { duration: 0.16 } }}
+            transition={{ type: 'spring', duration: 0.38, bounce: 0.12 }}
+            // Deslizar de lado lo descarta (el gesto de los avisos del
+            // teléfono). `translate` aquí es gesto: excepción de §1.4.
+            drag={alCerrar ? 'x' : false}
+            dragSnapToOrigin
+            dragElastic={0.6}
+            onDragStart={() => setPausado(true)}
+            onDragEnd={(_, info) => {
+                setPausado(false);
+                if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 600) alCerrar();
+            }}
+            onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPausado(true); }}
+            onPointerLeave={(e) => { if (e.pointerType === 'mouse') setPausado(false); }}
+        >
+            <span className="aviso-flotante__icono" aria-hidden="true">{icono}</span>
+            <span className="aviso-flotante__textos">
+                {titulo && <strong className="aviso-flotante__titulo">{titulo}</strong>}
+                <span className={titulo ? 'aviso-flotante__detalle' : 'aviso-flotante__mensaje'}>{texto}</span>
+            </span>
+            {accion && (
+                <Boton tam="sm" variante="secundario" className="aviso-flotante__accion" onClick={accion.alPulsar}>
+                    {accion.texto}
+                </Boton>
+            )}
+            {alCerrar && (
+                <button type="button" className="aviso-flotante__cerrar" onClick={alCerrar} aria-label="Cerrar aviso">
+                    <IonIcon icon={closeOutline} aria-hidden="true" />
+                </button>
+            )}
+            {/* Cuánto queda para decidir (solo si hay acción: un "Deshacer"
+                que se acaba sin avisar es una trampa). Se pausa con él. */}
+            {accion && duracion && (
+                <span
+                    className={`aviso-flotante__tiempo${pausado ? ' aviso-flotante__tiempo--pausado' : ''}`}
+                    style={{ animationDuration: `${duracion}ms` }}
+                    aria-hidden="true"
+                />
+            )}
+        </motion.div>
     );
 }

@@ -1015,12 +1015,28 @@ const AdminResumenPage = () => {
         }
     };
 
+    // DESHACER no es "restaurar desde la papelera": deja el elemento COMO
+    // ESTABA. Restaurar lo devuelve desactivado a propósito, y así un
+    // deslizamiento accidental sobre "Aspersión" seguido de Deshacer lo dejó
+    // apagado en producción: el asistente dejó de ofrecer el método
+    // (auditoría 304/305, 2026-10-04). Si estaba activo, se reactiva.
+    const deshacerEliminacion = async (item) => {
+        try {
+            await restaurarItemCatalogo(recursoActivo, item.id);
+            if (item.activo) await actualizarItemCatalogo(recursoActivo, item.id, { activo: true });
+            catalogoTrasQuitar(0);
+            avisoOk('Listo, quedó como estaba.');
+        } catch (err) {
+            avisoError(err, 'No se pudo deshacer.');
+        }
+    };
+
     const eliminarCatalogoItem = async (item) => {
         try {
             await eliminarItemCatalogo(recursoActivo, item.id);
             catalogoTrasQuitar(1);
             // Con DESHACER, venga del botón o del gesto (ver `eliminarUsuario`).
-            avisoOk('Eliminado.', { texto: 'Deshacer', onClick: () => restaurarCatalogoItem(item) });
+            avisoOk('Eliminado.', { texto: 'Deshacer', onClick: () => deshacerEliminacion(item) });
         } catch (err) {
             avisoError(err, 'No se pudo eliminar.');
         }
