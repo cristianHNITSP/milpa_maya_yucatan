@@ -18,6 +18,16 @@
    existiendo también en alto contraste (los bloques de color de abajo se
    excluyen a propósito cuando esa paleta está activa). */
 :root {
+  /* Estilo visual "Endfield" (utils/estiloVisual.js): la paleta de los modelos
+     del equipo (utils/equipoMallas.js), para lo que se dibuja fuera del 3D
+     (el croquis de las tarjetas). Igual en claro y oscuro: es un estilo, no
+     un tema. */
+  --endfield-amarillo: #FFE600;
+  --endfield-cuerpo: #E6E4DC;
+  --endfield-oscuro: #1B1C1F;
+  --endfield-acero: #2A2C30;
+  --endfield-cian: #36E3FF;
+
   /* ── Geometría ──────────────────────────────────────────────────────────── */
   --radius-sm: 8px;
   --radius-md: 12px;

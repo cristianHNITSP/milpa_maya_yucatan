@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { IonIcon, useIonActionSheet, useIonAlert, useIonRouter } from '@ionic/react';
-import { Hueso } from './LoadingSkeletons';
 import Boton from './bits/Boton';
 import CountUp from './bits/CountUp';
 import WarmTooltip from './bits/WarmTooltip';
@@ -24,12 +23,11 @@ import {
     arrowForward,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
-import useFirmaVista from '../hooks/useFirmaVista';
-import { miniaturaDe, firmaDeParcela } from '../utils/miniaturasParcela';
+import CroquisParcela from './CroquisParcela';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
 import { estadoProyectoColor } from '../pages/data/mecates.data';
-import { textoMecates, textoArea } from '../utils/mecates';
+import { mecatesDe } from '../utils/mecates';
 import { puedeDimensionar } from '../utils/dimensionamiento';
 import { obtenerCatalogos } from '../utils/catalogos';
 import {
@@ -45,6 +43,20 @@ import { useEscenario } from '../context/EscenarioContext.jsx';
 import { ETIQUETA_ESCENARIO } from '../utils/escenarios';
 import IconoCultivo from './IconoCultivo';
 import Pastilla from './bits/Pastilla';
+
+// Mecates como en `textoMecates`: con un decimal hasta 10, redondos después.
+const redondearMecates = (m2) => {
+    const n = mecatesDe(Number(m2) || 0);
+    if (!(n > 0)) return null;
+    return n < 10 ? Math.round(n * 10) / 10 : Math.round(n);
+};
+
+// Hectáreas con los decimales que dicen algo: 0.044 ha, 2.4 ha, 8.68 ha.
+const redondearHa = (m2) => {
+    const ha = Number(m2) / 10000;
+    if (!Number.isFinite(ha) || ha <= 0) return null;
+    return Math.round(ha * (ha < 0.1 ? 1000 : 100)) / (ha < 0.1 ? 1000 : 100);
+};
 
 const chipsWrap = {
     position: 'absolute',
@@ -341,25 +353,10 @@ const MecateCard = ({
 
     // ── La vista previa ─────────────────────────────────────────────────
     //
-    // Ya no hay un mapa por tarjeta. La dibuja UNA sola instancia fuera de
-    // pantalla (components/FabricaMiniaturas.jsx) y aquí se enseña la
-    // imagen: un contexto WebGL en total en vez de uno por tarjeta, y con
-    // terreno y vegetación, que con un mapa por tarjeta era impensable.
-    //
-    // Se pide solo cuando la tarjeta está a la vista: con la lista de diez
-    // en diez, encargar las diez de golpe haría esperar a las dos que se
-    // ven por ocho que no.
+    // Un croquis 3D en SVG (components/CroquisParcela.jsx), sin mapa: sale al
+    // instante y no gasta contextos WebGL. Se dibuja cuando la tarjeta entra
+    // a la vista.
     const [refMapa, mapaVisible] = useVisibleEnPantalla({ unaVez: true });
-    // `undefined` = todavía no se sabe; `null` = se intentó y no salió.
-    // Distinguirlos importa: un esqueleto animado sobre algo que ya falló
-    // dice "espera un poco más" para siempre.
-    const [miniatura, setMiniatura] = useState(undefined);
-    // La configuración del mapa entra en la firma (ver miniaturasParcela), y
-    // esto es lo que hace que la tarjeta se entere de que cambió: sin la
-    // suscripción no volvía a renderizar, así que ni siquiera recalculaba la
-    // firma y la vista previa se quedaba con la configuración anterior.
-    useFirmaVista();
-    const firma = firmaDeParcela(parcela);
 
     // Lo que de verdad hay en la parcela, del reparto que manda el backend.
     const cultivosDeLaParcela = (parcela.reparto ?? []).map((c) => ({
@@ -377,21 +374,6 @@ const MecateCard = ({
         (parcela.reparto ?? []).map((c) => c.metodo_riego ?? parcela.cicloRiego),
     )].filter(Boolean).map(nombreMetodo);
 
-    useEffect(() => {
-        if (!mapaVisible) return undefined;
-        let vigente = true;
-        // NO se borra la que hay mientras llega la nueva. Vaciar aquí dejaría
-        // el hueco gris cada vez que se recalcula, y la anterior sigue siendo
-        // una imagen válida de la misma parcela: se sustituye cuando la
-        // nueva está lista, no antes. Es lo mismo que se hizo con la lista
-        // de Mis Parcelas, que dejó de tirar las tarjetas al refrescar.
-        miniaturaDe(parcela).then((url) => { if (vigente) setMiniatura(url); });
-        return () => { vigente = false; };
-        // Por FIRMA y no por el objeto: `parcela` es nuevo en cada recarga de
-        // la lista aunque no haya cambiado nada, y sin esto se volvería a
-        // pedir la misma miniatura una y otra vez.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [mapaVisible, firma]);
 
     const abrirOpciones = () =>
         presentActionSheet({
@@ -474,15 +456,12 @@ const MecateCard = ({
                     llegar, y el hueco quieto si no salió. (Antes un
                     RefineFrame pixelado que se afinaba: se veía raro y ajeno
                     al resto de la app — reportado.) */}
-                {miniatura ? (
-                    <img className="mc-miniatura__img" src={miniatura} alt={`Vista de ${parcela.nombre}`} />
-                ) : (
-                    <div className="mc-miniatura__espera" aria-hidden="true">
-                        {mapaVisible && miniatura === undefined && (
-                            <Hueso alto="100%" radio={0} />
-                        )}
-                    </div>
-                )}
+                {/* El croquis 3D (CroquisParcela.jsx): al instante y sin mapa
+                    —el mapa solo existe en "Ver más información"—. Se dibuja
+                    cuando la tarjeta entra a la vista. */}
+                {mapaVisible && parcela.vertices?.length >= 3
+                    ? <CroquisParcela parcela={parcela} className="mc-miniatura__croquis" />
+                    : <div className="mc-miniatura__espera" aria-hidden="true" />}
                 {seleccionActiva && (
                     // `stopPropagation`: sin esto, tocar la casilla alterna
                     // dos veces (la suya y la de la miniatura) y no responde.
@@ -619,6 +598,7 @@ const MecateCard = ({
                                 unidad="m³"
                                 vacio={<span className="mc-cifra__falta">no sale</span>}
                             />
+                            <Cifra rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
                         </div>
                         <div className="mc-pie">
                             <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
@@ -668,6 +648,7 @@ const MecateCard = ({
                                 unidad="m³"
                                 vacio={<span className="mc-cifra__falta">no sale</span>}
                             />
+                            <Cifra rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
                         </div>
                         <div className="mc-pie">
                             <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
@@ -695,8 +676,11 @@ const MecateCard = ({
                             </Nota>
                         )}
                         <div className="mc-cifras">
-                            <Cifra rotulo="Superficie" texto={textoMecates(parcela.areaM2)} />
-                            <Cifra rotulo="Equivale a" texto={textoArea(parcela.areaM2)} />
+                            {/* Una cifra por tarjetita (pedido: "divide las áreas
+                                en tarjetitas: ha, m² y las demás"). */}
+                            <Cifra rotulo="Superficie" valor={redondearMecates(parcela.areaM2)} unidad="mecates" />
+                            <Cifra rotulo="Hectáreas" valor={redondearHa(parcela.areaM2)} unidad="ha" />
+                            <Cifra rotulo="Metros²" valor={Math.round(parcela.areaM2 ?? 0) || null} unidad="m²" />
                         </div>
                         {/* "Falta" contra "Hay que volver a": una pide hacerlo
                             por primera vez y la otra rehacerlo. */}

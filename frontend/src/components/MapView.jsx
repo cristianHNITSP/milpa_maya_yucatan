@@ -2,6 +2,7 @@ import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useIonViewDidEnter } from '@ionic/react';
 import maplibregl from 'maplibre-gl';
+import { animate as animarMotion } from 'motion/react';
 import { animacionesActivas } from '../utils/movimiento';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './MapView.css';
@@ -96,7 +97,7 @@ import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
 import {
     resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS, gpuEfectiva, perdidasLienzo, anotarPerdidaLienzo,
-    mantenerMapaOculto,
+    mantenerMapaOculto, EQUIPO_ANTIGUO,
 } from '../utils/capacidadDispositivo';
 import { reportarFallo } from '../utils/reportarFallo';
 import { seguirResolucion, topeTactil } from '../utils/resolucionDinamica';
@@ -3226,9 +3227,17 @@ const MapView = ({
     const resolucionRef = useRef(null);
     useEffect(() => {
         const map = mapRef.current;
-        // Tras perder el lienzo (ver `anotarPerdidaLienzo`), sin cielo: son
-        // TRES contextos WebGL más que pelean por la misma memoria de GPU.
-        if (!map || controles === 'ninguno' || perdidasLienzo() > 0) return undefined;
+        // Sin cielo solo en un teléfono ANTIGUO (`EQUIPO_ANTIGUO`): son tres
+        // lienzos más. Antes también tras CUALQUIER pérdida de lienzo en 3
+        // días, y como la fábrica de miniaturas también las anotaba, en un
+        // iPhone 13 las nubes no salían nunca (reportado; pedido: "te permito
+        // que sí estén").
+        //
+        // Y solo en el mapa GRANDE (`controles="completos"`): el cielo son
+        // tres lienzos WebGL propios, creados al montarse aunque no se vean, y
+        // el mapa chico del detalle los creaba también (medido: 6 contextos de
+        // cielo en una vuelta mapa → detalle → mapa).
+        if (!map || controles !== 'completos' || EQUIPO_ANTIGUO) return undefined;
         // La lluvia no se dibuja dentro de edificios ni puentes (al ras).
         const cielo = crearCielo(map, mapColors, {
             columnas: (lng, lat, lado, n) => columnasEnSuelo(map, lng, lat, lado, n),
@@ -3354,6 +3363,11 @@ const MapView = ({
             // otro mapa se llevó el último disponible, el controlador se cayó.
             // Se degrada igual que arriba en vez de tumbar la pantalla.
             console.warn('[mapa] no se pudo crear:', e);
+            // Al servidor también: es justo lo que pasa cuando el navegador
+            // deja de dar contextos (tope por página tras soltar mapas), y en
+            // un teléfono no queda otro rastro.
+            reportarFallo(interactive ? 'mapa: no se pudo crear' : 'miniatura: no se pudo crear', e,
+                `${resumenCapacidad()} · pérdidas ${perdidasLienzo()}`);
             // Y que lo sepan los demás: la fábrica de miniaturas y el mapa del
             // detalle no tienen por qué repetir un intento que ya se sabe
             // perdido. Ver utils/webglDisponible.js.
@@ -3957,9 +3971,15 @@ const MapView = ({
             // Se anota (las cargas siguientes dibujan con menos: ver
             // `anotarPerdidaLienzo`) y se cuenta al servidor con lo que hace
             // falta para entenderlo, porque en el teléfono no queda rastro.
-            anotarPerdidaLienzo();
+            //
+            // SOLO si es un mapa que se maneja. La fábrica de miniaturas
+            // (interactive=false) pierde el suyo cuando hay presión y se
+            // rehace sola; anotarla castigaba durante 3 días al mapa grande
+            // (resolución ×0.6, sin nubes) por algo que no le pasó a él
+            // (registrado en producción 2026-10-06: lienzo 400×300 en /Parcelas).
+            if (interactive) anotarPerdidaLienzo();
             const lienzoGl = map.getCanvas();
-            reportarFallo('mapa: lienzo WebGL perdido', new Error(
+            reportarFallo(interactive ? 'mapa: lienzo WebGL perdido' : 'miniatura: lienzo WebGL perdido', new Error(
                 `lienzo ${lienzoGl.width}×${lienzoGl.height} a ${map.getPixelRatio?.() ?? '?'}x`
                 + ` (dpr ${window.devicePixelRatio}), zoom ${map.getZoom().toFixed(1)} pitch ${Math.round(map.getPitch())}`,
             ), resumenCapacidad());
@@ -6746,6 +6766,7 @@ const MapView = ({
         };
 
         let abierto = null; // clave del rasgo cuyo globo está abierto
+        let cierreHover = null; // el cierre diferido del globo de paso (ver `atender`)
         // ── Pasar por encima enseña; tocar FIJA ────────────────────────
         //
         // Reportado en el teléfono: el globo "se abre y se cierra solo" y
@@ -6809,7 +6830,14 @@ const MapView = ({
                 // Tope según el ALTO DEL MAPA, no de la pantalla: en el mapa
                 // bajo del detalle de una parcela el globo largo se salía
                 // por abajo y se cortaba (medido). Desplaza por dentro.
-                datos.style.maxHeight = `${Math.max(96, Math.round(map.getContainer().clientHeight * 0.3))}px`;
+                // 0.6 y no 0.3: el globo de PASO (ratón) no atrapa el puntero,
+                // así que no se puede desplazar por dentro; con 0.3 la bomba
+                // se cortaba a media frase (reportado). Así cabe entero.
+                // Lo que cabe ARRIBA o ABAJO del punto (MapLibre lo pone del
+                // lado con sitio): con 0.6 se salía del mapa y lo tapaban los
+                // elementos de abajo (reportado). Y se desplaza por dentro:
+                // el globo ya se deja alcanzar con el ratón.
+                datos.style.maxHeight = `${Math.max(110, Math.round(map.getContainer().clientHeight * 0.4))}px`;
                 for (const r of detalle) {
                     const li = document.createElement('li');
                     li.className = 'globo-pieza__dato';
@@ -6828,7 +6856,31 @@ const MapView = ({
             return caja;
         };
 
-        const mostrar = (props, lngLat, fijar = false) => {
+        // ── Que el globo QUEPA en el mapa ───────────────────────────────
+        // Con un alto fijo (proporción del mapa) se salía por el borde
+        // cuando la pieza estaba cerca de él y los chips de abajo lo tapaban
+        // (reportado dos veces). Se mide el sitio que de verdad hay arriba y
+        // abajo del punto, se da a la lista el del lado más holgado (menos la
+        // cabecera del globo) y MapLibre lo coloca de ese lado.
+        const ajustarAltoGlobo = (lngLat) => {
+            const el = globo.getElement?.();
+            const datos = el?.querySelector('.globo-pieza__datos');
+            if (!datos || !mapaVivo(map)) return;
+            const alto = map.getContainer().clientHeight;
+            const y = map.project(lngLat).y;
+            const cabecera = (el.querySelector('.globo-pieza__caja')?.offsetHeight ?? 0) - datos.offsetHeight;
+            const libre = Math.max(y, alto - y) - 14 - cabecera - 14;
+            datos.style.maxHeight = `${Math.max(64, Math.floor(libre))}px`;
+            globo.setLngLat(lngLat);
+        };
+        // Una LÍNEA (tubería, cable) no tiene un punto propio: el globo se
+        // ancla donde se tocó. Su clave NO lleva ese punto —llevaba el del
+        // cursor, cambiaba en cada movimiento y el globo se rehacía (con su
+        // animación) cuarenta veces por segundo: el parpadeo reportado—.
+        const claveDePieza = (props, lngLat, esLinea) => (esLinea
+            ? `${props?.tipo}|linea|${props?.etiqueta ?? ''}|${props?.longitud_m ?? ''}`
+            : `${props?.tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${props?.etiqueta ?? ''}`);
+        const mostrar = (props, lngLat, fijar = false, esLinea = false) => {
             const tipo = props?.tipo;
             const nombre = NOMBRE_PIEZA[tipo] ?? tipo;
             if (!nombre) return false;
@@ -6837,10 +6889,43 @@ const MapView = ({
             // los completan aquí (`detalleEmisor`).
             const detalle = typeof props.detalle === 'string'
                 ? props.detalle.split('\n').filter(Boolean) : detalleEmisor(props);
-            const clave = `${tipo}|${lngLat[0].toFixed(7)}|${lngLat[1].toFixed(7)}|${etiqueta ?? ''}`;
+            const clave = claveDePieza(props, lngLat, esLinea);
             if (clave !== abierto || fijar !== fijo) {
+                // Solo se anima al ABRIR de cero; pasar de una pieza a otra
+                // con el globo abierto cambia el contenido sin repetir la
+                // entrada.
+                const deCero = abierto === null;
                 fijo = fijar;
                 globo.setLngLat(lngLat).setDOMContent(contenido(tipo, nombre, etiqueta, detalle)).addTo(map);
+                ajustarAltoGlobo(lngLat);
+                // ── Entrada: se DESPLIEGA desde la pieza hacia donde cae ──────
+                // Pedido: "una animación de expansión del punto de origen al
+                // destino: si el contenido está a la izquierda, se abre hacia
+                // la derecha". La tarjeta entera (`.maplibregl-popup-content`,
+                // fondo y borde) se revela con un recorte que arranca en el
+                // lado que mira a la pieza —según dónde la puso MapLibre— y
+                // corre hasta el lado opuesto. Sutil, sin desenfoque (caro) y
+                // sin rebote. La capa de fuera no se toca: ahí MapLibre pone su
+                // propio `transform` para colocarla.
+                const elPopup = globo.getElement();
+                const caja = elPopup?.querySelector('.maplibregl-popup-content');
+                if (caja && deCero && animacionesActivas()) {
+                    const ancla = [...elPopup.classList].find((c) => c.startsWith('maplibregl-popup-anchor-'))
+                        ?.slice('maplibregl-popup-anchor-'.length) ?? 'bottom';
+                    // Arranca en la PUNTA (el punto que toca la pieza) y se
+                    // expande hacia todo el globo: hacia abajo y a los lados si
+                    // quedó debajo, hacia la derecha si quedó a la derecha…
+                    const x = ancla.includes('left') ? 0 : ancla.includes('right') ? 100 : 50;
+                    const y = ancla.includes('top') ? 0 : ancla.includes('bottom') ? 100 : 50;
+                    const inset = (f) => `inset(${y * f}% ${(100 - x) * f}% ${(100 - y) * f}% ${x * f}% round 14px)`;
+                    animarMotion(caja, { clipPath: [inset(1), inset(0)], opacity: [0.4, 1] },
+                        { duration: 0.28, ease: [0.22, 0.61, 0.36, 1] });
+                }
+                const elGlobo = globo.getElement();
+                if (elGlobo && !elGlobo.__conSalida) {
+                    elGlobo.__conSalida = true;
+                    elGlobo.addEventListener('mouseleave', alSalirDelGlobo);
+                }
                 if (fijo) {
                     globo.addClassName('globo-pieza--fijo');
                     window.addEventListener('keydown', alTecla);
@@ -6854,6 +6939,8 @@ const MapView = ({
             return true;
         };
         function soltar() {
+            clearTimeout(cierreHover);
+            cierreHover = null;
             if (abierto === null) return;
             globo.remove();
             abierto = null;
@@ -6932,10 +7019,33 @@ const MapView = ({
             const ev = pendiente;
             pendiente = null;
             if (!ev || !mapaVivo(map) || fijo) return;
-            const hallada = piezaBajo(ev.point, 6);
-            if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [ev.lngLat.lng, ev.lngLat.lat])) soltar();
+            // 12 px de holgura con el ratón (era 6): había que atinar al
+            // píxel para que saliera el globo (reportado).
+            const hallada = piezaBajo(ev.point, 12);
+            if (hallada && mostrar(hallada.props, hallada.lngLat ?? [ev.lngLat.lng, ev.lngLat.lat], false, !hallada.lngLat)) {
+                clearTimeout(cierreHover);
+                cierreHover = null;
+                return;
+            }
+            // Un respiro antes de cerrar: sobre una tubería de pocos píxeles
+            // el cursor sale y entra sin querer, y cada salida cerraba y
+            // reabría el globo (parpadeo reportado). Si vuelve a la pieza en
+            // ese rato, no se cierra.
+            if (!cierreHover && abierto !== null) {
+                cierreHover = setTimeout(() => { cierreHover = null; if (!fijo) soltar(); }, 220);
+            }
+        };
+        // ¿El puntero está DENTRO del globo? Entonces no se cierra: se puede
+        // pasar del objeto al globo para leerlo y desplazarlo (pedido: "si
+        // paso el hover y me voy al contenido, que no se desaparezca hasta
+        // que salga de él").
+        const dentroDelGlobo = (ev) => {
+            const el = globo.getElement?.();
+            const t = ev?.originalEvent?.target ?? ev?.relatedTarget ?? ev?.target;
+            return Boolean(el && t instanceof Node && el.contains(t));
         };
         const alMover = (e) => {
+            if (abierto !== null && dentroDelGlobo(e)) return;
             // El `mousemove` de compatibilidad de un TOQUE abría primero el
             // globo "de paso" (sin botón) y el `click` lo rehacía fijo, con
             // botón: dos tamaños seguidos, el parpadeo reportado al tocar
@@ -6956,15 +7066,12 @@ const MapView = ({
         // "nada". Ahora la misma pieza lo deja abierto, y un toque CASI encima
         // de la pieza abierta (a ≤ 48 px) se entiende como un intento de
         // tocarla. Se cierra con su botón, con Escape o tocando lejos.
-        const claveDe = (h, e) => {
-            const ll = h.lngLat ?? [e.lngLat.lng, e.lngLat.lat];
-            return `${h.props?.tipo}|${ll[0].toFixed(7)}|${ll[1].toFixed(7)}|${h.props?.etiqueta ?? ''}`;
-        };
+        const claveDe = (h, e) => claveDePieza(h.props, h.lngLat ?? [e.lngLat.lng, e.lngLat.lat], !h.lngLat);
         const alTocar = (e) => {
             const hallada = e.pieza !== undefined ? e.pieza : piezaBajo(e.point, MARGEN_DEDO);
             if (hallada) {
                 if (fijo && claveDe(hallada, e) === abierto) return;
-                if (!mostrar(hallada.props, hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat], true)) soltar();
+                if (!mostrar(hallada.props, hallada.lngLat ?? [e.lngLat.lng, e.lngLat.lat], true, !hallada.lngLat)) soltar();
                 return;
             }
             if (fijo) {
@@ -6982,14 +7089,31 @@ const MapView = ({
         const alArrastrar = () => { if (!fijo) soltar(); };
         // Fijo o no, a escala de chincheta ya no hay pieza que mirar: el globo
         // de un aspersor seguía abierto sobre medio estado (reportado).
+        // El globo FIJO sigue a su pieza al mover la cámara: su sitio cambia.
+        let cuadroAlto = 0;
+        const alMoverCamara = () => {
+            if (!fijo || abierto === null || cuadroAlto) return;
+            cuadroAlto = requestAnimationFrame(() => { cuadroAlto = 0; if (fijo) ajustarAltoGlobo(globo.getLngLat()); });
+        };
         const alTerminarZoom = () => { if (map.getZoom() < ZOOM_SOLTAR_VISTA) soltar(); };
         // Salir del lienzo cancela también la pregunta en cola: si no, el
         // temporizador reabría el globo con el cursor ya fuera del mapa.
-        const alSalir = () => {
+        const alSalir = (e) => {
             clearTimeout(reloj);
             reloj = null;
             pendiente = null;
+            // Salir del lienzo HACIA el globo no lo cierra.
+            const destino = e?.originalEvent?.relatedTarget;
+            const el = globo.getElement?.();
+            if (el && destino instanceof Node && el.contains(destino)) return;
             if (!fijo) soltar();
+        };
+        // Y del globo hacia fuera (que no sea de vuelta al mapa, que ya decide
+        // por su cuenta con el siguiente movimiento), se cierra.
+        const alSalirDelGlobo = (ev) => {
+            if (fijo) return;
+            if (ev.relatedTarget instanceof Node && map.getCanvasContainer().contains(ev.relatedTarget)) return;
+            soltar();
         };
 
         const conCapas = () => {
@@ -7000,6 +7124,7 @@ const MapView = ({
             map.on('click', alTocar);
             map.on('movestart', alArrastrar);
             map.on('zoomend', alTerminarZoom);
+            map.on('move', alMoverCamara);
         };
         const sinCapas = () => {
             clearTimeout(reloj);
@@ -7009,6 +7134,8 @@ const MapView = ({
             map.off('click', alTocar);
             map.off('movestart', alArrastrar);
             map.off('zoomend', alTerminarZoom);
+            map.off('move', alMoverCamara);
+            cancelAnimationFrame(cuadroAlto);
             map.off('touchstart', alToque);
             if (piezaEnRef.current) piezaEnRef.current = null;
             soltar();

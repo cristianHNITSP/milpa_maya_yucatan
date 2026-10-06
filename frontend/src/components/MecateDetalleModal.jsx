@@ -53,7 +53,6 @@ import { etiquetasDeMecates } from '../utils/etiquetasMecates';
 import { useCultivos } from '../hooks/useCultivos';
 import { obtenerCatalogos } from '../utils/catalogos';
 import './MecateDetalleModal.css';
-import { pausarFabrica, reanudarFabrica } from '../utils/miniaturasParcela';
 import {
     preferenciasMapa, onCambioPreferenciasMapa, guardarPreferenciaMapa,
     doselEfectivo,
@@ -846,15 +845,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         return () => { vivo = false; };
     }, [isOpen, centroideParcela]);
 
-    // Mientras este detalle está abierto, su mapa es EL mapa: la fábrica de
-    // miniaturas se detiene para que no haya dos instancias de MapLibre
-    // —dos contextos WebGL— peleándose la GPU en la misma pantalla. La cola
-    // no se pierde; sigue por donde iba al cerrar.
-    useEffect(() => {
-        if (!isOpen) return undefined;
-        pausarFabrica();
-        return () => reanudarFabrica();
-    }, [isOpen]);
 
     // `sinCupo`/`calcular`/`hayQueCalcular` viven AQUÍ —antes del
     // `if (!parcela) return null;` de abajo— y no en su sitio natural más

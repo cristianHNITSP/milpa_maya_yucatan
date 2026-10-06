@@ -14,7 +14,6 @@ import {
 import { useIonRouter } from '@ionic/react';
 import AppLayout from '../components/AppLayout';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
-import FabricaMiniaturas from '../components/FabricaMiniaturas';
 import Mecates from '../components/Mecates';
 import Paginador from '../components/Paginador';
 import { usePaginaLocal } from '../utils/paginarLocal';
@@ -611,13 +610,9 @@ const MiParcelaPage = () => {
                de parcelas del piloto y por qué el paginador enseña huecos. */
             fab={<AvisoLimiteParcelas />}
         >
-            {/* El ÚNICO mapa de esta pantalla: dibuja las vistas previas de
-                todas las tarjetas, una tras otra, fuera de pantalla. Antes
-                cada tarjeta montaba el suyo — un contexto WebGL por tarjeta,
-                y el navegador solo aguanta unos pocos. Ver la cabecera de
-                utils/miniaturasParcela.js. */}
-            <FabricaMiniaturas />
-
+            {/* Sin mapa en esta pantalla: cada tarjeta dibuja su croquis 3D
+                en SVG (CroquisParcela.jsx). Aquí vivía la fábrica de
+                miniaturas, un mapa WebGL fuera de pantalla. */}
             {/* El permiso de ubicación se pide AQUÍ y no al arrancar la app.
                 Un diálogo del sistema nada más abrir, sin contexto de para
                 qué, es la forma más rápida de que alguien pulse "No

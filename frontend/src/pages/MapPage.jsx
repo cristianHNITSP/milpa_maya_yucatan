@@ -311,13 +311,18 @@ const MapPage = () => {
     //
     // Con esta pestaña OCULTA y el detalle de una parcela abierto (que monta
     // su propio mapa), en un equipo sin RAM de sobra el mapa grande se
-    // desmonta: dos mapas vivos le costaban el lienzo al detalle en el
-    // iPhone (ver `mantenerMapaOculto`). Al volver a esta pestaña se monta de
-    // nuevo, como tras una pérdida de contexto (`generacionMapa`). Estado
-    // derivado en el render, sin efectos que encadenen renders.
+    // desmonta (ver `mantenerMapaOculto`). Al volver a esta pestaña se monta
+    // de nuevo. Estado derivado en el render.
     const [detalleConMapa, setDetalleConMapa] = useState(false);
     useEffect(() => onCambioMapasAbiertos((s) => setDetalleConMapa(s.has('mecate-detalle'))), []);
     const [mapaSoltado, setMapaSoltado] = useState(false);
+    // Solo cuando se abre OTRO mapa que maneja la persona (el del detalle).
+    // Soltarlo en cada cambio de pestaña se probó y es peor: cada mapa que
+    // se suelta fuerza la pérdida de su contexto (`map.remove()`), y el
+    // navegador lleva un tope por página; pasado, deja de dar contextos y
+    // ya no se puede dibujar ningún mapa (medido en el arnés: a la tercera
+    // vuelta, "Failed to create WebGL2RenderingContext"). Ver
+    // utils/webglDisponible.js, que ya se topó con lo mismo.
     if (!mapaSoltado && !enVista && detalleConMapa && !mantenerMapaOculto()) setMapaSoltado(true);
     if (mapaSoltado && enVista) setMapaSoltado(false);
     // Marcador del punto elegido, gestionado por MapView (se borra con null).
@@ -1464,6 +1469,15 @@ const MapPage = () => {
         // Alejarse a escala de chincheta suelta la parcela a la vista (ver
         // `refrescarVista`); elegirla es cosa de tocarla.
         map.on('moveend', () => refrescarVista(map));
+        // Y DURANTE el zoom (una vez por cuadro como mucho): solo al terminar
+        // el gesto, al alejar con los dedos la parcela seguía cargada —con su
+        // infraestructura y SIN su chincheta, que se omite mientras se mira—
+        // hasta soltar (reportado: "las cosas no terminan de morir").
+        let cuadroZoom = 0;
+        map.on('zoom', () => {
+            if (cuadroZoom) return;
+            cuadroZoom = requestAnimationFrame(() => { cuadroZoom = 0; if (mapaVivo(map)) refrescarVista(map); });
+        });
         // Y al montarse (p. ej. rehecho tras soltarlo en un equipo justo de
         // memoria): la cámara puede estar lejos y la parcela seguía cargada.
         refrescarVista(map);

@@ -957,7 +957,9 @@ html.ios .raster-cursor-valor {
  * globo contaría como salir de la pieza y parpadearía. El FIJO (tocado o con
  * clic) sí, porque lleva su botón de cerrar. */
 .globo-pieza {
-    pointer-events: none;
+    /* Se deja alcanzar con el ratón (MapView.jsx, `dentroDelGlobo`): pasar
+       del objeto al globo no lo cierra, y se puede desplazar su lista. */
+    pointer-events: auto;
     /* Por encima de las leyendas del mapa (900, MapPage.css) y por debajo
        de la tarjeta de la parcela y los paneles (1000): la pieza que se
        pregunta manda sobre la leyenda, que se puede leer después. Con 5
@@ -990,17 +992,8 @@ html.ios .raster-cursor-valor {
     display: flex;
     flex-direction: column;
     min-inline-size: 11rem;
-    /* Entra de una vez, entero: sin esto se veía montarse por partes. */
-    animation: globo-pieza-entra 160ms ease-out;
 }
 
-@keyframes globo-pieza-entra {
-    from { opacity: 0; transform: scale(0.96); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .globo-pieza__caja { animation: none; }
-}
 
 .globo-pieza__cabecera {
     display: flex;
