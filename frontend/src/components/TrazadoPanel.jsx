@@ -147,6 +147,11 @@ const TrazadoPanel = ({
     else if (vertices.length === 0) titulo = 'Toca las esquinas de tu parcela';
     else if (vertices.length < 3) titulo = `${vertices.length} de 3 esquinas mínimo`;
     else titulo = textoMecates(area);
+    // `textoArea` sin lo que ya dice el título (ver la cifra de abajo).
+    const areaTexto = area > 0 ? textoArea(area) : '';
+    const areaSinTitulo = areaTexto.startsWith(titulo)
+        ? areaTexto.slice(titulo.length).trim().replace(/^\(|\)$/g, '')
+        : areaTexto;
 
     // ── Burbuja: medir el contenido y escribir el tamaño ────────────────────
     //
@@ -258,11 +263,12 @@ const TrazadoPanel = ({
                     >
                         {titulo}
                     </span>
-                    {/* El área solo si DICE ALGO DISTINTO de la cifra de
-                        arriba (en parcelas pequeñas las dos serían "170 m²"). */}
+                    {/* El área, sin repetir la cifra de arriba: en parcelas
+                        pequeñas el título ya es "170 m²" y aquí solo queda la
+                        hectárea. */}
                     <span className="trazado-panel__ayuda">
-                        {area > 0 && !demasiadoGrande && textoArea(area) !== titulo
-                            ? <><span className="trazado-panel__area mono">{textoArea(area)}</span> · </>
+                        {area > 0 && !demasiadoGrande && areaSinTitulo
+                            ? <><span className="trazado-panel__area mono">{areaSinTitulo}</span> · </>
                             : null}
                         {ayuda}
                     </span>
@@ -342,7 +348,7 @@ const TrazadoPanel = ({
                                         <strong>{`${p.mecates.toLocaleString('es-MX')} mecate${p.mecates === 1 ? '' : 's'}`}</strong>
                                         <span className="tamano-parcela__medida">
                                             {`${(p.cols * MECATE_LADO_M).toLocaleString('es-MX')} × ${(p.filas * MECATE_LADO_M).toLocaleString('es-MX')} m · `
-                                                + (ha >= 1 ? `${ha.toLocaleString('es-MX')} ha` : `${(ha * 10000).toLocaleString('es-MX')} m²`)}
+                                                + textoArea(ha * 10000)}
                                         </span>
                                     </button>
                                 );

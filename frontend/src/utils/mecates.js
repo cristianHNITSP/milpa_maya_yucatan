@@ -234,9 +234,14 @@ export function textoMecates(areaM2) {
  * Por debajo de una hectárea se dan metros cuadrados: "0.4 ha" se lee peor
  * que "4 000 m²" para quien mide en mecates.
  */
+// Las DOS unidades (pedido: "en muchas secciones solo mencionas metros
+// cuadrados y no hectáreas; estaría cool que estén ambas"): primero la que se
+// lee mejor a ese tamaño y entre paréntesis la otra.
 export function textoArea(areaM2) {
-    if (areaM2 < 10000) return `${Math.round(areaM2).toLocaleString('es-MX')} m²`;
-    return `${(areaM2 / 10000).toLocaleString('es-MX', { maximumFractionDigits: 2 })} ha`;
+    const m2 = `${Math.round(areaM2).toLocaleString('es-MX')} m²`;
+    const ha = areaM2 / 10000;
+    const enHa = `${ha.toLocaleString('es-MX', { maximumFractionDigits: ha < 0.1 ? 3 : 2 })} ha`;
+    return areaM2 < 10000 ? `${m2} (${enHa})` : `${enHa} (${m2})`;
 }
 
 /**

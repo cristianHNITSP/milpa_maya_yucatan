@@ -29,7 +29,7 @@ import {
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import {
     areaPoligonoM2, MECATE_M2, distanciaM, textoMecates, centroDe, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
-    rangoZoomAsistente,
+    rangoZoomAsistente, textoArea,
 } from '../utils/mecates';
 import { pointInRing } from '../utils/geo';
 import { reajustarMapa } from '../utils/mapaVivo';
@@ -2404,7 +2404,7 @@ const PintorMecates = ({
                 // ya describe (nota neutra, no una advertencia — nada que
                 // corregir aquí).
                 <p className="pintor__nota">
-                    {Math.round(areaRepartidaM2).toLocaleString('es-MX')} m² repartidos
+                    {textoArea(areaRepartidaM2)} repartidos
                 </p>
             )}
 

@@ -32,7 +32,7 @@ import {
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
-import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, contornosDeParcelas } from '../utils/misParcelasEnMapa';
+import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, ZOOM_CARGAR_VISTA, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { parcelaEncimada } from '../utils/traslapeParcelas';
 import { sueloDelTrazo } from '../utils/sueloParcela';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -277,9 +277,17 @@ const MapPage = () => {
     // pestaña, entrando y saliendo — ver `mecate-detalle` en
     // MecateDetalleModal.jsx, que por depender de `isOpen` (un toggle de
     // verdad, no un montaje) nunca tuvo este problema.
+    // `refrescarVista` (más abajo), para la entrada a la pestaña.
+    const refrescarVistaRef = useRef(null);
     // Si esta pestaña está a la vista (ver `mapaSoltado`, más abajo).
     const [enVista, setEnVista] = useState(true);
-    useIonViewWillEnter(() => { marcarMapaAbierto('map-page'); setEnVista(true); });
+    useIonViewWillEnter(() => {
+        marcarMapaAbierto('map-page');
+        setEnVista(true);
+        // Volviendo de otra sección lejos de la parcela: se suelta (pedido:
+        // "sigue cargando a la distancia donde debería haber chincheta").
+        if (mapaRef.current) refrescarVistaRef.current?.(mapaRef.current);
+    });
     useIonViewWillLeave(() => { marcarMapaCerrado('map-page'); setEnVista(false); });
     // Y también al MONTAR, ANTES de pintar: `ionViewWillEnter` llega después
     // del primer render, y para entonces MapView ya arrancó y pudo emitir un
@@ -703,20 +711,39 @@ const MapPage = () => {
         const map = mapaRef.current;
         if (!modoDibujo) refrescarVista(map);
     }, [misParcelasLista, modoDibujo, refrescarVista]);
+    useEffect(() => { refrescarVistaRef.current = refrescarVista; }, [refrescarVista]);
 
     // Tocar una chincheta enseña ESA parcela con todo lo suyo, igual que
     // "Ver en el mapa" desde su tarjeta: mismo estado (`parcelaVista`), así
     // que no hay dos caminos que puedan divergir.
+    // ── Lejos, primero ACERCAR; cerca, cargar ───────────────────────────
+    // Tocar una parcela (su chincheta, su área o la lista) desde lejos la
+    // cargaba EN PLENO VUELO: mecates, esqueleto y equipo llegando mientras
+    // la cámara bajaba, con parpadeos y, en el iPhone, la pestaña muerta por
+    // memoria al repetirlo (reportado: "debería únicamente acercarme y darle
+    // otra vez para que cargue"). Ahora desde lejos solo se acerca y se dice
+    // que se toque otra vez; ya cerca, el toque la carga.
+    const acercarANada = useCallback((p) => {
+        const mapa = mapaRef.current;
+        if (!mapa || !mapaVivo(mapa) || !Array.isArray(p?.coords)) return false;
+        if (mapa.getZoom() >= ZOOM_CARGAR_VISTA) return false;
+        mapa.flyTo({ center: p.coords, zoom: Math.max(16.5, ZOOM_CARGAR_VISTA + 0.5), duration: 700 });
+        avisoInfo(`Toca ${p.nombre ?? 'la parcela'} otra vez para verla.`);
+        return true;
+    }, []);
     const verParcelaEnMapa = useCallback((id) => {
         const p = misParcelasLista.find((x) => Number(String(x.id).replace(/^PRC-/, '')) === Number(id));
         if (!p) return;
+        // La chincheta y la lista NUNCA cargan de lejos: acercan, y el
+        // siguiente toque (ya de cerca) es la confirmación.
+        if (acercarANada(p)) return;
         setParcelaVista(p);
         const centro = p.coords;
         const mapa = mapaRef.current;
         if (mapa && mapaVivo(mapa) && Array.isArray(centro)) {
-            mapa.flyTo({ center: centro, zoom: Math.max(mapa.getZoom(), 16.5), duration: 700 });
+            mapa.easeTo({ center: centro, duration: 500 });
         }
-    }, [misParcelasLista]);
+    }, [misParcelasLista, acercarANada]);
 
     // ── "Llévame a mis parcelas" ────────────────────────────────────────
     //
@@ -1424,6 +1451,9 @@ const MapPage = () => {
         // Alejarse a escala de chincheta suelta la parcela a la vista (ver
         // `refrescarVista`); elegirla es cosa de tocarla.
         map.on('moveend', () => refrescarVista(map));
+        // Y al montarse (p. ej. rehecho tras soltarlo en un equipo justo de
+        // memoria): la cámara puede estar lejos y la parcela seguía cargada.
+        refrescarVista(map);
 
         // El salto pendiente va DESPUÉS de enganchar 'moveend', no antes: si se
         // concedió la ubicación mientras el mapa se construía, este salto es el
@@ -1454,7 +1484,7 @@ const MapPage = () => {
         // cuya chincheta cae fuera de la frontera de INEGI por metros —
         // contestaba "Fuera de Yucatán" al tocarla. Reportado con captura.
         if (map?.getLayer?.('mis-parcelas-icono') && map.queryRenderedFeatures(e.point, {
-            layers: ['mis-parcelas-icono', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n', 'mis-parcelas-rotulo']
+            layers: ['mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n', 'mis-parcelas-rotulo']
                 .filter((id) => map.getLayer(id)),
         }).length) return;
 
@@ -1468,13 +1498,10 @@ const MapPage = () => {
                 const idTocada = Number(String(tocada.id).replace(/^PRC-/, ''));
                 if (idTocada === idParcelaVista) {
                     setTarjetaAbierta((v) => !v);
-                } else {
+                } else if (!acercarANada(tocada)) {
+                    // Ya de cerca: se carga (de lejos solo se acercó, ver
+                    // `acercarANada`).
                     setParcelaVista(tocada);
-                    // Tocada de lejos (a escala de chincheta se soltaría en el
-                    // acto): se acerca a ella.
-                    if (map && mapaVivo(map) && map.getZoom() < ZOOM_SOLTAR_VISTA + 1 && Array.isArray(tocada.coords)) {
-                        map.flyTo({ center: tocada.coords, zoom: 16.5, duration: 700 });
-                    }
                 }
                 return;
             }

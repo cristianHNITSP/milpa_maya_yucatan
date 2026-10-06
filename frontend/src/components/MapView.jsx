@@ -96,6 +96,7 @@ import { ciudad3DEstaCaida, onCapaCaida } from '../utils/avisoCapaCaida';
 import { distanciaM, centroDe, metrosPorGradoLat, metrosPorGradoLng } from '../utils/mecates';
 import {
     resumenCapacidad, WORKERS_MAPLIBRE, NIVELES_CACHE_TESELAS, gpuEfectiva, perdidasLienzo, anotarPerdidaLienzo,
+    mantenerMapaOculto,
 } from '../utils/capacidadDispositivo';
 import { reportarFallo } from '../utils/reportarFallo';
 import { seguirResolucion, topeTactil } from '../utils/resolucionDinamica';
@@ -106,6 +107,7 @@ import {
     CAPAS_DE_GRUPO, gruposDisponibles, visiblesRiego3D, visiblesTrazado3D, celdasVisibles,
 } from '../utils/filtroCapas';
 import { cultivoPorId } from '../utils/cultivos';
+import { ZOOM_SOLTAR_VISTA } from '../utils/misParcelasEnMapa';
 
 // Antes de crear cualquier mapa: el pool de MapLibre se dimensiona una vez
 // (ver WORKERS_MAPLIBRE en utils/capacidadDispositivo.js).
@@ -161,6 +163,27 @@ function resumenTeselasMapLibre(map) {
         return `${formatoBytes(total)} en vista (${filas.join(', ')})`;
     } catch {
         return 'n/d';
+    }
+}
+
+// Las fuentes que se quedaron SIN capas visibles (la base que se acaba de
+// dejar: satélite, topográfico o ciudad 3D) siguen guardando sus teselas —la
+// foto de satélite, texturas grandes de GPU—. En equipos justos de memoria
+// (`mantenerMapaOculto`) se vacían: alternar vistas y acercar/alejar rápido
+// acumulaba las tres bases y iOS mataba la pestaña (reportado 2026-10-06).
+// Usa `tileManagers` (interno de MapLibre 5, como `resumenTeselasMapLibre`):
+// si cambia de nombre, no hace nada.
+function soltarFuentesOcultas(map) {
+    const usadas = new Set();
+    const todas = new Set();
+    for (const id of map.getLayersOrder?.() ?? []) {
+        const capa = map.getLayer(id);
+        if (!capa?.source) continue;
+        todas.add(capa.source);
+        if ((map.getLayoutProperty(id, 'visibility') ?? 'visible') !== 'none') usadas.add(capa.source);
+    }
+    for (const id of todas) {
+        if (!usadas.has(id)) map.style?.tileManagers?.[id]?.clearTiles?.();
     }
 }
 
@@ -4294,6 +4317,7 @@ const MapView = ({
             if (ciudad && map.getPitch() < 45) {
                 map.easeTo({ pitch: 45, duration: 600 });
             }
+            if (!mantenerMapaOculto()) soltarFuentesOcultas(map);
 
             // Traza (perfLog): cuánto tarda en asentarse Ciudad 3D — para comparar
             // con los logs de dosel/árboles (que son de OTRO sistema,
@@ -7118,7 +7142,12 @@ const MapView = ({
         const map = mapRef.current;
         if (!map) return undefined;
         const ID_FUENTE = 'mis-parcelas';
-        const IDS = ['mis-parcelas-icono', 'mis-parcelas-rotulo', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n'];
+        const IDS = ['mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-rotulo', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n'];
+        // Por debajo de este zoom TODA chincheta es un círculo con número,
+        // también la de una sola parcela ("1"); desde aquí, la gota. Es el
+        // zoom al que se suelta la parcela a la vista (ZOOM_SOLTAR_VISTA):
+        // donde hay número no hay ninguna parcela cargada (pedido).
+        const Z_GOTA = ZOOM_SOLTAR_VISTA;
 
         const quitar = () => {
             if (!mapaVivo(map)) return;
@@ -7181,8 +7210,36 @@ const MapView = ({
                 },
                 paint: { 'text-color': mapColors().highlight },
             });
+            // La parcela SOLA, de lejos: el mismo círculo que un racimo, con
+            // un "1" (pedido: "siempre debe decir un número").
+            map.addLayer({
+                id: 'mis-parcelas-uno', type: 'circle', source: ID_FUENTE,
+                filter: conCercania(['!', ['has', 'point_count']], 1),
+                maxzoom: Z_GOTA,
+                paint: {
+                    'circle-color': c.parcelaCalculada,
+                    'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 18, 14, 13],
+                    'circle-stroke-width': 2,
+                    'circle-stroke-color': mapColors().highlight,
+                    'circle-pitch-alignment': 'viewport',
+                },
+            });
+            map.addLayer({
+                id: 'mis-parcelas-uno-n', type: 'symbol', source: ID_FUENTE,
+                filter: conCercania(['!', ['has', 'point_count']], 1),
+                maxzoom: Z_GOTA,
+                layout: {
+                    'text-field': '1',
+                    'text-font': ['Noto Sans Regular'],
+                    'text-size': 12,
+                    'text-allow-overlap': true,
+                    'text-pitch-alignment': 'viewport',
+                },
+                paint: { 'text-color': mapColors().highlight },
+            });
             map.addLayer({
                 id: 'mis-parcelas-icono', type: 'symbol', source: ID_FUENTE,
+                minzoom: Z_GOTA,
                 // Un nivel más lejos que los negocios: la gota es para
                 // encontrar la parcela. Ver utils/simbolosCercanos.js.
                 filter: conCercania(['!', ['has', 'point_count']], 1),
@@ -7264,6 +7321,9 @@ const MapView = ({
         const alEntrar = () => { map.getCanvas().style.cursor = 'pointer'; };
         const alSalir = () => { map.getCanvas().style.cursor = ''; };
         map.on('click', 'mis-parcelas-icono', alTocar);
+        map.on('click', 'mis-parcelas-uno', alTocar);
+        map.on('mouseenter', 'mis-parcelas-uno', alEntrar);
+        map.on('mouseleave', 'mis-parcelas-uno', alSalir);
         map.on('click', 'mis-parcelas-racimo', alTocarRacimo);
         map.on('mouseenter', 'mis-parcelas-icono', alEntrar);
         map.on('mouseenter', 'mis-parcelas-racimo', alEntrar);
@@ -7272,6 +7332,9 @@ const MapView = ({
         return () => {
             if (!mapaVivo(map)) return;
             map.off('click', 'mis-parcelas-icono', alTocar);
+            map.off('click', 'mis-parcelas-uno', alTocar);
+            map.off('mouseenter', 'mis-parcelas-uno', alEntrar);
+            map.off('mouseleave', 'mis-parcelas-uno', alSalir);
             map.off('click', 'mis-parcelas-racimo', alTocarRacimo);
             map.off('mouseenter', 'mis-parcelas-icono', alEntrar);
             map.off('mouseenter', 'mis-parcelas-racimo', alEntrar);
@@ -7496,7 +7559,10 @@ const MapView = ({
                 // El bloque claro de los esqueletos, casi opaco: tapa el brote
                 // de mecates y equipo mientras se asientan y lo descubre de
                 // una al irse. Translúcido no se leía como "cargando".
-                paint: { 'fill-color': c.dibujo, 'fill-opacity': 0.86, 'fill-opacity-transition': { duration: 320 } },
+                // 0.97 y no 0.86: a través del 14 % se veía aparecer cada capa
+                // de mecates debajo, y se leía como un parpadeo (reportado:
+                // "los mecates parpadean y luego muestra el esqueleto").
+                paint: { 'fill-color': c.dibujo, 'fill-opacity': 0.97, 'fill-opacity-transition': { duration: 320 } },
             });
             if (animar && ctx) {
                 map.addImage(`${ID}-brillo`, brillo(0));

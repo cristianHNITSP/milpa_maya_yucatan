@@ -337,6 +337,21 @@ const escalar = (bajo, alto) => escalarCon(CAPACIDAD_CPU, bajo, alto);
 const escalarDibujo = (bajo, alto) => escalarCon(CAPACIDAD_GPU, bajo, alto);
 
 /**
+ * Cuánta MEMORIA aguanta, aparte de lo rápido que corre. Un iPhone 13 es
+ * gama alta por su chip y recibía los presupuestos de memoria más grandes
+ * (172 565 árboles en RAM, 5 niveles de teselas por fuente), pero Safari no
+ * informa la RAM e iOS mata la pestaña con mucho menos margen que una
+ * computadora: "Se volvió a cargar la página debido a que un problema ocurrió
+ * varias veces" al alternar vistas y acercar/alejar rápido (reportado
+ * 2026-10-06). Sin dato de RAM, un teléfono cuenta como uno de ~4 GB.
+ */
+export const CAPACIDAD_MEMORIA = Math.min(
+    CAPACIDAD,
+    MEMORIA_GB != null ? puntajeMemoria(MEMORIA_GB) : (ES_TELEFONO ? 0.35 : 1),
+);
+const escalarMemoria = (bajo, alto) => escalarCon(CAPACIDAD_MEMORIA, bajo, alto);
+
+/**
  * Workers del pool. Uno menos que los hilos, con techo por capacidad: el hilo
  * principal (React, MapLibre, las tres capas de Three.js) también necesita el
  * suyo.
@@ -424,7 +439,7 @@ export const CHUNKS_A_LA_VEZ = escalarDibujo(16, 64);
 // Con el dosel crudo un chunk cuesta 20-100 ms (medido en la cadena completa),
 // y el pulso del usuario mostraba las cachés siempre topadas — "no se libera".
 // 96 MB guardan 2-4 vistas enteras; lo demás se suelta por LRU.
-export const PRESUPUESTO_RAM_MB = escalar(32, 96);
+export const PRESUPUESTO_RAM_MB = escalarMemoria(32, 96);
 
 // Bytes de una superficie de dosel: Float32Array de 256×256.
 const BYTES_SUPERFICIE = 256 * 256 * 4;
@@ -439,7 +454,7 @@ export const TOPE_ARBOLES_MEMORIA = Math.floor((PRESUPUESTO_RAM_MB * 0.6 * 1024 
 /** Entradas de las cachés EN MEMORIA por chunk. Ya no es el límite que manda
  *  (lo es TOPE_ARBOLES_MEMORIA, en árboles); queda como red para chunks
  *  vacíos, que no pesan pero sí ocupan clave. */
-export const TOPE_CACHE_MEMORIA = escalar(120, 600);
+export const TOPE_CACHE_MEMORIA = escalarMemoria(120, 600);
 
 /** Superficies de dosel por WORKER (40 % del presupuesto, repartido entre el
  *  máximo de workers que el pool puede llegar a tener). */
@@ -456,7 +471,7 @@ export const TOPE_CACHE_DOSEL = Math.max(16, Math.floor(
  * (~0.8 MB). En una tarjeta vieja eso es lo que precede a "WebGL context was
  * lost". Gama baja guarda 2 niveles; gama alta, los 5 de MapLibre.
  */
-export const NIVELES_CACHE_TESELAS = escalarDibujo(2, 5);
+export const NIVELES_CACHE_TESELAS = escalarMemoria(2, 5);
 
 /**
  * Plantas de cultivo con modelo 3D a la vez (utils/cultivosCapa3d.js). Cada

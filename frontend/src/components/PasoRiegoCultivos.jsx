@@ -7,6 +7,7 @@ import { cultivoPorNombre } from '../utils/cultivos';
 import Pastilla from './bits/Pastilla';
 import { GrupoRadio, OpcionRadio } from './bits/JellyRadio';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import { textoArea } from '../utils/mecates';
 
 /**
  * Con qué se riega cada cultivo — ANTES de dimensionar, no después.
@@ -123,7 +124,7 @@ const PasoRiegoCultivos = ({
                                 <h3>{g.cultivo}</h3>
                                 <Nota>
                                     {g.mecates} mecate{g.mecates === 1 ? '' : 's'}
-                                    {g.areaHa != null && `, ${g.areaHa.toFixed(3)} ha`}
+                                    {g.areaHa != null && `, ${textoArea(g.areaHa * 10000)}`}
                                 </Nota>
                                 {/* Sin método elegido todavía, el valor es '' y no se
                                     marca ninguna casilla. */}

@@ -146,8 +146,13 @@ export function distanciaLegible(metros) {
 // PRESIONARLA; mientras tanto su contorno gris dice "aquí hay algo".
 //
 // Por debajo de este zoom manda la chincheta y la parcela a la vista se
-// suelta (a esa escala sus mecates ni se distinguen).
-export const ZOOM_SOLTAR_VISTA = 14;
+// suelta (a esa escala sus mecates ni se distinguen). 15: el mismo zoom al
+// que las chinchetas dejan de ser círculos con número (MapView.jsx) —
+// pedido: "donde hay chincheta, ninguna parcela cargada".
+export const ZOOM_SOLTAR_VISTA = 15;
+// Desde aquí un toque CARGA la parcela; por debajo solo acerca la cámara
+// (pedido: "nunca debe cargarlas, debo darle la confirmación").
+export const ZOOM_CARGAR_VISTA = 16;
 
 /**
  * La parcela bajo el punto tocado, o null. Si dos se encimaran, la de caja

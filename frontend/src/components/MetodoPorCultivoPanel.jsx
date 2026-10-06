@@ -8,6 +8,7 @@ import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import { textoArea } from '../utils/mecates';
 
 /**
  * Regar cada cultivo como le conviene, sin dejar de ser un solo sistema.
@@ -340,7 +341,7 @@ const MetodoPorCultivoPanel = forwardRef(({
                                 <p>{elegido == null ? 'Sin método elegido' : `Por ${nombreOSinDefinir(elegido)}`}</p>
                             </Rotulo>
                             <Nota slot="end">
-                                {c.area_ha != null ? `${c.area_ha.toFixed(2)} ha` : ''}
+                                {c.area_ha != null ? textoArea(c.area_ha * 10000) : ''}
                             </Nota>
                         </Renglon>
                     );
@@ -365,7 +366,7 @@ const MetodoPorCultivoPanel = forwardRef(({
                             ))}
                         </GlideSelect>
                         <Nota slot="end">
-                            {c.area_ha != null ? `${c.area_ha.toFixed(2)} ha` : ''}
+                            {c.area_ha != null ? textoArea(c.area_ha * 10000) : ''}
                         </Nota>
                     </Renglon>
                 );

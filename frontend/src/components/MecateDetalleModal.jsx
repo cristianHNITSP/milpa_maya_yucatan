@@ -97,6 +97,7 @@ import GlideSelect, { Opcion } from './bits/GlideSelect';
 import Pastilla from './bits/Pastilla';
 import Filtrado from './Filtrado';
 import JellyRadio from './bits/JellyRadio';
+import { textoArea } from '../utils/mecates';
 
 /** Los avisos de método ANTES de dimensionar.
  *
@@ -1325,7 +1326,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     const tiendasDeReferencia = referenciasDe(p?.cumplen).length
         ? referenciasDe(p?.cumplen)
         : referenciasCongeladas(parcela?.propuesta?.preciosReferencia);
-    const hectareas = (parcela.areaM2 / 10000).toFixed(2);
     // Los ids de lo que la propuesta USA, para poder marcarlos en la lista
     // de compatibles. Sin esto, un equipo caro de la lista parecía el
     // precio del sistema.
@@ -1956,7 +1956,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         )}
                                     </Rotulo>
                                     <Nota slot="end">
-                                        {c.area_ha != null ? `${c.area_ha.toFixed(3)} ha` : ''}
+                                        {c.area_ha != null ? textoArea(c.area_ha * 10000) : ''}
                                     </Nota>
                                 </Renglon>
                             );
@@ -1983,7 +1983,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     <Renglon>
                         <IonIcon slot="start" icon={resizeOutline} color="primary" />
                         <Rotulo>Superficie</Rotulo>
-                        <Nota slot="end">{hectareas} ha</Nota>
+                        <Nota slot="end">{textoArea(parcela.areaM2)}</Nota>
                     </Renglon>
                     <Renglon>
                         <IonIcon slot="start" icon={waterOutline} color="primary" />
