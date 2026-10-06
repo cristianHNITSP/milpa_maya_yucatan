@@ -1627,6 +1627,11 @@ def guardar_proyecto():
     # explícito: que se pueda elegir aquí mismo, al guardar por primera
     # vez, no solo después desde Mi Resumen.
     tipo_documento = "tecnico" if data.get("detalle_tecnico") else "propuesta"
+    # Con qué supuestos sale el documento que se genera aquí (el invitado
+    # lo pide al guardar): 'ambos' por omisión o uno solo.
+    from app.calculos.modelos_parametro import ESCENARIOS as _ESC
+    _esc_doc = data.get("escenario_documento") or "ambos"
+    solo_escenario_doc = _esc_doc if _esc_doc in _ESC else None
 
     # ── Guardar ya NO genera documento ──────────────────────────────────
     #
@@ -1982,7 +1987,8 @@ def guardar_proyecto():
                 db.session.commit()
                 reportes_por_escenario[clave] = reporte.id
                 generar_reporte_proyecto.delay(proyecto.id, str(identity),
-                                               tipo_documento, reporte.id, clave)
+                                               tipo_documento, reporte.id, clave,
+                                               solo_escenario=solo_escenario_doc)
 
             # "separar por zona": además del combinado de arriba, un PDF
             # por cada pozo — mismo mecanismo de papelera/encolado, filtrado

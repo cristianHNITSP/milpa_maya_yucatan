@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
-from sqlalchemy import text
+from sqlalchemy import or_, text
 
 from app import db
 from app.calculos.models import ProyectoDimensionamiento
@@ -71,6 +71,13 @@ def solicitar(proyecto_id: int):
     tipo = cuerpo.get("tipo", "propuesta")
     if tipo not in TIPOS:
         return jsonify({"error": f"Tipo inválido. Use uno de: {', '.join(TIPOS)}"}), 400
+    # Qué supuestos lleva: los dos en un documento (por omisión) o solo uno
+    # (pedido: "dar la opción de generar cuál escenario quiero").
+    from app.calculos.modelos_parametro import ESCENARIOS
+    escenario_doc = cuerpo.get("escenario") or "ambos"
+    if escenario_doc != "ambos" and escenario_doc not in ESCENARIOS:
+        return jsonify({"error": f"Escenario inválido. Use 'ambos' o uno de: {', '.join(ESCENARIOS)}"}), 400
+    solo_escenario = None if escenario_doc == "ambos" else escenario_doc
 
     # ── Un documento no se emite de un cálculo que dejó de valer ───────
     #
@@ -132,6 +139,11 @@ def solicitar(proyecto_id: int):
         existente = (Reporte.query
                      .filter_by(proyecto_id=proyecto_id, tipo=tipo,
                                 proyecto_zona_id=fila_zona.id if fila_zona else None)
+                     # Del mismo escenario: uno de solo prudentes no es "el
+                     # que ya tenías" si se piden los dos. Los de esta ruta
+                     # anteriores a la opción (escenario vacío) traen los dos.
+                     .filter(Reporte.escenario == solo_escenario if solo_escenario
+                             else or_(Reporte.escenario.is_(None), Reporte.escenario == "ambos"))
                      .filter(Reporte.deleted_at.is_(None),
                              Reporte.estado.in_(("listo", "generando")),
                              Reporte.created_at >= proyecto.updated_at)
@@ -161,6 +173,7 @@ def solicitar(proyecto_id: int):
         proyecto_id=proyecto_id,
         usuario_id=int(get_jwt_identity()),
         tipo=tipo,
+        escenario=escenario_doc,
         proyecto_zona_id=fila_zona.id if fila_zona else None,
         titulo=(f"Propuesta: {proyecto.nombre_proyecto or proyecto_id}"
                 + (f", zona {zona_numero}" if fila_zona else "")),
@@ -174,7 +187,7 @@ def solicitar(proyecto_id: int):
 
     tarea = generar_reporte_proyecto.delay(
         proyecto_id, str(get_jwt_identity()), tipo, reporte.id, "neutro",
-        zona_numero if fila_zona else None)
+        zona_numero if fila_zona else None, solo_escenario)
     return jsonify({
         "mensaje": "Generación en curso. Se avisará al terminar.",
         "tarea_id": tarea.id,

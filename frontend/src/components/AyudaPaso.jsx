@@ -47,6 +47,14 @@ function elevarSobreHerramientas(raiz) {
         if (!r.height || getComputedStyle(el).position !== 'fixed') continue;
         alto = Math.max(alto, tope - r.top);
     }
+    // Y a la ALTURA de la columna de controles del mapa (acercar, alejar,
+    // brújula): cada paso la deja con su propio aire sobre la pila, y con un
+    // margen fijo la ayuda quedaba 14 px más abajo en "Qué siembras" y "Cómo
+    // riegas" (medido; reportado: "las recomendaciones están ligeramente más
+    // abajo que el hub"). Su borde de abajo manda; 12 px = el 0.75rem del CSS.
+    const hubs = [...modal.querySelectorAll('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-group')]
+        .map((g) => g.getBoundingClientRect()).filter((r) => r.height > 0);
+    if (hubs.length) alto = Math.max(alto, tope - Math.max(...hubs.map((r) => r.bottom)) - 12);
     raiz.style.setProperty('--ayuda-elevar', `${Math.max(0, Math.ceil(alto))}px`);
 }
 
@@ -81,6 +89,12 @@ export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = 
         if (!pie || !raiz) return;
         const arriba = pie.getBoundingClientRect().top;
         raiz.style.setProperty('--ayuda-sobre-pie', `${Math.max(0, Math.ceil(window.innerHeight - arriba))}px`);
+        // Justo ENCIMA de su modal y no de todo: con un z-index fijo alto
+        // quedaba por encima de las alertas que el modal abre ("¿Ya
+        // terminaste de elegir el riego?", reportado). Ionic numera cada
+        // overlay al abrirlo, así que una alerta posterior la tapa.
+        const z = Number(getComputedStyle(pie.closest('ion-modal') ?? document.body).zIndex);
+        raiz.style.zIndex = Number.isFinite(z) ? String(z + 1) : '';
     }, [escritorio]);
     useLayoutEffect(colocar);
     // Al irse, el modal deja de reservarle sitio.

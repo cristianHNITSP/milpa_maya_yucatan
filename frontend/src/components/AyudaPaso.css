@@ -5,7 +5,10 @@
     position: absolute;
     left: 0.75rem;
     right: 0.75rem;
-    bottom: calc(100% + 0.6rem + var(--ayuda-elevar, 0px));
+    /* 0.75rem: el mismo aire que deja la columna de controles del mapa
+       sobre la pila de abajo (CuadriculaPozo.css): con 0.6 la tarjeta y su
+       bombilla quedaban unos píxeles más abajo que el hub (reportado). */
+    bottom: calc(100% + 0.75rem + var(--ayuda-elevar, 0px));
     z-index: 40;
     display: flex;
     justify-content: flex-start;

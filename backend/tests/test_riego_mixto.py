@@ -1608,7 +1608,9 @@ def test_el_globo_del_aspersor_dice_modelo_cuantos_y_turnos(app):
                       if f["properties"]["tipo"] == "aspersor"]
         assert aspersores, "la parcela riega por aspersión: debe haber aspersores"
         p0 = aspersores[0]
-        assert "Truper ASP-1BR: llega 12 m a 40 psi" in p0["modelos_texto"]
+        # Sin marca ni modelo: nombrarlo es recomendar mercancía (2026-10-06).
+        assert "Aspersor del catálogo: llega 12 m a 40 psi" in p0["modelos_texto"]
+        assert "Truper" not in p0["modelos_texto"] and "ASP-1BR" not in p0["modelos_texto"]
         assert p0["aspersores_total"] == len(aspersores)
         assert p0["por_hectarea"] and p0["por_hectarea"] > 0
         assert p0["por_turno"] <= 3

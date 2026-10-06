@@ -6697,7 +6697,12 @@ const MapView = ({
                 // modelo llega más lejos con más presión, y sin decirlo se
                 // leía como "la app pone aspersores chicos" (reportado por un
                 // instalador). Viene del trazado (`modelos_texto`).
-                for (const m of String(p.modelos_texto ?? '').split('\n').filter(Boolean)) r.push(m);
+                // Sin marca: los cálculos guardados antes de 2026-10-06 traen
+                // "Aspersor agricola Truper ASP-3/4BR: llega…"; nombrar un
+                // producto desde aquí es recomendarlo (ver trazado.py).
+                for (const m of new Set(String(p.modelos_texto ?? '').split('\n').filter(Boolean)
+                    .map((l) => (/^Aspersor (de |del catálogo)/.test(l) || !l.includes(':')
+                        ? l : `Aspersor del catálogo:${l.slice(l.indexOf(':') + 1)}`)))) r.push(m);
                 const radio = Number(p.radio_mojado_m);
                 const marco = Number(p.marco_m);
                 if (radio > 0) {

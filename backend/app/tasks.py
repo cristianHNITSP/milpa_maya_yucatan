@@ -2802,7 +2802,8 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
                              tipo: str = "propuesta",
                              reporte_id: int | None = None,
                              escenario: str = "neutro",
-                             zona_numero: int | None = None):
+                             zona_numero: int | None = None,
+                             solo_escenario: str | None = None):
     """Genera el documento y, si falla, lo deja dicho.
 
     La generación en sí está en `_generar_reporte`. Esto solo es la red:
@@ -2811,7 +2812,7 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
     """
     try:
         return _generar_reporte(self, proyecto_id, usuario_id, tipo, reporte_id,
-                                escenario, zona_numero)
+                                escenario, zona_numero, solo_escenario)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Falló la generación del reporte del proyecto %s",
                          proyecto_id)
@@ -2828,7 +2829,12 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                      # siempre para toda parcela de una sola bomba, y
                      # también el documento COMBINADO de una parcela con
                      # varias.
-                     zona_numero: int | None = None):
+                     zona_numero: int | None = None,
+                     # Solo un escenario ('neutro' prudente | 'estudio'
+                     # optimista); `None` = los dos en un documento (pedido:
+                     # "dar la opción de generar cuál escenario quiero y la
+                     # opción de generar ambos en uno solo").
+                     solo_escenario: str | None = None):
     """Construye el PDF de un proyecto y registra la fila en reportes.reporte.
 
     Corre en el worker y no en la petición: ver la cabecera de
@@ -2921,6 +2927,10 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                 "Este proyecto no guardó el resultado de su cálculo. Vuelve a "
                 "dimensionar la parcela para generar el documento.")
 
+        if solo_escenario:
+            zonas = [{**z, "resultados": {k: v for k, v in z["resultados"].items()
+                                          if k == solo_escenario} or z["resultados"]}
+                     for z in zonas]
         avanzar(60, "Dibujando el documento")
         contenido = generador.construir_pdf(
             proyecto, zonas, tipo=tipo, zona_numero=zona_numero,
@@ -2942,9 +2952,11 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         # `zona_numero` es el separado de ESA zona, ver el interruptor
         # "separar por zona" en calculos/routes.py.
         reporte.proyecto_zona_id = proyecto_zona_id
-        # Sin el escenario en el título: el documento trae los dos.
+        # Con el escenario en el título solo si trae UNO: por omisión trae
+        # los dos.
         reporte.titulo = (
             ("Detalle técnico" if tipo == "tecnico" else "Propuesta")
+            + (f" ({generador.nombre_escenario(solo_escenario).lower()})" if solo_escenario else "")
             + (f", zona {zona_numero}" if zona_numero is not None else "")
             + f": {proyecto.nombre_proyecto or proyecto.id}")
         reporte.archivo_url = str(ruta)

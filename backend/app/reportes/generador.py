@@ -119,7 +119,10 @@ FILO = colors.HexColor("#D2D4D0")        # --border, solo decorativo
 
 # Los colores de las zonas en el croquis, en orden. Salen de la paleta: con
 # más zonas que colores se repiten, y el rótulo "Zona N" dice cuál es cuál.
-COLORES_ZONA = (AZUL, NARANJA, GRIS)
+ROJIZO = colors.HexColor("#B0473A")      # --ion-color-danger (claro)
+# Cinco, no tres: con cuatro pozos la Zona 4 salía del mismo azul que la 1
+# y en el croquis no se distinguían (visto en una parcela de 4 zonas).
+COLORES_ZONA = (AZUL, NARANJA, MILPA, GRIS, ROJIZO)
 
 
 def _transparente(color, alfa):
@@ -653,11 +656,14 @@ def _croquis_de_zonas(parcela, ancho):
         col = color_de(numero)
         d.add(Polygon(plano, fillColor=_transparente(col, 0.18), strokeColor=col,
                       strokeWidth=0.3))
+    # La tubería en TINTA con un filo blanco debajo: del color de su zona se
+    # perdía sobre los mecates de esa misma zona (reportado con captura).
     for numero, tramos in tuberias.items():
         for tramo in tramos:
             for (ax, ay), (bx, by) in zip(tramo, tramo[1:]):
-                d.add(Line(*px(float(ax), float(ay)), *px(float(bx), float(by)),
-                           strokeColor=color_de(numero), strokeWidth=1.1))
+                a, b = px(float(ax), float(ay)), px(float(bx), float(by))
+                d.add(Line(*a, *b, strokeColor=colors.white, strokeWidth=2.6))
+                d.add(Line(*a, *b, strokeColor=TINTA, strokeWidth=1.2))
     for numero, (x, y) in sorted(pozos.items()):
         cx, cy = px(x, y)
         col = color_de(numero)
@@ -690,6 +696,22 @@ def _cota(d, x0, y0, x1, y1, texto, vertical=False):
         d.add(g)
     else:
         _texto(d, (x0 + x1) / 2, y0 + 3, texto, tam=6.5, ancla="middle")
+
+
+def _aspersor_sin_marca(modelos_texto) -> str:
+    """El texto de los aspersores SIN marca ni modelo. Los cálculos nuevos
+    ya lo traen así (trazado.py); los guardados antes de 2026-10-06 traen
+    "Aspersor agricola Truper ASP-3/4BR: llega 10 m a 30 psi", y el documento
+    no debe nombrar mercancía de nadie: se queda lo de después de los dos
+    puntos."""
+    lineas = []
+    for linea in str(modelos_texto or "").splitlines():
+        nombre, _, resto = linea.partition(":")
+        if resto and not nombre.startswith(("Aspersor de ", "Aspersor del catálogo")):
+            linea = f"Aspersor del catálogo:{resto}"
+        if linea and linea not in lineas:
+            lineas.append(linea)
+    return "; ".join(lineas) or "del catálogo"
 
 
 def _plano_aspersores(trazado, parcela, zona_numero, ancho):
@@ -732,6 +754,20 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
                 else [g.get("coordinates") or []]
         elif tipo == "bomba" and g.get("type") == "Point":
             bomba = g["coordinates"]
+    # Con varias zonas, la tubería y el pozo de ESTA zona salen de la zona
+    # misma (lo que se marcó en "Marca tu pozo"): el trazado podía traer la
+    # tubería de otra, y el plano de la Zona 2 dibujaba la de la Zona 1,
+    # despegada de sus mecates (reportado con captura).
+    if parcela is not None and zona_numero:
+        for zv in parcela.todas_las_zonas():
+            if zv.numero != zona_numero:
+                continue
+            propios = [t for t in ((zv.red_conduccion or {}).get("tramos") or []) if len(t) >= 2]
+            if propios:
+                tuberia = propios
+            punto = zv.punto_equipo_lnglat()
+            if punto is not None:
+                bomba = [float(punto[0]), float(punto[1])]
     laterales = laterales_de_aspersores(asp, tuberia, angulo) or {"tramos": [], "longitud_m": 0}
 
     lngs = [f["geometry"]["coordinates"][0] for f in asp]
@@ -852,12 +888,22 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
               vertical=True)
 
     n_turnos = len({t for t in turnos if t is not None})
+    # En una zona MIXTA los turnos van seguidos y no se mezclan métodos: el
+    # goteo riega primero y los aspersores empiezan después (p. ej. del 3 al
+    # 8). Sin decirlo, un plano que empieza en el turno 3 parecía un error.
+    con_turno = [int(t) for t in turnos if t is not None]
+    primero = min(con_turno) if con_turno else 1
+    antes = ("" if primero <= 1 else
+             (f"El turno 1 es del goteo de esta zona" if primero == 2
+              else f"Los turnos 1 a {primero - 1} son del goteo de esta zona")
+             + f": los aspersores van del {primero} al {max(con_turno)}. ")
     leyenda = (
-        f"<b>●</b> Aspersor ({len(pts)}): {escape(props.get('modelos_texto') or 'del catálogo')}"
+        f"<b>●</b> Aspersor ({len(pts)}): {escape(_aspersor_sin_marca(props.get('modelos_texto')))}"
         + (f", a {_num(marco, 1)} m como máximo entre sí: dentro de cada mecate se "
            "reparten parejos, así que la separación real es la de las cotas" if marco else "")
         + ". "
-        + (f"El número junto a cada uno es su <b>turno</b> ({n_turnos} en total). " if con_numero and n_turnos else "")
+        + (f"El número junto a cada uno es su <b>turno</b> ({n_turnos} de aspersores). " if con_numero and n_turnos else "")
+        + antes
         + f"<font color='{_hex(MILPA)}'><b>—</b></font> Laterales: "
         f"{_num(laterales['longitud_m'], 0)} m (una línea por fila hasta el cabezal). "
         f"<font color='{_hex(AZUL)}'><b>—</b></font> Tubería principal desde el pozo. "
@@ -1025,6 +1071,10 @@ def _diagrama_apagado(meses, ancho, h0, h1, alto=160):
 
 _NOMBRE_ESCENARIO = {"neutro": "Prudente", "estudio": "Optimista"}
 
+
+def nombre_escenario(clave) -> str:
+    return _NOMBRE_ESCENARIO.get(clave, str(clave))
+
 _EXPLICA_ESCENARIO = (
     "El cálculo se hace dos veces. Con supuestos <b>prudentes</b> se supone "
     "poca lluvia aprovechable y paneles con polvo: sale un sistema con margen, "
@@ -1032,6 +1082,17 @@ _EXPLICA_ESCENARIO = (
     "estudio de Valladolid (más lluvia útil, paneles limpios): sale más barato "
     "y deja menos margen si el año viene seco. El detalle del cálculo se da "
     "con los prudentes, y al final se dice qué cambia con los optimistas.")
+
+_EXPLICA_UN_ESCENARIO = {
+    "neutro": ("Este documento usa solo los supuestos <b>prudentes</b>: poca lluvia "
+               "aprovechable y paneles con polvo. Sale un sistema con margen, que aguanta "
+               "un año malo. Con los optimistas saldría más barato y con menos margen; "
+               "se pueden pedir en otro documento."),
+    "estudio": ("Este documento usa solo los supuestos <b>optimistas</b> del estudio de "
+                "Valladolid: más lluvia útil y paneles limpios. Sale más barato y deja "
+                "menos margen si el año viene seco. Con los prudentes saldría un sistema "
+                "con más margen; se pueden pedir en otro documento."),
+}
 
 _ORIGEN_PROFUNDIDAD = {
     "medido": "Medido en este pozo",
@@ -1309,8 +1370,9 @@ def _cap_parcela(cap, proyecto, zonas, resumenes, principal, con_rotulo,
             croquis = _croquis_de_zonas(parcela, ANCHO_UTIL)
             if croquis is not None:
                 h.append(_figura("Dónde está cada pozo", croquis,
-                                 "Cada color es una zona: su pozo, su tubería y los "
-                                 "mecates que riega. Es un croquis para ubicarse, no "
+                                 "Cada color es una zona: su pozo y los mecates que "
+                                 "riega; la línea oscura es su tubería. Es un croquis "
+                                 "para ubicarse, no "
                                  "un plano de obra: las medidas buenas son las de las "
                                  "tablas."))
         filas = [["Zona", "Superficie", "Cultivos", "Riego", "Pozo"]]
@@ -1329,8 +1391,13 @@ def _cap_parcela(cap, proyecto, zonas, resumenes, principal, con_rotulo,
             h.append(_p(f"{faltan} de los pozos todavía no se pueden calcular: les "
                         "falta sembrar mecates o decir con qué se riega.", "aviso"))
 
-    h.append(cap.seccion("Dos juegos de supuestos"))
-    h.append(_p(_EXPLICA_ESCENARIO))
+    if len({k for z in zonas for k in z["resultados"]}) > 1:
+        h.append(cap.seccion("Dos juegos de supuestos"))
+        h.append(_p(_EXPLICA_ESCENARIO))
+    else:
+        # El documento se pidió con UN escenario: se dice cuál y qué supone.
+        h.append(cap.seccion("Los supuestos de este documento"))
+        h.append(_p(_EXPLICA_UN_ESCENARIO.get(principal, f"Supuestos {principal}.")))
     return h
 
 

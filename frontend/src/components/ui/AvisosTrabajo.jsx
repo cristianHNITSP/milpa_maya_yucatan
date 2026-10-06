@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { closeOutline, informationCircleOutline, warningOutline } from 'ionicons/icons';
 import Boton from '../bits/Boton';
@@ -65,6 +65,8 @@ function Aviso({ aviso }) {
     // un "Deshacer" a medio decidir. Al salir, sigue donde iba.
     const [pausado, setPausado] = useState(false);
     const restante = useRef(duracion);
+    const tarjeta = useRef(null);
+    const y = useMotionValue(0);
     useEffect(() => {
         if (!duracion || pausado || !alCerrar) return undefined;
         const inicio = performance.now();
@@ -91,15 +93,21 @@ function Aviso({ aviso }) {
             animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
             exit={quieto ?? { opacity: 0, scale: 0.96, filter: 'blur(4px)', transition: { duration: 0.16 } }}
             transition={{ type: 'spring', duration: 0.38, bounce: 0.12 }}
-            // Deslizar de lado lo descarta (el gesto de los avisos del
-            // teléfono). `translate` aquí es gesto: excepción de §1.4.
-            drag={alCerrar ? 'x' : false}
-            dragSnapToOrigin
-            dragElastic={0.6}
+            // Deslizar HACIA ARRIBA lo descarta, como las notificaciones del
+            // teléfono (pedido: "para cerrarlos es hacia arriba"). Hacia abajo
+            // apenas cede y vuelve; de lado no se mueve. `translate` aquí es
+            // gesto: excepción de §1.4.
+            ref={tarjeta}
+            style={{ y }}
+            drag={alCerrar ? 'y' : false}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 1, bottom: 0.12 }}
             onDragStart={() => setPausado(true)}
             onDragEnd={(_, info) => {
-                setPausado(false);
-                if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 600) alCerrar();
+                if (info.offset.y > -36 && info.velocity.y > -350) { setPausado(false); return; }
+                // Sale por arriba con el impulso del dedo; al terminar, fuera.
+                const fuera = -((tarjeta.current?.getBoundingClientRect().bottom ?? 120) + 16);
+                animate(y, fuera, { type: 'tween', ease: 'easeOut', duration: 0.18 }).then(alCerrar);
             }}
             onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPausado(true); }}
             onPointerLeave={(e) => { if (e.pointerType === 'mouse') setPausado(false); }}

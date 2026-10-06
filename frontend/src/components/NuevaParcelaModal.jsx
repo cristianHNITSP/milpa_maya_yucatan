@@ -413,7 +413,7 @@ const NuevaParcelaModal = ({
         if (!(n > 0)) return;
         // Lo sembrado, para elegir el lado solo: el centro de sus mecates.
         const sembrados = celdasMecate(vertices, vertices?.[0], angulo)
-            .filter((c) => celdas[c.clave] && celdas[c.clave] !== SIN_USAR);
+            .filter((c) => celdasVigentes[c.clave] && celdasVigentes[c.clave] !== SIN_USAR);
         const objetivo = sembrados.length
             ? [sembrados.reduce((a, c) => a + c.centro[0], 0) / sembrados.length,
                 sembrados.reduce((a, c) => a + c.centro[1], 0) / sembrados.length]
@@ -669,22 +669,6 @@ const NuevaParcelaModal = ({
 
     const area = vertices.length >= 3 ? areaPoligonoM2(vertices) : 0;
     const centro = centroDe(vertices);
-    const grupos = gruposDeCultivo(celdas);
-
-    // ¿Alguno de los cultivos se riega por goteo? Es lo que decide si tiene
-    // sentido preguntar cada cuánto trae goteros la manguera: en aspersión
-    // no hay goteros que contar. Mira el método POR CULTIVO y, para los que
-    // no tengan uno propio, el de la parcela — el mismo respaldo que usa el
-    // guardado (`riegoPorCultivo[id] ?? metodoRiegoId`).
-    const claveMetodo = (id) => metodosRiego.find((m) => m.id === id)?.clave ?? null;
-    const hayGoteo = grupos.some((g) => {
-        const c = cultivoPorNombre(g.cultivo);
-        return claveMetodo(riegoPorCultivo[c?.id] ?? metodoRiegoId) === 'goteo';
-    });
-
-    // Sin un solo mecate sembrado no hay nada que dimensionar, así que guardar
-    // se bloquea igual que si faltara el nombre.
-    const hayCultivos = grupos.length > 0;
 
     // Mismo cómputo de rejilla que hace PintorMecates.jsx puertas adentro
     // (celdasMecate + microceldasBorde + hojasVisibles), repetido aquí
@@ -703,11 +687,45 @@ const NuevaParcelaModal = ({
         : [];
     const porClaveGuardado = new Map(celdasParcela.map((c) => [c.clave, c]));
 
+    // ── Solo lo pintado sobre la rejilla DE AHORA ───────────────────────
+    // "Volver a trazar" cambia los vértices (y con ellos las claves de la
+    // rejilla), pero el reparto precargado seguía con las claves viejas:
+    // "Maíz / Milpa 2" en la lista, 0 m² repartidos, y el paso 2 dejaba
+    // seguir sin un solo mecate sembrado (reportado). Lo que no cae en la
+    // rejilla actual no cuenta, no se dibuja y no se guarda. Con menos de 3
+    // vértices no hay rejilla con qué comparar: se deja tal cual.
+    // Las claves de la rejilla como identidad estable (la lista se recalcula
+    // en cada render): así lo filtrado no cambia de objeto sin motivo.
+    const firmaRejilla = celdasParcela.map((c) => c.clave).join('|');
+    const celdasVigentes = useMemo(() => {
+        if (!celdasParcela.length) return celdas;
+        const claves = Object.keys(celdas);
+        if (claves.every((k) => porClaveGuardado.has(k))) return celdas;
+        return Object.fromEntries(claves.filter((k) => porClaveGuardado.has(k)).map((k) => [k, celdas[k]]));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `firmaRejilla` resume la rejilla
+    }, [celdas, firmaRejilla]);
+    const grupos = gruposDeCultivo(celdasVigentes);
+
+    // ¿Alguno de los cultivos se riega por goteo? Es lo que decide si tiene
+    // sentido preguntar cada cuánto trae goteros la manguera: en aspersión
+    // no hay goteros que contar. Mira el método POR CULTIVO y, para los que
+    // no tengan uno propio, el de la parcela — el mismo respaldo que usa el
+    // guardado (`riegoPorCultivo[id] ?? metodoRiegoId`).
+    const claveMetodo = (id) => metodosRiego.find((m) => m.id === id)?.clave ?? null;
+    const hayGoteo = grupos.some((g) => {
+        const c = cultivoPorNombre(g.cultivo);
+        return claveMetodo(riegoPorCultivo[c?.id] ?? metodoRiegoId) === 'goteo';
+    });
+
+    // Sin un solo mecate sembrado no hay nada que dimensionar, así que guardar
+    // se bloquea igual que si faltara el nombre.
+    const hayCultivos = grupos.length > 0;
+
     // Cuántos mecates de la parcela se quedaron SIN tocar (ni cultivo ni
     // "Sin usar"). Antes se podía guardar con mecates a medio repartir sin
     // que nada lo señalara (reportado: "tampoco avisa de nada, ¿estás
     // seguro de dejarlo vacío?").
-    const sinTocar = celdasParcela.length - Object.keys(celdas).length;
+    const sinTocar = celdasParcela.length - Object.keys(celdasVigentes).length;
 
     // Municipio por el centro del polígono. Se pide al ABRIR y no en cada
     // pulsación: Nominatim es un servicio público compartido y el modal puede
@@ -917,7 +935,7 @@ const NuevaParcelaModal = ({
         // mecate sin usar (ver `_construir_celdas` en gis/routes.py).
         const celdasPayload = Object.fromEntries(
             [...porClaveGuardado].map(([clave, datosCelda]) => {
-                const nombreCultivo = celdas[clave] ?? SIN_USAR;
+                const nombreCultivo = celdasVigentes[clave] ?? SIN_USAR;
                 const zonaManual = zonasManuales[clave];
                 return [clave, {
                     cultivo_id: nombreCultivo === SIN_USAR ? null : (cultivoPorNombre(nombreCultivo)?.id ?? null),
@@ -1408,7 +1426,7 @@ const NuevaParcelaModal = ({
     // recomendaciones o que los botones tengan una animación"). Avanzar =
     // que cambie algo de lo que el paso decide; cualquier cambio lo reinicia.
     const firmaAvance = [
-        paso, JSON.stringify(grupos), Object.keys(celdas).length, puedeSeguir, ajustandoRejilla,
+        paso, JSON.stringify(grupos), Object.keys(celdasVigentes).length, puedeSeguir, ajustandoRejilla,
         String(puntoEquipo ?? ''), distanciaPozo ?? '', metodoRiegoId ?? '', mismoParaTodos,
         JSON.stringify(riegoPorCultivo), zonaActiva, nombre, hojaRiego, hojaPozo,
     ].join('|');
@@ -1861,7 +1879,7 @@ const NuevaParcelaModal = ({
                             vertices={vertices}
                             angulo={angulo}
                             onCambiarAngulo={setAngulo}
-                            celdas={celdas}
+                            celdas={celdasVigentes}
                             onCambio={setCeldas}
                             expandidas={expandidas}
                             onCambioExpandidas={setExpandidas}
@@ -1905,7 +1923,7 @@ const NuevaParcelaModal = ({
                                 {!pilaAbajo && filaZonas}
                                 <CuadriculaPozo
                                     vertices={vertices}
-                                    celdas={celdas}
+                                    celdas={celdasVigentes}
                                     angulo={angulo}
                                     expandidas={expandidas}
                                     riegoPorCultivo={riegoPorCultivo}

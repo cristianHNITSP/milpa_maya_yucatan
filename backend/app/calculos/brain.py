@@ -868,12 +868,18 @@ def dimensionar_proyecto(
     tuberias, emisores_apartados = emisores_a_la_presion(tuberias, _presion_emisor)
     for e in emisores_apartados:
         producto = f"{(e.get('marca') or '').strip()} {e.get('modelo')}".strip()
+        # En el MENSAJE (lo lee el agricultor y va al documento) sin marca:
+        # nombrarla desde una plataforma pública es señalar mercancía. El
+        # producto exacto queda en `producto` para quien lo administra.
+        _pulg = e.get("diametro_nominal_pulg")
+        generico = (f'Un {e.get("material") or "emisor"} de {float(_pulg):g}" del catálogo' if _pulg
+                    else f'Un {e.get("material") or "emisor"} del catálogo')
         if e.get("motivo") == "sin_presion_en_ficha":
             avisos_metodo.append({
                 "tipo": "emisor_sin_presion_en_ficha",
                 "producto": producto,
                 "presion_diseno_m": e.get("presion_diseno_m"),
-                "mensaje": (f"{producto} no tiene presión de operación en su ficha del catálogo: "
+                "mensaje": (f"{generico} no tiene presión de operación en su ficha: "
                             "no se propone hasta que se capture."),
             })
             continue
@@ -882,7 +888,7 @@ def dimensionar_proyecto(
             "producto": producto,
             "presion_ficha_m": float(e["presion_operacion_m"]),
             "presion_diseno_m": e["presion_diseno_m"],
-            "mensaje": (f"{producto} pide {float(e['presion_operacion_m']):.1f} m de presión y el "
+            "mensaje": (f"{generico} pide {float(e['presion_operacion_m']):.1f} m de presión y el "
                         f"sistema se dimensiona a {e['presion_diseno_m']:.1f} m: no se propone."),
         })
 

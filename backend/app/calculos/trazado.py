@@ -590,18 +590,25 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
             # alcance: el mismo Truper de 1" llega a 12 m a 40 psi y a 15 m
             # a 90 psi. Se manda en el rasgo para que el globo lo diga.
             # 1 m de columna de agua = 1.4219 psi.
+            #
+            # SIN marca ni modelo (2026-10-06): esto lo leen el globo del mapa
+            # y el plano del documento como "el aspersor de tu sistema", y
+            # nombrar uno es recomendar la mercancía de un particular desde
+            # una plataforma pública (ver selector.py). Se dice QUÉ tipo es:
+            # medida, alcance y a qué presión. Los productos concretos están
+            # en "Equipo del catálogo que cumple", que dice que no es
+            # recomendación.
             modelos = []
             for a in parte.get("cumplen") or []:
-                # Sin repetir la marca si el modelo ya la trae ("Truper
-                # Aspersor agricola Truper ASP-3/4BR").
-                marca, modelo = a.get("marca") or "", a.get("modelo") or ""
-                nombre = modelo if marca and marca.lower() in modelo.lower() else f"{marca} {modelo}".strip()
-                if not nombre or not a.get("alcance_m"):
+                if not a.get("alcance_m"):
                     continue
+                pulg = a.get("diametro_nominal_pulg")
                 psi = (round(float(a["presion_operacion_m"]) * 1.4219)
                        if a.get("presion_operacion_m") else None)
-                modelos.append(f"{nombre}: llega {float(a['alcance_m']):g} m"
-                               + (f" a {psi} psi" if psi else ""))
+                texto = (f'Aspersor de {float(pulg):g}"' if pulg else "Aspersor del catálogo") \
+                    + f": llega {float(a['alcance_m']):g} m" + (f" a {psi} psi" if psi else "")
+                if texto not in modelos:
+                    modelos.append(texto)
             medida_de_tipo["aspersor"] = {
                 "marco_m": round(marco, 3),
                 "alcance_m": round(alcance, 3) if alcance else None,

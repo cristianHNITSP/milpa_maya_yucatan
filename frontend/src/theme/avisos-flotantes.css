@@ -44,7 +44,8 @@
     font-family: var(--ion-font-family);
     pointer-events: auto;
     overflow: hidden;
-    touch-action: pan-y;
+    /* El gesto de cerrar es vertical: que el navegador no se lo quede. */
+    touch-action: none;
     user-select: none;
     -webkit-user-select: none;
 }

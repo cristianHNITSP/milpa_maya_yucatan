@@ -571,6 +571,11 @@ const troncoDeRed = (red) => {
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
     const [presentAlert] = useIonAlert();
+    // Una SEGUNDA instancia para la segunda pregunta del documento (después
+    // de elegir el escenario): con la misma, mientras la primera se cierra,
+    // Ionic no la enseñaba y "Seguir" no hacía nada (reportado; mismo caso
+    // que `presentHojaZonas` en MecateCard.jsx).
+    const [presentAlertDos] = useIonAlert();
     // Quien entró sin cuenta puede descargar su propuesta, no guardarla.
     // Ver `guardar` más abajo y `rechazo_de_invitado` en el backend.
     const { esInvitado, perfil, actualizarPerfil, cargandoSesion } = useAuth();
@@ -1132,18 +1137,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // existía y ya trae la guarda de "si hay uno vigente, te doy ese en vez
     // de hacer otro igual" (reportes/routes.py::solicitar).
     const [pidiendoPdf, setPidiendoPdf] = useState(false);
-    const pedirDocumentos = async ({ tecnico, porZona }) => {
+    const pedirDocumentos = async ({ tecnico, porZona, escenario = 'ambos' }) => {
         const proyectoId = parcela?.propuesta?.proyectoId;
         if (!proyectoId) return;
         setPidiendoPdf(true);
         try {
             const tipo = tecnico ? 'tecnico' : 'propuesta';
-            const r = await solicitarReporte(proyectoId, { tipo });
+            const r = await solicitarReporte(proyectoId, { tipo, escenario });
             // "Además, uno por zona": uno por cada zona con cálculo. Antes
             // la casilla vivía en el pie y solo llegaba a GUARDAR, que ya no
             // genera nada: marcarla no hacía nada.
             const zonas = porZona ? calculo.zonas.filter((z) => Object.keys(z.escenarios ?? {}).length) : [];
-            await Promise.all(zonas.map((z) => solicitarReporte(proyectoId, { tipo, zona: z.numero })));
+            await Promise.all(zonas.map((z) => solicitarReporte(proyectoId, { tipo, escenario, zona: z.numero })));
             // Con el botón que lleva al panel de avisos: es DONDE está el
             // documento —listo para descargar, o con su barra mientras se
             // genera— y desde aquí, con el modal de la parcela encima, no se
@@ -1168,8 +1173,37 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // pantalla en un teléfono) para dos opciones que se usan al pedir el
     // PDF, no antes. Ahora se preguntan en ese momento, con la preferencia
     // guardada del usuario marcada, y con la opción de recordarla.
-    const generarPdf = () => {
-        if (!parcela?.propuesta?.proyectoId || pidiendoPdf) return;
+    // ── Con qué supuestos, PRIMERO ───────────────────────────────────────
+    // Pedido: "dar la opción de generar cuál escenario quiero y la opción de
+    // generar ambos en uno solo". Un alert de Ionic no mezcla radios con
+    // casillas, así que van en dos pasos: primero esto, luego las opciones.
+    const preguntarEscenario = (titulo, seguir) => {
+        presentAlert({
+            header: titulo,
+            message: 'Con qué supuestos sale el documento.',
+            inputs: [
+                { type: 'radio', label: 'Los dos en un documento', value: 'ambos', checked: true },
+                { type: 'radio', label: 'Solo prudente (con margen)', value: 'neutro' },
+                { type: 'radio', label: 'Solo optimista (más barato)', value: 'estudio' },
+            ],
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                { text: 'Seguir', role: 'confirm' },
+            ],
+            // La segunda pregunta se abre cuando ESTA terminó de irse: abierta
+            // desde el botón, con esta todavía cerrándose, Ionic no la
+            // enseñaba y "Seguir" no hacía nada (reportado; mismo caso que
+            // las dos hojas de MecateCard.jsx).
+            onDidDismiss: (e) => {
+                if (e.detail.role === 'confirm') seguir(e.detail.data?.values || 'ambos');
+            },
+        });
+    };
+    const textoEscenario = (escenario) => (escenario === 'neutro'
+        ? 'Con los supuestos prudentes.'
+        : escenario === 'estudio' ? 'Con los supuestos optimistas.'
+            : 'Trae los dos juegos de supuestos, prudente y optimista');
+    const generarPdfCon = (escenario) => {
         const inputs = [
             { type: 'checkbox', label: 'Incluir el detalle del cálculo (fórmulas y valores)',
               value: 'tecnico', checked: detalleTecnico },
@@ -1180,9 +1214,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 ? [{ type: 'checkbox', label: 'Recordar lo del detalle para mis próximos proyectos', value: 'recordar' }]
                 : []),
         ];
-        presentAlert({
+        presentAlertDos({
             header: 'Generar el documento',
-            message: 'Trae los dos juegos de supuestos, prudente y optimista'
+            message: textoEscenario(escenario).replace(/\.$/, '')
                 + (tieneVariasZonas ? ', y todas las zonas.' : '.'),
             inputs,
             buttons: [
@@ -1199,11 +1233,15 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             }).then(({ user }) => actualizarPerfil(user))
                                 .catch((err) => avisoError(err, 'No se pudo guardar la preferencia.'));
                         }
-                        pedirDocumentos({ tecnico, porZona: valores.includes('zona') });
+                        pedirDocumentos({ tecnico, porZona: valores.includes('zona'), escenario });
                     },
                 },
             ],
         });
+    };
+    const generarPdf = () => {
+        if (!parcela?.propuesta?.proyectoId || pidiendoPdf) return;
+        preguntarEscenario('Generar el documento', (escenario) => generarPdfCon(escenario));
     };
 
     // Lo que el mapa necesita para dibujar la parcela. Mismos helpers que
@@ -1347,8 +1385,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     );
 
 
-    const guardar = async () => {
+    const guardar = async (opciones = {}) => {
         if (!hayPrecalculo) return;
+        const tecnico = typeof opciones?.tecnico === 'boolean' ? opciones.tecnico : detalleTecnico;
         setError(null);
         setFaltantesSistema([]);
         setGuardando(true);
@@ -1371,7 +1410,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 // único que puede tener quien entró como invitado, y
                 // pedirle lo otro le devolvería un 409 que no puede
                 // resolver desde este botón.
-                { soloDocumento: esInvitado, detalleTecnico },
+                { soloDocumento: esInvitado, detalleTecnico: tecnico,
+                  escenarioDocumento: opciones?.escenario ?? 'ambos' },
             );
             // Marca la parcela como calculada — mismo campo que ya lee
             // normalizar() en parcelasGuardadas.js ('activo' →
@@ -1424,6 +1464,32 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         } finally {
             setGuardando(false);
         }
+    };
+    // Sin cuenta, "Generar mi documento" ES pedir el documento: también ahí
+    // se pregunta si lleva el detalle del cálculo (fórmulas y valores). Se
+    // saltaba la pregunta y salía con la preferencia guardada (reportado).
+    const generarComoInvitadoCon = (escenario) => {
+        presentAlertDos({
+            header: 'Generar mi documento',
+            message: textoEscenario(escenario),
+            inputs: [{ type: 'checkbox', label: 'Incluir el detalle del cálculo (fórmulas y valores)',
+                       value: 'tecnico', checked: detalleTecnico }],
+            buttons: [
+                { text: 'Cancelar', role: 'cancel' },
+                {
+                    text: 'Generar',
+                    handler: (valores = []) => {
+                        const tecnico = valores.includes('tecnico');
+                        setDetalleTecnico(tecnico);
+                        guardar({ tecnico, escenario });
+                    },
+                },
+            ],
+        });
+    };
+    const generarComoInvitado = () => {
+        if (!hayPrecalculo || guardando) return;
+        preguntarEscenario('Generar mi documento', (escenario) => generarComoInvitadoCon(escenario));
     };
 
     // Guarda la distancia de tubería medida a mano — o, si se vacía el
@@ -1594,9 +1660,13 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // El pie (ver IonFooter más abajo): Recalcular y la nota del documento,
     // calculados una vez para las dos ramas en que aparecen.
     const puedeRecalcular = (hayPrecalculo || hayPropuestaGuardadaYVigente) && !hayCambiosPendientes;
+    // Botón de verdad (tintado, con su borde), no un texto suelto: como
+    // "claro" pasaba por una nota y no se encontraba (reportado: "el botón de
+    // recalcular está bastante oculto").
     const botonRecalcular = (
-        <Boton variante="claro" tam="sm" icono={calculatorOutline} disabled={calculando} onClick={calcular}>
-            Recalcular
+        <Boton variante="secundario" tam="sm" icono={calculatorOutline} disabled={calculando}
+               cargando={calculando} onClick={calcular} className="modal-parcela__recalcular">
+            Volver a calcular
         </Boton>
     );
     const notaDocumento = hayPropuestaGuardadaYVigente
@@ -3221,7 +3291,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     icono={guardado ? checkmarkCircle : saveOutline}
                                     cargando={guardando}
                                     disabled={guardado}
-                                    onClick={guardar}
+                                    onClick={esInvitado ? generarComoInvitado : guardar}
                                 >
                                     {guardando ? (esInvitado ? 'Generando…' : 'Guardando…')
                                         : (guardado

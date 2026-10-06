@@ -345,9 +345,14 @@ const escalarDibujo = (bajo, alto) => escalarCon(CAPACIDAD_GPU, bajo, alto);
  * varias veces" al alternar vistas y acercar/alejar rápido (reportado
  * 2026-10-06). Sin dato de RAM, un teléfono cuenta como uno de ~4 GB.
  */
+// iPhone/iPad (Safari no informa la RAM): COMO SI TUVIERA 2 GB (pedido
+// 2026-10-06, tras ver la pestaña morir otra vez): presupuestos de memoria
+// al mínimo —32 MB de árboles, 2 niveles de teselas—. Otro teléfono sin
+// dato, como uno de ~4 GB.
+export const MEMORIA_SUPUESTA_GB = MEMORIA_GB ?? (APPLE_TACTIL ? 2 : null);
 export const CAPACIDAD_MEMORIA = Math.min(
     CAPACIDAD,
-    MEMORIA_GB != null ? puntajeMemoria(MEMORIA_GB) : (ES_TELEFONO ? 0.35 : 1),
+    MEMORIA_SUPUESTA_GB != null ? puntajeMemoria(MEMORIA_SUPUESTA_GB) : (ES_TELEFONO ? 0.35 : 1),
 );
 const escalarMemoria = (bajo, alto) => escalarCon(CAPACIDAD_MEMORIA, bajo, alto);
 

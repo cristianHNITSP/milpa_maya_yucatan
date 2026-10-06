@@ -22,11 +22,12 @@ const API_BASE = ENTORNO.API_BASE;
  * `forzar` es lo que sí rehace el PDF pase lo que pase — es lo que quiere
  * decir "Volver a generar".
  */
-export function solicitarReporte(proyectoId, { tipo = 'propuesta', forzar = false, zona = null } = {}) {
+export function solicitarReporte(proyectoId, { tipo = 'propuesta', forzar = false, zona = null, escenario = 'ambos' } = {}) {
   // `zona`: el documento de UNA zona, aparte del combinado de todas.
+  // `escenario`: 'ambos' (los dos supuestos en un documento) o 'neutro'/'estudio'.
   return apiFetch(`/api/reportes/proyectos/${proyectoId}`, {
     method: 'POST',
-    body: JSON.stringify({ tipo, forzar, ...(zona != null ? { zona } : {}) }),
+    body: JSON.stringify({ tipo, forzar, escenario, ...(zona != null ? { zona } : {}) }),
   });
 }
 

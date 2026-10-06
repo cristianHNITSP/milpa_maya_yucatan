@@ -295,7 +295,7 @@ export async function dimensionarParcela(parcela) {
  * solo decide para cuáles se genera PDF. */
 export function guardarProyecto(
     parcelaId, resultado, nombreProyecto, generarReportes,
-    { soloDocumento = false, detalleTecnico = false, separarPorZona = false } = {},
+    { soloDocumento = false, detalleTecnico = false, separarPorZona = false, escenarioDocumento = 'ambos' } = {},
 ) {
     // `resultado` ya no es lo que se guarda: el backend guarda el cálculo
     // por zonas que él mismo hizo (el precálculo vigente, o lo recalcula).
@@ -319,6 +319,8 @@ export function guardarProyecto(
     // PIDE ADEMÁS un PDF por cada zona. Sin efecto en una parcela de una
     // sola zona (el backend la ignora ahí).
     if (separarPorZona) body.separar_por_zona = true;
+    // Con qué supuestos sale el documento: los dos (por omisión) o uno.
+    if (escenarioDocumento && escenarioDocumento !== 'ambos') body.escenario_documento = escenarioDocumento;
     return apiFetch('/api/calculos/proyectos/guardar', {
         method: 'POST',
         body: JSON.stringify(body),

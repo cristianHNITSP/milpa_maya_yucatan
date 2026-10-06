@@ -69,13 +69,19 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // el aspersor se mide por su brazo (0.42 m), no por un lienzo con aire
 // alrededor: 56 px de brazo son ~64 px de cabezal (a 34 era un alambre). El gotero tiene dos
 // mínimos: el botón y la mancha que moja.
-const MIN_PX = { estructura: 40, bomba: 90, controlador: 70, aspersor: 56, gotero: 5, mancha: 12 };
+// 2026-10-06: bomba 90→72 y controlador 70→56 ("ligeramente más pequeños
+// si me alejo; se hacen bastante grandes que chocan entre sí").
+const MIN_PX = { estructura: 40, bomba: 72, controlador: 56, aspersor: 56, gotero: 5, mancha: 12 };
 // Las filas de paneles y los aspersores también con tope: sin él, a zoom de
 // parcela (~2 m/px) un arreglo de 4.6 m crecía hasta ~80 m (×17) y tapaba
 // calles y parcelas vecinas — reportado en una parcela de 9 ha como "paneles
 // en donde sea". A ×3 se siguen viendo de lejos sin aparentar otro sitio.
 // El aspersor ya no va aquí: su tope es el radio que moja (ver `aspersores`).
-const ESCALA_MAX = { bomba: 6, controlador: 6, estructura: 3 };
+// 2026-10-06: bomba y controlador ×6→×3 (a ×6, con unos metros entre los
+// dos, se encimaban), y los paneles ×3→×1.3: crecen desde el centro del
+// arreglo y a ×3 sus filas salían del recuadro de la zona del equipo, que va
+// a tamaño real (reportado: "cuando me alejo se alejan de su zona").
+const ESCALA_MAX = { bomba: 3, controlador: 3, estructura: 1.3 };
 // …pero con TOPE de exageración para los modelos 3D: el zoom máximo del mapa
 // es 22, y ahí una bomba real de 1.2 m medía ~50 px — los detalles del modelo
 // (válvula, manómetro, aletas) no se leían. Con 90 px de mínimo sin tope, a
