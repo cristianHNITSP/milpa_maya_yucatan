@@ -138,6 +138,12 @@ const PasoRiegoCultivos = ({
                                         ))}
                                     </GrupoRadio>
                                 </div>
+                                {elegido == null && (
+                                    <p style={{ marginTop: 6 }}>
+                                        <IonIcon icon={alertCircleOutline} color="warning" aria-hidden="true" />{' '}
+                                        <Nota color="warning">Falta elegir cómo se riega (obligatorio).</Nota>
+                                    </p>
+                                )}
                                 {discrepa && (
                                     <p style={{ marginTop: 6 }}>
                                         <IonIcon icon={bulbOutline} color="warning" />{' '}

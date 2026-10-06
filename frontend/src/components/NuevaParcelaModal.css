@@ -525,3 +525,30 @@ ion-modal.alta-parcela::part(handle):active {
 
     .alta-parcela--llama-paleta .pintor__pincel { outline: none; }
 }
+
+/* El pie lleva encima la tarjeta de ayuda (AyudaPaso), anclada a él. */
+.alta-parcela__pie {
+    position: relative;
+    overflow: visible;
+}
+
+/* El estado del riego (paso 3): tintado según falte o esté listo. */
+.renglon.riego-estado {
+    margin: 0 0 0.5rem;
+    border-radius: var(--radius-md, 12px);
+    background: var(--tint-warning);
+    color: var(--tint-warning-fg);
+}
+
+.renglon.riego-estado--listo {
+    background: var(--tint-success);
+    color: var(--tint-success-fg);
+}
+
+/* Aire al final del contenido para la ayuda (AyudaPaso), que flota sobre
+   el pie: sin esto tapaba la última línea del formulario. `--ayuda-alto` lo
+   publica la propia ayuda con su alto real (el aviso abierto de escritorio
+   mide ~180 px y tapaba los selectores que pedía usar). */
+.alta-parcela:not(.alta-parcela--mapa-completo) ion-content {
+    --padding-bottom: calc(1rem + var(--ayuda-alto, 2.75rem));
+}

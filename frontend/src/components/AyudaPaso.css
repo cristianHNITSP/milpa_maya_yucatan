@@ -1,0 +1,176 @@
+/* La ayuda del asistente (components/AyudaPaso.jsx): flota justo ENCIMA del
+   pie (o del borde de abajo en iOS, sin pie), sobre el mapa. Tintes del
+   sistema, sin franjas de acento (§3.1). */
+.ayuda-paso {
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(100% + 0.6rem + var(--ayuda-elevar, 0px));
+    z-index: 40;
+    display: flex;
+    justify-content: flex-start;
+    pointer-events: none;
+}
+
+/* iOS: sin pie, va al fondo de la página del modal. */
+.ayuda-paso--sin-pie {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem + var(--ayuda-elevar, 0px));
+}
+
+.ayuda-paso > * {
+    pointer-events: auto;
+}
+
+.ayuda-paso__tarjeta {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    align-items: start;
+    width: min(100%, 26rem);
+    padding: 12px 10px 12px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--surface-raised);
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+    transform-origin: bottom left;
+}
+
+.ayuda-paso__tarjeta--listo {
+    background: var(--tint-success);
+    border-color: transparent;
+}
+
+.ayuda-paso__tarjeta--trabado {
+    background: var(--tint-warning);
+    border-color: transparent;
+}
+
+.ayuda-paso__icono {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    font-size: 1.15rem;
+    background: var(--surface-sunken);
+    color: var(--ion-color-primary);
+}
+
+.ayuda-paso__icono--listo { background: var(--ion-color-success); color: var(--ion-color-success-contrast); }
+.ayuda-paso__icono--trabado { background: var(--ion-color-warning); color: var(--ion-color-warning-contrast); }
+
+.ayuda-paso__cuerpo {
+    min-width: 0;
+}
+
+.ayuda-paso__titulo {
+    margin: 0 0 2px;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.ayuda-paso__texto,
+.ayuda-paso__falta {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.ayuda-paso__tarjeta--listo .ayuda-paso__texto { color: var(--tint-success-fg); }
+.ayuda-paso__tarjeta--trabado .ayuda-paso__texto,
+.ayuda-paso__tarjeta--trabado .ayuda-paso__falta { color: var(--tint-warning-fg); }
+
+.ayuda-paso__falta { margin-top: 4px; }
+
+.ayuda-paso__accion { margin-top: 8px; }
+
+.ayuda-paso__cerrar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.ayuda-paso__bombilla {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid var(--border-light);
+    border-radius: 50%;
+    background: var(--surface-raised);
+    color: var(--ion-color-warning);
+    font-size: 1.25rem;
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+}
+
+.ayuda-paso__cerrar:focus-visible,
+.ayuda-paso__bombilla:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+}
+
+/* Escritorio: un aviso flotante (toast) en la esquina de la PANTALLA, fuera
+   del contenido y por encima del modal (portal a body, como AvisosTrabajo). */
+.ayuda-paso--toast {
+    position: fixed;
+    left: auto;
+    right: 1.25rem;
+    /* Encima del pie del asistente (lo mide AyudaPaso desde su ancla). */
+    bottom: calc(var(--ayuda-sobre-pie, 0px) + 1rem);
+    z-index: 30000;
+    justify-content: flex-end;
+    width: min(24rem, calc(100vw - 2.5rem));
+}
+
+.ayuda-paso--toast .ayuda-paso__tarjeta {
+    width: 100%;
+    transform-origin: bottom right;
+    box-shadow: var(--shadow-lg), var(--shadow-sm);
+}
+
+.ayuda-paso__como {
+    margin: 6px 0 0;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+/* En el teléfono se arrastra hacia abajo para cerrarla. */
+.ayuda-paso:not(.ayuda-paso--toast) .ayuda-paso__tarjeta {
+    touch-action: none;
+}
+
+.ayuda-paso__enlace {
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ion-color-primary);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+/* Con la regla graduada a la vista (paso "Marca tu pozo", a pantalla
+   completa), la ayuda arranca a su derecha, en la misma línea que la fila de
+   estado (`left: 44px`, CuadriculaPozo.css): sobre ella tapaba sus marcas
+   (reportado con captura). */
+ion-modal:has(.cuadricula-pozo--completa:not(.cuadricula-pozo--sin-regla)) .ayuda-paso:not(.ayuda-paso--toast) {
+    left: 44px;
+}

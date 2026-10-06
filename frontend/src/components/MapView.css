@@ -990,6 +990,16 @@ html.ios .raster-cursor-valor {
     display: flex;
     flex-direction: column;
     min-inline-size: 11rem;
+    /* Entra de una vez, entero: sin esto se veía montarse por partes. */
+    animation: globo-pieza-entra 160ms ease-out;
+}
+
+@keyframes globo-pieza-entra {
+    from { opacity: 0; transform: scale(0.96); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .globo-pieza__caja { animation: none; }
 }
 
 .globo-pieza__cabecera {

@@ -2688,7 +2688,7 @@ const MapPage = () => {
                 // varias zonas el backend funde en una sola colección, ver
                 // gis/routes.py::_trazado_de_zonas), así que no hace falta
                 // otra petición.
-                trazadoRiego={!modoDibujo ? (parcelaVista?.trazadoVigente ?? null) : null}
+                trazadoRiego={!modoDibujo ? (parcelaVista?.trazadoVigente ?? parcelaVista?.trazadoPrevio ?? null) : null}
                 misParcelas={misParcelasGeo}
                 contornosParcelas={contornosGeo}
                 parcelaVistaId={!modoDibujo ? idParcelaVista : null}
@@ -2826,7 +2826,9 @@ const MapPage = () => {
                         Así que se distingue "no hay" de "falló". */}
                     {!parcelaVista.trazadoVigente && (
                         <p className="map-parcela-vista__nota">
-                            {parcelaVista.celdas && Object.keys(parcelaVista.celdas).length
+                            {parcelaVista.trazadoPrevio
+                                ? 'Sin calcular: se ven tu pozo y la tubería que marcaste; la bomba, los paneles y los emisores salen al calcular.'
+                                : parcelaVista.celdas && Object.keys(parcelaVista.celdas).length
                                 ? 'Sin calcular: por eso no se ven tuberías ni equipo.'
                                 : 'Solo el trazo: aún no se reparten mecates ni se calcula.'}
                         </p>

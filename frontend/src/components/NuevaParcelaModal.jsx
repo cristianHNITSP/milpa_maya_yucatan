@@ -5,11 +5,13 @@ import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import { HojaPaso, BarraHoja } from './HojaPaso';
+import AyudaPaso from './AyudaPaso';
 import CuadriculaPozo from './CuadriculaPozo';
 import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
+import { pozoADistancia, RUMBOS_POZO } from '../utils/planTuberia';
 import DiagramaSistema from './DiagramaSistema';
 import DiagramaRiego from './DiagramaRiego';
 import { esModoIOS } from '../utils/platform';
@@ -27,7 +29,7 @@ import { lugarCercano } from '../utils/lugarCercano';
 import { obtenerCatalogos, onCambioCatalogos } from '../utils/catalogos';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
 import Pastilla from './bits/Pastilla';
-import { Seccion, Renglon, Rotulo, Nota, Campo } from './bits/Seccion';
+import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota, Campo } from './bits/Seccion';
 import LatticeLoader from './bits/LatticeLoader';
 import { pantallaNueva } from '../utils/anclaScroll';
 import { useBreakpoint } from '../hooks/useBreakpoint';
@@ -78,12 +80,10 @@ const PASOS = [
     // cálculo (fija la distancia real de la tubería) — preguntarlo después
     // obligaría a recalcular. Opcional: se puede guardar sin marcarlo,
     // igual que hoy se guarda sin él una parcela vieja.
-    // OPCIONAL, y dicho en la propia cabecera: se puede guardar sin
-    // marcarlo. Marcarlo mide el tendido vuelta por vuelta y de ahí salen
-    // los metros de tubería y las piezas; saltárselo cae a los presets
-    // ("¿va derecho o da vueltas?"), que siguen ahí para eso. Sin decirlo,
-    // el paso se lee como un requisito y frena un alta que podría cerrarse.
-    { n: 4, titulo: 'Marca tu pozo', opcional: true },
+    // OBLIGATORIO (2026-10-05, pedido): o se toca el mapa donde está, o se
+    // elige qué tan lejos y hacia qué lado y el pozo se pone ahí
+    // (`pozoADistancia`). Así la tubería siempre se mide de un trazo.
+    { n: 4, titulo: 'Marca tu pozo' },
     { n: 5, titulo: 'Datos de la parcela' },
 ];
 
@@ -182,11 +182,11 @@ const NuevaParcelaModal = ({
     // opción, es el estándar"); en escritorio, opcional. La cabecera y el
     // pie FLOTAN encima del mapa (no se ocultan): Atrás, el paso, Continuar
     // y cerrar siguen a la mano.
+    // En escritorio ya no hay pantalla completa: el botón para alternarla
+    // "en PC no es necesario" (pedido 2026-10-05).
     const { isTouch } = useBreakpoint();
-    const [completaEscritorio, setCompletaEscritorio] = useState(false);
     const pasoConMapa = paso >= 2 && paso <= 4;
-    const mapaCompleto = pasoConMapa && (isTouch || completaEscritorio);
-    const alternarCompleta = isTouch ? null : () => setCompletaEscritorio((c) => !c);
+    const mapaCompleto = pasoConMapa && isTouch;
     // Cuánto miden la cabecera y el pie flotantes: lo que flota en el mapa
     // (controles, paleta, guía, encuadre) se acomoda entre los dos.
     const modalRef = useRef(null);
@@ -315,6 +315,11 @@ const NuevaParcelaModal = ({
     // al usuario cuando no seleccionó explícitamente la fase 4". Cadena
     // (el valor del select) o `null`. Se ignora si hay pozo marcado.
     const [distanciaPozo, setDistanciaPozo] = useState(null);
+    // El pozo PUESTO por distancia y lado, por zona: `{[zona]: {metros, rumbo}}`
+    // (`rumbo` null = automático, el lado más cerca de lo sembrado). Moverlo a
+    // mano lo convierte en un pozo marcado y esto se borra.
+    const [pozoPorDistancia, setPozoPorDistancia] = useState({});
+    const [encuadrarPozo, setEncuadrarPozo] = useState(0);
     // ── Zona 2 en adelante — "Anexar otra infraestructura" ──────────────
     //
     // La Zona 1 son las tres variables de arriba, sin tocar: es la parcela
@@ -391,6 +396,29 @@ const NuevaParcelaModal = ({
         if (zonaActiva === 1) { setPuntoEquipo(p); return; }
         setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, puntoEquipo: p } : z)));
     }, [zonaActiva]);
+    // Tocar o arrastrar el pozo en el mapa: deja de ser "el puesto por distancia".
+    const marcarPozoAMano = useCallback((p) => {
+        setPozoPorDistancia((d) => (d[zonaActiva] ? { ...d, [zonaActiva]: undefined } : d));
+        cambiarPuntoEquipoActivo(p);
+    }, [zonaActiva, cambiarPuntoEquipoActivo]);
+    // Poner el pozo a `metros` hacia `rumbo` (o al mejor lado) del trazo.
+    const ponerPozoADistancia = (metros, rumbo) => {
+        const n = Number(metros);
+        if (!(n > 0)) return;
+        // Lo sembrado, para elegir el lado solo: el centro de sus mecates.
+        const sembrados = celdasMecate(vertices, vertices?.[0], angulo)
+            .filter((c) => celdas[c.clave] && celdas[c.clave] !== SIN_USAR);
+        const objetivo = sembrados.length
+            ? [sembrados.reduce((a, c) => a + c.centro[0], 0) / sembrados.length,
+                sembrados.reduce((a, c) => a + c.centro[1], 0) / sembrados.length]
+            : null;
+        const r = pozoADistancia(vertices, n, rumbo, objetivo);
+        if (!r) return;
+        setPozoPorDistancia((d) => ({ ...d, [zonaActiva]: { metros: n, rumbo, elegido: r.rumbo } }));
+        if (zonaActiva === 1) setDistanciaPozo(String(n));
+        cambiarPuntoEquipoActivo(r.punto);
+        setEncuadrarPozo((n) => n + 1);
+    };
     const cambiarOrientacionActiva = useCallback((o) => {
         if (zonaActiva === 1) { setOrientacionEquipo(o); return; }
         setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, orientacion: o } : z)));
@@ -828,6 +856,7 @@ const NuevaParcelaModal = ({
             setRedConduccion(null);
             setOrientacionEquipo(null);
             setDistanciaPozo(null);
+            setPozoPorDistancia({});
             // Y las zonas: sin esto, la segunda parcela que trazara el
             // usuario arrancaba con los pozos extra y los ajustes a mano de
             // la primera.
@@ -855,6 +884,7 @@ const NuevaParcelaModal = ({
         setRedConduccion(null);
         setOrientacionEquipo(null);
         setDistanciaPozo(null);
+        setPozoPorDistancia({});
     };
 
     const _guardarDeVerdadInterno = async () => {
@@ -1044,6 +1074,8 @@ const NuevaParcelaModal = ({
     // El método de riego es obligatorio: de él dependen la presión, los
     // emisores y la cotización entera. Guardarlo en blanco dejaba que el
     // cálculo cayera al de omisión sin que nadie lo hubiera decidido.
+    // La primera zona anexada que se quedó sin pozo.
+    const zonaSinPozo = zonasExtra.find((z) => !z.puntoEquipo) ?? null;
     const puedeSeguir = (() => {
         // Sin tres vértices no hay polígono que mandar, y el guardado
         // acabaría en un 400 "GeoJSON inválido" del backend que se lee como
@@ -1084,10 +1116,10 @@ const NuevaParcelaModal = ({
             return ids.length > 0
                 && ids.every((id) => (riegoPorCultivo[id] ?? metodoRiegoId) != null);
         }
-        // Marcar el pozo es OPCIONAL: se puede guardar sin él, igual que
-        // hoy se guarda sin él una parcela vieja — `/dimensionar` cae al
-        // respaldo de siempre hasta que se marque (ver CuadriculaPozo.jsx).
-        if (paso === 4) return true;
+        // El pozo es OBLIGATORIO en cada zona (marcado o puesto por
+        // distancia). Una parcela vieja con solo la distancia guardada
+        // (`longitud_tuberia_m`, sin punto) sigue pudiendo pasar.
+        if (paso === 4) return Boolean(puntoEquipo || distanciaPozo != null) && !zonaSinPozo;
         return nombre.trim().length > 0;
     })();
 
@@ -1236,6 +1268,10 @@ const NuevaParcelaModal = ({
         ? 'Marca al menos tres esquinas en el mapa'
         : paso === 3
         ? 'Elige cómo vas a regar la parcela'
+        : paso === 4 && zonaSinPozo
+        ? `Falta el pozo de la Zona ${zonaSinPozo.numero}: márcalo en el mapa o elige qué tan lejos está`
+        : paso === 4
+        ? 'Falta tu pozo: tócalo en el mapa o elige qué tan lejos está y hacia qué lado'
         : paso === 2 && ajustandoRejilla
         ? 'Termina de ajustar la rejilla (✓) para continuar'
         : paso === 2
@@ -1246,12 +1282,11 @@ const NuevaParcelaModal = ({
     const motivoCorto = (!Array.isArray(vertices) || vertices.length < 3)
         ? 'Faltan esquinas en el trazo'
         : paso === 3 ? 'Elige cómo vas a regar'
+        : paso === 4 ? (zonaSinPozo ? `Falta el pozo de la Zona ${zonaSinPozo.numero}` : 'Falta marcar tu pozo')
         : paso === 2 && ajustandoRejilla ? 'Termina de ajustar la rejilla'
         : paso === 2 ? 'Pinta al menos un cultivo'
         : 'Ponle un nombre a la parcela';
-    // Marcar el pozo es opcional: el botón lo dice en vez del título
-    // ("Marca tu pozo (opci…" no cabía en un teléfono).
-    const textoBoton = paso === 4 && !puntoEquipo ? 'Continuar sin pozo' : textoAccion;
+    const textoBoton = textoAccion;
     const avisarBloqueo = () => {
         navigator.vibrate?.([10, 40, 10]);
         avisoInfo(motivoBloqueo);
@@ -1289,28 +1324,66 @@ const NuevaParcelaModal = ({
             )}
         </div>
     );
+    // ── "¿No sabes dónde marcarlo?": qué tan lejos y hacia qué lado ──────
+    // Elegir la distancia PONE el pozo en el mapa (a esa distancia de la
+    // orilla, en el lado elegido o el mejor), con su tubería: se ve la previa
+    // y se puede arrastrar después si se sabe dónde está de verdad.
+    const porDistancia = pozoPorDistancia[zonaActiva] ?? null;
+    // Sin pozo, o con el puesto por distancia (para poder cambiarlo).
+    const verSinMarcar = !puntoEquipoActivo || Boolean(porDistancia);
+    const metrosElegidos = porDistancia?.metros ?? (zonaActiva === 1 && !puntoEquipo ? distanciaPozo : null);
+    const rumboElegido = porDistancia?.rumbo ?? '';
+    const nombreRumbo = (clave) => RUMBOS_POZO.find((r) => r.clave === clave)?.nombre?.toLowerCase();
+    const resumenPozo = porDistancia
+        ? `${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}${porDistancia.rumbo ? '' : ' (el mejor lado)'}`
+        : metrosElegidos
+            ? `${DISTANCIAS_POZO.find((d) => String(d.valor) === String(metrosElegidos))?.etiqueta ?? ''} · ${metrosElegidos} m`
+            : 'Elige qué tan lejos está';
     const seccionSinMarcar = (
         <Seccion className="paso-pozo__sin-marcar">
-        <Renglon lines="none">
+        {/* En la hoja del teléfono el título ya lo pone la hoja. */}
+        {!pilaAbajo && <SeccionTitulo><Rotulo>¿No sabes dónde marcarlo?</Rotulo></SeccionTitulo>}
+        <Renglon lines="full">
             <Rotulo className="ion-text-wrap">
-                ¿No sabes dónde marcarlo?
+                Qué tan lejos está
                 <Nota className="prefs-hint">
-                    Elige qué tan lejos está y lo usamos para la
-                    bomba. El equipo del mapa será un ejemplo a esa
-                    distancia hasta que lo marques.
+                    Lo ponemos a esa distancia de tu parcela, con su
+                    tubería. Si luego sabes dónde está, arrástralo.
                 </Nota>
             </Rotulo>
             <GlideSelect
                 slot="end"
                 aria-label="Distancia al pozo"
                 placeholder="Elige"
-                value={distanciaPozo ?? undefined}
-                onIonChange={(e) => setDistanciaPozo(e.detail.value ?? null)}
+                value={metrosElegidos != null ? String(metrosElegidos) : undefined}
+                onIonChange={(e) => ponerPozoADistancia(e.detail.value, porDistancia?.rumbo ?? null)}
             >
                 {DISTANCIAS_POZO.map((d) => (
                     <Opcion key={d.valor} value={String(d.valor)}>
                         {`${d.etiqueta} · ${d.valor} m`}
                     </Opcion>
+                ))}
+            </GlideSelect>
+        </Renglon>
+        <Renglon lines="none">
+            <Rotulo className="ion-text-wrap">
+                Hacia qué lado
+                <Nota className="prefs-hint">
+                    {porDistancia && !porDistancia.rumbo
+                        ? `Si no eliges, va del lado más cerca de lo que siembras (aquí, al ${nombreRumbo(porDistancia.elegido)}).`
+                        : 'Si no eliges, va del lado más cerca de lo que siembras.'}
+                </Nota>
+            </Rotulo>
+            <GlideSelect
+                slot="end"
+                aria-label="Hacia qué lado está el pozo"
+                value={rumboElegido}
+                disabled={metrosElegidos == null}
+                onIonChange={(e) => ponerPozoADistancia(metrosElegidos, e.detail.value || null)}
+            >
+                <Opcion value="">El mejor lado</Opcion>
+                {RUMBOS_POZO.map((r) => (
+                    <Opcion key={r.clave} value={r.clave}>{r.nombre}</Opcion>
                 ))}
             </GlideSelect>
         </Renglon>
@@ -1335,7 +1408,11 @@ const NuevaParcelaModal = ({
         return () => clearTimeout(t);
     }, [firmaAvance, isOpen, puedeSeguir]);
     const inactivo = inactivoEn === firmaAvance && !hojaRiego && !hojaPozo;
-    const guiaInactivo = !inactivo ? null
+    // El consejo del paso, haya inactividad o no: es lo que dice la tarjeta
+    // de ayuda (components/AyudaPaso.jsx) al abrir su bombilla, y lo que
+    // recomienda cuando el usuario no avanza.
+    const consejoPaso = paso === 1
+        ? { texto: 'Revisa el área y la forma de tu parcela. Si está bien, toca Continuar para decir qué siembras.', llama: 'seguir' }
         : paso === 2 ? (ajustandoRejilla
             ? { texto: 'Cuando la rejilla te guste, toca ✓ arriba para terminar de ajustarla.', llama: null }
             : !hayCultivos
@@ -1344,10 +1421,51 @@ const NuevaParcelaModal = ({
         : paso === 3 ? (puedeSeguir
             ? { texto: 'El riego está listo. Toca Continuar para marcar tu pozo.', llama: 'seguir' }
             : { texto: 'Toca «Cómo riegas» abajo, o mantén presionado un cultivo en el mapa.', llama: 'barra' })
-        : paso === 4 ? (puntoEquipo
-            ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo, o toca Continuar.', llama: 'seguir' }
-            : { texto: 'Toca el mapa donde está tu pozo, o abre «¿No sabes dónde marcarlo?» abajo.', llama: zonaActiva === 1 ? 'barra' : null })
-        : { texto: null, llama: puedeSeguir ? 'seguir' : null };
+        : paso === 4 ? (zonaSinPozo && zonaActiva !== zonaSinPozo.numero && puntoEquipoActivo
+            ? { texto: `A la Zona ${zonaSinPozo.numero} le falta su pozo: tócala arriba de «Otra zona» y márcalo, o quítala si no la necesitas.`, llama: null }
+            : porDistancia
+            ? { texto: `Tu pozo quedó a ${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}, con su tubería dibujada. Si sabes dónde está de verdad, arrástralo hasta ahí; si no, toca Continuar.`, llama: 'seguir' }
+            : puntoEquipoActivo
+            ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo (si no, va en la mejor posición), o toca Continuar.', llama: 'seguir' }
+            : { texto: 'Falta tu pozo (obligatorio): toca el mapa donde está. Si no sabes, abre «¿No sabes dónde marcarlo?», elige qué tan lejos y hacia qué lado, y lo ponemos ahí.', llama: 'barra' })
+        : (puedeSeguir
+            ? { texto: `Todo listo. Toca ${esInvitado ? 'Terminar' : 'Guardar'} para quedarte con tu parcela.`, llama: 'seguir' }
+            : { texto: 'Ponle un nombre a tu parcela (por ejemplo, «Milpa del norte») para poder guardarla.', llama: null });
+    const guiaInactivo = inactivo ? consejoPaso : null;
+
+    // ── "Ya terminaste este paso" ───────────────────────────────────────
+    // Cuando un paso pasa de incompleto a completo, la tarjeta de ayuda lo
+    // dice y ofrece seguir (pedido: "lo llenas todo y no te dice ya
+    // terminaste, que debes seguir"). Se ajusta en el render, no en un
+    // efecto: es un estado derivado del cambio.
+    const [vistoSeguir, setVistoSeguir] = useState({ paso, puede: puedeSeguir });
+    const [listoDe, setListoDe] = useState(null);
+    if (vistoSeguir.paso !== paso || vistoSeguir.puede !== puedeSeguir) {
+        setListoDe(vistoSeguir.paso === paso && !vistoSeguir.puede && puedeSeguir ? paso : null);
+        setVistoSeguir({ paso, puede: puedeSeguir });
+    }
+    const siguientePaso = PASOS[paso]?.titulo?.toLowerCase();
+    const recienListo = listoDe === paso && puedeSeguir;
+    // La tarjeta de ayuda (bombilla persistente). Va en el pie, flotando
+    // encima; en iOS, que no lleva pie, al fondo de la página (`sinPie`).
+    const ayudaPaso = (sinPie) => (
+        <AyudaPaso
+            sinPie={sinPie}
+            consejo={consejoPaso.texto}
+            modo={recienListo ? 'listo' : guiaInactivo?.texto ? 'trabado' : null}
+            clave={recienListo ? `listo-${paso}` : `trabado-${firmaAvance}`}
+            // Dice QUÉ tocar en vez de repetir el botón de abajo.
+            texto={recienListo
+                ? (esUltimo
+                    ? `Toca «${textoBoton}» abajo para quedarte con tu parcela.`
+                    : `Toca «${textoBoton}» abajo para seguir con ${siguientePaso}.`)
+                : guiaInactivo?.texto}
+            // En el paso del pozo el consejo ya dice lo que falta.
+            falta={!puedeSeguir && paso !== 4 ? motivoBloqueo : null}
+            // Con el paso ya completo, "¿te atoraste?" no aplica.
+            titulo={!recienListo && puedeSeguir ? '¿Necesitas ayuda?' : null}
+        />
+    );
 
     // Lo que dice la barra del riego minimizada: lo elegido, o qué falta.
     const nombreMetodo = (id) => metodosRiego.find((m) => m.id === id)?.nombre ?? null;
@@ -1383,8 +1501,35 @@ const NuevaParcelaModal = ({
 
     // El formulario del riego (paso 3): en escritorio, en su panel; en
     // táctil, dentro de la hoja.
+    // Qué falta del riego, dicho por cultivo (es obligatorio): el estado de
+    // arriba del formulario, en el panel y en la hoja. Pedido: "hay secciones
+    // que no te dan retro, como el de riego… no dice llena este campo".
+    const cultivosSinRiego = paso !== 3 || mismoParaTodos ? []
+        : grupos.filter((g) => (riegoPorCultivo[cultivoPorNombre(g.cultivo)?.id] ?? metodoRiegoId) == null)
+            .map((g) => g.cultivo);
+    const estadoRiego = paso === 3 && (
+        <Renglon lines="none" className={`riego-estado riego-estado--${puedeSeguir ? 'listo' : 'falta'}`}>
+            <IonIcon slot="start" icon={puedeSeguir ? checkmarkCircle : alertCircleOutline}
+                     color={puedeSeguir ? 'success' : 'warning'} aria-hidden="true" />
+            <Rotulo className="ion-text-wrap">
+                <span role="status" aria-live="polite">
+                    {puedeSeguir
+                        ? 'Listo: ya elegiste cómo se riega todo.'
+                        : mismoParaTodos
+                            ? 'Obligatorio: elige el método para todos los cultivos.'
+                            : `Obligatorio: falta elegir cómo se riega ${cultivosSinRiego.join(', ') || 'cada cultivo'}.`}
+                </span>
+            </Rotulo>
+            {puedeSeguir && hojaRiego && (
+                <Boton slot="end" tam="sm" onClick={() => { setHojaRiego(false); avanzar(); }}>
+                    Continuar
+                </Boton>
+            )}
+        </Renglon>
+    );
     const formRiego = (
         <>
+                                {estadoRiego}
 
                                 {/* ── El atajo: todo igual ────────────────
                                     ANTES del reparto por cultivo, no
@@ -1724,11 +1869,9 @@ const NuevaParcelaModal = ({
                             riegoPorCultivo={paso === 3 ? riegoPorCultivo : null}
                             metodoParcelaId={metodoRiegoId}
                             completa={mapaCompleto}
-                            onAlternarCompleta={alternarCompleta}
                             onRiegoCultivo={riegoDeCultivo}
                             onAjustandoRejilla={setAjustandoRejilla}
                             goteros={{ opciones: presetsGotero, valor: goteroPresetId, onCambio: setGoteroPresetId }}
-                            recomendacion={guiaInactivo?.texto ?? null}
                             onRiegoTodos={riegoParaTodos}
                             masOpciones={paso === 3 && isTouch ? [
                                 { texto: 'Cómo riegas cada cultivo', icono: waterOutline, alElegir: () => setHojaRiego(true) },
@@ -1757,7 +1900,8 @@ const NuevaParcelaModal = ({
                                     onPintorDesmontado={onPintorDesmontado}
                                     onCapasCambian={onCapasCambian}
                                     puntoEquipo={puntoEquipoActivo}
-                                    onCambiarPuntoEquipo={cambiarPuntoEquipoActivo}
+                                    onCambiarPuntoEquipo={marcarPozoAMano}
+                                    encuadrarPozo={encuadrarPozo}
                                     onRedConduccion={cambiarRedActiva}
                                     orientacionEquipo={orientacionActiva}
                                     onCambiarOrientacion={cambiarOrientacionActiva}
@@ -1768,8 +1912,6 @@ const NuevaParcelaModal = ({
                                     sinTuberia={sinTuberiaPorZona[zonaActiva] ?? VACIO}
                                     onQuitarTuberia={quitarTuberiaActiva}
                                     completa={mapaCompleto}
-                                    onAlternarCompleta={alternarCompleta}
-                                    recomendacion={guiaInactivo?.texto ?? null}
                                 />
                                 {/* ── Sin marcar el pozo: al menos, qué tan lejos ──
                                     Solo con la Zona 1 a la vista y sin pozo:
@@ -1782,23 +1924,22 @@ const NuevaParcelaModal = ({
                                     // con nada, sin depender de medidas.
                                     <>
                                         <div className="alta-parcela__abajo">
-                                            {zonaActiva === 1 && !puntoEquipo && (
+                                            {verSinMarcar && (
                                                 <BarraHoja
                                                     icono={helpCircleOutline}
                                                     titulo="¿No sabes dónde marcarlo?"
-                                                    resumen={distanciaPozo
-                                                        ? `${DISTANCIAS_POZO.find((d) => String(d.valor) === String(distanciaPozo))?.etiqueta ?? ''} · ${distanciaPozo} m`
-                                                        : 'Elige qué tan lejos está (opcional)'}
+                                                    resumen={resumenPozo}
+                                                    tono={puntoEquipoActivo ? 'normal' : 'pendiente'}
                                                     onClick={() => setHojaPozo(true)}
                                                 />
                                             )}
                                             {filaZonas}
                                         </div>
-                                        <HojaPaso abierta={hojaPozo && zonaActiva === 1 && !puntoEquipo} onCerrar={() => setHojaPozo(false)} titulo="¿No sabes dónde marcarlo?">
+                                        <HojaPaso abierta={hojaPozo && verSinMarcar} onCerrar={() => setHojaPozo(false)} titulo="¿No sabes dónde marcarlo?">
                                             {seccionSinMarcar}
                                         </HojaPaso>
                                     </>
-                                ) : zonaActiva === 1 && !puntoEquipo && seccionSinMarcar}
+                                ) : verSinMarcar && seccionSinMarcar}
                             </>
                         )}
 
@@ -1917,8 +2058,10 @@ const NuevaParcelaModal = ({
             {/* Pie SOLO en Material (ver el comentario de la cabecera): allí la
                 acción principal a ancho completo abajo es la convención. En iOS
                 este bloque no se monta y la acción vive en la barra. */}
+            {esModoIOS() && isOpen && ayudaPaso(true)}
             {!esModoIOS() && (
-                <IonFooter>
+                <IonFooter className="alta-parcela__pie">
+                    {isOpen && ayudaPaso(false)}
                     <IonToolbar>
                         <div className="ion-margin-horizontal">
                             {/* Apagado de verdad solo al guardar. Si falta algo,

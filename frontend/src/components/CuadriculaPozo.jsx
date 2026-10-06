@@ -11,6 +11,7 @@ import {
 } from 'ionicons/icons';
 import { pointInFeature, pointInRing } from '../utils/geo';
 import { bordeMasCercano } from '../utils/planTuberia';
+import { animacionesActivas } from '../utils/movimiento';
 import { PASO_NODO_M, puntosDelLado } from '../utils/redConduccion';
 import { crearCanalTrazado } from '../utils/trazadoEnSegundoPlano';
 import { crearAvisoDeEspera } from '../utils/avisosTrabajo';
@@ -304,6 +305,8 @@ const CuadriculaPozo = ({
     onQuitarTuberia = null,
     // Recomendación del asistente cuando el usuario lleva rato sin avanzar.
     recomendacion = null,
+    // Cambia cada vez que el pozo se pone "por distancia": encuadra pozo y trazo.
+    encuadrarPozo = 0,
 }) => {
     const [presentAlert] = useIonAlert();
     // En táctil no hay barra de herramientas: el toque INFORMA y lo demás
@@ -404,6 +407,34 @@ const CuadriculaPozo = ({
     }, [completa]);
 
     const origen = vertices?.[0] ?? null;
+
+    // ── Que se vea el pozo, aunque quede lejos ───────────────────────────
+    //
+    // El pozo "puesto por distancia" (hasta 250 m) cae fuera del encuadre del
+    // trazo, y el zoom mínimo del asistente no deja alejarse tanto. Cada vez
+    // que se pone así (`encuadrarPozo` cambia) se encuadran los dos, con el
+    // margen de la cabecera y las barras, y se afloja el mínimo. Un pozo
+    // marcado a mano no mueve la cámara.
+    useEffect(() => {
+        if (!encuadrarPozo || !mapaVivo(mapa) || !puntoEquipo || !Array.isArray(vertices) || vertices.length < 3) return;
+        const pts = [...vertices, puntoEquipo];
+        const lngs = pts.map((v) => v[0]);
+        const lats = pts.map((v) => v[1]);
+        const caja = [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]];
+        // Abajo, lo que de verdad tapa: la pila de barras del paso (distancia
+        // al pozo, zonas), la tarjeta de ayuda y el pie, medidos ahora.
+        const base = rellenoEncuadreRef.current;
+        const pad = typeof base === 'number' ? { top: base, bottom: base, left: base, right: base } : { ...base };
+        const lienzo = mapa.getContainer().getBoundingClientRect();
+        const modal = mapa.getContainer().closest('ion-modal');
+        const tapan = [...(modal?.querySelectorAll('.alta-parcela__abajo, ion-footer, .ayuda-paso > *') ?? [])]
+            .map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0 && r.top < lienzo.bottom);
+        if (tapan.length) pad.bottom = Math.max(pad.bottom, Math.ceil(lienzo.bottom - Math.min(...tapan.map((r) => r.top))) + 24);
+        const cam = mapa.cameraForBounds(caja, { padding: pad });
+        if (cam?.zoom != null && cam.zoom < mapa.getMinZoom()) mapa.setMinZoom(Math.max(9, cam.zoom - 0.5));
+        mapa.fitBounds(caja, { padding: pad, duration: animacionesActivas() ? 450 : 0 });
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al poner el pozo por distancia
+    }, [encuadrarPozo]);
 
     // ── Encuadrar al trazo, con margen para poder marcar fuera de él ────
     //

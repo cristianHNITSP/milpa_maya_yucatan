@@ -37,3 +37,55 @@ export function trazadoVisible({
     if (variasZonas) return porZonas ?? previo ?? null;
     return crudo ?? guardado ?? previo ?? null;
 }
+
+/**
+ * La PREVIA: lo que el agricultor marcó —el pozo y la tubería de cada zona—
+ * como trazado, sin equipo ni emisores. Existe sin calcular nada: vive en la
+ * parcela (`punto_equipo`, `red_conduccion`, y las de `zonas`). La usan el
+ * detalle y el mapa grande, que antes solo dibujaba lo calculado
+ * (reportado: "quiero que se vea la previa de la bomba y las tuberías").
+ */
+export function trazadoPrevioDe(puntoPozo, redPrevia, zonasDeParcela) {
+    const rasgos = [];
+    const agregarSistema = (numero, punto, red) => {
+        const etiquetaZona = numero > 1 ? ` (zona ${numero})` : '';
+        if (punto) {
+            rasgos.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: punto },
+                properties: { tipo: 'bomba', etiqueta: `Tu pozo y tu bomba${etiquetaZona}` },
+            });
+        }
+        if (red?.tramos?.length) {
+            rasgos.push({
+                type: 'Feature',
+                geometry: { type: 'MultiLineString', coordinates: red.tramos },
+                properties: { tipo: 'tuberia', longitud_m: red.longitud_m },
+            });
+            (red.ramales ?? []).forEach((r, i) => {
+                const tramo = red.tramos[i];
+                if (!tramo || r?.longitud_m == null) return;
+                rasgos.push({
+                    type: 'Feature',
+                    geometry: { type: 'Point', coordinates: tramo[Math.floor(tramo.length / 2)] },
+                    properties: {
+                        tipo: 'tuberia_ramal',
+                        etiqueta: (r.bloque == null ? 'Desde el pozo' : `Al bloque ${r.bloque}`) + etiquetaZona,
+                        longitud_m: r.longitud_m,
+                    },
+                });
+            });
+        }
+    };
+    agregarSistema(1, puntoPozo, redPrevia);
+    // Con más de un pozo, "solo sale una bomba" (reportado tal cual):
+    // este preview —antes de calcular— solo miraba las columnas de la
+    // parcela (zona 1) y nunca `parcela.zonas`, así que un segundo
+    // pozo anexado en el paso 4 no aparecía por ningún lado aquí.
+    for (const z of (zonasDeParcela ?? [])) {
+        if (z.numero === 1) continue;
+        agregarSistema(z.numero, z.punto_equipo, z.red_conduccion);
+    }
+    if (!rasgos.length) return null;
+    return { equipo: { type: 'FeatureCollection', features: rasgos } };
+}

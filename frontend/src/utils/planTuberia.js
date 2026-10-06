@@ -114,3 +114,67 @@ export function planTuberia({
     }
     return { zonaDeCelda, conduccion };
 }
+
+/** Los rumbos que se pueden elegir al poner el pozo por distancia (grados
+ *  desde el norte, en el sentido del reloj). */
+export const RUMBOS_POZO = [
+    { clave: 'N', nombre: 'Norte', grados: 0 },
+    { clave: 'NE', nombre: 'Noreste', grados: 45 },
+    { clave: 'E', nombre: 'Este', grados: 90 },
+    { clave: 'SE', nombre: 'Sureste', grados: 135 },
+    { clave: 'S', nombre: 'Sur', grados: 180 },
+    { clave: 'SO', nombre: 'Suroeste', grados: 225 },
+    { clave: 'O', nombre: 'Oeste', grados: 270 },
+    { clave: 'NO', nombre: 'Noroeste', grados: 315 },
+];
+
+/**
+ * El pozo "a tantos metros, hacia tal lado" del trazo, para quien no sabe
+ * marcarlo: el punto en ese rumbo desde el centro de la parcela cuya orilla
+ * más cercana queda JUSTO a `metros` (la misma medida que `bordeMasCercano`,
+ * por donde entra la tubería). Con `rumbo` nulo, el lado más cercano a lo
+ * sembrado (`objetivo`, [lng, lat]): el tendido más corto. Pedido: "a la
+ * distancia más corta a esa cantidad… elegir hacia qué lado… si no
+ * selecciona, que se calcule solo la mejor posición".
+ *
+ * @returns {{ punto: [number, number], rumbo: string } | null}
+ */
+export function pozoADistancia(vertices, metros, rumbo = null, objetivo = null) {
+    if (!Array.isArray(vertices) || vertices.length < 3 || !(metros > 0)) return null;
+    const c = [
+        vertices.reduce((s, v) => s + v[0], 0) / vertices.length,
+        vertices.reduce((s, v) => s + v[1], 0) / vertices.length,
+    ];
+    const mLat = metrosPorGradoLat(c[1]);
+    const mLng = metrosPorGradoLng(c[1]);
+    const enRumbo = (grados) => {
+        const ux = Math.sin(grados * Math.PI / 180);
+        const uy = Math.cos(grados * Math.PI / 180);
+        const en = (t) => [c[0] + (ux * t) / mLng, c[1] + (uy * t) / mLat];
+        const lejos = (t) => {
+            const p = en(t);
+            return pointInRing(p[0], p[1], vertices) ? 0 : (bordeMasCercano(vertices, p)?.distanciaM ?? 0);
+        };
+        // Más allá del vértice más adelantado en ese rumbo, a `metros`, la
+        // orilla queda a `metros` o más: el punto buscado está antes.
+        let hi = Math.max(...vertices.map(([lng, lat]) => (lng - c[0]) * mLng * ux + (lat - c[1]) * mLat * uy)) + metros;
+        let lo = 0;
+        for (let i = 0; i < 40; i++) {
+            const t = (lo + hi) / 2;
+            if (lejos(t) < metros) lo = t; else hi = t;
+        }
+        return en(hi);
+    };
+    if (rumbo) {
+        const r = RUMBOS_POZO.find((x) => x.clave === rumbo);
+        return r ? { punto: enRumbo(r.grados), rumbo: r.clave } : null;
+    }
+    const meta = objetivo ?? c;
+    let mejor = null;
+    for (const r of RUMBOS_POZO) {
+        const p = enRumbo(r.grados);
+        const d = Math.hypot((p[0] - meta[0]) * mLng, (p[1] - meta[1]) * mLat);
+        if (!mejor || d < mejor.d) mejor = { d, punto: p, rumbo: r.clave };
+    }
+    return { punto: mejor.punto, rumbo: mejor.rumbo };
+}

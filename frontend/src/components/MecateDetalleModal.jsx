@@ -19,7 +19,6 @@ import {
     informationCircleOutline,
     flashOutline,
     gridOutline,
-    cashOutline,
     buildOutline,
     trendingUpOutline,
     calculatorOutline,
@@ -79,14 +78,17 @@ import { actualizarParcelaTrazada, borrarParcelaTrazada } from '../utils/parcela
 import { actualizarZona } from '../utils/zonas';
 import OtraFormaDeRegar from './OtraFormaDeRegar';
 import NoIncluye from './NoIncluye';
+import AyudaPaso from './AyudaPaso';
+import { animacionesActivas } from '../utils/movimiento';
 import useCalculoParcela from '../hooks/useCalculoParcela';
 import {
     claveDeDetalle, pedirDetalleZona, trazadoDelResumen, zonasConDatos,
 } from '../utils/calculoZonas';
 import HorarioRiego from './HorarioRiego';
 import CompraPorZonas from './CompraPorZonas';
+import ResumenCosto from './ResumenCosto';
 import { solicitarReporte } from '../utils/reportes';
-import { trazadoVisible } from '../utils/trazadoVisible';
+import { trazadoPrevioDe, trazadoVisible } from '../utils/trazadoVisible';
 import { recargarPrimerosPasos } from '../utils/primerosPasos';
 import IconoCultivo from './IconoCultivo';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
@@ -873,50 +875,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // cubierta aparte) se hace DENTRO del useMemo, donde recalcular no
     // cuesta nada.
     const zonasDeParcela = parcela?.zonas ?? null;
-    const trazadoPrevio = useMemo(() => {
-        const rasgos = [];
-        const agregarSistema = (numero, punto, red) => {
-            const etiquetaZona = numero > 1 ? ` (zona ${numero})` : '';
-            if (punto) {
-                rasgos.push({
-                    type: 'Feature',
-                    geometry: { type: 'Point', coordinates: punto },
-                    properties: { tipo: 'bomba', etiqueta: `Tu pozo y tu bomba${etiquetaZona}` },
-                });
-            }
-            if (red?.tramos?.length) {
-                rasgos.push({
-                    type: 'Feature',
-                    geometry: { type: 'MultiLineString', coordinates: red.tramos },
-                    properties: { tipo: 'tuberia', longitud_m: red.longitud_m },
-                });
-                (red.ramales ?? []).forEach((r, i) => {
-                    const tramo = red.tramos[i];
-                    if (!tramo || r?.longitud_m == null) return;
-                    rasgos.push({
-                        type: 'Feature',
-                        geometry: { type: 'Point', coordinates: tramo[Math.floor(tramo.length / 2)] },
-                        properties: {
-                            tipo: 'tuberia_ramal',
-                            etiqueta: (r.bloque == null ? 'Desde el pozo' : `Al bloque ${r.bloque}`) + etiquetaZona,
-                            longitud_m: r.longitud_m,
-                        },
-                    });
-                });
-            }
-        };
-        agregarSistema(1, puntoPozo, redPrevia);
-        // Con más de un pozo, "solo sale una bomba" (reportado tal cual):
-        // este preview —antes de calcular— solo miraba las columnas de la
-        // parcela (zona 1) y nunca `parcela.zonas`, así que un segundo
-        // pozo anexado en el paso 4 no aparecía por ningún lado aquí.
-        for (const z of (zonasDeParcela ?? [])) {
-            if (z.numero === 1) continue;
-            agregarSistema(z.numero, z.punto_equipo, z.red_conduccion);
-        }
-        if (!rasgos.length) return null;
-        return { equipo: { type: 'FeatureCollection', features: rasgos } };
-    }, [puntoPozo, redPrevia, zonasDeParcela]);
+    const trazadoPrevio = useMemo(
+        () => trazadoPrevioDe(puntoPozo, redPrevia, zonasDeParcela),
+        [puntoPozo, redPrevia, zonasDeParcela]);
 
     // ── El dibujo del cálculo ───────────────────────────────────────────
     //
@@ -963,9 +924,63 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 + 'Elimina el cálculo de otra para hacer sitio; el trazo no se toca.';
         }
         if (hayCambiosPendientes) return 'Guarda los ajustes primero: el cálculo usa lo que está guardado.';
-        if (faltantes.length > 0) return `${faltantes[0].que}${faltantes.length > 1 ? ` (y ${faltantes.length - 1} más, arriba)` : ''}.`;
+        if (faltantes.length > 0) return `${faltantes[0].que}${faltantes.length > 1 ? ` (y ${faltantes.length - 1} más, en «Antes de calcular»)` : ''}.`;
         return null;
     })();
+
+    // ── Ir a lo que falta ────────────────────────────────────────────────
+    // Cada pendiente de "Antes de calcular" dice DÓNDE se arregla; con esto
+    // además lleva ahí y lo resalta un momento. Lo que se arregla en el
+    // asistente (cultivo, método) abre "Editar la parcela".
+    const ANCLA_DE = { punto_equipo: 'ajuste-distancia-pozo', accesorios: 'ajuste-accesorios', textura_suelo: 'ajuste-suelo' };
+    const irA = (id) => {
+        const ancla = document.getElementById(id);
+        if (!ancla) return false;
+        const destino = ancla.childElementCount || ancla.offsetHeight ? ancla : (ancla.nextElementSibling ?? ancla);
+        destino.scrollIntoView({ behavior: animacionesActivas() ? 'smooth' : 'auto', block: 'center' });
+        destino.classList.add('ajuste-resaltado');
+        setTimeout(() => destino.classList.remove('ajuste-resaltado'), 1800);
+        return true;
+    };
+    const irAFaltante = (f) => { if (!(ANCLA_DE[f.clave] && irA(ANCLA_DE[f.clave]))) onEditar?.(); };
+
+    // La tarjeta de ayuda (la misma del asistente): qué falta antes de
+    // calcular, que ya se puede calcular, o qué sigue después. Pedido: "al ir
+    // a más información, previo a calcular, no da retro".
+    // Metros de tubería ya trazados (todas las zonas), sin calcular nada.
+    const metrosDelTrazo = (Number(redPrevia?.longitud_m) || 0) + (zonasDeParcela ?? [])
+        .filter((z) => z.numero !== 1)
+        .reduce((suma, z) => suma + (Number(z.red_conduccion?.longitud_m) || 0), 0);
+    const ayudaDetalle = (() => {
+        if (hayQueCalcular && motivoSinCalcular) {
+            return {
+                modo: 'trabado', titulo: 'Antes de calcular', clave: `falta-${motivoSinCalcular}`,
+                // Directo (el pie ya repite el motivo largo junto al botón).
+                texto: faltantes.length > 0
+                    ? `${faltantes[0].que}${faltantes.length > 1 ? `, y ${faltantes.length - 1} dato${faltantes.length > 2 ? 's' : ''} más` : ''}.`
+                    : motivoSinCalcular,
+                enlace: faltantes.length > 0 ? { texto: 'Ver qué falta y dónde se arregla', onClick: () => irA('antes-de-calcular') } : null,
+            };
+        }
+        if (hayQueCalcular) {
+            return {
+                modo: 'listo', titulo: 'Todo listo para calcular', clave: 'listo-calcular',
+                // Lo que YA se sabe sin calcular: los metros del trazo. La
+                // potencia de la bomba y los paneles sale del cálculo (balance
+                // de agua, carga y sol del municipio): adelantarla sería
+                // inventarla.
+                texto: `${metrosDelTrazo > 0 ? `Con tu trazo van unos ${Math.round(metrosDelTrazo).toLocaleString('es-MX')} m de tubería del pozo a los mecates. ` : ''}`
+                    + 'Toca «Calcular» abajo y te decimos qué bomba y cuántos paneles (su potencia) necesitas.',
+            };
+        }
+        return { modo: null, clave: 'calculado', texto: null };
+    })();
+    // Solo antes de calcular. Después, la bombilla flotaba encima de la
+    // propuesta y tapaba cifras y rótulos (reportado con capturas), y el pie
+    // ya dice qué sigue (guardar, documento).
+    const consejoDetalle = hayQueCalcular
+        ? 'Completa lo que pide «Antes de calcular» y toca «Calcular» abajo.'
+        : null;
 
     const calcular = async () => {
         // Puerta de verdad y no solo un botón apagado: al cálculo se llega
@@ -2025,7 +2040,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         cada zona mide la suya desde su propio pozo, y eso
                         ya sale arriba, zona por zona. */}
                     {!tieneVariasZonas && (
-                    <Renglon lines="none">
+                    <Renglon id="ajuste-distancia-pozo" lines="none">
                         <IonIcon slot="start" icon={resizeOutline} color="primary" />
                         {/* PRESETS, no un campo de metros — ver
                             `pages/data/tuberiaPozo.data.js` para el porqué.
@@ -2143,6 +2158,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     ANTES de la propuesta, porque medirlas la cambia — y si
                     estuviera debajo se leería como un detalle del resultado
                     en vez de como una entrada suya. */}
+                <div id="ajuste-suelo" />
                 <RiegoMedidoPanel
                     ref={refSuelo}
                     conPie
@@ -2199,6 +2215,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     dejarle contradecir el dibujo. Cuando se salta el paso
                     del pozo —que es opcional— el preset sigue siendo la
                     respuesta buena, y por eso no se quita. */}
+                <div id="ajuste-accesorios" />
                 {!parcela.red_conduccion && (
                     <AccesoriosPresetPanel
                         ref={refAccesorios}
@@ -2837,7 +2854,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         botón de abajo lleva ahí directo — el mismo "Editar"
                         del lápiz de la cabecera. */}
                     {faltantes.length > 0 && (
-                        <Seccion>
+                        <Seccion id="antes-de-calcular">
                             <SeccionTitulo>
                                 <Rotulo>Antes de calcular</Rotulo>
                             </SeccionTitulo>
@@ -2851,6 +2868,11 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         <h3>{f.que}</h3>
                                         <p>{f.donde}</p>
                                         <Nota>{f.porque}</Nota>
+                                        {ANCLA_DE[f.clave] && (
+                                            <Boton variante="claro" tam="sm" onClick={() => irAFaltante(f)}>
+                                                Ir ahí
+                                            </Boton>
+                                        )}
                                     </Rotulo>
                                 </Renglon>
                             ))}
@@ -3038,146 +3060,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     {((p && !hayPropuestaGuardadaYVigente) || parcela.mantenimientoDias != null) && (
                     <Seccion>
                         {p && !hayPropuestaGuardadaYVigente && (
-                            <>
-                            <SeccionTitulo>
-                                <Rotulo>Resumen del costo</Rotulo>
-                            </SeccionTitulo>
-
-                            {/* ── El desglose, para poder SEGUIR la suma ──────
-                                Antes aquí sólo estaba el total. Una cifra sola
-                                al final de la pantalla hay que creérsela: no
-                                había forma de ver de dónde salía ni de
-                                contrastarla con las listas de arriba. Ahora
-                                cada parte trae su estimado, y sumados dan el
-                                total que va debajo.
-
-                                Las que no tienen nada que cumpla salen con su
-                                hueco dicho, no escondidas: son justo las que
-                                explican que el total se quede corto. */}
-                            {(p.costo?.categorias ?? [])
-                                .filter((c) => c.n > 0 || c.etiqueta)
-                                .map((c) => (
-                                <Renglon key={c.clave ?? c.etiqueta} lines="none"
-                                         className="modal-parcela__renglon-costo">
-                                    <Rotulo className="ion-text-wrap">
-                                        {c.etiqueta}
-                                        {c.n > 0 ? (
-                                            <Nota>
-                                                {' '}{c.unico
-                                                    ? 'sólo uno cumple'
-                                                    : `${c.n} equipos cumplen`}
-                                            </Nota>
-                                        ) : c.no_aplica ? (
-                                            <Nota> No riegas así en esta parcela</Nota>
-                                        ) : null}
-                                    </Rotulo>
-                                    <Nota slot="end" className="mono">
-                                        {/* "No aplica" y no "Sin dato": una
-                                            parcela de puro goteo no lleva
-                                            aspersores, y decir "sin dato" ahí
-                                            hace pensar que falta algo por
-                                            averiguar. No falta: ese gasto no
-                                            existe (ver `no_aplica` en
-                                            selector.py). */}
-                                        {c.mediana_mxn != null
-                                            ? `$${c.mediana_mxn.toLocaleString('es-MX')}`
-                                            : (c.no_aplica ? 'No aplica' : 'Sin dato')}
-                                    </Nota>
-                                </Renglon>
-                            ))}
-
-                            <Renglon lines={p.costo ? 'full' : undefined}>
-                                <IonIcon slot="start" icon={cashOutline} color="success" />
-                                {/* "Puede costar", no "cuesta". No hay un
-                                    precio: hay tantos como equipos sirvan, y
-                                    esta cifra es el punto medio de todos. */}
-                                <Rotulo className="ion-text-wrap">
-                                    Lo que puede costar
-                                    <Nota>
-                                        {' '}El precio de en medio. La mitad de los
-                                        equipos que cumplen cuesta menos y la otra
-                                        mitad cuesta más
-                                    </Nota>
-                                </Rotulo>
-                                <Nota slot="end" color="success" style={{ fontWeight: 700 }}>
-                                    ${p.costoMxn.toLocaleString('es-MX')} MXN
-                                </Nota>
-                            </Renglon>
-                            {/* ── Buscando bien, y a precio normal ──────────
-                                La cifra de arriba sale del precio de la tienda
-                                MÁS BARATA de cada equipo: es un piso, no lo
-                                que suele costar. Enseñada sola se lee como lo
-                                segundo, y así el estimado prometía menos de lo
-                                que un agricultor va a pagar si no se recorre
-                                todas las tiendas.
-
-                                Solo cuando difieren: si ningún equipo tiene
-                                más de una tienda con precio, los dos números
-                                son el mismo y repetirlo confundiría. */}
-                            {p.costoTipicoMxn != null
-                                && Math.round(p.costoTipicoMxn) !== Math.round(p.costoMxn) && (
-                                <Renglon lines="full">
-                                    <Rotulo className="ion-text-wrap">
-                                        <Nota>
-                                            Esa cifra supone que compras en la
-                                            tienda más barata de cada equipo. A
-                                            precio normal serían{' '}
-                                            <strong>
-                                                ${Math.round(p.costoTipicoMxn).toLocaleString('es-MX')} MXN
-                                            </strong>.
-                                        </Nota>
-                                    </Rotulo>
-                                </Renglon>
-                            )}
-                            {p.costo?.rango_bajo_mxn != null && (
-                                <Renglon lines="full">
-                                    <Rotulo className="ion-text-wrap">
-                                        <Nota>
-                                            Contando que en unas partes compres más
-                                            barato y en otras más caro, lo razonable
-                                            es esperar entre{' '}
-                                            <strong>${p.costo.rango_bajo_mxn.toLocaleString('es-MX')}</strong>
-                                            {' '}y{' '}
-                                            <strong>${p.costo.rango_alto_mxn.toLocaleString('es-MX')}</strong>.
-                                        </Nota>
-                                    </Rotulo>
-                                </Renglon>
-                            )}
-                            {/* Un total al que le falta una parte no es el costo
-                                del sistema. Callarlo sería enseñar una cifra que
-                                se queda corta sin decir en cuánto. */}
-                            {p.costo?.categorias_sin_datos?.length > 0 && (
-                                <Renglon lines="full">
-                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
-                                    <Rotulo className="ion-text-wrap">
-                                        <Nota>
-                                            En el catálogo no hay nada que cumpla
-                                            para{' '}
-                                            {p.costo.categorias_sin_datos
-                                                .map((x) => String(x).toLowerCase()).join(', ')}.
-                                            Ese gasto existe y no está sumado, así que
-                                            el total se queda corto.
-                                        </Nota>
-                                    </Rotulo>
-                                </Renglon>
-                            )}
-                            {/* Lo pone el worker cuando los precios se mueven más
-                                de un 15 % desde el cálculo. Ver
-                                tasks.py::revisar_costos_de_proyectos. */}
-                            {p.costo?.desviacion && (
-                                <Renglon lines="full">
-                                    <IonIcon slot="start" icon={alertCircleOutline} color="warning" />
-                                    <Rotulo className="ion-text-wrap">
-                                        <Nota>
-                                            Los precios se movieron un{' '}
-                                            {p.costo.desviacion.pct} % desde que se
-                                            calculó esto. Vuelve a calcular para tener
-                                            la cifra de hoy.
-                                        </Nota>
-                                    </Rotulo>
-                                </Renglon>
-                            )}
-                            </>
+                            <ResumenCosto
+                                p={p}
+                                resumen={calculo.resumen}
+                                zonaVista={tieneVariasZonas ? zonaVista : null}
+                                escenario={escenarioVisto || 'neutro'}
+                            />
                         )}
                         {/* `mantenimientoDias` no lo calcula el backend todavía (no
                             hay endpoint para eso) — se oculta en vez de enseñar
@@ -3225,6 +3113,9 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
             {(hayCambiosPendientes || hayQueCalcular
               || (hayPrecalculo && !guardado) || hayPropuestaGuardada) && (
                 <IonFooter className="modal-parcela__pie">
+                    {isOpen && (
+                        <AyudaPaso {...ayudaDetalle} consejo={consejoDetalle} />
+                    )}
                     <IonToolbar>
                         {/* Guardar y Calcular, las DOS columnas, siempre las
                             dos a la vista — no un botón que se sustituye por

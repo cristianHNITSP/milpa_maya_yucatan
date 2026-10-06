@@ -13,6 +13,7 @@
 import { apiFetch } from './apiCliente';
 import { conTiempoMinimo } from './tiempoMinimo';
 import { resultadoAPropuesta } from './dimensionamiento';
+import { trazadoPrevioDe } from './trazadoVisible';
 
 const ESTADO_LABEL = {
     borrador: 'Borrador',
@@ -200,6 +201,9 @@ function normalizar(p) {
         // guardado. Es el que enseñan el mapa grande y la miniatura; el
         // detalle sigue leyendo `trazado` como "lo guardado".
         trazadoVigente: p.precalculo?.trazado ?? p.trazado ?? null,
+        // Sin cálculo, lo marcado en el trazado (pozo y tubería): el mapa
+        // grande lo enseña igual que el detalle.
+        trazadoPrevio: trazadoPrevioDe(p.punto_equipo ?? null, p.red_conduccion ?? null, p.zonas ?? null),
     };
 }
 

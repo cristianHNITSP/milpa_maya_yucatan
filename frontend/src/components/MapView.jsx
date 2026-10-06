@@ -6901,6 +6901,11 @@ const MapView = ({
             if (!hallada || !mostrar(hallada.props, hallada.lngLat ?? [ev.lngLat.lng, ev.lngLat.lat])) soltar();
         };
         const alMover = (e) => {
+            // El `mousemove` de compatibilidad de un TOQUE abría primero el
+            // globo "de paso" (sin botón) y el `click` lo rehacía fijo, con
+            // botón: dos tamaños seguidos, el parpadeo reportado al tocar
+            // «Tu pozo y tu bomba». En táctil solo abre el toque.
+            if (esToque()) return;
             pendiente = e;
             if (reloj !== null) return;
             reloj = setTimeout(atender, Math.max(0, MS_GLOBO - (performance.now() - ultima)));
@@ -7433,6 +7438,10 @@ const MapView = ({
         const ID = 'parcela-esqueleto';
         const MINIMO_MS = 700;
         const TOPE_MS = 4000;
+        // Lo que la cámara tiene que llevar quieta (los árboles empiezan a
+        // aplanarse al llegar sus teselas), y un tope por si nunca se queda.
+        const ASIENTO_MS = 350;
+        const TOPE_TOTAL_MS = 9000;
         const LADO = 96;
         const animar = animacionesActivas();
         // Desde el PRIMER CUADRO en que se ve, no desde que se pidió. Tocar
@@ -7442,6 +7451,7 @@ const MapView = ({
         // Reportado: "se muestra cargado, de la nada su esqueleto y vuelve a
         // mostrarse" — el orden tiene que ser nada → esqueleto → parcela.
         let t0 = 0;
+        let quietoDesde = 0;
         let raf = 0;
         let fin = 0;
         const quitar = () => {
@@ -7500,7 +7510,17 @@ const MapView = ({
                 const ahora = performance.now();
                 if (!t0) t0 = ahora;
                 const t = ahora - t0;
-                if ((t >= MINIMO_MS && listo()) || t >= TOPE_MS) {
+                // Con la cámara QUIETA, y un rato: tocar la parcela desde
+                // lejos o desde "Mis parcelas" la encuadra volando, y en pleno
+                // vuelo los árboles aún no empiezan a aplanarse — `listo()`
+                // daba que sí y el velo se iba antes de que el equipo y los
+                // emisores se dibujaran (reportado: "primero muestra por
+                // milisegundos la estructura y luego la infraestructura").
+                if (map.isMoving()) quietoDesde = 0;
+                else if (!quietoDesde) quietoDesde = ahora;
+                const quieto = quietoDesde ? ahora - quietoDesde : 0;
+                if ((t >= MINIMO_MS && quieto >= ASIENTO_MS && listo())
+                    || (quietoDesde && quieto >= TOPE_MS) || t >= TOPE_TOTAL_MS) {
                     // Fundido de salida y fuera.
                     for (const [id, prop] of [[`${ID}-velo`, 'fill-opacity'], [`${ID}-brillo`, 'fill-opacity'], [`${ID}-linea`, 'line-opacity']]) {
                         if (map.getLayer(id)) map.setPaintProperty(id, prop, 0);

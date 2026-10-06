@@ -79,6 +79,7 @@ import './theme/identidad.css'
 
 import { vigilarAnclaScroll } from './utils/anclaScroll';
 import { vigilarRevelado } from './utils/revelar';
+import { cerrarTecladoConEnter } from './utils/tecladoEnter'
 import { vigilarArmazon } from './utils/armazon.js'
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
@@ -138,6 +139,8 @@ vigilarArmazon()
 vigilarAnclaScroll()
 // Lo de más abajo aparece al llegar a ello (utils/revelar.js).
 vigilarRevelado()
+// Táctil: Enter en un campo cierra el teclado (utils/tecladoEnter.js).
+cerrarTecladoConEnter()
 
 // Se van las claves que la aplicación dejó de usar. Ver el módulo.
 limpiarClavesRetiradas();
