@@ -377,3 +377,29 @@ ion-col:has(> .metric-card) > .metric-card {
 .card-mate:hover {
   box-shadow: var(--shadow-sm);
 }
+
+/* ── .enlace · una acción que se lee como ENLACE ────────────────────────────
+   Subrayada y en el color de marca, para las acciones dentro de un texto
+   ("Crear mi cuenta", "Ir ahí"): como botón claro se leían como texto suelto
+   (reportado dos veces). */
+.enlace {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ion-color-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.enlace:focus-visible {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

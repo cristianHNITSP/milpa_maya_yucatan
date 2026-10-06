@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
+import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
 import { closeOutline, informationCircleOutline, warningOutline } from 'ionicons/icons';
 import Boton from '../bits/Boton';
@@ -47,6 +47,10 @@ export default function AvisosTrabajo() {
 }
 
 const ICONO = { warning: warningOutline, info: informationCircleOutline };
+// Cuánto hay que subirlo para que, al soltar, se vaya (px).
+const UMBRAL = 36;
+// Lo más que cede hacia abajo (px): una liga, no un arrastre.
+const LIGA = 30;
 
 function Aviso({ aviso }) {
     const { estado, titulo, texto, accion, duracion, alCerrar } = aviso;
@@ -84,31 +88,80 @@ function Aviso({ aviso }) {
             : <IonIcon icon={ICONO[estado] ?? informationCircleOutline} aria-hidden="true" />;
 
     const quieto = anim ? undefined : false;
+    // ── El gesto: deslizar HACIA ARRIBA lo descarta ──────────────────────
+    // Como las notificaciones del teléfono (pedido: "para cerrarlos es hacia
+    // arriba"). Hacia arriba la tarjeta sigue al dedo y se va desvaneciendo;
+    // hacia abajo es una liga: cede poco, se estira desde arriba y al soltar
+    // vuelve con un rebote. De lado no hace nada. Solo con el dedo (o lápiz):
+    // con ratón está la ×. `translate` aquí es gesto: excepción de §1.4.
+    //
+    // El gesto es de `onPan` y el movimiento lo pone esta función, no el
+    // `drag` de motion: con `drag` + `dragConstraints`, al soltar arrancaba su
+    // rebote hacia el sitio ANTES que la salida, y la tarjeta bajaba para
+    // luego irse (reportado: "regresa para en efecto irse para arriba").
+    const gesto = useRef(null);
+    const armado = useRef(false);
+    const opacidad = useTransform(y, [-110, 0], [0.1, 1]);
+    const escalaX = useTransform(y, [-110, 0, 32], [0.94, 1, 0.97]);
+    const escalaY = useTransform(y, [-110, 0, 32], [0.94, 1, 1.07]);
+    const conGesto = Boolean(alCerrar);
+    const armar = (si) => {
+        if (si === armado.current) return;
+        armado.current = si;
+        tarjeta.current?.toggleAttribute('data-armado', si);
+        if (si) navigator.vibrate?.(8);
+    };
+    const alEmpezar = (e) => {
+        if (e.pointerType === 'mouse' || gesto.current?.saliendo) { gesto.current = null; return; }
+        gesto.current = { base: Math.min(0, y.get()) };
+        y.stop();
+        setPausado(true);
+    };
+    const alMover = (_, info) => {
+        if (!gesto.current) return;
+        const d = gesto.current.base + info.offset.y;
+        y.set(d <= 0 ? d : LIGA * (1 - Math.exp(-d / 70)));
+        armar(d < -UMBRAL);
+    };
+    const alSoltar = (_, info) => {
+        if (!gesto.current) return;
+        const d = gesto.current.base + info.offset.y;
+        armar(false);
+        if (d < -UMBRAL || info.velocity.y < -350) {
+            // Sale por arriba con el impulso del dedo; al llegar, fuera. El
+            // destino se mide desde donde ya está: con la posición SIN contar
+            // lo subido, cuanto más se subía más abajo quedaba el destino, y
+            // la tarjeta volvía antes de irse (era el fallo reportado).
+            gesto.current = { saliendo: true };
+            const fuera = y.get() - (tarjeta.current?.getBoundingClientRect().bottom ?? 120) - 24;
+            animate(y, fuera, { type: 'spring', bounce: 0, duration: 0.32, velocity: Math.min(info.velocity.y, -500) })
+                .then(alCerrar);
+            return;
+        }
+        gesto.current = null;
+        setPausado(false);
+        animate(y, 0, { type: 'spring', bounce: anim ? 0.42 : 0, duration: anim ? 0.6 : 0.2, velocity: info.velocity.y });
+    };
+
     return (
+        // El marco entra y sale; la tarjeta de dentro es la del gesto. Así
+        // las dos animaciones no se pisan la opacidad ni la escala.
         <motion.div
             layout={false}
-            className={`aviso-flotante aviso-flotante--${estado}`}
-            role={estado === 'error' ? 'alert' : 'status'}
+            className="aviso-flotante-marco"
             initial={quieto ?? { opacity: 0, scale: 0.94, filter: 'blur(6px)' }}
             animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
             exit={quieto ?? { opacity: 0, scale: 0.96, filter: 'blur(4px)', transition: { duration: 0.16 } }}
             transition={{ type: 'spring', duration: 0.38, bounce: 0.12 }}
-            // Deslizar HACIA ARRIBA lo descarta, como las notificaciones del
-            // teléfono (pedido: "para cerrarlos es hacia arriba"). Hacia abajo
-            // apenas cede y vuelve; de lado no se mueve. `translate` aquí es
-            // gesto: excepción de §1.4.
+        >
+        <motion.div
             ref={tarjeta}
-            style={{ y }}
-            drag={alCerrar ? 'y' : false}
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 1, bottom: 0.12 }}
-            onDragStart={() => setPausado(true)}
-            onDragEnd={(_, info) => {
-                if (info.offset.y > -36 && info.velocity.y > -350) { setPausado(false); return; }
-                // Sale por arriba con el impulso del dedo; al terminar, fuera.
-                const fuera = -((tarjeta.current?.getBoundingClientRect().bottom ?? 120) + 16);
-                animate(y, fuera, { type: 'tween', ease: 'easeOut', duration: 0.18 }).then(alCerrar);
-            }}
+            className={`aviso-flotante aviso-flotante--${estado}`}
+            role={estado === 'error' ? 'alert' : 'status'}
+            style={{ y, opacity: opacidad, scaleX: escalaX, scaleY: escalaY }}
+            onPanStart={conGesto ? alEmpezar : undefined}
+            onPan={conGesto ? alMover : undefined}
+            onPanEnd={conGesto ? alSoltar : undefined}
             onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPausado(true); }}
             onPointerLeave={(e) => { if (e.pointerType === 'mouse') setPausado(false); }}
         >
@@ -136,6 +189,7 @@ function Aviso({ aviso }) {
                     aria-hidden="true"
                 />
             )}
+        </motion.div>
         </motion.div>
     );
 }

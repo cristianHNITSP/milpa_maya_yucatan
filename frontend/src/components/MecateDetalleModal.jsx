@@ -1663,8 +1663,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // Botón de verdad (tintado, con su borde), no un texto suelto: como
     // "claro" pasaba por una nota y no se encontraba (reportado: "el botón de
     // recalcular está bastante oculto").
+    // Solo en el pie (sin cuenta, con el documento ya hecho): a lo ancho, como
+    // la acción principal que es en ese momento (reportado: "cuando ya no
+    // están los elementos que lo hacen chico, que ocupe todo el espacio").
+    const recalcularSolo = esInvitado && !hayQueCalcular
+        && !(!hayCambiosPendientes && (hayPrecalculo || guardado));
     const botonRecalcular = (
-        <Boton variante="secundario" tam="sm" icono={calculatorOutline} disabled={calculando}
+        <Boton variante="secundario" tam={recalcularSolo ? 'md' : 'sm'} bloque={recalcularSolo}
+               icono={calculatorOutline} disabled={calculando}
                cargando={calculando} onClick={calcular} className="modal-parcela__recalcular">
             Volver a calcular
         </Boton>

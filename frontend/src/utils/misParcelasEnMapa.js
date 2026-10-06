@@ -154,6 +154,28 @@ export const ZOOM_SOLTAR_VISTA = 15;
 // (pedido: "nunca debe cargarlas, debo darle la confirmación").
 export const ZOOM_CARGAR_VISTA = 16;
 
+// ── Por TAMAÑO EN PANTALLA, no por zoom fijo ─────────────────────────────
+// Pedido: "si la parcela es muy chica y la info choca, a cierto zoom
+// volverla chincheta; si es más grande y espaciosa, más tolerancia". Una
+// parcela de 4 mecates a z16 mide ~60 px y sus rótulos se enciman; una de
+// 9 ha a z14 mide ~200 px y se lee bien. Se mira el lado mayor de su caja
+// proyectada, con histéresis para que no parpadee en el borde.
+export const PX_SOLTAR_VISTA = 90;
+export const PX_CARGAR_VISTA = 140;
+
+/** El lado mayor, en píxeles de pantalla, de la caja de `vertices`. */
+export function ladoEnPantalla(map, vertices) {
+    if (!map || !Array.isArray(vertices) || vertices.length < 3) return 0;
+    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+    for (const v of vertices) {
+        const p = map.project(v);
+        x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+        y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    const lado = Math.max(x1 - x0, y1 - y0);
+    return Number.isFinite(lado) ? lado : 0;
+}
+
 /**
  * La parcela bajo el punto tocado, o null. Si dos se encimaran, la de caja
  * más chica: la que está dentro de la otra es la que se quiso tocar.

@@ -32,7 +32,7 @@ import {
 import { useIonRouter } from '@ionic/react';
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
-import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, ZOOM_CARGAR_VISTA, contornosDeParcelas } from '../utils/misParcelasEnMapa';
+import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, PX_SOLTAR_VISTA, PX_CARGAR_VISTA, ladoEnPantalla, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { parcelaEncimada } from '../utils/traslapeParcelas';
 import { sueloDelTrazo } from '../utils/sueloParcela';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -692,7 +692,10 @@ const MapPage = () => {
     const refrescarVista = useCallback((map) => {
         const actual = parcelaVistaRef.current;
         if (!actual) return;
-        if (map && mapaVivo(map) && map.getZoom() < ZOOM_SOLTAR_VISTA) { setParcelaVista(null); return; }
+        // Se suelta cuando se ve CHICA (su tamaño en pantalla, no un zoom
+        // fijo: ver `PX_SOLTAR_VISTA`), o a escala de chincheta.
+        if (map && mapaVivo(map) && (map.getZoom() < ZOOM_SOLTAR_VISTA - 2
+            || ladoEnPantalla(map, actual.vertices) < PX_SOLTAR_VISTA)) { setParcelaVista(null); return; }
         const id = Number(String(actual.id).replace(/^PRC-/, ''));
         const nueva = misParcelasRef.current.find((p) => Number(String(p.id).replace(/^PRC-/, '')) === id) ?? null;
         // Se borró (o ya no es de esta cuenta): no queda nada que mirar.
@@ -726,8 +729,18 @@ const MapPage = () => {
     const acercarANada = useCallback((p) => {
         const mapa = mapaRef.current;
         if (!mapa || !mapaVivo(mapa) || !Array.isArray(p?.coords)) return false;
-        if (mapa.getZoom() >= ZOOM_CARGAR_VISTA) return false;
-        mapa.flyTo({ center: p.coords, zoom: Math.max(16.5, ZOOM_CARGAR_VISTA + 0.5), duration: 700 });
+        // Ya se ve con holgura: el toque la carga.
+        if (ladoEnPantalla(mapa, p.vertices) >= PX_CARGAR_VISTA) return false;
+        // Si no, se ENCUADRA (no un zoom fijo): una chica queda tan cerca
+        // como haga falta para leerse y una grande no se acerca de más.
+        const v = p.vertices;
+        if (Array.isArray(v) && v.length >= 3) {
+            const lngs = v.map((x) => x[0]); const lats = v.map((x) => x[1]);
+            mapa.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+                { padding: 110, maxZoom: 19, duration: 700 });
+        } else {
+            mapa.flyTo({ center: p.coords, zoom: 16.5, duration: 700 });
+        }
         avisoInfo(`Toca ${p.nombre ?? 'la parcela'} otra vez para verla.`);
         return true;
     }, []);

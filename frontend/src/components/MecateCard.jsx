@@ -21,6 +21,7 @@ import {
     navigateOutline,
     mapOutline,
     personAddOutline,
+    arrowForward,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
 import useFirmaVista from '../hooks/useFirmaVista';
@@ -588,7 +589,10 @@ const MecateCard = ({
                         Sin cuenta se borra cuando caduca tu sesión. Al crearla se queda todo
                         tal como está: no hay que volver a trazar ni a calcular.
                         <span className="mc-nota__accion">
-                            <Boton variante="claro" tam="sm" onClick={(e) => { e.stopPropagation(); pedirRegistro(); }}>Crear mi cuenta</Boton>
+                            <button type="button" className="enlace" onClick={(e) => { e.stopPropagation(); pedirRegistro(); }}>
+                                Crear mi cuenta
+                                <IonIcon icon={arrowForward} aria-hidden="true" />
+                            </button>
                         </span>
                     </Nota>
                 )}

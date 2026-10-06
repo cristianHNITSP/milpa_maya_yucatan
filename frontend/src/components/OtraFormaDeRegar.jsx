@@ -13,7 +13,7 @@
  * catálogo.
  */
 import { IonIcon } from '@ionic/react';
-import { swapHorizontalOutline } from 'ionicons/icons';
+import { alertCircleOutline, bulbOutline, checkmarkCircleOutline, swapHorizontalOutline } from 'ionicons/icons';
 import Boton from './bits/Boton';
 import Pastilla from './bits/Pastilla';
 import { Nota } from './bits/Seccion';
@@ -31,6 +31,46 @@ const MOTIVOS = {
     por_turno: (m) => `${n(m.valor)} abierto${Number(m.valor) === 1 ? '' : 's'} a la vez`,
     por_ha: (m) => `${n(m.valor)} por hectárea; el tope es ${n(m.umbral)}`,
 };
+
+// ── Lo que cambia, en palabras ────────────────────────────────────────────
+// Pedido: "dar consejos, como 'mira, tu propuesta entra dentro de esto; si
+// quieres menos aspersores…'". Se arma con los números de las dos columnas:
+// qué se gana, qué cuesta y para quién conviene. Nada inventado: si falta
+// un número, esa frase no sale.
+function consejos(normal, otra, variante) {
+    const lista = [];
+    const pct = (a, b) => Math.round(((b - a) / a) * 100);
+    if (hay(normal.piezas) && hay(otra.piezas) && otra.piezas !== normal.piezas) {
+        lista.push(otra.piezas < normal.piezas
+            ? { tono: 'bien', texto: `Irían ${n(otra.piezas)} aspersores en vez de ${n(normal.piezas)}: menos piezas que comprar, mover y mantener, y menos manguera en el terreno.` }
+            : { tono: 'ojo', texto: `Irían ${n(otra.piezas)} aspersores en vez de ${n(normal.piezas)}.` });
+    }
+    if (hay(normal.turnos) && hay(otra.turnos) && otra.turnos !== normal.turnos) {
+        lista.push(otra.turnos < normal.turnos
+            ? { tono: 'bien', texto: `Se riega en ${n(otra.turnos)} turnos en vez de ${n(normal.turnos)}: terminas antes cada día.` }
+            : { tono: 'ojo', texto: `Se riega en ${n(otra.turnos)} turnos en vez de ${n(normal.turnos)}: el riego del día dura más.` });
+    }
+    if (hay(normal.cdt_m) && hay(otra.cdt_m) && otra.cdt_m > normal.cdt_m) {
+        const paneles = hay(normal.potencia_fv_kwp) && hay(otra.potencia_fv_kwp)
+            ? ` y los paneles de ${n(normal.potencia_fv_kwp, 1)} a ${n(otra.potencia_fv_kwp, 1)} kWp` : '';
+        lista.push({ tono: 'ojo', texto: `A cambio, cada aspersor pide más presión: la bomba sube de ${n(normal.cdt_m)} a ${n(otra.cdt_m)} m de carga${paneles}.` });
+    }
+    if (hay(normal.costo_total_mxn) && hay(otra.costo_total_mxn) && normal.costo_total_mxn > 0) {
+        const d = otra.costo_total_mxn - normal.costo_total_mxn;
+        if (Math.abs(d) >= 1) {
+            lista.push(d > 0
+                ? { tono: 'ojo', texto: `Cuesta unos $${n(d)} más (${pct(normal.costo_total_mxn, otra.costo_total_mxn)} % arriba).` }
+                : { tono: 'bien', texto: `Cuesta unos $${n(-d)} menos (${-pct(normal.costo_total_mxn, otra.costo_total_mxn)} % abajo).` });
+        }
+    }
+    const masCara = hay(normal.costo_total_mxn) && hay(otra.costo_total_mxn) && otra.costo_total_mxn > normal.costo_total_mxn;
+    const consejo = variante === 'pesados'
+        ? 'Conviene en un terreno grande y abierto, sin viento fuerte, si prefieres muy pocas piezas. Si el viento es común o cuidas el presupuesto, quédate con la de siempre.'
+        : (masCara
+            ? 'Conviene si prefieres menos aspersores y menos turnos y puedes pagar una bomba mayor. Si cuidas el presupuesto, quédate con la de siempre: tu propuesta actual ya riega bien.'
+            : 'Te sale igual o más barato con menos piezas: vale la pena probarla.');
+    return { lista, consejo };
+}
 
 const FILAS = [
     ['Aspersores', (r) => `${n(r.piezas)}${hay(r.por_ha) ? `, ${n(r.por_ha)} por ha` : ''}`],
@@ -76,6 +116,7 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
     // se esté usando una u otra; la que está en uso va resaltada.
     const [normal, alta] = usandoAlta ? [otra, actual] : [actual, otra];
     const puedeUsar = Boolean(otra.hay_bomba);
+    const { lista, consejo } = consejos(normal, alta, variante);
 
     return (
         <section className="otra-forma lq-enter" aria-labelledby="otra-forma-titulo">
@@ -91,6 +132,9 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
             </Nota>
 
             {motivos.length > 0 && (
+                <p className="otra-forma__rotulo">Por qué te lo sugerimos</p>
+            )}
+            {motivos.length > 0 && (
                 <div className="otra-forma__motivos">
                     {motivos.map((m) => (
                         <Pastilla key={m.motivo} className="chip-tint chip-tint--warning">
@@ -104,7 +148,7 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
                 <table className="otra-forma__tabla">
                     <thead>
                         <tr>
-                            <td />
+                            <td className="otra-forma__esquina" />
                             <th scope="col" className={usandoAlta ? undefined : 'otra-forma__actual'}>La de siempre</th>
                             <th scope="col" className={usandoAlta ? 'otra-forma__actual' : undefined}>{texto.columna}</th>
                         </tr>
@@ -126,8 +170,21 @@ export default function OtraFormaDeRegar({ alternativa, zona, onElegir, eligiend
                 </table>
             </div>
 
-            {(alta.modelos?.length ?? 0) > 0 && (
-                <Nota>{`${texto.columna}: ${alta.modelos.join(', ')}.`}</Nota>
+            {/* Sin marca ni modelo: nombrarlos es recomendar mercancía (la
+                lista con tiendas está en "Ver los equipos que cumplen"). */}
+            {lista.length > 0 && (
+                <>
+                    <p className="otra-forma__rotulo">{usandoAlta ? 'Lo que cambió' : 'Si eliges esta'}</p>
+                    <ul className="otra-forma__consejos">
+                        {lista.map((c) => (
+                            <li key={c.texto} className={`otra-forma__consejo otra-forma__consejo--${c.tono}`}>
+                                <IonIcon icon={c.tono === 'bien' ? checkmarkCircleOutline : alertCircleOutline} aria-hidden="true" />
+                                <span>{c.texto}</span>
+                            </li>
+                        ))}
+                    </ul>
+                    {!usandoAlta && <p className="otra-forma__veredicto"><IonIcon icon={bulbOutline} aria-hidden="true" /><span>{consejo}</span></p>}
+                </>
             )}
             {!puedeUsar && (
                 <Nota>Con el catálogo de hoy no hay bomba para esa forma; cuando la haya se podrá elegir.</Nota>

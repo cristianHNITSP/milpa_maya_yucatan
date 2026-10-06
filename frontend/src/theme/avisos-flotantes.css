@@ -25,6 +25,12 @@
     .avisos-flotantes { top: 20px; }
 }
 
+/* Lo que entra y sale (components/ui/AvisosTrabajo.jsx); la tarjeta de
+   dentro es la del gesto. Hereda `pointer-events: none` del contenedor. */
+.aviso-flotante-marco {
+    inline-size: min(440px, 100%);
+}
+
 .aviso-flotante {
     --aviso-tono: var(--tint-primary-fg);
     --aviso-fondo-icono: var(--tint-primary);
@@ -33,7 +39,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    inline-size: min(440px, 100%);
+    inline-size: 100%;
     min-block-size: 56px;
     padding: 10px 8px 10px 12px;
     border-radius: 14px;
@@ -46,6 +52,9 @@
     overflow: hidden;
     /* El gesto de cerrar es vertical: que el navegador no se lo quede. */
     touch-action: none;
+    /* Al jalarlo hacia abajo se estira desde arriba, como colgado. */
+    transform-origin: 50% 0;
+    transition: border-color 0.2s ease;
     user-select: none;
     -webkit-user-select: none;
 }
@@ -57,6 +66,7 @@
 
 /* El chip del tipo: el mismo de los renglones y el globo de las piezas. */
 .aviso-flotante__icono {
+    transition: transform 0.28s cubic-bezier(0.3, 1.6, 0.5, 1);
     display: grid;
     place-items: center;
     flex: none;
@@ -148,10 +158,21 @@
     to { transform: scaleX(0); }
 }
 
+/* Subido lo bastante: al soltar se va. El chip se adelanta hacia arriba y el
+   filo toma el tono del aviso (y el teléfono vibra, si puede). */
+.aviso-flotante[data-armado] {
+    border-color: var(--aviso-tono);
+}
+
+.aviso-flotante[data-armado] .aviso-flotante__icono {
+    transform: translateY(-3px) scale(0.9);
+}
+
 .ion-palette-high-contrast .aviso-flotante {
     border-color: var(--border-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {
     .aviso-flotante__tiempo { animation: none; opacity: 0; }
+    .aviso-flotante__icono { transition: none; }
 }

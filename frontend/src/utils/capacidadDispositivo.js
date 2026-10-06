@@ -349,12 +349,28 @@ const escalarDibujo = (bajo, alto) => escalarCon(CAPACIDAD_GPU, bajo, alto);
 // 2026-10-06, tras ver la pestaña morir otra vez): presupuestos de memoria
 // al mínimo —32 MB de árboles, 2 niveles de teselas—. Otro teléfono sin
 // dato, como uno de ~4 GB.
-export const MEMORIA_SUPUESTA_GB = MEMORIA_GB ?? (APPLE_TACTIL ? 2 : null);
+// ── Teléfonos ANTIGUOS: modo ligero, como de 1 GB ─────────────────────────
+// Pedido (2026-10-06): "si es un iPhone X o inferior, dejar el consumo de RAM
+// a 1 GB y no usar todos sus núcleos ni workers; iPhone 13 en adelante, el
+// flujo normal de 2 GB; lo mismo en Android". El navegador no dice el
+// modelo, así que se deduce:
+//   · iPhone: iOS 16 o menos (el iPhone X y anteriores no pasan de ahí), o
+//     un procesador lento en la prueba de arranque (A11 y anteriores).
+//   · Android: 2 GB o menos informados, o un procesador muy lento.
+const IOS_MAYOR = Number((UA.match(/OS (\d+)_\d/) ?? [])[1]) || null;
+export const EQUIPO_ANTIGUO = ES_TELEFONO && (APPLE_TACTIL
+    ? ((IOS_MAYOR != null && IOS_MAYOR <= 16) || CAPACIDAD_CPU < 0.45)
+    : ((MEMORIA_GB != null && MEMORIA_GB <= 2) || CAPACIDAD_CPU < 0.3));
+export const MEMORIA_SUPUESTA_GB = EQUIPO_ANTIGUO ? 1 : (MEMORIA_GB ?? (APPLE_TACTIL ? 2 : null));
 export const CAPACIDAD_MEMORIA = Math.min(
     CAPACIDAD,
     MEMORIA_SUPUESTA_GB != null ? puntajeMemoria(MEMORIA_SUPUESTA_GB) : (ES_TELEFONO ? 0.35 : 1),
 );
-const escalarMemoria = (bajo, alto) => escalarCon(CAPACIDAD_MEMORIA, bajo, alto);
+// Un equipo antiguo baja de "gama baja": la MITAD del valor más bajo (el
+// puntaje de memoria ya es 0 desde 2 GB y no distingue 1 GB de 2).
+const escalarMemoria = (bajo, alto) => (EQUIPO_ANTIGUO
+    ? Math.max(1, Math.round(bajo / 2))
+    : escalarCon(CAPACIDAD_MEMORIA, bajo, alto));
 
 /**
  * Workers del pool. Uno menos que los hilos, con techo por capacidad: el hilo
@@ -370,7 +386,8 @@ const escalarMemoria = (bajo, alto) => escalarCon(CAPACIDAD_MEMORIA, bajo, alto)
 // el worker lee el dosel crudo con caché de ancestros, un chunk cuesta del
 // orden de 2-20 ms y la mitad de los hilos sobra.
 const MITAD_HILOS = Math.max(2, Math.floor(NUCLEOS / 2));
-export const WORKERS = Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
+// Antiguo: dos y nunca más (pedido: "no usar todos sus núcleos").
+export const WORKERS = EQUIPO_ANTIGUO ? 2 : Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
 
 /**
  * Hasta dónde puede CRECER el pool bajo ráfaga sostenida. `WORKERS` es el
@@ -389,7 +406,7 @@ export const WORKERS = Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
  * fijo. No hace falta un caso especial para eso — sería una segunda regla
  * diciendo lo mismo, y de las dos solo una se acordaría de actualizarse.
  */
-export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS)));
+export const WORKERS_TOPE = EQUIPO_ANTIGUO ? WORKERS : Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS)));
 
 /**
  * Workers de MapLibre (teselas vectoriales, sombreado). MapLibre 5 usa UNO
@@ -400,7 +417,7 @@ export const WORKERS_TOPE = Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD
  * (4 → 1, 8 → 2, 12+ → 3), y uno solo con memoria escasa: cada worker carga
  * su copia del estilo y de las teselas en proceso.
  */
-export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
+export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 || EQUIPO_ANTIGUO ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
 
 /**
  * Trabajos EN VUELO a la vez. Es la contrapresión: cuántas peticiones nuevas
@@ -408,14 +425,14 @@ export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 ? 1 : Math.max(1, Math.min(3
  * tres en gama alta — más cola no llega antes, solo ocupa memoria y se
  * invalida con el siguiente gesto de cámara.
  */
-export const EN_VUELO_MAX = WORKERS * escalar(2, 3);
+export const EN_VUELO_MAX = WORKERS * (EQUIPO_ANTIGUO ? 1 : escalar(2, 3));
 
 /**
  * Chunks que se CONSIDERAN a la vez (techo de dibujo, no de trabajo: el
  * trabajo lo raciona EN_VUELO_MAX). Con más memoria caben más instancias vivas
  * sin que la GPU empiece a perder el contexto.
  */
-export const CHUNKS_A_LA_VEZ = escalarDibujo(16, 64);
+export const CHUNKS_A_LA_VEZ = EQUIPO_ANTIGUO ? 8 : escalarDibujo(16, 64);
 
 // ── Presupuesto de RAM, en BYTES, no en entradas ────────────────────────
 //
@@ -483,11 +500,11 @@ export const NIVELES_CACHE_TESELAS = escalarMemoria(2, 5);
  * una son 90-150 triángulos: 3 000 son ~400 k en gama baja, 12 000 ~1.7 M en
  * gama alta. Las de más allá se dibujan como tramos de surco.
  */
-export const PLANTAS_CERCA = escalarDibujo(3000, 12000);
+export const PLANTAS_CERCA = EQUIPO_ANTIGUO ? 1500 : escalarDibujo(3000, 12000);
 
 /** Plantas con modelo SIMPLE (6-12 triángulos) en la vista media: toda la
  *  parcela, si cabe. Más allá de esto la parcela se dibuja con tramos. */
-export const PLANTAS_MEDIA = escalarDibujo(25000, 80000);
+export const PLANTAS_MEDIA = EQUIPO_ANTIGUO ? 12000 : escalarDibujo(25000, 80000);
 
 /** Entradas de la caché PERSISTENTE (IndexedDB). Es disco, no RAM, así que
  *  puede ser mucho más generosa — pero en un equipo con poca memoria también
@@ -498,6 +515,7 @@ export const TOPE_CACHE_DISCO = escalar(300, 1500);
  *  gama se clasificó el aparato del usuario cuando reporta algo. */
 export const resumenCapacidad = () => (
     `cap ${CAPACIDAD.toFixed(2)} [cálculo ${CAPACIDAD_CPU.toFixed(2)}, dibujo ${CAPACIDAD_GPU.toFixed(2)}]`
+    + ` · memoria ${MEMORIA_SUPUESTA_GB ?? 'n/d'} GB${EQUIPO_ANTIGUO ? ' (antiguo: modo ligero)' : ''}`
     + ` (bucle ${MS_CPU == null ? 'n/d' : `${MS_CPU.toFixed(1)} ms`}`
     + `, hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS ? ` (el navegador informa ${NUCLEOS_INFORMADOS})` : ''}`
     + `, mem ${MEMORIA_GB ?? 'n/d'}${MEMORIA_CRUDA != null && MEMORIA_GB == null ? ` (informa ${MEMORIA_CRUDA}, implausible)` : ''}`

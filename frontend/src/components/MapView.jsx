@@ -6980,6 +6980,9 @@ const MapView = ({
         // cambian lo que hay bajo el cursor (visto en el arnés: el globo de
         // un gotero seguía abierto tras inclinar la cámara a 85°).
         const alArrastrar = () => { if (!fijo) soltar(); };
+        // Fijo o no, a escala de chincheta ya no hay pieza que mirar: el globo
+        // de un aspersor seguía abierto sobre medio estado (reportado).
+        const alTerminarZoom = () => { if (map.getZoom() < ZOOM_SOLTAR_VISTA) soltar(); };
         // Salir del lienzo cancela también la pregunta en cola: si no, el
         // temporizador reabría el globo con el cursor ya fuera del mapa.
         const alSalir = () => {
@@ -6996,6 +6999,7 @@ const MapView = ({
             map.on('mouseout', alSalir);
             map.on('click', alTocar);
             map.on('movestart', alArrastrar);
+            map.on('zoomend', alTerminarZoom);
         };
         const sinCapas = () => {
             clearTimeout(reloj);
@@ -7004,6 +7008,7 @@ const MapView = ({
             map.off('mouseout', alSalir);
             map.off('click', alTocar);
             map.off('movestart', alArrastrar);
+            map.off('zoomend', alTerminarZoom);
             map.off('touchstart', alToque);
             if (piezaEnRef.current) piezaEnRef.current = null;
             soltar();
@@ -8071,22 +8076,33 @@ const MapView = ({
                 return { texto: el.lastChild?.textContent ?? '', x: p.x, y: p.y, i, w: el.offsetWidth, h: el.offsetHeight };
             });
             const alto = Math.max(20, ...items.map((it) => it.h));
-            const puestos = new Map(colocarRotulos(items, (_t, r) => r.w - 10, { alto, repetidoPx: 140 })
+            const puestos = new Map(colocarRotulos(items, (_t, r) => r.w - 10, { alto, repetidoPx: 140, pasos: 1 })
                 .map((r) => [r.i, r]));
             items.forEach((it) => {
                 const el = ms[it.i].getElement();
                 const r = puestos.get(it.i);
-                el.style.visibility = r ? '' : 'hidden';
+                el.dataset.choca = r ? '' : '1';
+                el.style.visibility = r && !el.dataset.lejos ? '' : 'hidden';
                 ms[it.i].setOffset([0, r ? r.y - it.y : 0]);
             });
         };
+        // Al hacer zoom, la que estaba CORRIDA (offset en píxeles) se quedaba
+        // a esa distancia mientras la parcela se encogía: flotaba lejos de su
+        // mecate (reportado con captura). Se esconde al empezar el zoom y
+        // `acomodar` la vuelve a poner al terminar.
+        const alEmpezarZoom = () => {
+            for (const m of insigniasCultivoRef.current) {
+                if (m.getOffset().y !== 0) { m.setOffset([0, 0]); m.getElement().style.visibility = 'hidden'; }
+            }
+        };
+        map.on('zoomstart', alEmpezarZoom);
         const limpiar = () => {
             for (const m of insigniasCultivoRef.current) m.remove();
             insigniasCultivoRef.current = [];
         };
         // La limpieza del EFECTO suelta además el oyente; `limpiar` a secas
         // se usa también antes de recrear las insignias.
-        const soltar = () => { map.off('moveend', acomodar); limpiar(); };
+        const soltar = () => { map.off('moveend', acomodar); map.off('zoomstart', alEmpezarZoom); limpiar(); };
         map.on('moveend', acomodar);
         requestAnimationFrame(acomodar);
         const rasgos = (trazadoRiego?.equipo?.features ?? [])
@@ -8148,6 +8164,31 @@ const MapView = ({
         return soltar;
     }, [trazadoRiego]);
 
+    // ── Los rótulos de LADO ("100.4 m"), solo cuando la parcela se ve ────
+    // Son marcadores HTML: al alejarse seguían a su tamaño sobre medio
+    // estado (reportado con captura, "100.4 m" sobre la costa). Mismo
+    // criterio que las insignias de cultivo: la escala EN SU SITIO.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !mapaVivo(map)) return undefined;
+        let raf = 0;
+        const actualizar = () => {
+            raf = 0;
+            if (!mapaVivo(map)) return;
+            for (const m of rotulosAristaRef.current) {
+                const ll = m.getLngLat();
+                const a = map.project(ll);
+                const b = map.project([ll.lng + 10 / (111_320 * Math.cos((ll.lat * Math.PI) / 180)), ll.lat]);
+                const px = Math.hypot(b.x - a.x, b.y - a.y);
+                m.getElement().style.visibility = Number.isFinite(px) && px >= 2 ? '' : 'hidden';
+            }
+        };
+        const pedir = () => { if (!raf) raf = requestAnimationFrame(actualizar); };
+        map.on('move', pedir);
+        pedir();
+        return () => { cancelAnimationFrame(raf); if (mapaVivo(map)) map.off('move', pedir); };
+    }, [dibujo, mapaMontado]);
+
     // ── …y solo cuando se lee ───────────────────────────────────────────
     //
     // Un marcador HTML no se esconde solo: al alejarse, al inclinar hacia el
@@ -8172,7 +8213,10 @@ const MapView = ({
                 const a = map.project(ll);
                 const b = map.project([ll.lng + 10 / (111_320 * Math.cos((ll.lat * Math.PI) / 180)), ll.lat]);
                 const px = Math.hypot(b.x - a.x, b.y - a.y);
-                m.getElement().style.visibility = Number.isFinite(px) && px >= PX_POR_10M_INSIGNIA ? '' : 'hidden';
+                const el = m.getElement();
+                el.dataset.lejos = Number.isFinite(px) && px >= PX_POR_10M_INSIGNIA ? '' : '1';
+                // Ni lejos ni tapando a otra (`acomodar` marca `choca`).
+                el.style.visibility = !el.dataset.lejos && !el.dataset.choca ? '' : 'hidden';
             }
         };
         const pedir = () => { if (!raf) raf = requestAnimationFrame(actualizar); };

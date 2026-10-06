@@ -549,17 +549,33 @@ export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null
     // Y crecen alrededor del CENTRO del arreglo, no cada una del suyo: si
     // no, dos filas a unos metros se encimaban al alejar. La posición real
     // de cada fila se guarda la primera vez (`userData.base`).
+    //
+    // POR ARREGLO, no de todos: con dos zonas el centro de TODAS las filas
+    // caía entre los dos arreglos, y al alejar cada uno se empujaba lejos de
+    // su recuadro (reportado con captura: un panel suelto a decenas de
+    // metros). Las filas a menos de `JUNTAS_M` de otra son el mismo arreglo.
+    const JUNTAS_M = 25;
     let anchoArreglo = 0;
-    const centro = new THREE.Vector3();
-    let filas = 0;
+    const filasEst = [];
     for (const p of piezas) {
         if (p.userData?.tipo !== 'estructura') continue;
         if (!p.userData.base) p.userData.base = p.position.clone();
         anchoArreglo = Math.max(anchoArreglo, p.userData.anchoM || 0);
-        centro.add(p.userData.base);
-        filas += 1;
+        filasEst.push(p);
     }
-    if (filas) centro.divideScalar(filas);
+    const grupoDe = new Map();
+    const grupos = [];
+    for (const p of filasEst) {
+        let g = grupos.find((gr) => gr.some((q) => q.userData.base.distanceTo(p.userData.base) < JUNTAS_M));
+        if (!g) { g = []; grupos.push(g); }
+        g.push(p);
+    }
+    for (const g of grupos) {
+        const c = new THREE.Vector3();
+        for (const p of g) c.add(p.userData.base);
+        c.divideScalar(g.length);
+        for (const p of g) grupoDe.set(p, c);
+    }
     // ── Carteles encarando la cámara en los DOS ejes ────────────────────
     //
     // Solo giraban sobre su eje vertical: con la cámara inclinada la bomba
@@ -595,6 +611,7 @@ export function ajustarAlZoom(piezas, ojo, mPorPx, derecha = null, arriba = null
             p.scale.setScalar(escala);
             if (tipo === 'estructura') {
                 const b = p.userData.base;
+                const centro = grupoDe.get(p) ?? b;
                 p.position.set(centro.x + (b.x - centro.x) * escala, b.y, centro.z + (b.z - centro.z) * escala);
             }
         }
