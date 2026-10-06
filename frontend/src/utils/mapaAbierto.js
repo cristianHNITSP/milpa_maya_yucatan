@@ -15,9 +15,21 @@
 const abiertos = new Set();
 const oyentes = new Set();
 
+const oyentesDeCuales = new Set();
+
 function avisar() {
     const abierto = abiertos.size > 0;
     oyentes.forEach((cb) => cb(abierto));
+    oyentesDeCuales.forEach((cb) => cb(new Set(abiertos)));
+}
+
+// CUÁLES están abiertos (no solo si hay alguno): el mapa grande quiere saber
+// si se abrió el del detalle para soltarse en equipos justos de memoria
+// (ver `mantenerMapaOculto` en utils/capacidadDispositivo.js).
+export function onCambioMapasAbiertos(cb) {
+    oyentesDeCuales.add(cb);
+    cb(new Set(abiertos));
+    return () => oyentesDeCuales.delete(cb);
 }
 
 export function marcarMapaAbierto(id) {

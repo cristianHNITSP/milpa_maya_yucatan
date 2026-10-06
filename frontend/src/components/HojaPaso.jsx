@@ -11,11 +11,48 @@
  * Mide lo que mide su contenido (con tope) y deja el mapa a la vista y
  * tocable, sin velo: lo que se elige se ve aplicarse encima.
  */
+import { useLayoutEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { IonIcon, IonModal } from '@ionic/react';
 import { chevronUp } from 'ionicons/icons';
+import { animacionesActivas } from '../utils/movimiento';
 import Cabecera from './bits/Cabecera';
 import Boton from './bits/Boton';
 import './HojaPaso.css';
+
+// ── El alto de la hoja, sin saltos ──────────────────────────────────────
+// La hoja mide lo que su contenido, y el contenido cambia con lo que se
+// elige (sale "Así queda", se va un aviso, aparece una sección): la hoja
+// saltaba de tamaño de golpe y se leía como un parpadeo (reportado: "cambia
+// tan bruscamente de tamaño que me resulta incómodo"). Aquí se mide lo de
+// dentro y el alto va hacia la medida nueva con un resorte.
+function AltoSuave({ children }) {
+    const dentroRef = useRef(null);
+    // `n`: cuántas medidas van. La PRIMERA se fija sin animar: deja el alto
+    // escrito en píxeles; sin eso, al encoger el resorte arrancaba de "auto"
+    // —que ya era el alto nuevo— y la hoja saltaba igual (medido).
+    const [medida, setMedida] = useState({ alto: null, n: 0 });
+    useLayoutEffect(() => {
+        const el = dentroRef.current;
+        if (!el) return undefined;
+        const medir = () => setMedida((m) => (m.alto === el.offsetHeight ? m : { alto: el.offsetHeight, n: m.n + 1 }));
+        medir();
+        const ro = new ResizeObserver(medir);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    const animar = animacionesActivas();
+    return (
+        <motion.div
+            className="hoja-paso__alto"
+            initial={false}
+            animate={medida.alto == null ? undefined : { height: medida.alto }}
+            transition={animar && medida.n > 1 ? { type: 'spring', stiffness: 380, damping: 38 } : { duration: 0 }}
+        >
+            <div ref={dentroRef}>{children}</div>
+        </motion.div>
+    );
+}
 
 export function HojaPaso({ abierta, onCerrar, titulo, children }) {
     // Altura AUTOMÁTICA (el patrón de "auto height sheet" de Ionic: un solo
@@ -37,7 +74,7 @@ export function HojaPaso({ abierta, onCerrar, titulo, children }) {
             <div className="hoja-paso__pagina">
                 <Cabecera variante="hoja" titulo={titulo}
                     fin={<Boton variante="claro" onClick={onCerrar}>Listo</Boton>} />
-                <div className="hoja-paso__contenido">{children}</div>
+                <div className="hoja-paso__contenido"><AltoSuave>{children}</AltoSuave></div>
             </div>
         </IonModal>
     );

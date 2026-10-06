@@ -334,6 +334,13 @@ ion-modal.alta-parcela::part(handle):active {
     display: none;
 }
 
+/* Salvo en "Marca tu pozo": ahí el pozo puede quedar a 250 m del trazo y se
+   pidió acercar y alejar con botones, junto a la brújula (2026-10-06). */
+.alta-parcela--tactil:has(.cuadricula-pozo) .maplibregl-ctrl-zoom-in,
+.alta-parcela--tactil:has(.cuadricula-pozo) .maplibregl-ctrl-zoom-out {
+    display: block;
+}
+
 /* La fila de zonas del paso del pozo (Zona 1, Zona 2, Anexar, Quitar) en
    pantalla completa: flota encima de las herramientas del mapa, en una fila
    que se desliza de lado. */

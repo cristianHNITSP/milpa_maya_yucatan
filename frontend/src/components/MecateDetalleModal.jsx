@@ -22,6 +22,7 @@ import {
     buildOutline,
     trendingUpOutline,
     calculatorOutline,
+    arrowForward,
     saveOutline,
     checkmarkCircle,
     alertCircleOutline,
@@ -59,6 +60,7 @@ import {
 } from '../utils/preferenciasMapa';
 import { leerVista } from '../utils/vistaMapa';
 import { marcarMapaAbierto, marcarMapaCerrado } from '../utils/mapaAbierto';
+import { mantenerMapaOculto } from '../utils/capacidadDispositivo';
 import MetodoPorCultivoPanel from './MetodoPorCultivoPanel';
 import LeyendaRiego from './LeyendaRiego';
 import DiagramaRiego from './DiagramaRiego';
@@ -717,6 +719,18 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // La `key` del mapa: cambiarla lo vuelve a montar desde cero tras una
     // pérdida de contexto WebGL. Ver `onReintentar` en MapView.jsx.
     const [generacionMapa, setGeneracionMapa] = useState(0);
+    // ── En equipos justos de memoria, el mapa NO se queda vivo al cerrar ──
+    // Lo normal es dejarlo montado en pausa (`keepContentsMounted`) para que
+    // reabrir sea instantáneo. Sin RAM de sobra (`mantenerMapaOculto`) eran
+    // dos mapas vivos al volver al mapa grande, y en el iPhone eso costaba el
+    // lienzo: se suelta tras la animación de cierre y se rehace al abrir.
+    const [mapaSuelto, setMapaSuelto] = useState(false);
+    useEffect(() => {
+        if (isOpen || mantenerMapaOculto()) return undefined;
+        const t = setTimeout(() => setMapaSuelto(true), 600);
+        return () => clearTimeout(t);
+    }, [isOpen]);
+    if (isOpen && mapaSuelto) setMapaSuelto(false);
     // El mapa tarda lo que tarda el terreno; hasta entonces se dice.
     //
     // Se guarda PARA QUÉ apertura está listo, no un booleano suelto. Cada
@@ -952,6 +966,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         .filter((z) => z.numero !== 1)
         .reduce((suma, z) => suma + (Number(z.red_conduccion?.longitud_m) || 0), 0);
     const ayudaDetalle = (() => {
+        // Hasta saber si hay cálculo, nada: al abrir salía "Guarda los
+        // ajustes primero" y luego "Todo listo para calcular" de una parcela
+        // ya calculada, y al final lo cierto (reportado desde el mapa grande).
+        if (!calculo.listo) return { modo: null, clave: 'cargando', texto: null };
         if (hayQueCalcular && motivoSinCalcular) {
             return {
                 modo: 'trabado', titulo: 'Antes de calcular', clave: `falta-${motivoSinCalcular}`,
@@ -978,7 +996,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // Solo antes de calcular. Después, la bombilla flotaba encima de la
     // propuesta y tapaba cifras y rótulos (reportado con capturas), y el pie
     // ya dice qué sigue (guardar, documento).
-    const consejoDetalle = hayQueCalcular
+    const consejoDetalle = hayQueCalcular && calculo.listo
         ? 'Completa lo que pide «Antes de calcular» y toca «Calcular» abajo.'
         : null;
 
@@ -1654,7 +1672,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     alejarse hasta perder la parcela entre las vecinas —el
                     mismo criterio que ya usa PintorMecates. */}
                 <div className="modal-parcela__mapa">
-                    <MapView
+                    {!mapaSuelto && <MapView
                         // Mismo remonte que en MapPage: si el navegador se
                         // lleva el contexto WebGL, el botón del aviso vuelve a
                         // montar el mapa entero, con sus efectos, en vez de
@@ -1747,7 +1765,7 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         // no trabaja. Ver `keepContentsMounted` arriba.
                         enPausa={!isOpen}
                         style={{ position: 'absolute', inset: 0 }}
-                    />
+                    />}
 
                     {/* Mientras el mapa carga.
                         Sin esto se veía un rectángulo gris durante los
@@ -2869,9 +2887,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                         <p>{f.donde}</p>
                                         <Nota>{f.porque}</Nota>
                                         {ANCLA_DE[f.clave] && (
-                                            <Boton variante="claro" tam="sm" onClick={() => irAFaltante(f)}>
+                                            // Un ENLACE (subrayado, con flecha): como botón claro
+                                            // se leía como texto suelto (reportado).
+                                            <button type="button" className="enlace-ir" onClick={() => irAFaltante(f)}>
                                                 Ir ahí
-                                            </Boton>
+                                                <IonIcon icon={arrowForward} aria-hidden="true" />
+                                            </button>
                                         )}
                                     </Rotulo>
                                 </Renglon>
@@ -3110,7 +3131,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 explícito: "ese botón debe quedarse ahí, si abro el modal
                 debe salir la opción de claramente generar PDF sin tener que
                 estar moviéndome a otras secciones". */}
-            {(hayCambiosPendientes || hayQueCalcular
+            {/* `calculo.listo`: hasta saber si hay cálculo, sin pie. Salía
+                "Guardar los ajustes / Calcular" y un segundo después "Guardar
+                la propuesta" (medido abriendo desde el mapa grande). */}
+            {calculo.listo && (hayCambiosPendientes || hayQueCalcular
               || (hayPrecalculo && !guardado) || hayPropuestaGuardada) && (
                 <IonFooter className="modal-parcela__pie">
                     {isOpen && (

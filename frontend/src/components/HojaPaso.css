@@ -85,3 +85,29 @@ ion-modal.hoja-paso .ion-page {
     overscroll-behavior: contain;
     padding: 0 var(--ion-padding, 16px) calc(var(--ion-padding, 16px) + var(--ion-safe-area-bottom, 0px));
 }
+
+/* El alto animado (AltoSuave, HojaPaso.jsx): recorta lo que sobra mientras
+   se encoge. */
+.hoja-paso__alto {
+    overflow: hidden;
+}
+
+/* Lo que APARECE dentro de la hoja (una sección, un aviso, un renglón)
+   entra con un fundido corto, a la vez que la hoja crece: antes saltaba. */
+.hoja-paso__alto .seccion,
+.hoja-paso__alto .renglon,
+.hoja-paso__alto .renglon__texto > p {
+    animation: hoja-paso-entra 240ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes hoja-paso-entra {
+    from { opacity: 0; scale: 0.98; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hoja-paso__alto .seccion,
+    .hoja-paso__alto .renglon,
+    .hoja-paso__alto .renglon__texto > p {
+        animation: none;
+    }
+}

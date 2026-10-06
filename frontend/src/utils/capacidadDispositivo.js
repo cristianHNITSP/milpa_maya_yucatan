@@ -489,3 +489,25 @@ export const resumenCapacidad = () => (
     + `, caché teselas ${NIVELES_CACHE_TESELAS} niveles`
     + `${perdidasLienzo() ? `, lienzo perdido ${perdidasLienzo()}× en 3 días (dibujo ×${factorPerdidas()})` : ''}`
 );
+
+// ── ¿Se puede tener DOS mapas vivos a la vez? ─────────────────────────────
+//
+// Abrir el detalle de una parcela monta su propio mapa mientras el mapa
+// grande sigue vivo en su pestaña. En un iPhone eso le costaba el lienzo al
+// detalle: iOS se quedaba sin memoria y mataba el contexto WebGL (registrado
+// en producción, 2026-10-05: 172 565 árboles en memoria, 2 pérdidas en 3
+// días). Pedido: mantener vivo el mapa grande solo en equipos con RAM de
+// sobra; en los demás, soltarlo y rearmarlo al volver (tarda unos segundos).
+//
+//   · RAM informada (Chrome, Edge, Android): 8 GB o más — es el tope que el
+//     navegador informa, así que "8" quiere decir "8 o más".
+//   · Sin dato: un iPhone/iPad o cualquier teléfono NO (Safari no lo dice, e
+//     iOS es el que mata pestañas); una computadora (Safari o Firefox de
+//     escritorio) sí.
+//   · Si este equipo ya perdió el lienzo hace poco, no: es la prueba de que
+//     no le alcanza.
+export function mantenerMapaOculto() {
+    if (perdidasLienzo() > 0) return false;
+    if (MEMORIA_GB != null) return MEMORIA_GB >= 8;
+    return !ES_TELEFONO;
+}

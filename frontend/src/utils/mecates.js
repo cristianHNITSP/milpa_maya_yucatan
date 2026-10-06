@@ -139,16 +139,39 @@ export const mecatesDe = (areaM2) => areaM2 / MECATE_M2;
  * (`rectanguloDesdeCentro`), así que un medio mecate es tan válido como uno
  * entero — mismo concepto que ya usan los micromecates partidos a mano.
  */
+// Por GRUPOS, que es como se navegan (pastillas en TrazadoPanel.jsx): eran
+// nueve en una lista y faltaban las grandes (pedido: "más presets, varias
+// áreas"). 25 mecates = 1 ha (un mecate son 20 × 20 m).
+export const GRUPOS_TAMANO_PARCELA = [
+    { clave: 'chica', nombre: 'Chica' },
+    { clave: 'mediana', nombre: 'Mediana' },
+    { clave: 'grande', nombre: 'Grande' },
+    { clave: 'hectareas', nombre: 'Hectáreas' },
+];
 export const PRESETS_TAMANO_PARCELA = [
-    { mecates: 1, cols: 1, filas: 1 },
-    { mecates: 2, cols: 2, filas: 1 },
-    { mecates: 4, cols: 2, filas: 2 },
-    { mecates: 6, cols: 3, filas: 2 },
-    { mecates: 8, cols: 4, filas: 2 },
-    { mecates: 10, cols: 5, filas: 2 },
-    { mecates: 12, cols: 4, filas: 3 },
-    { mecates: 12.5, cols: 2.5, filas: 5 },
-    { mecates: 16, cols: 4, filas: 4 },
+    { grupo: 'chica', mecates: 1, cols: 1, filas: 1 },
+    { grupo: 'chica', mecates: 2, cols: 2, filas: 1 },
+    { grupo: 'chica', mecates: 3, cols: 3, filas: 1 },
+    { grupo: 'chica', mecates: 4, cols: 2, filas: 2 },
+    { grupo: 'chica', mecates: 6, cols: 3, filas: 2 },
+    { grupo: 'mediana', mecates: 8, cols: 4, filas: 2 },
+    { grupo: 'mediana', mecates: 9, cols: 3, filas: 3 },
+    { grupo: 'mediana', mecates: 10, cols: 5, filas: 2 },
+    { grupo: 'mediana', mecates: 12, cols: 4, filas: 3 },
+    { grupo: 'mediana', mecates: 12.5, cols: 2.5, filas: 5 },
+    { grupo: 'mediana', mecates: 16, cols: 4, filas: 4 },
+    { grupo: 'grande', mecates: 20, cols: 5, filas: 4 },
+    { grupo: 'grande', mecates: 24, cols: 6, filas: 4 },
+    { grupo: 'grande', mecates: 30, cols: 6, filas: 5 },
+    { grupo: 'grande', mecates: 36, cols: 6, filas: 6 },
+    { grupo: 'grande', mecates: 40, cols: 8, filas: 5 },
+    { grupo: 'grande', mecates: 48, cols: 8, filas: 6 },
+    { grupo: 'hectareas', mecates: 25, cols: 5, filas: 5 },
+    { grupo: 'hectareas', mecates: 37.5, cols: 7.5, filas: 5 },
+    { grupo: 'hectareas', mecates: 50, cols: 10, filas: 5 },
+    { grupo: 'hectareas', mecates: 75, cols: 10, filas: 7.5 },
+    { grupo: 'hectareas', mecates: 100, cols: 10, filas: 10 },
+    { grupo: 'hectareas', mecates: 125, cols: 12.5, filas: 10 },
 ];
 
 /**

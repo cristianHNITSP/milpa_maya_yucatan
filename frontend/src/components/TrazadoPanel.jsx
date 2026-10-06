@@ -9,8 +9,10 @@ import {
 } from 'ionicons/icons';
 import {
     areaPoligonoM2, textoMecates, textoArea, mecatesDe, MECATE_LADO_M, MAX_MECATES_PARCELA,
-    PRESETS_TAMANO_PARCELA,
+    PRESETS_TAMANO_PARCELA, GRUPOS_TAMANO_PARCELA,
 } from '../utils/mecates';
+import JellyRadio from './bits/JellyRadio';
+import { HojaPaso } from './HojaPaso';
 import './TrazadoPanel.css';
 
 // Panel del modo "marcar parcela": la medida en vivo y los tres controles del
@@ -82,6 +84,11 @@ const TrazadoPanel = ({
     sugerenciaUbicacion = null,
 }) => {
     const [presentActionSheet] = useIonActionSheet();
+    // "Tamaño": una hoja con los tamaños por grupo (pastillas) en vez de una
+    // lista de nueve (pedido: "navegación con jelly radios… más presets").
+    const [hojaTamano, setHojaTamano] = useState(false);
+    const [grupoTamano, setGrupoTamano] = useState(
+        () => PRESETS_TAMANO_PARCELA.find((p) => p === presetElegido)?.grupo ?? GRUPOS_TAMANO_PARCELA[0].clave);
     const area = vertices.length >= 3 && !invalido ? areaPoligonoM2(vertices) : 0;
     // Demasiado grande para ser una parcela (ver MAX_MECATES_PARCELA). Se trata
     // igual que el contorno cruzado: se avisa y NO se deja cerrar, en vez de
@@ -297,23 +304,58 @@ const TrazadoPanel = ({
                         variante="claro"
                         tam="sm"
                         icono={gridOutline}
-                        onClick={() => presentActionSheet({
-                            header: 'Tamaño de la parcela',
-                            buttons: [
-                                ...PRESETS_TAMANO_PARCELA.map((p) => ({
-                                    text: `${p.mecates} mecate${p.mecates === 1 ? '' : 's'} (${p.cols}×${p.filas})`,
-                                    handler: () => onElegirPreset?.(p),
-                                })),
-                                ...(presetElegido
-                                    ? [{ text: 'Trazar a mano', role: 'destructive', handler: () => onElegirPreset?.(null) }]
-                                    : []),
-                                { text: 'Cancelar', role: 'cancel' },
-                            ],
-                        })}
+                        onClick={() => setHojaTamano(true)}
                     >
                         Tamaño
                     </Boton>
                 )}
+                <HojaPaso abierta={hojaTamano} onCerrar={() => setHojaTamano(false)} titulo="Tamaño de la parcela">
+                    <div className="tamano-parcela">
+                        <JellyRadio
+                            etiqueta="Grupo de tamaños"
+                            barge={0}
+                            value={grupoTamano}
+                            onChange={setGrupoTamano}
+                            items={GRUPOS_TAMANO_PARCELA.map((g) => ({ value: g.clave, label: g.nombre }))}
+                        />
+                        <div className="tamano-parcela__rejilla" role="list">
+                            {PRESETS_TAMANO_PARCELA.filter((p) => p.grupo === grupoTamano).map((p) => {
+                                const elegido = presetElegido === p;
+                                const ha = (p.mecates * MECATE_LADO_M * MECATE_LADO_M) / 10000;
+                                return (
+                                    <button
+                                        key={`${p.cols}x${p.filas}`}
+                                        type="button"
+                                        role="listitem"
+                                        aria-pressed={elegido}
+                                        className={`tamano-parcela__opcion${elegido ? ' tamano-parcela__opcion--elegida' : ''}`}
+                                        onClick={() => { onElegirPreset?.(p); setHojaTamano(false); }}
+                                    >
+                                        {/* La forma, a escala: se ve si es larga o cuadrada. */}
+                                        <span className="tamano-parcela__caja" aria-hidden="true">
+                                        <span className="tamano-parcela__forma"
+                                              style={{
+                                                  width: `${p.cols * Math.min(48 / p.cols, 28 / p.filas)}px`,
+                                                  height: `${p.filas * Math.min(48 / p.cols, 28 / p.filas)}px`,
+                                              }} />
+                                        </span>
+                                        <strong>{`${p.mecates.toLocaleString('es-MX')} mecate${p.mecates === 1 ? '' : 's'}`}</strong>
+                                        <span className="tamano-parcela__medida">
+                                            {`${(p.cols * MECATE_LADO_M).toLocaleString('es-MX')} × ${(p.filas * MECATE_LADO_M).toLocaleString('es-MX')} m · `
+                                                + (ha >= 1 ? `${ha.toLocaleString('es-MX')} ha` : `${(ha * 10000).toLocaleString('es-MX')} m²`)}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <p className="tamano-parcela__nota">Elige uno y toca el mapa donde va el centro de tu parcela.</p>
+                        {presetElegido && (
+                            <Boton variante="claro" tam="sm" onClick={() => { onElegirPreset?.(null); setHojaTamano(false); }}>
+                                Mejor trazar a mano
+                            </Boton>
+                        )}
+                    </div>
+                </HojaPaso>
                 {/* Los de solo icono llevan su nombre en un Warm Tooltip
                     (bits/): al pasar el ratón, o con un toque largo en el
                     teléfono. Ocultos —no grises— cuando no aplican: un botón

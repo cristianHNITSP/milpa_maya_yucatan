@@ -370,7 +370,13 @@ const aplicarCalidad = (map, calidad) => {
     // Con la capa de Cielo encendida (utils/cieloCapa.js) la bóveda la pinta
     // su propio lienzo DETRÁS del mapa, y el cielo de MapLibre la taparía.
     if (map.__cieloPropio) {
-        map.setSky(null);
+        // Transparente y no `null`: esta versión de MapLibre valida el `null`
+        // y lo rechaza ("sky: object expected, null found"), aunque por
+        // dentro lo convierte justo en esto.
+        map.setSky({
+            'sky-color': 'transparent', 'horizon-color': 'transparent', 'fog-color': 'transparent',
+            'fog-ground-blend': 1, 'atmosphere-blend': 0,
+        });
     } else map.setSky({
         'sky-color': c.sky,
         'horizon-color': c.horizon,

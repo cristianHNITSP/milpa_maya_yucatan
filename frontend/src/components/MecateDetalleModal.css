@@ -235,7 +235,10 @@ button.chip-mapa:disabled {
 .modal-parcela__barra {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 12px;
+    /* Entre filas: cada fila de pastillas entra 4 px arriba y abajo (margen
+       negativo de abajo) y la elegida se hincha ~5 px; con 4 px de hueco,
+       en un teléfono "Zona 1" y "Optimista" se montaban (reportado). */
+    gap: 16px 12px;
     /* Con aire abajo: la sección que viene después empieza pegada a las
        pastillas si la barra no lo pone (`.seccion` no trae margen arriba,
        a propósito — reportado con el HTML de "Propuesta de
@@ -644,4 +647,31 @@ ion-toolbar:has(.modal-parcela__documento) {
    real (`--ayuda-alto`): en escritorio el aviso tapaba lo último. */
 .modal-parcela ion-content {
     --padding-bottom: calc(1rem + var(--ayuda-alto, 0px));
+}
+
+/* "Ir ahí" de cada pendiente de «Antes de calcular»: un enlace, igual que el
+   de la tarjeta de ayuda (AyudaPaso.css, `.ayuda-paso__enlace`). */
+.enlace-ir {
+    /* En su propia línea, bajo el porqué (en línea quedaba pegado al punto). */
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 4px 0;
+    border: 0;
+    background: none;
+    color: var(--ion-color-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.enlace-ir:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
 }

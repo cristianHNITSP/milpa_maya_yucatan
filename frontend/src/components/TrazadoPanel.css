@@ -264,3 +264,91 @@
 body.asistente-abierto .trazado-panel {
     visibility: hidden;
 }
+
+/* ── "Tamaño de la parcela": grupos en pastillas y una rejilla de tamaños ── */
+.tamano-parcela {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    /* Los lados ya los pone la hoja (HojaPaso.css). */
+    padding: 4px 0 0;
+}
+
+/* Las pastillas, en la línea de las tarjetas: su relleno (para el rebote)
+   sale hacia fuera, como en la barra del detalle. */
+.tamano-parcela .jelly-radio {
+    margin: 0 calc(-1 * var(--jr-pad-x, 12px));
+    max-width: calc(100% + 2 * var(--jr-pad-x, 12px));
+}
+
+.tamano-parcela__rejilla {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 8px;
+}
+
+.tamano-parcela__opcion {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    cursor: pointer;
+    transition: scale 0.15s ease;
+}
+
+.tamano-parcela__opcion:active {
+    scale: 0.97;
+}
+
+.tamano-parcela__opcion--elegida {
+    background: var(--tint-primary);
+    border-color: transparent;
+    color: var(--tint-primary-fg);
+}
+
+.tamano-parcela__opcion:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+}
+
+/* La forma de la parcela a escala, dentro de una caja fija. */
+.tamano-parcela__caja {
+    /* Una caja fija de 48 × 28 px: todas las tarjetas igual de altas, y la
+       forma a escala, dentro. */
+    display: flex;
+    align-items: center;
+    width: 48px;
+    height: 28px;
+}
+
+.tamano-parcela__forma {
+    display: block;
+    box-sizing: border-box;
+    border: 1.5px solid currentColor;
+    border-radius: 3px;
+    background: var(--tint-success);
+    opacity: 0.85;
+}
+
+.tamano-parcela__medida {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.tamano-parcela__opcion--elegida .tamano-parcela__medida {
+    color: inherit;
+}
+
+.tamano-parcela__nota {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}

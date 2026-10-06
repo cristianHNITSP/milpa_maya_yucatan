@@ -34,6 +34,11 @@ export default function useCalculoParcela({ parcela, isOpen, escenario }) {
     const [zonaPedida, setZonaPedida] = useState(null);
     const [detalles, setDetalles] = useState({});
     const [recarga, setRecarga] = useState(0);
+    // De qué pregunta es el `resumen` que hay: hasta que llega el de ESTA,
+    // no se sabe si hay cálculo, y el detalle no debe afirmar nada ("todo
+    // listo para calcular" de una parcela ya calculada, reportado).
+    const claveCarga = `${parcelaId}|${proyectoId}|${guardadoEn}|${obsoleta}|${entradasEn}|${recarga}`;
+    const [cargadoPara, setCargadoPara] = useState(null);
 
     // ── Qué hay que enseñar al abrir ────────────────────────────────────
     //
@@ -69,8 +74,10 @@ export default function useCalculoParcela({ parcela, isOpen, escenario }) {
             const utilGuardado = obsoleta ? null : guardado;
             setResumen(manda ? pre : (utilGuardado ?? pre ?? null));
             setCargando(false);
+            setCargadoPara(claveCarga);
         });
         return () => { vivo = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `claveCarga` resume estas
     }, [isOpen, parcelaId, proyectoId, guardadoEn, obsoleta, entradasEn, recarga]);
 
     const zonaVista = zonaValida(resumen, zonaPedida);
@@ -154,6 +161,8 @@ export default function useCalculoParcela({ parcela, isOpen, escenario }) {
         resumen,
         origen: resumen?.origen ?? null,
         cargando,
+        // Ya se sabe qué hay (cálculo o nada) para lo que se está mirando.
+        listo: cargadoPara === claveCarga,
         calculando,
         error,
         zonas: resumen?.zonas ?? [],
@@ -166,6 +175,6 @@ export default function useCalculoParcela({ parcela, isOpen, escenario }) {
         recargar,
         descartar,
         reintentarDetalle,
-    }), [resumen, cargando, calculando, error, zonaVista, zona, escenarioZona, detalle,
+    }), [resumen, cargando, cargadoPara, claveCarga, calculando, error, zonaVista, zona, escenarioZona, detalle,
         calcular, recargar, descartar, reintentarDetalle]);
 }

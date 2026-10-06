@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline, navigateOutline, sparklesOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import { HojaPaso, BarraHoja } from './HojaPaso';
 import AyudaPaso from './AyudaPaso';
@@ -63,6 +63,12 @@ import { avisoOk, avisoInfo } from '../utils/avisos';
 // de CuadriculaPozo — el mismo mecanismo que provocó el bucle infinito de
 // "Maximum update depth exceeded" (ver `cambiarRedActiva`, más abajo).
 const VACIO = [];
+
+// Cada rumbo en su casilla de la brújula de 3 × 3 [columna, fila], N arriba.
+const POSICION_RUMBO = {
+    0: [2, 1], 45: [3, 1], 90: [3, 2], 135: [3, 3],
+    180: [2, 3], 225: [1, 3], 270: [1, 2], 315: [1, 1],
+};
 
 const PASOS = [
     { n: 1, titulo: 'Lo que marcaste' },
@@ -1369,23 +1375,28 @@ const NuevaParcelaModal = ({
             <Rotulo className="ion-text-wrap">
                 Hacia qué lado
                 <Nota className="prefs-hint">
-                    {porDistancia && !porDistancia.rumbo
-                        ? `Si no eliges, va del lado más cerca de lo que siembras (aquí, al ${nombreRumbo(porDistancia.elegido)}).`
-                        : 'Si no eliges, va del lado más cerca de lo que siembras.'}
+                    {/* El encuadre deja el norte ARRIBA (CuadriculaPozo,
+                        `encuadrarPozo`): la brújula y el mapa coinciden. */}
+                    {metrosElegidos == null
+                        ? 'Primero elige qué tan lejos.'
+                        : porDistancia && !porDistancia.rumbo
+                            ? `Norte arriba, como en el mapa. Al centro, el lado más cerca de lo que siembras (aquí, al ${nombreRumbo(porDistancia.elegido)}).`
+                            : `Norte arriba, como en el mapa.${porDistancia?.rumbo ? ` Ahora: al ${nombreRumbo(porDistancia.rumbo)}.` : ''} Al centro, el lado más cerca de lo que siembras.`}
                 </Nota>
             </Rotulo>
-            <GlideSelect
-                slot="end"
-                aria-label="Hacia qué lado está el pozo"
-                value={rumboElegido}
-                disabled={metrosElegidos == null}
-                onIonChange={(e) => ponerPozoADistancia(metrosElegidos, e.detail.value || null)}
-            >
-                <Opcion value="">El mejor lado</Opcion>
+            {/* La misma brújula de 3 × 3 que la orientación del equipo
+                (CuadriculaPozo.jsx, `brujula`): cada rumbo en su sitio, con
+                N arriba. Antes era una lista ("Norte", "Oeste"…) sin nada que
+                dijera dónde queda el norte (reportado). */}
+            <div slot="end" className="cuadricula-pozo__brujula" role="radiogroup" aria-label="Hacia qué lado está el pozo">
+                <Boton tam="sm" icono={sparklesOutline} variante={!rumboElegido ? 'principal' : 'secundario'} aria-pressed={!rumboElegido} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={metrosElegidos == null} aria-label="El mejor lado" title="El mejor lado" onClick={() => ponerPozoADistancia(metrosElegidos, null)} />
                 {RUMBOS_POZO.map((r) => (
-                    <Opcion key={r.clave} value={r.clave}>{r.nombre}</Opcion>
+                    <Boton tam="sm" key={r.clave} variante={rumboElegido === r.clave ? 'principal' : 'secundario'} aria-pressed={rumboElegido === r.clave} className="cuadricula-pozo__rumbo" style={{ gridColumn: POSICION_RUMBO[r.grados][0], gridRow: POSICION_RUMBO[r.grados][1] }} disabled={metrosElegidos == null} aria-label={r.nombre} title={r.nombre} onClick={() => ponerPozoADistancia(metrosElegidos, r.clave)}>
+                        {/* `navigateOutline` apunta al noreste de fábrica: −45°. */}
+                        <IonIcon slot="icon-only" icon={navigateOutline} style={{ transform: `rotate(${r.grados - 45}deg)` }} />
+                    </Boton>
                 ))}
-            </GlideSelect>
+            </div>
         </Renglon>
     </Seccion>
     );
@@ -1424,9 +1435,9 @@ const NuevaParcelaModal = ({
         : paso === 4 ? (zonaSinPozo && zonaActiva !== zonaSinPozo.numero && puntoEquipoActivo
             ? { texto: `A la Zona ${zonaSinPozo.numero} le falta su pozo: tócala arriba de «Otra zona» y márcalo, o quítala si no la necesitas.`, llama: null }
             : porDistancia
-            ? { texto: `Tu pozo quedó a ${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}, con su tubería dibujada. Si sabes dónde está de verdad, arrástralo hasta ahí; si no, toca Continuar.`, llama: 'seguir' }
+            ? { texto: `Tu pozo quedó a ${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}, con su tubería dibujada. Si sabes dónde está de verdad, arrástralo hasta ahí. En ⋯ (arriba a la derecha) ves cuánta tubería lleva y si hay algún aviso. Si todo bien, toca Continuar.`, llama: 'seguir' }
             : puntoEquipoActivo
-            ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo (si no, va en la mejor posición), o toca Continuar.', llama: 'seguir' }
+            ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo (si no, va en la mejor posición). En ⋯ (arriba a la derecha) ves cuánta tubería lleva y si hay algún aviso. Si todo bien, toca Continuar.', llama: 'seguir' }
             : { texto: 'Falta tu pozo (obligatorio): toca el mapa donde está. Si no sabes, abre «¿No sabes dónde marcarlo?», elige qué tan lejos y hacia qué lado, y lo ponemos ahí.', llama: 'barra' })
         : (puedeSeguir
             ? { texto: `Todo listo. Toca ${esInvitado ? 'Terminar' : 'Guardar'} para quedarte con tu parcela.`, llama: 'seguir' }
@@ -1438,11 +1449,15 @@ const NuevaParcelaModal = ({
     // dice y ofrece seguir (pedido: "lo llenas todo y no te dice ya
     // terminaste, que debes seguir"). Se ajusta en el render, no en un
     // efecto: es un estado derivado del cambio.
-    const [vistoSeguir, setVistoSeguir] = useState({ paso, puede: puedeSeguir });
+    const [vistoSeguir, setVistoSeguir] = useState({ paso, puede: puedeSeguir, abierto: isOpen });
     const [listoDe, setListoDe] = useState(null);
-    if (vistoSeguir.paso !== paso || vistoSeguir.puede !== puedeSeguir) {
-        setListoDe(vistoSeguir.paso === paso && !vistoSeguir.puede && puedeSeguir ? paso : null);
-        setVistoSeguir({ paso, puede: puedeSeguir });
+    // Solo lo que COMPLETA el usuario con el asistente ya abierto. El paso 1
+    // es revisar (no hay nada que completar): su "listo" salía al abrir, en
+    // cuanto llegaba el trazo (reportado).
+    if (vistoSeguir.paso !== paso || vistoSeguir.puede !== puedeSeguir || vistoSeguir.abierto !== isOpen) {
+        setListoDe(isOpen && vistoSeguir.abierto && paso > 1 && vistoSeguir.paso === paso
+            && !vistoSeguir.puede && puedeSeguir ? paso : null);
+        setVistoSeguir({ paso, puede: puedeSeguir, abierto: isOpen });
     }
     const siguientePaso = PASOS[paso]?.titulo?.toLowerCase();
     const recienListo = listoDe === paso && puedeSeguir;
@@ -2101,21 +2116,17 @@ const NuevaParcelaModal = ({
                                 data-chispa
                             >
                                 {esUltimo && guardando ? textoTrabajando
-                                    : isTouch && !puedeSeguir ? motivoCorto : textoBoton}
+                                    : !puedeSeguir ? motivoCorto : textoBoton}
                             </Boton>
                         </div>
                         {/* En táctil el motivo va dentro del botón: el pie
                             mide siempre lo mismo y nada salta encima del
                             mapa (reportado: "conforme salen cosas, se
                             mueven"). */}
-                        {!isTouch && !puedeSeguir && (
-                            <Nota
-                                className="ion-margin-horizontal alta-parcela__motivo"
-                                style={{ display: 'block', fontSize: '0.75rem', paddingBottom: '0.4rem' }}
-                            >
-                                {motivoBloqueo}
-                            </Nota>
-                        )}
+                        {/* También en escritorio, el motivo va DENTRO del botón:
+                            el renglón de abajo cambiaba el alto del pie y lo
+                            descuadraba (reportado con captura). La ayuda ya
+                            dice el detalle. */}
                     </IonToolbar>
                 </IonFooter>
             )}

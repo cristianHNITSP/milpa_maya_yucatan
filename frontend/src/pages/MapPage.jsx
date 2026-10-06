@@ -67,7 +67,8 @@ import {
     preferenciasMapa, guardarPreferenciaMapa, onCambioPreferenciasMapa,
     doselEfectivo,
 } from '../utils/preferenciasMapa';
-import { marcarMapaAbierto, marcarMapaCerrado } from '../utils/mapaAbierto';
+import { marcarMapaAbierto, marcarMapaCerrado, onCambioMapasAbiertos } from '../utils/mapaAbierto';
+import { mantenerMapaOculto } from '../utils/capacidadDispositivo';
 
 // Avisos de punto inválido: icono grande + texto corto sin jerga técnica
 // (nada de "elevación ≤ 0 m") — pensado para alfabetización baja, el icono
@@ -276,8 +277,10 @@ const MapPage = () => {
     // pestaña, entrando y saliendo — ver `mecate-detalle` en
     // MecateDetalleModal.jsx, que por depender de `isOpen` (un toggle de
     // verdad, no un montaje) nunca tuvo este problema.
-    useIonViewWillEnter(() => marcarMapaAbierto('map-page'));
-    useIonViewWillLeave(() => marcarMapaCerrado('map-page'));
+    // Si esta pestaña está a la vista (ver `mapaSoltado`, más abajo).
+    const [enVista, setEnVista] = useState(true);
+    useIonViewWillEnter(() => { marcarMapaAbierto('map-page'); setEnVista(true); });
+    useIonViewWillLeave(() => { marcarMapaCerrado('map-page'); setEnVista(false); });
     // Y también al MONTAR, ANTES de pintar: `ionViewWillEnter` llega después
     // del primer render, y para entonces MapView ya arrancó y pudo emitir un
     // aviso — que nacía con el contexto de "fuera del mapa" y salía arriba.
@@ -296,6 +299,19 @@ const MapPage = () => {
     // ponen efectos que ya corrieron y no volverían a correr sobre un mapa
     // rehecho por dentro. Ver `onReintentar` en MapView.jsx.
     const [generacionMapa, setGeneracionMapa] = useState(0);
+    // ── Soltar el mapa en equipos justos de memoria ─────────────────────
+    //
+    // Con esta pestaña OCULTA y el detalle de una parcela abierto (que monta
+    // su propio mapa), en un equipo sin RAM de sobra el mapa grande se
+    // desmonta: dos mapas vivos le costaban el lienzo al detalle en el
+    // iPhone (ver `mantenerMapaOculto`). Al volver a esta pestaña se monta de
+    // nuevo, como tras una pérdida de contexto (`generacionMapa`). Estado
+    // derivado en el render, sin efectos que encadenen renders.
+    const [detalleConMapa, setDetalleConMapa] = useState(false);
+    useEffect(() => onCambioMapasAbiertos((s) => setDetalleConMapa(s.has('mecate-detalle'))), []);
+    const [mapaSoltado, setMapaSoltado] = useState(false);
+    if (!mapaSoltado && !enVista && detalleConMapa && !mantenerMapaOculto()) setMapaSoltado(true);
+    if (mapaSoltado && enVista) setMapaSoltado(false);
     // Marcador del punto elegido, gestionado por MapView (se borra con null).
     const [marker, setMarker] = useState(null);
     // Qué aviso mostrar (clave de AVISOS) o null si no hay ninguno abierto.
@@ -1388,6 +1404,13 @@ const MapPage = () => {
         });
     };
     useEffect(() => () => cancelAnimationFrame(devolucionPendienteRef.current), []);
+    // Mapa soltado (ver `mapaSoltado`): nadie debe hablarle a un mapa ya
+    // destruido. Al volver a montarse, `handleReady` lo pone otra vez.
+    useEffect(() => {
+        if (!mapaSoltado) return;
+        mapaRef.current = null;
+        Promise.resolve().then(() => setMapaListo(null));
+    }, [mapaSoltado]);
 
     const handleReady = (map) => {
         mapaRef.current = map;
@@ -2595,7 +2618,7 @@ const MapPage = () => {
                   · el botón del campo de municipio en Mi perfil.
 
                 Ninguno interrumpe y ninguno se gasta. */}
-            <MapView
+            {!mapaSoltado && <MapView
                 key={generacionMapa}
                 onReintentar={() => {
                     setGeneracionMapa((n) => n + 1);
@@ -2740,7 +2763,7 @@ const MapPage = () => {
                 mostrarRejillaEnGesto={arrastrandoTrazo && ajustandoRejilla}
                 celdaResaltada={destinoPintor ? (capasPintor?.celdaResaltada ?? null) : null}
                 edificiosTenues={destinoPintor ? (capasPintor?.edificiosTenues ?? false) : false}
-            />
+            />}
 
             {/* Los chips y el panel de trazado ocupan la MISMA franja
                 inferior, así que se excluyen: en modo dibujo manda el panel. */}

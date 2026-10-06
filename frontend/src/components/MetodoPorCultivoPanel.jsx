@@ -79,7 +79,11 @@ const MetodoPorCultivoPanel = forwardRef(({
     const [abierto, setAbierto] = useState(false);
     const [metodosRiego, setMetodosRiego] = useState(
         () => obtenerCatalogos().metodosRiego);
-    const [porCultivo, setPorCultivo] = useState({});
+    // Nace con lo guardado (ver RiegoMedidoPanel.jsx: vacío parecía un cambio).
+    const [porCultivo, setPorCultivo] = useState(() => Object.fromEntries(
+        Object.entries(parcela?.overrides_cultivo ?? {})
+            .filter(([, o]) => o?.metodo_riego_id != null)
+            .map(([id, o]) => [id, o.metodo_riego_id])));
     const [guardando, setGuardando] = useState(false);
 
     useEffect(() => onCambioCatalogos(({ metodosRiego: lista }) => {

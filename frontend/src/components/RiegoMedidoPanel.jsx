@@ -78,13 +78,19 @@ const RiegoMedidoPanel = forwardRef(({
     // Abierto a la fuerza: el ajuste está asentado pero el usuario ha pedido
     // cambiarlo y lo ha confirmado. Ver components/AjusteAsentado.jsx.
     const [abierto, setAbierto] = useState(false);
-    const [separacion, setSeparacion] = useState('');
-    const [ancho, setAncho] = useState('');
-    const [textura, setTextura] = useState(null);
+    // Todo nace YA con lo de la parcela (no vacío hasta el efecto de abajo):
+    // un primer render con el formulario vacío contra lo guardado se leía
+    // como "cambios sin guardar", y el detalle decía "Guarda los ajustes
+    // primero" o "Elegiste «Intermedio», falta guardarlo" sin haber tocado
+    // nada (reportado al abrir desde el mapa grande).
+    const [separacion, setSeparacion] = useState(() => parcela?.separacion_cintas_m ?? '');
+    const [ancho, setAncho] = useState(() => parcela?.ancho_mojado_m ?? '');
+    const [textura, setTextura] = useState(() => parcela?.textura_suelo_id ?? null);
     const [texturas, setTexturas] = useState([]);
-    const [separacionPreset, setSeparacionPreset] = useState(null);
+    const [separacionPreset, setSeparacionPreset] = useState(() => parcela?.separacion_preset_id ?? null);
     const [separacionesDisponibles, setSeparacionesDisponibles] = useState([]);
-    const [midiendo, setMidiendo] = useState(false);
+    const [midiendo, setMidiendo] = useState(
+        () => parcela?.separacion_cintas_m != null || parcela?.ancho_mojado_m != null);
     const [guardando, setGuardando] = useState(false);
     // ── Lo que de verdad está guardado, según este panel ────────────────
     //

@@ -18,22 +18,71 @@
     bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem + var(--ayuda-elevar, 0px));
 }
 
-.ayuda-paso > * {
+/* Solo la TARJETA atrapa el toque, y con `clip-path` solo lo que queda a
+   la vista (la bombilla, minimizada). La envoltura de la sombra mide la
+   tarjeta entera aunque esté recortada: si atrapaba el toque, ese hueco
+   invisible se comía los gestos del mapa (reportado: "en el paso 4 ya no me
+   deja mover la cámara"). */
+.ayuda-paso__tarjeta {
     pointer-events: auto;
 }
 
+/* La sombra va en la envoltura: la tarjeta se RECORTA (clip-path) para
+   minimizarse y el recorte se comería su propia sombra (como .pista-sombra). */
+.ayuda-paso__sombra {
+    display: flex;
+    width: min(100%, 26rem);
+    filter: drop-shadow(0 4px 12px color-mix(in srgb, black 16%, transparent));
+}
+
 .ayuda-paso__tarjeta {
+    position: relative;
     display: grid;
     grid-template-columns: auto 1fr auto;
     gap: 10px;
     align-items: start;
-    width: min(100%, 26rem);
+    width: 100%;
     padding: 12px 10px 12px 12px;
     border-radius: var(--radius-lg);
     background: var(--surface-raised);
     border: 1px solid var(--border-light);
-    box-shadow: var(--shadow-md, var(--shadow-sm));
     transform-origin: bottom left;
+    /* Abierta, entera; minimizada, recortada al cuadro de la bombilla (abajo
+       a la izquierda) — y se REVELA desde ahí, como la pista de arriba
+       (PistaFlotante.css). El recorte también apaga el toque fuera de él. */
+    clip-path: inset(0 0 0 0 round var(--radius-lg));
+    transition: clip-path 380ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ayuda-paso__tarjeta:not(.ayuda-paso__tarjeta--abierta) {
+    clip-path: inset(calc(100% - 2.5rem) calc(100% - 2.5rem) 0 0 round 1.25rem);
+    transition-duration: 300ms;
+}
+
+/* Lo de dentro se funde al recortarse y aparece tras empezar a abrirse. */
+.ayuda-paso__icono,
+.ayuda-paso__cuerpo,
+.ayuda-paso__cerrar {
+    transition: opacity 220ms ease 120ms;
+}
+
+.ayuda-paso__tarjeta:not(.ayuda-paso__tarjeta--abierta) :is(.ayuda-paso__icono, .ayuda-paso__cuerpo, .ayuda-paso__cerrar) {
+    opacity: 0;
+    transition: opacity 140ms ease;
+}
+
+.ayuda-paso__cuerpo {
+    animation: ayuda-paso-texto 220ms ease;
+}
+
+@keyframes ayuda-paso-texto {
+    from { opacity: 0; }
+}
+
+.ayuda-paso__tarjeta--quieta,
+.ayuda-paso__tarjeta--quieta * {
+    transition: none !important;
+    animation: none !important;
 }
 
 .ayuda-paso__tarjeta--listo {
@@ -103,6 +152,12 @@
 }
 
 .ayuda-paso__bombilla {
+    /* Encima de la esquina que queda al recortar la tarjeta. */
+    position: absolute;
+    left: -1px;
+    bottom: -1px;
+    opacity: 1;
+    transition: opacity 160ms ease;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -115,6 +170,11 @@
     font-size: 1.25rem;
     box-shadow: var(--shadow-sm);
     cursor: pointer;
+}
+
+.ayuda-paso__tarjeta--abierta .ayuda-paso__bombilla {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .ayuda-paso__cerrar:focus-visible,
@@ -136,10 +196,28 @@
     width: min(24rem, calc(100vw - 2.5rem));
 }
 
-.ayuda-paso--toast .ayuda-paso__tarjeta {
+/* Hasta que su sitio está medido (AyudaPaso.jsx), no se ve. */
+.ayuda-paso--toast:not(.ayuda-paso--colocada) {
+    visibility: hidden;
+}
+
+.ayuda-paso--toast .ayuda-paso__sombra {
     width: 100%;
+}
+
+.ayuda-paso--toast .ayuda-paso__tarjeta {
     transform-origin: bottom right;
-    box-shadow: var(--shadow-lg), var(--shadow-sm);
+}
+
+/* El aviso vive en la esquina de la DERECHA: se recorta a la de abajo a la
+   derecha, donde queda su bombilla. */
+.ayuda-paso--toast .ayuda-paso__tarjeta:not(.ayuda-paso__tarjeta--abierta) {
+    clip-path: inset(calc(100% - 2.5rem) 0 0 calc(100% - 2.5rem) round 1.25rem);
+}
+
+.ayuda-paso--toast .ayuda-paso__bombilla {
+    left: auto;
+    right: -1px;
 }
 
 .ayuda-paso__como {
@@ -148,8 +226,9 @@
     color: var(--text-muted);
 }
 
-/* En el teléfono se arrastra hacia abajo para cerrarla. */
-.ayuda-paso:not(.ayuda-paso--toast) .ayuda-paso__tarjeta {
+/* En el teléfono se arrastra hacia abajo para cerrarla (solo abierta:
+   minimizada, la bombilla no debe quitarle gestos a nada). */
+.ayuda-paso:not(.ayuda-paso--toast) .ayuda-paso__tarjeta--abierta {
     touch-action: none;
 }
 
@@ -173,4 +252,24 @@
    (reportado con captura). */
 ion-modal:has(.cuadricula-pozo--completa:not(.cuadricula-pozo--sin-regla)) .ayuda-paso:not(.ayuda-paso--toast) {
     left: 44px;
+}
+
+/* Y a la derecha deja libre la columna de controles del mapa (acercar,
+   alejar, brújula), que queda a su altura. */
+ion-modal:has(.cuadricula-pozo--completa) .ayuda-paso:not(.ayuda-paso--toast) {
+    right: calc(0.75rem + var(--boton-mapa, 36px) + 0.5rem);
+}
+
+/* Y se desliza a la vez que la regla se funde, como la fila de estado. */
+.ayuda-paso:not(.ayuda-paso--toast) {
+    transition: left 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ayuda-paso,
+    .ayuda-paso__tarjeta,
+    .ayuda-paso__tarjeta * {
+        transition: none !important;
+        animation: none !important;
+    }
 }

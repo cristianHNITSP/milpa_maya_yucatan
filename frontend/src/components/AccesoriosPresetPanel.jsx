@@ -48,11 +48,15 @@ const TIPOS_ACCESORIO = [
 
 const AccesoriosPresetPanel = forwardRef(({ parcela, onGuardado, conPie = false }, ref) => {
     const [presets, setPresets] = useState([]);
-    const [preset, setPreset] = useState(null);
-    const [manual, setManual] = useState(false);
+    // Nacen con lo de la parcela: vacíos, el primer render parecía un
+    // cambio sin guardar (ver RiegoMedidoPanel.jsx).
+    const [preset, setPreset] = useState(() => parcela?.accesorios_preset_id ?? null);
+    const [manual, setManual] = useState(
+        () => Boolean(parcela?.accesorios && Object.keys(parcela.accesorios).length > 0));
     // {clave: '3'} como texto, igual que el resto de los formularios de
     // este archivo: se compara como cadena y se manda como número.
-    const [cantidades, setCantidades] = useState({});
+    const [cantidades, setCantidades] = useState(() => Object.fromEntries(
+        Object.entries(parcela?.accesorios ?? {}).map(([k, v]) => [k, String(v)])));
     const [guardando, setGuardando] = useState(false);
     // De qué parcela son los valores del formulario, y si hay algo sin
     // guardar. Refs porque solo se leen dentro del efecto de abajo: como

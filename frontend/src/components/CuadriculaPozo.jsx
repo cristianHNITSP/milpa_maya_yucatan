@@ -429,10 +429,16 @@ const CuadriculaPozo = ({
         const modal = mapa.getContainer().closest('ion-modal');
         const tapan = [...(modal?.querySelectorAll('.alta-parcela__abajo, ion-footer, .ayuda-paso > *') ?? [])]
             .map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0 && r.top < lienzo.bottom);
+        // A los lados, la regla (izquierda), la columna de controles
+        // (derecha) y el rótulo "Aquí tu pozo y tu bomba", que se sale del
+        // punto: con 40 px quedaban comidos por la regla.
+        pad.left = Math.max(pad.left, 120);
+        pad.right = Math.max(pad.right, 72);
         if (tapan.length) pad.bottom = Math.max(pad.bottom, Math.ceil(lienzo.bottom - Math.min(...tapan.map((r) => r.top))) + 24);
-        const cam = mapa.cameraForBounds(caja, { padding: pad });
+        const cam = mapa.cameraForBounds(caja, { padding: pad, bearing: 0 });
         if (cam?.zoom != null && cam.zoom < mapa.getMinZoom()) mapa.setMinZoom(Math.max(9, cam.zoom - 0.5));
-        mapa.fitBounds(caja, { padding: pad, duration: animacionesActivas() ? 450 : 0 });
+        // Norte ARRIBA: el lado se eligió en una brújula con N arriba.
+        mapa.fitBounds(caja, { padding: pad, bearing: 0, duration: animacionesActivas() ? 450 : 0 });
         // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al poner el pozo por distancia
     }, [encuadrarPozo]);
 
@@ -1158,9 +1164,15 @@ const CuadriculaPozo = ({
             // recorta el lienzo al interior del marco: lo que cruza el
             // borde se corta limpio contra la regla, que queda siempre
             // encima y legible.
+            // El marco sigue a la regla: con ella oculta (cámara inclinada) el
+            // recorte se abre con su mismo fundido, y los rótulos de la orilla
+            // ya no se cortan contra una regla que no está (reportado: "las
+            // etiquetas aún toman en cuenta como si existiera la regla").
+            const izq = (x0 + GRUESO + 1) * fundido.v;
+            const arr = y0 + (GRUESO + 1) * fundido.v;
             ctx.save();
             ctx.beginPath();
-            ctx.rect(x0 + GRUESO + 1, y0 + GRUESO + 1, anchoCss - x0 - GRUESO - 1, altoCss - y0 - GRUESO - 1);
+            ctx.rect(izq, arr, anchoCss - izq, altoCss - arr);
             ctx.clip();
 
             // ── Cuadritos a escala por donde puede ir la tubería ────────
@@ -1689,13 +1701,24 @@ const CuadriculaPozo = ({
     // La brújula del equipo (3 × 3, cada rumbo en su sitio, "Automático" al
     // centro): en la guía de escritorio y en el menú que sale al sostener el
     // pozo o su recuadro rojo (pedido: "el cuadrado que teníamos antes").
+    // Lo que dice el menú del equipo, según cómo está ahora (reportado: "los
+    // mensajes no se adecuan; si ves que los paneles apuntan a un lugar que
+    // no quieres, que diga que puedes cambiarlo").
+    const nombreRumboDe = (grados) => ORIENTACIONES[Math.round((((grados % 360) + 360) % 360) / 45) % 8].etiqueta.toLowerCase();
+    const textoEquipo = () => {
+        if (!puntoEquipo || !Array.isArray(vertices) || vertices.length < 3) return 'Marca primero el pozo.';
+        const [ux, uy] = direccionEquipo(vertices, puntoEquipo, orientacionEquipo);
+        const hacia = nombreRumboDe((Math.atan2(ux, uy) * 180) / Math.PI);
+        // Corto: el menú sale junto al dedo (pedido: "más compacto").
+        return `Paneles al ${hacia}${orientacionEquipo == null ? ' (automático)' : ''}. ¿No te convence? Toca otra flecha; el centro es automático.`;
+    };
     const brujula = (alElegir = null) => (
-        <div className="cuadricula-pozo__brujula">
-            <Boton tam="sm" icono={appsOutline} variante={orientacionEquipo == null ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo == null} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={!puntoEquipo} aria-label="Automático" title="Automático" onClick={() => { onCambiarOrientacion?.(null); alElegir?.(); }} />
+        <div className={`cuadricula-pozo__brujula${alElegir ? ' cuadricula-pozo__brujula--menu' : ''}`}>
+            <Boton tam="sm" icono={appsOutline} variante={orientacionEquipo == null ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo == null} className="cuadricula-pozo__rumbo" style={{ gridColumn: 2, gridRow: 2 }} disabled={!puntoEquipo} aria-label="Automático" title="Automático" onClick={() => { onCambiarOrientacion?.(null); alElegir?.(); avisoOk('Equipo en automático: hacia el camino más corto a tu parcela.'); }} />
             {ORIENTACIONES.map((o) => {
                 const pos = POSICION_BRUJULA[o.grados];
                 return (
-                    <Boton tam="sm" key={o.grados} variante={orientacionEquipo === o.grados ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo === o.grados} className="cuadricula-pozo__rumbo" style={{ gridColumn: pos.columna, gridRow: pos.fila }} disabled={!puntoEquipo} aria-label={o.etiqueta} title={o.etiqueta} onClick={() => { onCambiarOrientacion?.(o.grados); alElegir?.(); }}>
+                    <Boton tam="sm" key={o.grados} variante={orientacionEquipo === o.grados ? 'principal' : 'secundario'} aria-pressed={orientacionEquipo === o.grados} className="cuadricula-pozo__rumbo" style={{ gridColumn: pos.columna, gridRow: pos.fila }} disabled={!puntoEquipo} aria-label={o.etiqueta} title={o.etiqueta} onClick={() => { onCambiarOrientacion?.(o.grados); alElegir?.(); avisoOk(`Los paneles van ahora hacia el ${o.etiqueta.toLowerCase()} del pozo.`); }}>
                         <IonIcon
                             slot="icon-only"
                             icon={navigateOutline}
@@ -1719,13 +1742,35 @@ const CuadriculaPozo = ({
         const lado = -dx * uy + dy * ux;
         return adelante >= RECINTO_A_MIN && adelante <= RECINTO_A_MAX && lado >= RECINTO_B_MIN && lado <= RECINTO_B_MAX;
     };
+    // "Quitar el pozo", en los DOS menús (el del pozo y el de su recuadro
+    // rojo): solo estaba en el del pozo, y sosteniendo el equipo no había
+    // forma de deshacerse de un pozo mal puesto (reportado).
+    const accionQuitarPozo = () => {
+        const previo = puntoEquipo;
+        const previaOrientacion = orientacionEquipo;
+        return {
+            texto: 'Quitar el pozo',
+            icono: closeCircleOutline,
+            peligro: true,
+            alElegir: () => {
+                onCambiarPuntoEquipo(null);
+                onCambiarOrientacion?.(null);
+                setAviso(null);
+                avisoOk('Pozo quitado.', {
+                    texto: 'Deshacer',
+                    onClick: () => { onCambiarPuntoEquipo(previo); onCambiarOrientacion?.(previaOrientacion); },
+                });
+            },
+        };
+    };
     const menuDelPunto = (lng, lat, x, y) => {
         // Sobre el recuadro rojo del equipo: hacia dónde va (pedido).
         if (enRecinto(lng, lat)) {
             menu.abrir({ x, y }, {
                 titulo: `Equipo de la Zona ${numeroZonaActiva}`,
-                subtitulo: 'Toca hacia dónde va, desde el pozo',
+                subtitulo: textoEquipo(),
                 cuerpo: (cerrar) => brujula(cerrar),
+                acciones: [accionQuitarPozo()],
             });
             return;
         }
@@ -1780,43 +1825,15 @@ const CuadriculaPozo = ({
 
     // Mantener presionado EL POZO sin arrastrarlo: lo que se le hace.
     // (Arrastrarlo, tras sostenerlo, lo mueve: ver el marcador.)
-    // "Más opciones" (táctil): lo que en escritorio son el panel de ajustes y
-    // la guía, en un menú; la guía se abre en su hoja.
-    const abrirMasOpciones = (ev) => {
-        menu.abrir(ev.currentTarget, {
-            titulo: 'Más opciones',
-            // La orientación ya no está aquí: se elige manteniendo presionado
-            // el pozo o su recuadro rojo (repetida en los dos sitios era
-            // redundante, reportado).
-            acciones: [
-                { texto: 'Guía, medidas y ajustes', icono: optionsOutline, alElegir: () => setGuiaAbierta(true) },
-            ],
-        });
-    };
     const menuDelPozo = (ancla) => {
-        const previo = puntoEquipo;
-        const previaOrientacion = orientacionEquipo;
         // Hacia dónde va el equipo, DIRECTO (sin submenú): es lo que se
         // viene a hacer al sostener el pozo o su recuadro rojo (pedido).
         menu.abrir(ancla, {
             titulo: `Pozo de la Zona ${numeroZonaActiva}`,
-            subtitulo: 'Toca hacia dónde va el equipo. Para moverlo, sostenlo y arrástralo.',
+            subtitulo: textoEquipo(),
             cuerpo: (cerrar) => brujula(cerrar),
             acciones: [
-                {
-                    texto: 'Quitar el pozo',
-                    icono: closeCircleOutline,
-                    peligro: true,
-                    alElegir: () => {
-                        onCambiarPuntoEquipo(null);
-                        onCambiarOrientacion?.(null);
-                        setAviso(null);
-                        avisoOk('Pozo quitado.', {
-                            texto: 'Deshacer',
-                            onClick: () => { onCambiarPuntoEquipo(previo); onCambiarOrientacion?.(previaOrientacion); },
-                        });
-                    },
-                },
+                accionQuitarPozo(),
             ],
         });
     };
@@ -2135,11 +2152,14 @@ const CuadriculaPozo = ({
         : recomendacion
             ? { tono: 'medium', texto: recomendacion, icono: bulbOutline }
         : pozoLejos
-            ? { tono: 'warning', texto: `El pozo queda a ${hastaCultivoM} m de tubería del primer mecate sembrado.`, icono: warningOutline }
+            ? { tono: 'warning', texto: `El pozo queda a ${hastaCultivoM} m de tubería del primer mecate sembrado. Toca ⋯ para ver qué implica.`, icono: warningOutline }
             : !isTouch ? null
                 : !puntoEquipo
                     ? { tono: 'medium', texto: `Toca el mapa donde está el pozo${numeroZonaActiva > 1 ? ` de la Zona ${numeroZonaActiva}` : ''}.`, icono: locateOutline }
-                    : { tono: 'medium', texto: 'Mantén presionado un mecate o el pozo para cambiarlo.', icono: informationCircleOutline };
+                    // Que se sepa que el equipo se GIRA (pedido: "que diga que
+                    // puedes mover el ángulo de la infraestructura si no te
+                    // convence").
+                    : { tono: 'medium', texto: '¿No te convence hacia dónde quedaron los paneles? Mantén presionado el recuadro rojo o el pozo para girarlos. En ⋯, la tubería que lleva y la guía.', icono: informationCircleOutline };
 
     const lecturasYGuia = (
         <>
@@ -2177,40 +2197,35 @@ const CuadriculaPozo = ({
                             {`Tubería al trazo ≈ ${tuberiaM} m`}
                         </Pastilla>
                     )}
+                    {/* Los avisos son TARJETAS (párrafos), no píldoras: una
+                        píldora redonda con cinco renglones dentro se veía rara
+                        (reportado con captura). Las medidas sí van en píldora. */}
                     {aviso && (
-                        <Pastilla
-                            className="cuadricula-pozo__aviso"
-                            color={aviso.tono}
-                            onClick={() => setAviso(null)}
-                        >
-                            <IonIcon icon={aviso.tono === 'danger'
-                                ? closeCircleOutline : warningOutline} />
-                            <span className="pastilla__texto">{aviso.texto}
-                        </span>
-                        </Pastilla>
+                        <div className={`cuadricula-pozo__aviso cuadricula-pozo__aviso--${aviso.tono}`} role="status">
+                            <IonIcon icon={aviso.tono === 'danger' ? closeCircleOutline : warningOutline} aria-hidden="true" />
+                            <span>{aviso.texto}</span>
+                        </div>
                     )}
                     {/* "Pozo marcado" ya no es un aviso guardado — se LEE de
                         `puntoEquipo`, la misma prop que dice de qué zona es
                         este dibujo. Así cambia solo al cambiar de zona, sin
                         arrastrar el texto de la zona anterior. */}
                     {pozoLejos && !aviso && (
-                        <Pastilla className="cuadricula-pozo__aviso" color="warning">
-                            <IonIcon icon={warningOutline} />
-                            <span className="pastilla__texto">
+                        <div className="cuadricula-pozo__aviso cuadricula-pozo__aviso--warning" role="status">
+                            <IonIcon icon={warningOutline} aria-hidden="true" />
+                            <span>
                                 {`El pozo de la Zona ${numeroZonaActiva} queda a ${hastaCultivoM} m de `
                                     + 'tubería del primer mecate sembrado. Esos metros no riegan nada: '
                                     + 'se compran y le quitan presión a la bomba. Si hay agua más cerca '
                                     + 'del cultivo, el sistema sale más barato.'}
-                        </span>
-                        </Pastilla>
+                            </span>
+                        </div>
                     )}
                     {puntoEquipo && !aviso && !pozoLejos && (
-                        <Pastilla className="cuadricula-pozo__aviso" color="success">
-                            <IonIcon icon={checkmarkCircleOutline} />
-                            <span className="pastilla__texto">
-                                Pozo marcado. Se puede ajustar arrastrando el marcador.
-                        </span>
-                        </Pastilla>
+                        <div className="cuadricula-pozo__aviso cuadricula-pozo__aviso--success" role="status">
+                            <IonIcon icon={checkmarkCircleOutline} aria-hidden="true" />
+                            <span>Pozo marcado. Se ajusta arrastrando el marcador.</span>
+                        </div>
                     )}
                     {!puntoEquipo && !aviso && modoToque === 'pozo' && (
                         <Nota className="cuadricula-pozo__ayuda">
@@ -2229,8 +2244,7 @@ const CuadriculaPozo = ({
                                 onCambiarOrientacion?.(null);
                                 setAviso(null);
                             }}>
-                            
-                            Quitar el punto
+                            Quitar el pozo
                         </Boton>
                     )}
                 </div>
@@ -2457,12 +2471,16 @@ const CuadriculaPozo = ({
                     </button>
                 )}
                 {completa && (
+                    // Directo a la guía (era un menú con UNA opción), y con un
+                    // punto cuando dentro hay un aviso que leer (pedido: "que
+                    // las sugerencias digan que presione los 3 puntos para
+                    // saber si estoy haciéndolo bien").
                     <button
                         type="button"
-                        className="cuadricula-pozo__guia-boton"
-                        aria-haspopup={isTouch ? 'menu' : 'dialog'}
-                        aria-label={isTouch ? 'Más opciones' : 'Guía y ajustes de este paso'}
-                        onClick={isTouch ? abrirMasOpciones : () => setGuiaAbierta(true)}
+                        className={`cuadricula-pozo__guia-boton${aviso || pozoLejos ? ' cuadricula-pozo__guia-boton--aviso' : ''}`}
+                        aria-haspopup="dialog"
+                        aria-label={aviso || pozoLejos ? 'Guía, medidas y avisos de este paso (hay un aviso)' : 'Guía, medidas y ajustes de este paso'}
+                        onClick={() => setGuiaAbierta(true)}
                     >
                         <IonIcon icon={isTouch ? ellipsisHorizontal : optionsOutline} aria-hidden="true" />
                     </button>
