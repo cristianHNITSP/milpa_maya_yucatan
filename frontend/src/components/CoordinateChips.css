@@ -35,6 +35,24 @@
     display: none;
 }
 
+/* El que anima alto y ancho (AltoSuave, HojaPaso.jsx). */
+.hud-lectura__alto {
+    overflow: hidden;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* En el renglón de escritorio lo de dentro mide lo SUYO (si no, el ancho que
+   anima AltoSuave sería el del propio contenedor y nunca cambiaría), con
+   tope en lo que deja la franja (`.hud-cima` es contenedor, MapPage.css):
+   más allá, la fila se desliza como siempre. */
+@media (min-width: 768px) {
+    .hud-lectura__alto > div {
+        width: max-content;
+        max-width: 100cqi;
+    }
+}
+
 /* La guía antes de tocar el mapa: la misma barra, a todo el ancho. */
 .hud-lectura--guia {
     width: 100%;
@@ -125,9 +143,9 @@
 }
 
 /* ── Cada toque, los datos ENTRAN uno tras otro ─────────────────────────
-   (CoordinateChips.jsx remonta la fila por punto). Escala, desenfoque y
-   opacidad; sin `translate` (sistema de diseño). Los números, además,
-   ruedan hasta su valor (useRodante). */
+   (CoordinateChips.jsx remonta la fila por punto). Solo opacidad: con
+   escala y desenfoque cada dato se "estiraba" al entrar (reportado). Los
+   números, además, ruedan hasta su valor (useRodante). */
 .hud-lectura__fila--entra > .hud-dato {
     animation: hud-dato-entra 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -139,10 +157,138 @@
 .hud-lectura__fila--entra > .hud-dato:nth-child(n + 7) { animation-delay: 270ms; }
 
 @keyframes hud-dato-entra {
-    from { opacity: 0; filter: blur(4px); scale: 0.9; }
-    to { opacity: 1; filter: blur(0); scale: 1; }
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .hud-lectura__fila--entra > .hud-dato { animation: none; }
+}
+
+/* ── La lectura como TARJETITA en el teléfono (2026-10-06) ─────────────────
+   Con "Marcar parcela" en la misma fila, la tira quedaba angosta y solo se
+   veía el primer dato. En pantalla angosta es una tarjeta: el lugar de
+   título, la × en su esquina, los datos en dos columnas (valor arriba y su
+   unidad chica debajo) y las acciones abajo como botones tintados. En
+   pantalla ancha sigue el renglón de siempre, que ahí cabe. */
+@media (max-width: 767px) {
+    .hud-lectura:not(.hud-lectura--guia) {
+        width: 100%;
+        position: relative;
+    }
+
+    /* Llena la tarjeta: la fila es contenedor (`container-type`) y su ancho
+       propio cuenta como 0, así que sin esto la tarjeta se quedaba en una
+       tira vacía. */
+    .hud-lectura__alto { flex: 1 1 0; }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-lectura__fila {
+        display: grid;
+        /* Dos columnas que SÍ encogen (`minmax(0, …)`): con `1fr` la columna
+           no bajaba de su número más largo y la tarjeta se salía por la
+           derecha (reportado). Lo largo (lugar, coordenadas, capa) va a lo
+           ancho; en las columnas solo quedan datos cortos y los botones. */
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 10px;
+        width: 100%;
+        padding: 10px 12px 12px;
+        overflow: visible;
+        box-sizing: border-box;
+        container-type: inline-size;
+    }
+
+    /* Tarjeta muy angosta: los botones sin icono, que "Compartir" quepa. */
+    @container (max-width: 12rem) {
+        .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion:not(:last-child) .hud-dato__ic { display: none; }
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato--ancho { grid-column: 1 / -1; }
+
+    /* Las coordenadas: el par se parte por la coma si no cabe, nunca un
+       número a la mitad. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__val.hud-dato__val--par { white-space: normal; }
+    .hud-dato__val--par > span { white-space: nowrap; }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        grid-template-rows: auto auto;
+        column-gap: 8px;
+        align-items: center;
+        min-height: 0;
+        padding: 0;
+        white-space: normal;
+        box-shadow: none;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__ic {
+        grid-row: 1 / span 2;
+        font-size: 1.1rem;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato {
+        min-width: 0;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__val {
+        min-width: 0;
+        font-size: 0.8125rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__unit { min-width: 0; }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__unit {
+        grid-column: 2;
+        font-size: 0.6875rem;
+        line-height: 1.2;
+    }
+
+    /* Sin valor ("Sin dato", "Capa no activada"): la frase, en su renglón. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato__unit:only-of-type {
+        grid-row: 1 / span 2;
+        font-size: 0.75rem;
+    }
+
+    /* El lugar: el título de la tarjeta, a lo ancho y con aire para la ×. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato:first-child {
+        grid-column: 1 / -1;
+        padding: 0 30px 6px 0;
+        margin-bottom: 2px;
+        border-bottom: 1px solid var(--border-light);
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato:first-child .hud-dato__val {
+        white-space: normal;
+        font-family: inherit;
+        font-size: 0.9375rem;
+        font-weight: 700;
+    }
+
+    /* Copiar / Compartir: botones tintados abajo. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion {
+        display: inline-flex;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 4px;
+        min-height: 34px;
+        border-radius: 10px;
+        background: var(--tint-primary);
+        color: var(--tint-primary-fg);
+        font-weight: 600;
+    }
+
+    /* La ×: en la esquina, como en cualquier tarjeta. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion:last-child {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 30px;
+        min-height: 30px;
+        margin: 0;
+        padding: 0;
+        background: none;
+    }
 }

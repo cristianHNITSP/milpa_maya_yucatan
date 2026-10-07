@@ -26,16 +26,22 @@ import './HojaPaso.css';
 // saltaba de tamaño de golpe y se leía como un parpadeo (reportado: "cambia
 // tan bruscamente de tamaño que me resulta incómodo"). Aquí se mide lo de
 // dentro y el alto va hacia la medida nueva con un resorte.
-function AltoSuave({ children }) {
+//
+// `ancho`: también el ancho (la lectura del mapa en escritorio, que es un
+// renglón de `max-content`: "Buscando…" → el nombre del lugar la estiraba de
+// golpe). Lo de dentro debe medir su ancho propio (`width: max-content`), no
+// el del contenedor. `ancho === false` lo devuelve a `auto`.
+export function AltoSuave({ children, className = 'hoja-paso__alto', ancho }) {
     const dentroRef = useRef(null);
     // `n`: cuántas medidas van. La PRIMERA se fija sin animar: deja el alto
     // escrito en píxeles; sin eso, al encoger el resorte arrancaba de "auto"
     // —que ya era el alto nuevo— y la hoja saltaba igual (medido).
-    const [medida, setMedida] = useState({ alto: null, n: 0 });
+    const [medida, setMedida] = useState({ alto: null, ancho: null, n: 0 });
     useLayoutEffect(() => {
         const el = dentroRef.current;
         if (!el) return undefined;
-        const medir = () => setMedida((m) => (m.alto === el.offsetHeight ? m : { alto: el.offsetHeight, n: m.n + 1 }));
+        const medir = () => setMedida((m) => (m.alto === el.offsetHeight && m.ancho === el.offsetWidth
+            ? m : { alto: el.offsetHeight, ancho: el.offsetWidth, n: m.n + 1 }));
         medir();
         const ro = new ResizeObserver(medir);
         ro.observe(el);
@@ -44,9 +50,12 @@ function AltoSuave({ children }) {
     const animar = animacionesActivas();
     return (
         <motion.div
-            className="hoja-paso__alto"
+            className={className}
             initial={false}
-            animate={medida.alto == null ? undefined : { height: medida.alto }}
+            animate={medida.alto == null ? undefined : {
+                height: medida.alto,
+                ...(ancho ? { width: medida.ancho } : ancho === false ? { width: 'auto' } : null),
+            }}
             transition={animar && medida.n > 1 ? { type: 'spring', stiffness: 380, damping: 38 } : { duration: 0 }}
         >
             <div ref={dentroRef}>{children}</div>

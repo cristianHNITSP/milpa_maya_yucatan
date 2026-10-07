@@ -41,7 +41,11 @@
     right: 0;
     z-index: 1000;
     display: flex;
-    flex-wrap: wrap;
+    /* UNA fila, siempre (2026-10-06): al bajar a la segunda, "Marcar parcela"
+       caía encima de la columna de controles y tapaba el filtro (reportado
+       con captura). La lectura se desplaza de lado si no cabe entera
+       (`chip-scroll-wrap`), y la guía ahora es una pista que se minimiza. */
+    flex-wrap: nowrap;
     align-items: flex-start;
     gap: 8px;
     padding: 0 var(--map-gutter) 0 8px;
@@ -53,9 +57,11 @@
 }
 
 .hud-cima {
-    flex: 1 0 auto;
+    flex: 1 1 0;
     max-width: 100%;
     min-width: 0;
+    /* Contenedor: la lectura topa su ancho en `100cqi` (CoordinateChips.css). */
+    container-type: inline-size;
 }
 
 /* Del MISMO tamaño que la lectura y el buscador: 38 px de alto, radio 14 y
@@ -416,4 +422,10 @@
 /* Créditos: solo con el mapa en modo ver (ver MapPage.jsx). */
 .map-creditos--oculto {
     display: none;
+}
+
+/* La guía (PistaFlotante) dentro de la franja: cabe en lo que deja el botón. */
+.hud-cima .pista-sombra,
+.hud-cima .pista {
+    max-width: 100%;
 }

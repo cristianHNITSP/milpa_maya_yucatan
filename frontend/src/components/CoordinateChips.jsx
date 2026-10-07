@@ -1,12 +1,18 @@
 import { useRef, useState, useEffect } from 'react';
 import { IonIcon } from '@ionic/react';
-import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
+import { locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
 import { PiezaFranja } from './FranjaMapa';
+import PistaFlotante from './PistaFlotante';
+import { AltoSuave } from './HojaPaso';
 import './CoordinateChips.css';
 
 // Sin dato se dice con palabras, no con un guion (§3 del sistema de diseño).
 const fmt = (v, digits) =>
     v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(digits);
+
+// Escritorio/tableta: la lectura es un renglón (CoordinateChips.css) y su
+// ANCHO también se anima; en el teléfono es una tarjeta a todo el ancho.
+const esRenglon = () => window.matchMedia?.('(min-width: 768px)').matches ?? false;
 
 const menosMovimiento = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -59,6 +65,23 @@ const ChipLectura = ({ icono, tono, numero, digitos, unidad }) => {
                 </>
             )}
     </span>
+    );
+};
+
+// Latitud y longitud en UN dato: son un par (así se pegan en cualquier mapa),
+// y por separado partían la tarjeta en cuatro casillas de números largos que
+// no cabían en un teléfono angosto (reportado con captura).
+const ChipCoordenadas = ({ lat, lng }) => {
+    const y = fmt(useRodante(lat), 6);
+    const x = fmt(useRodante(lng), 6);
+    return (
+        <span className="hud-dato hud-dato--ancho">
+            <IonIcon icon={locationOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
+            <span className="hud-dato__val hud-dato__val--par">
+                <span>{y},</span> <span>{x}</span>
+            </span>
+            <span className="hud-dato__unit">latitud, longitud</span>
+        </span>
     );
 };
 
@@ -129,14 +152,14 @@ const ChipRaster = ({ raster }) => {
     }
     const { valor, dim } = raster;
     return (
-        <span className="hud-dato">
+        <span className="hud-dato hud-dato--ancho">
             <IonIcon icon={layersOutline} className="hud-dato__ic hud-dato__ic--medium" aria-hidden="true" />
             {valor === null ? (
                     <span className="hud-dato__unit">Sin dato</span>
                 ) : (
                     <>
                         <span className="hud-dato__val">{fmt(valor, 1)}</span>
-                        <span className="hud-dato__unit">{dim.unidad}</span>
+                        <span className="hud-dato__unit">{`${dim.unidad} · ${dim.label}`}</span>
                     </>
                 )}
         </span>
@@ -179,11 +202,10 @@ const ChipCopiar = ({ onCopiar }) => (
     </button>
 );
 
-// Solo aparece donde el navegador de verdad tiene Web Share (típicamente
-// móvil) — nunca en desktop, que no lo soporta y solo lanzaría el catch en
-// todos los toques. Complemento de "Copiar": manda el punto directo a
-// WhatsApp/Maps/lo que el usuario elija en la hoja nativa del sistema, sin
-// pasar por copiar y pegar a mano.
+// Complemento de "Copiar": manda el punto con su enlace a WhatsApp/Maps/lo
+// que se elija en la hoja nativa del sistema. Sale SIEMPRE: antes solo donde
+// hay Web Share y en escritorio desaparecía (reportado); ahí copia el texto
+// con el enlace (MapPage::handleCompartir).
 const ChipCompartir = ({ onCompartir }) => (
     <button type="button" className="hud-dato hud-dato--accion" onClick={onCompartir}>
         <IonIcon icon={shareOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
@@ -214,10 +236,14 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
                 // datos son segmentos con un filete entre ellos y las
                 // acciones van al final, en la misma pieza.
                 <div className="hud-lectura chip-scroll-wrap">
+                    {/* El alto va con un resorte: al llegar el lugar o el
+                        dosel la tarjeta cambiaba de tamaño de golpe. */}
+                    <AltoSuave className="hud-lectura__alto" ancho={esRenglon()}>
                     {/* `key` por punto: cada toque nuevo vuelve a hacer
                         entrar los datos, uno tras otro (CoordinateChips.css). */}
                     <div className="hud-lectura__fila hud-lectura__fila--entra" ref={filaRef} key={`${readout.x},${readout.y}`}>
                         <ChipLugar lugar={readout.lugar} />
+                        <ChipCoordenadas lat={readout.y} lng={readout.x} />
                         <ChipLectura
                             icono={earthOutline}
                             tono="tertiary"
@@ -225,42 +251,25 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
                             digitos={2}
                             unidad="m s.n.m."
                         />
-                        <ChipLectura
-                            icono={navigateOutline}
-                            tono="primary"
-                            numero={readout.x}
-                            digitos={6}
-                            unidad="° longitud"
-                        />
-                        <ChipLectura
-                            icono={locationOutline}
-                            tono="primary"
-                            numero={readout.y}
-                            digitos={6}
-                            unidad="° latitud"
-                        />
                         <ChipDosel altura={readout.dosel} />
                         {readout.raster !== false && <ChipRaster raster={readout.raster} />}
                         <ChipCopiar onCopiar={onCopiar} />
                         {onCompartir && <ChipCompartir onCompartir={onCompartir} />}
                         {onCerrar && <ChipCerrar onCerrar={onCerrar} />}
                     </div>
+                    </AltoSuave>
                 </div>
             ) : (
                 // `chip-scroll-wrap` también aquí: es el MISMO elemento en
                 // otro estado —la guía cuando aún no has tocado el mapa— y
                 // tiene que entrar igual que la fila de datos, o el cambio
                 // entre los dos estados se ve como un corte.
-                <div className="hud-lectura hud-lectura--guia chip-scroll-wrap">
-                    <span className="hud-dato">
-                    <IonIcon
-                        icon={locationOutline}
-                        className="hud-dato__ic hud-dato__ic--primary"
-                        aria-hidden="true"
-                    />
-                    Toca el mapa para ver coordenadas
-                    </span>
-                </div>
+                // Una PISTA como las del asistente (PistaFlotante): sale un
+                // rato y se minimiza a su icono, que la vuelve a abrir. Así
+                // deja sitio arriba y "Marcar parcela" sube a la misma fila
+                // (pedido: "pasa a una etiqueta de recomendación, misma
+                // lógica").
+                <PistaFlotante texto="Toca el mapa para ver coordenadas" icono={locationOutline} />
             )}
         </PiezaFranja>
     );

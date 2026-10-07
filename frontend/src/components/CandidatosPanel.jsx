@@ -8,7 +8,7 @@ import {
     pricetagOutline, alertCircleOutline, refreshOutline, openOutline, searchOutline,
     timeOutline, warningOutline,
 } from 'ionicons/icons';
-import { SkeletonList } from './LoadingSkeletons';
+import { Hueso, SkeletonList } from './LoadingSkeletons';
 import Cargado from './bits/Cargado';
 import ListaVacia from './ListaVacia';
 import Paginador from './Paginador';
@@ -669,10 +669,15 @@ const CandidatosPanel = ({ onCambio } = {}) => {
                     icono={checkmarkCircleOutline}
                     titulo="Listos para aprobar"
                     nota="Ya traen todos los datos obligatorios, sin nada que completar a mano."
-                    extra={meta?.listos != null && (
+                    // La pastilla está SIEMPRE: mientras llega la cuenta, su
+                    // esqueleto del mismo tamaño. Antes aparecía de la nada y
+                    // empujaba la nota hacia abajo (reportado).
+                    extra={meta?.listos != null ? (
                         <Pastilla className={`chip-tint ${soloListos ? 'chip-tint--success' : ''} filtro-cuenta`}>
                             <Counter value={meta.listos} /> de <Counter value={meta.total ?? 0} />
                         </Pastilla>
+                    ) : (
+                        <Hueso ancho="5.6rem" alto={32} radio={999} />
                     )}
                 />
                 <OpcionFiltro

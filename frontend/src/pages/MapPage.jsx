@@ -2504,22 +2504,30 @@ const MapPage = () => {
         return () => map.off('moveend', alParar);
     }, [mapaListo, marker]);
 
-    const handleCopiar = async () => {
-        if (!readout) return;
-        const lineas = [];
-        if (readout.lugar) lineas.push(readout.lugar);
-        lineas.push(`${readout.y.toFixed(6)}, ${readout.x.toFixed(6)}`);
-        if (readout.elev != null) lineas.push(`${readout.elev.toFixed(2)} m s.n.m.`);
+    // El texto del punto, el mismo para Copiar y Compartir: cada dato con su
+    // nombre (antes eran números sueltos que quien los recibía no sabía leer)
+    // y el enlace para abrirlo en un mapa.
+    const enlaceDelPunto = (r) => `https://www.google.com/maps?q=${r.y.toFixed(6)},${r.x.toFixed(6)}`;
+    const textoDelPunto = (r) => {
+        const lineas = [r.lugar ? `Punto cerca de ${r.lugar}` : 'Punto en el mapa'];
+        lineas.push(`Coordenadas: ${r.y.toFixed(6)}, ${r.x.toFixed(6)}`);
+        if (r.elev != null) lineas.push(`Elevación: ${r.elev.toFixed(2)} m sobre el nivel del mar`);
         // `false` = capa apagada, no un dato real — no suma línea, igual
         // que `undefined`/`null` (ver el porqué junto a `dosel: false` más
         // arriba).
-        if (typeof readout.dosel === 'number') {
-            lineas.push(readout.dosel > 0 ? `${readout.dosel.toFixed(1)} m de dosel` : 'Sin vegetación');
+        if (typeof r.dosel === 'number') {
+            lineas.push(r.dosel > 0 ? `Vegetación: árboles de ${r.dosel.toFixed(1)} m de alto` : 'Vegetación: sin árboles en el punto');
         }
-        const texto = lineas.join('\n');
+        if (r.raster?.valor != null) lineas.push(`${r.raster.dim.label}: ${r.raster.valor.toFixed(1)} ${r.raster.dim.unidad}`);
+        return lineas.join('\n');
+    };
+
+    const handleCopiar = async () => {
+        if (!readout) return;
+        const texto = `${textoDelPunto(readout)}\nVer en el mapa: ${enlaceDelPunto(readout)}`;
         try {
             await navigator.clipboard.writeText(texto);
-            presentToast({ message: 'Datos del punto copiados', duration: 1800, position: 'top', color: 'success', ...AVISO_DESCARTABLE });
+            presentToast({ message: 'Datos del punto copiados, con su enlace al mapa', duration: 1800, position: 'top', color: 'success', ...AVISO_DESCARTABLE });
         } catch {
             // Clipboard API puede fallar por permisos (sobre todo en iOS
             // fuera de un gesto directo del usuario, o en http sin TLS) —
@@ -2529,18 +2537,14 @@ const MapPage = () => {
         }
     };
 
-    // "Compartir" — solo se pasa a CoordinateChips si el navegador tiene
-    // Web Share (típicamente móvil); en desktop ese chip ni aparece (ver
-    // CoordinateChips.jsx). El link de Google Maps hace que quien lo reciba
-    // pueda abrirlo directo, no solo leer un par de números.
+    // "Compartir": la hoja nativa del sistema donde hay Web Share; donde no
+    // (escritorio), copia el mismo texto con su enlace, listo para pegar. El
+    // enlace de Google Maps hace que quien lo reciba pueda abrirlo directo.
     const handleCompartir = async () => {
         if (!readout) return;
+        if (!navigator.share) { handleCopiar(); return; }
         try {
-            await navigator.share({
-                title: 'Ubicación en SIMDES',
-                text: `${readout.y.toFixed(6)}, ${readout.x.toFixed(6)}`,
-                url: `https://www.google.com/maps?q=${readout.y.toFixed(6)},${readout.x.toFixed(6)}`,
-            });
+            await navigator.share({ title: 'Punto en el mapa', text: textoDelPunto(readout), url: enlaceDelPunto(readout) });
         } catch {
             // AbortError si el usuario cierra la hoja de compartir sin
             // elegir nada — no es un error real, no hace falta avisar.
@@ -2829,7 +2833,7 @@ const MapPage = () => {
                 <CoordinateChips
                     readout={readout}
                     onCopiar={handleCopiar}
-                    onCompartir={navigator.share ? handleCompartir : undefined}
+                    onCompartir={handleCompartir}
                     onCerrar={quitarPunto}
                 />
 
@@ -2927,6 +2931,7 @@ const MapPage = () => {
 
             {modoDibujo && (
                 <TrazadoPanel
+                    mapa={mapaListo}
                     vertices={vertices}
                     sugerenciaUbicacion={sugerenciaUbicacion}
                     cerrado={dibujoCerrado}

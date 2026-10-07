@@ -16,7 +16,10 @@
    teléfono, dos donde cabe. */
 .filtro-mosaico {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+    /* `auto-fit` y no `auto-fill`: en pantallas anchas sobraba una columna
+       vacía a la derecha y las tarjetas no llenaban la fila (reportado en
+       tableta y escritorio). Así se reparten el ancho entero. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     gap: 10px;
     padding: 4px 16px 12px;
 }

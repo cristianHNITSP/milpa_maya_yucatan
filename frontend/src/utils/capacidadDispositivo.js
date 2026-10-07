@@ -169,9 +169,7 @@ export const NUCLEOS = MS_CPU_HILOS == null
 // hilos y memoria; quien dibuja el mapa, los árboles y el relieve es la GPU.
 //
 // Se lee el nombre del renderizador de un contexto de un solo uso (pedido con
-// `high-performance`, lo mismo que pide MapLibre) y se suelta en el acto con
-// WEBGL_lose_context: no queda un contexto vivo más en una página que ya
-// pelea por el suyo.
+// `high-performance`, lo mismo que pide MapLibre); el recolector lo suelta.
 function leerGpu() {
     if (typeof document === 'undefined') return null;
     try {
@@ -186,7 +184,12 @@ function leerGpu() {
             const info = gl.getExtension('WEBGL_debug_renderer_info');
             if (info) r = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
         }
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        // SIN `loseContext()` (era el primer "WebGL context was lost" de la
+        // consola, reportado): forzar la pérdida cuenta para el tope de
+        // contextos que el navegador concede por página, y ya se midió que
+        // agotarlo deja la página sin mapa (ver utils/webglDisponible.js, que
+        // quitó lo mismo). El lienzo queda sin referencias y el recolector se
+        // lleva el contexto.
         return r || null;
     } catch {
         return null;
@@ -361,7 +364,11 @@ const IOS_MAYOR = Number((UA.match(/OS (\d+)_\d/) ?? [])[1]) || null;
 export const EQUIPO_ANTIGUO = ES_TELEFONO && (APPLE_TACTIL
     ? ((IOS_MAYOR != null && IOS_MAYOR <= 16) || CAPACIDAD_CPU < 0.45)
     : ((MEMORIA_GB != null && MEMORIA_GB <= 2) || CAPACIDAD_CPU < 0.3));
-export const MEMORIA_SUPUESTA_GB = EQUIPO_ANTIGUO ? 1 : (MEMORIA_GB ?? (APPLE_TACTIL ? 2 : null));
+// Windows se queda con 3-4 GB para sí: 8 GB informados son ~5 libres para el
+// navegador (en Linux, ~6-7). Se descuentan 3 al repartir la memoria.
+const ES_WINDOWS = /Windows/.test(UA);
+export const MEMORIA_SUPUESTA_GB = EQUIPO_ANTIGUO ? 1
+    : (MEMORIA_GB != null ? Math.max(1, MEMORIA_GB - (ES_WINDOWS ? 3 : 0)) : (APPLE_TACTIL ? 2 : null));
 export const CAPACIDAD_MEMORIA = Math.min(
     CAPACIDAD,
     MEMORIA_SUPUESTA_GB != null ? puntajeMemoria(MEMORIA_SUPUESTA_GB) : (ES_TELEFONO ? 0.35 : 1),
@@ -516,6 +523,7 @@ export const TOPE_CACHE_DISCO = escalar(300, 1500);
 export const resumenCapacidad = () => (
     `cap ${CAPACIDAD.toFixed(2)} [cálculo ${CAPACIDAD_CPU.toFixed(2)}, dibujo ${CAPACIDAD_GPU.toFixed(2)}]`
     + ` · memoria ${MEMORIA_SUPUESTA_GB ?? 'n/d'} GB${EQUIPO_ANTIGUO ? ' (antiguo: modo ligero)' : ''}`
+    + ` · mapa oculto ${mantenerMapaOculto() ? 'vivo' : 'se suelta'}`
     + ` (bucle ${MS_CPU == null ? 'n/d' : `${MS_CPU.toFixed(1)} ms`}`
     + `, hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS ? ` (el navegador informa ${NUCLEOS_INFORMADOS})` : ''}`
     + `, mem ${MEMORIA_GB ?? 'n/d'}${MEMORIA_CRUDA != null && MEMORIA_GB == null ? ` (informa ${MEMORIA_CRUDA}, implausible)` : ''}`
@@ -537,15 +545,20 @@ export const resumenCapacidad = () => (
 // días). Pedido: mantener vivo el mapa grande solo en equipos con RAM de
 // sobra; en los demás, soltarlo y rearmarlo al volver (tarda unos segundos).
 //
-//   · RAM informada (Chrome, Edge, Android): 8 GB o más — es el tope que el
-//     navegador informa, así que "8" quiere decir "8 o más".
-//   · Sin dato: un iPhone/iPad o cualquier teléfono NO (Safari no lo dice, e
-//     iOS es el que mata pestañas); una computadora (Safari o Firefox de
-//     escritorio) sí.
-//   · Si este equipo ya perdió el lienzo hace poco, no: es la prueba de que
-//     no le alcanza.
+// Más ESTRICTO (2026-10-06, pedido: "una laptop con 8 GB y un Ryzen 3 7000
+// es gama baja; 8 GB en Windows no es lo mismo que en Linux; sé más sensible
+// con el procesador"). Hacen falta las TRES cosas:
+//   · Memoria: 8 GB informados (el tope que da el navegador: "8 o más"), y
+//     NUNCA en Windows con 8 —el sistema se come 3-4 GB y el navegador ya
+//     no tiene de sobra—. Sin dato (Safari, Firefox), no: no se sabe.
+//   · Procesador: 8 hilos o más y el bucle de arranque rápido (CPU ≥ 0.8).
+//   · Gráfica: dedicada o integrada de las buenas (GPU ≥ 0.75). Una
+//     integrada de gama baja (Radeon 610M, Intel UHD) no llega.
+// Teléfonos, nunca. Y si este equipo perdió el lienzo hace poco, tampoco.
+// En la duda, se suelta: rearmar cuesta unos segundos; quedarse sin
+// memoria cuesta la pestaña.
 export function mantenerMapaOculto() {
-    if (perdidasLienzo() > 0) return false;
-    if (MEMORIA_GB != null) return MEMORIA_GB >= 8;
-    return !ES_TELEFONO;
+    if (ES_TELEFONO || perdidasLienzo() > 0) return false;
+    if (MEMORIA_GB == null || MEMORIA_GB < 8 || ES_WINDOWS) return false;
+    return NUCLEOS >= 8 && CAPACIDAD_CPU >= 0.8 && (PUNTAJE_GPU ?? 0) >= 0.75;
 }

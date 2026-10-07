@@ -770,7 +770,9 @@ const CAPAS_CERCANIA = new Map([
     ['ciudad3d-infraestructura-iconos', 0], ['ciudad3d-infraestructura-rotulos', 0],
     ['denue-poi-iconos', 0], ['denue-poi-rotulos', 0],
     ['ciudad3d-calles-rotulos', 0],
-    ['ciudad3d-edificios', 1], ['ciudad3d-historicos-volumen', 1],
+    // Edificios: el mismo alcance que los rótulos (0, era 1 nivel más):
+    // pedido "reduce la distancia de dibujado de los edificios".
+    ['ciudad3d-edificios', 0], ['ciudad3d-historicos-volumen', 0],
 ]);
 const conCercaniaEnCapas = (capas) => capas.map((c) => (CAPAS_CERCANIA.has(c.id)
     ? { ...c, filter: conCercania(c.filter, CAPAS_CERCANIA.get(c.id)) } : c));
@@ -6862,14 +6864,39 @@ const MapView = ({
         // (reportado dos veces). Se mide el sitio que de verdad hay arriba y
         // abajo del punto, se da a la lista el del lado más holgado (menos la
         // cabecera del globo) y MapLibre lo coloca de ese lado.
+        // Lo que FLOTA encima del mapa (la franja de arriba con "Marcar
+        // parcela", la barra de navegación de abajo, la columna de
+        // controles): el globo no debe quedar debajo de eso (reportado: el
+        // botón "se come" la etiqueta). Se mide en cada apertura y se le da
+        // a MapLibre como `padding`, que es lo que usa para elegir de qué
+        // lado poner el globo.
+        const zonasOcupadas = () => {
+            const caja = map.getContainer().getBoundingClientRect();
+            const pad = { top: 8, bottom: 8, left: 8, right: 8 };
+            const solapa = (r) => r.width > 0 && r.height > 0 && r.bottom > caja.top && r.top < caja.bottom
+                && r.right > caja.left && r.left < caja.right;
+            for (const el of document.querySelectorAll('.map-hud-arriba > *, .bits-dock')) {
+                const r = el.getBoundingClientRect();
+                if (!solapa(r)) continue;
+                if (r.top < caja.top + caja.height / 2) pad.top = Math.max(pad.top, r.bottom - caja.top + 8);
+                else pad.bottom = Math.max(pad.bottom, caja.bottom - r.top + 8);
+            }
+            for (const el of map.getContainer().querySelectorAll('.maplibregl-ctrl-top-right, .maplibregl-ctrl-bottom-right')) {
+                const r = el.getBoundingClientRect();
+                if (solapa(r)) pad.right = Math.max(pad.right, caja.right - r.left + 8);
+            }
+            return pad;
+        };
         const ajustarAltoGlobo = (lngLat) => {
             const el = globo.getElement?.();
             const datos = el?.querySelector('.globo-pieza__datos');
             if (!datos || !mapaVivo(map)) return;
+            const pad = zonasOcupadas();
+            globo.options.padding = pad;
             const alto = map.getContainer().clientHeight;
             const y = map.project(lngLat).y;
             const cabecera = (el.querySelector('.globo-pieza__caja')?.offsetHeight ?? 0) - datos.offsetHeight;
-            const libre = Math.max(y, alto - y) - 14 - cabecera - 14;
+            const libre = Math.max(y - pad.top, alto - pad.bottom - y) - 14 - cabecera - 8;
             datos.style.maxHeight = `${Math.max(64, Math.floor(libre))}px`;
             globo.setLngLat(lngLat);
         };
