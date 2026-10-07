@@ -435,6 +435,15 @@ const satelliteSource = () => ({
     maxzoom: 18,
     attribution: 'Imágenes &copy; Esri, Maxar, Earthstar Geographics, GIS User Community',
 });
+// El sombreado de relieve (hillshade), APAGADO (2026-10-07, pedido: "la malla
+// de relieve cuesta mucho, quítala; solo quiero lo plano"). Medido en el
+// arnés: al cargar zonas nuevas, el tiempo con la página trabada bajaba de
+// 3.3–5.8 s a 2.9 s sin él (CPU ×4), y Yucatán es casi plano: no se ve lo que
+// cuesta. La fuente de elevación sigue para quien la necesita (la altura del
+// punto, los árboles); solo se deja de pintar la sombra. Para volver a
+// tenerlo: `true` (todo lo demás lo comprueba con `getLayer('hillshade')`).
+const SOMBREADO_RELIEVE = false;
+
 // Relieve SOLO para las sombras (hillshade): el terreno 3D está apagado en
 // todas partes y el relieve ya no se descarga. DEM propio (INEGI CEM 4.0 a
 // 15 m, backend/scripts/inegi_cem.py) dentro de Yucatán y Terrarium fuera, por
@@ -813,7 +822,7 @@ const buildStyle = (
                 attribution: 'Topografía &copy; OpenTopoMap (CC-BY-SA), OSM, SRTM',
             },
             // Relieve para el sombreado — ver FUENTE_SOMBRAS.
-            ...(withTerrain && { 'terrain-hillshade': { ...FUENTE_SOMBRAS } }),
+            ...(withTerrain && SOMBREADO_RELIEVE && { 'terrain-hillshade': { ...FUENTE_SOMBRAS } }),
             // Altura de dosel (vegetación) recoloreada al vuelo — ver
             // utils/dosel.js. Fuente aparte del DEM de terreno: es
             // informativa (tinte semitransparente), no eleva el relieve 3D.
@@ -1089,7 +1098,7 @@ const buildStyle = (
             // "las capas de vegetación y praderas se comen las carreteras". El
             // suelo (sombreado, uso de suelo, dosel) va primero; las vías, sus
             // rótulos y los edificios, encima.
-            ...(withTerrain
+            ...(withTerrain && SOMBREADO_RELIEVE
                 ? [{
                       id: 'hillshade',
                       type: 'hillshade',

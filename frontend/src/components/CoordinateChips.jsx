@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { useCallback, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { IonIcon } from '@ionic/react';
 import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
 import { PiezaFranja } from './FranjaMapa';
@@ -6,6 +6,7 @@ import PistaFlotante from './PistaFlotante';
 import { motion } from 'motion/react';
 import { AltoSuave } from './HojaPaso';
 import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
+import { abrirTarjetaHud } from '../utils/tarjetasHud';
 import './CoordinateChips.css';
 
 // Sin dato se dice con palabras, no con un guion (§3 del sistema de diseño).
@@ -226,12 +227,28 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
     const [minimizada, setMinimizada] = useState(false);
     // Se apachurra hacia su esquina de arriba a la izquierda: ahí queda la
     // pastilla minimizada.
-    const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
+    const { montar: montarTarjeta, minimizar: minimizarTarjeta, ...gesto } = useGestoTarjeta({
         borde: 'arriba',
         origen: 'top left',
         tamMini: (el) => ({ w: anchoPastilla(el, readout?.lugar || TEXTO_PASTILLA), h: altoControlMapa() }),
         onMinimizar: () => setMinimizada(true),
     });
+    // Si pisa la de consejos (en el teléfono), gana la más reciente: al
+    // abrirse esta, aquella se cierra; al abrirse aquella, esta se minimiza
+    // (utils/tarjetasHud).
+    const tarjetaRef = useRef(null);
+    // Estable: una ref nueva en cada render volvía a enganchar el gesto.
+    const refTarjeta = useCallback((el) => { montarTarjeta(el); tarjetaRef.current = el; }, [montarTarjeta]);
+    const abierta = Boolean(readout) && !minimizada;
+    useLayoutEffect(() => {
+        if (abierta && tarjetaRef.current) abrirTarjetaHud(tarjetaRef.current);
+    }, [abierta]);
+    useEffect(() => {
+        const el = tarjetaRef.current;
+        if (!abierta || !el) return undefined;
+        el.addEventListener('ceder', minimizarTarjeta);
+        return () => el.removeEventListener('ceder', minimizarTarjeta);
+    }, [abierta, minimizarTarjeta]);
     // Sin detección de scroll: se quitó el degradado de "hay más a la derecha"
     // (ver CoordinateChips.css), así que ya no hay nada que encender y sobra
     // todo el aparato de medir el scroll — un listener, un ResizeObserver y un
@@ -249,7 +266,7 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
                 // UNA barra de lectura (el HUD), no ocho chips sueltos: los
                 // datos son segmentos con un filete entre ellos y las
                 // acciones van al final, en la misma pieza.
-                <motion.div ref={montarTarjeta} className="hud-lectura chip-scroll-wrap" style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
+                <motion.div ref={refTarjeta} data-tarjeta-hud className="hud-lectura chip-scroll-wrap" style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
                     {/* El alto va con un resorte: al llegar el lugar o el
                         dosel la tarjeta cambiaba de tamaño de golpe. */}
                     <AltoSuave className="hud-lectura__alto" ancho>

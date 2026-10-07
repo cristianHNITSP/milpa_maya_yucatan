@@ -11,6 +11,7 @@ import { IonIcon } from '@ionic/react';
 import { alertCircleOutline, bulbOutline, checkmarkCircle, closeOutline } from 'ionicons/icons';
 import { animacionesActivas } from '../utils/movimiento';
 import Carousel from './bits/Carousel';
+import { abrirTarjetaHud } from '../utils/tarjetasHud';
 import './GotaAyuda.css';
 
 // ── La gota: la bombilla del hub que se ESTIRA en la tarjeta ────────────────
@@ -192,7 +193,10 @@ export default function GotaAyuda({
                 const encima = [...document.querySelectorAll('.map-creditos, .map-fab-stack')]
                     .map((o) => o.getBoundingClientRect())
                     .filter((r) => r.height && r.left < esquina.left + 120 && r.bottom > esquina.bottom - 140)
-                    .reduce((m, r) => Math.max(m, esquina.bottom - r.top + 8), 0);
+                    // Sin hueco extra: el que llega ya trae el suyo (el
+                    // margen de 10 de cada control), igual que en la columna
+                    // de la derecha. Con un +8 encima quedaba el doble.
+                    .reduce((m, r) => Math.max(m, esquina.bottom - r.top), 0);
                 // SUMADO al margen que ya tiene (el hueco del Dock): sustituirlo
                 // la bajaba detrás del Dock (medido).
                 const base = parseFloat(getComputedStyle(izquierda).marginBottom) || 0;
@@ -217,6 +221,15 @@ export default function GotaAyuda({
             izquierda?.style.removeProperty('margin-bottom');
         };
     }, [bajoHud, abierta, mapa]);
+    // Si pisa la tarjeta del punto, gana la más reciente (utils/tarjetasHud).
+    useLayoutEffect(() => {
+        const el = tarjetaRef.current;
+        if (!abierta || !el) return undefined;
+        abrirTarjetaHud(el);
+        const ceder = () => { setCerradaPara(clave); setAMano(false); };
+        el.addEventListener('ceder', ceder);
+        return () => el.removeEventListener('ceder', ceder);
+    }, [abierta, clave]);
     const animar = animacionesActivas();
     // El desplazamiento mientras se desliza para minimizarla.
     const arrastreY = useMotionValue(0);
@@ -255,6 +268,7 @@ export default function GotaAyuda({
                 <div className={`gota-ayuda${bajoHud ? ' gota-ayuda--bajo-hud' : ''}`}>
                     <motion.div
                         ref={tarjetaRef}
+                        data-tarjeta-hud
                         layoutId="gota-ayuda"
                         className={`gota-ayuda__tarjeta gota-ayuda__tarjeta--${ver}`}
                         style={{ borderRadius: 16, y: arrastreY, touchAction: 'none' }}

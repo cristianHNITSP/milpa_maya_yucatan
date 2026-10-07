@@ -350,50 +350,85 @@ export function chorros(lista) {
     return puntos;
 }
 
+// ── Lo que moja cada aspersor, INSTANCIADO ──────────────────────────────
+//
+// Eran cuatro mallas por aspersor (relleno y borde del disco, y los dos
+// sectores del barrido), cada una con su geometría y su material: con 225
+// aspersores, 900 llamadas de dibujo y 900 materiales que three.js revisaba
+// en cada cuadro (`getParameters`/`getProgram`, 13 % del perfil; apagar el
+// riego 3D bajaba el cuadro de 391 a 255 ms, medido). Un iPhone X se
+// atragantaba con parcelas grandes (reportado). Ahora son TRES mallas para
+// toda la parcela: geometría unitaria escalada a cada radio.
+
+const ANCHO_BARRIDO = 0.5;
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _p = new THREE.Vector3();
+const _e = new THREE.Vector3();
+const _ejeY = new THREE.Vector3(0, 1, 0);
+
+function instancias(geo, material, lista, tipo) {
+    const malla = new THREE.InstancedMesh(geo, material, lista.length);
+    lista.forEach((a, i) => {
+        _p.set(a.x, a.y, a.z);
+        _e.set(a.radio, 1, a.radio);
+        malla.setMatrixAt(i, _m.compose(_p, _q.identity(), _e));
+    });
+    malla.instanceMatrix.needsUpdate = true;
+    malla.frustumCulled = false;
+    malla.userData.tipo = tipo;
+    return malla;
+}
+
 /**
- * La franja que el chorro está mojando AHORA: dos sectores opuestos sobre el
- * disco, que giran con los chorros. Es lo que hace que se lea "riega así,
- * dando la vuelta" desde lejos, donde las gotas ya no se distinguen.
+ * Los discos que MOJAN los aspersores (`lista`: { x, y, z, radio } con el
+ * radio del cálculo, `radio_mojado_m`). El relleno, tenue (varios se solapan
+ * a propósito), y su BORDE, más marcado: es el borde el que dice "hasta aquí
+ * llega el agua".
  */
-export function barridoMojado(radio, fase) {
+export function discosMojados(lista) {
+    if (!lista.length) return null;
+    const material = (opacity) => new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
     const g = new THREE.Group();
-    const ancho = 0.5;
-    for (const k of [0, 1]) {
-        const m = new THREE.Mesh(
-            new THREE.CircleGeometry(radio, 24, k * Math.PI - ancho / 2, ancho),
-            new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
-        );
-        m.rotation.x = -Math.PI / 2;
-        g.add(m);
-    }
-    g.userData.tipo = 'barrido';
-    g.userData.fase = fase;
+    g.add(instancias(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), material(0.16), lista, 'disco'));
+    g.add(instancias(new THREE.RingGeometry(0.985, 1, 64).rotateX(-Math.PI / 2), material(0.75), lista, 'disco'));
+    g.userData.tipo = 'disco';
+    g.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
     return g;
 }
 
 /**
- * El disco que MOJA un aspersor. El radio lo manda el cálculo
- * (`radio_mojado_m` = el `alcance_m` de la ficha del producto), no una
- * constante.
+ * La franja que el chorro está mojando AHORA en cada aspersor: dos sectores
+ * opuestos que giran con los chorros (`girarBarridos`). Es lo que hace que se
+ * lea "riega así, dando la vuelta" desde lejos. `lista`: { x, y, z, radio,
+ * fase }.
  */
-export function discoMojado(radio) {
-    const g = new THREE.Group();
-    // El relleno, tenue (varios se solapan a propósito), y su BORDE, más
-    // marcado: es el borde el que dice "hasta aquí llega el agua". Sin él,
-    // con cuatro discos encimados solo se veía una mancha azul sin forma.
-    const relleno = new THREE.Mesh(
-        new THREE.CircleGeometry(radio, 48),
-        new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
-    );
-    const borde = new THREE.Mesh(
-        new THREE.RingGeometry(radio * 0.985, radio, 64),
-        new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
-    );
-    for (const m of [relleno, borde]) { m.rotation.x = -Math.PI / 2; g.add(m); }
-    g.position.y = 0.05;
-    g.userData.tipo = 'disco';
-    g.userData.radio = radio;
-    return g;
+export function barridosMojados(lista) {
+    if (!lista.length) return null;
+    const sector = (k) => new THREE.CircleGeometry(1, 24, k * Math.PI - ANCHO_BARRIDO / 2, ANCHO_BARRIDO).toNonIndexed();
+    const a = sector(0);
+    const b = sector(1);
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array([...a.attributes.position.array, ...b.attributes.position.array]);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const malla = instancias(geo, material, lista, 'barrido');
+    malla.renderOrder = -1;
+    malla.userData.lista = lista;
+    malla.userData.opacidad = 0.32;
+    return malla;
+}
+
+/** Gira todos los barridos al ángulo de su chorro: `angulo(fase)` en rad. */
+export function girarBarridos(malla, angulo) {
+    malla.userData.lista.forEach((a, i) => {
+        _p.set(a.x, a.y, a.z);
+        _e.set(a.radio, 1, a.radio);
+        _q.setFromAxisAngle(_ejeY, angulo(a.fase));
+        malla.setMatrixAt(i, _m.compose(_p, _q, _e));
+    });
+    malla.instanceMatrix.needsUpdate = true;
 }
 
 // ── Los goteros ──────────────────────────────────────────────────────────

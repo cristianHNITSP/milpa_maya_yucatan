@@ -37,7 +37,13 @@ const q = new URLSearchParams(location.search);
 const LNG = Number(q.get('lng') ?? -89.6495), LAT = Number(q.get('lat') ?? 21.0555);
 const mLat = 111132, mLng = 111320 * Math.cos(LAT * Math.PI / 180);
 const aLL = (x, y) => [LNG + x / mLng, LAT + y / mLat];
-const vertices = [aLL(0, 0), aLL(80, 0), aLL(80, 80), aLL(0, 80)];
+// `?lado=300` y `?riego=goteo|aspersion|mixto`: una parcela GRANDE con la
+// densidad real (un aspersor cada ~13 m, una cinta cada 1.2 m) para medir lo
+// que cuesta pintar mucho riego (el iPhone X se atragantaba). Sin ellos, la
+// parcela chica de siempre.
+const LADO = Number(q.get('lado') ?? 80);
+const RIEGO = q.get('riego') ?? 'ejemplo';
+const vertices = [aLL(0, 0), aLL(LADO, 0), aLL(LADO, LADO), aLL(0, LADO)];
 const NOMBRES = ['Maíz', 'Frijol', 'Calabaza', 'Maíz'];
 const celdas = Object.fromEntries(celdasMecate(vertices, vertices[0]).map((c, i) => [c.clave, NOMBRES[i % NOMBRES.length]]));
 const color = (n) => ({ 'Maíz': '#c9a227', Frijol: '#7a4e2d', Calabaza: '#d98c2b' })[n] ?? '#8b8f8a';
@@ -60,6 +66,17 @@ const trazado = { type: 'FeatureCollection', features: [
 // Las CINTAS: paralelas entre sí y con los arranques ESCALONADOS, que es el
 // caso real (el borde de la parcela es oblicuo a los mecates) y el que hacía
 // salir los goteros en diagonal. Ver utils/goterosAlineados.js.
+const cintasGrandes = Array.from({ length: Math.floor(LADO / 1.2) }, (_, i) => ({
+  type: 'Feature',
+  geometry: { type: 'LineString', coordinates: [aLL(2, 1 + i * 1.2), aLL(LADO - 2, 1 + i * 1.2)] },
+  properties: { tipo: 'cinta', metodo: 'goteo', sector: i % 3, cultivo_id: 1, cultivo: 'Maíz', separacion_goteros_m: 0.3 },
+}));
+const n13 = Math.floor(LADO / 13);
+const aspersoresGrandes = Array.from({ length: n13 * n13 }, (_, i) => ({
+  type: 'Feature',
+  geometry: { type: 'Point', coordinates: aLL(6 + (i % n13) * 13, 6 + Math.floor(i / n13) * 13) },
+  properties: { tipo: 'aspersor', metodo: 'aspersion', sector: i % 3, marco_m: 12.96, radio_mojado_m: 9.164, cultivo: 'Maíz / Milpa', cultivo_id: 1 },
+}));
 const cintas = Array.from({ length: 8 }, (_, i) => ({
   type: 'Feature',
   geometry: { type: 'LineString', coordinates: [aLL(4 + i * 0.7, 6 + i * 9), aLL(70 + i * 0.7, 6 + i * 9)] },
@@ -77,7 +94,12 @@ const emisores = { type: 'FeatureCollection', features: [
   })),
   ...cintas,
 ] };
-const trazadoRiego = q.get('riego') === '0' ? null : { equipo: trazado, emisores };
+const emisoresGrandes = { type: 'FeatureCollection', features: [
+  ...(RIEGO === 'aspersion' || RIEGO === 'mixto' ? aspersoresGrandes : []),
+  ...(RIEGO === 'goteo' || RIEGO === 'mixto' ? cintasGrandes : []),
+] };
+const trazadoRiego = q.get('riego') === '0' ? null
+  : { equipo: trazado, emisores: RIEGO === 'ejemplo' ? emisores : emisoresGrandes };
 
 const DIBUJO = q.get('modo') === 'dibujo';
 
@@ -100,7 +122,7 @@ function Detalle() {
     <AvisosTrabajo />
     <EstadoCargaMapa />
     <MapView
-      center={aLL(40, 40)} zoom={19} pitch={Number(q.get('pitch') ?? 55)} bearing={-20}
+      center={aLL(Math.min(40, LADO / 2), Math.min(40, LADO / 2))} zoom={Number(q.get('zoom') ?? 19)} pitch={Number(q.get('pitch') ?? 55)} bearing={-20}
       baseLayer={q.get("base") ?? BASE_LAYERS.CIUDAD3D} terrain mostrarDosel interactive controles="basicos"
       dibujo={verticesVista} dibujoCerrado dibujoSoloArea={!DIBUJO}
       enDibujo={DIBUJO} arrastrandoTrazo={arrastrando} mostrarRejillaEnGesto

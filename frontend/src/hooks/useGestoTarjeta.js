@@ -58,6 +58,14 @@ function hayHueco(el, lado) {
     return true;
 }
 
+// La animación CSS de entrada de la tarjeta (p. ej. `map-modo-entra`, con
+// relleno `both`) deja su `transform` final PEGADO, y una animación CSS manda
+// sobre el estilo en línea: la escala de motion no se veía. La primera vez,
+// minimizar se quedaba quieta y al acabar el resorte saltaba a la pastilla
+// (reportado: "la primera vez se teletransporta"). Se suelta al empezar
+// cualquier gesto; acabada, su último cuadro es la identidad: no se nota.
+const soltarEntradaCss = (el) => { el.style.animation = 'none'; };
+
 /** El alto de un control del mapa: el tamaño de los botones minimizados. */
 export const altoControlMapa = () => document.querySelector('.maplibregl-ctrl-group button')?.offsetHeight || 36;
 
@@ -115,6 +123,7 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
     const onPanStart = () => {
         const el = vivo.current.el;
         if (!el) return;
+        soltarEntradaCss(el);
         vivo.current.hueco = {
             izq: hayHueco(el, 'izq'),
             der: hayHueco(el, 'der'),
@@ -141,6 +150,7 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
     const minimizar = (velocidad = 0) => {
         const el = vivo.current.el;
         if (!el || !animacionesActivas()) { vivo.current.onMinimizar?.(); return; }
+        soltarEntradaCss(el);
         const m = vivo.current.tamMini(el);
         // De vuelta a su esquina: ahí queda el botón.
         animate(ox, ox0, { duration: 0.12 });
@@ -168,6 +178,7 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
 
     const salir = (alTerminar) => {
         if (!vivo.current.el || !animacionesActivas()) { alTerminar(); return; }
+        soltarEntradaCss(vivo.current.el);
         resorte(sx, 0.9, APACHURRA);
         resorte(sy, 0.9, APACHURRA);
         animate(op, 0, { duration: 0.16 }).then(alTerminar);

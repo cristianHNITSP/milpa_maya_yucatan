@@ -24,7 +24,7 @@ import { ESTILOS_RIEGO, HALO_RIEGO, lineasDeRiego } from './riegoLineas';
 import { piezasDelTrazado } from './equipoPiezas';
 import { modeloRecinto } from './equipoMallas';
 import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
-import { modeloDePieza, discoMojado, goteros, chorros, barridoMojado, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
+import { modeloDePieza, discosMojados, goteros, chorros, barridosMojados, girarBarridos, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
 import { perfilDeCultivo } from './cultivosSurcos';
 
@@ -302,6 +302,7 @@ export class CapaRiego3D {
         this._piezas3d = [];
         this._chorros = null;
         this._cabezal = null;
+        this._barridos = null;
     }
 
     _material(color, ancho, opacidad, guion, rayosX) {
@@ -407,6 +408,8 @@ export class CapaRiego3D {
         const bomba = piezas.find((p) => p.tipo === 'bomba');
         const bombaXZ = bomba ? local(bomba.lngLat) : null;
         const aspersores = [];
+        const discos = [];
+        const barridos = [];
         for (const pieza of piezas) {
             const [x, z] = local(pieza.lngLat);
             // ── El aspersor va SOBRE el cultivo, no dentro ──────────────
@@ -426,21 +429,14 @@ export class CapaRiego3D {
             const yBase = pieza.tipo === 'aspersor' ? altoCultivo * 1.15 + 0.5 : 0;
             // Lo que moja, PRIMERO: va tumbado y sin escribir profundidad,
             // así que tiene que dibujarse antes que la pieza.
+            // (Todos juntos, instanciados, al final del bucle: ver
+            // equipoModelos3d.js::discosMojados.)
             if (pieza.tipo === 'aspersor' && pieza.radio) {
-                const disco = discoMojado(pieza.radio);
-                disco.position.set(x, altoCultivo + disco.position.y, z);
-                disco.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
-                disco.frustumCulled = false;
-                this.scene.add(disco);
-                this._piezas3d.push(disco);
                 // La franja que se está mojando ahora, girando con el chorro.
                 // Mismo índice que el chorro (solo los que mojan, ver `chorros`).
                 const fase = (aspersores.filter((a) => a.radio > 0).length * 2.399963) % (Math.PI * 2);
-                const barrido = barridoMojado(pieza.radio, fase);
-                barrido.position.set(x, altoCultivo + 0.07, z);
-                barrido.traverse((o) => { o.renderOrder = -1; o.frustumCulled = false; });
-                this.scene.add(barrido);
-                this._piezas3d.push(barrido);
+                discos.push({ x, y: altoCultivo + 0.05, z, radio: pieza.radio });
+                barridos.push({ x, y: altoCultivo + 0.07, z, radio: pieza.radio, fase });
             }
             // Los aspersores van todos juntos en un lote instanciado (abajo,
             // equipoModelos3d.js::aspersores). Su `fase` es la del chorro y la
@@ -469,6 +465,10 @@ export class CapaRiego3D {
             this.scene.add(modelo);
             this._piezas3d.push(modelo);
         }
+        const mojado = discosMojados(discos);
+        if (mojado) { this.scene.add(mojado); this._piezas3d.push(mojado); }
+        this._barridos = barridosMojados(barridos);
+        if (this._barridos) { this.scene.add(this._barridos); this._piezas3d.push(this._barridos); }
         const lote = loteAspersores(aspersores, estiloVisual());
         this._cabezal = lote;
         if (lote) {
@@ -600,19 +600,15 @@ export class CapaRiego3D {
             // píxeles), así que basta con mirar uno.
             const c = this._cabezal;
             u.uAlza.value = c ? (c.userData.altoCabezalM ?? 0) * ((c.userData.escala?.() ?? c.scale.y) - 1) : 0;
-            for (const obj of this._piezas3d) {
-                if (obj.userData.tipo !== 'barrido') continue;
+            const b = this._barridos;
+            if (b) {
                 // Sin agua no hay franja que se moje "ahora".
-                obj.traverse((m) => {
-                    if (!m.material) return;
-                    m.material.userData.opacidad ??= m.material.opacity;
-                    m.material.opacity = m.material.userData.opacidad * encendido;
-                });
-                obj.visible = obj.visible && encendido > 0.001;
+                b.material.opacity = b.userData.opacidad * encendido;
+                b.visible = b.visible && encendido > 0.001;
                 // Mismo ángulo que las gotas que están cayendo AHORA (salieron
                 // hace un vuelo): ver `VERT_CHORRO`. El sector, en el plano
                 // XZ tumbado, avanza al revés que el ángulo del shader.
-                obj.rotation.y = -((t - VUELO_S) * GIRO_RAD_S + obj.userData.fase);
+                if (b.visible) girarBarridos(b, (fase) => -((t - VUELO_S) * GIRO_RAD_S + fase));
             }
         }
         this.renderer.resetState();
