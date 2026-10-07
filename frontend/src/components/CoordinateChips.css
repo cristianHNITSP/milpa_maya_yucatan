@@ -248,11 +248,11 @@
         box-sizing: border-box;
     }
 
-    /* Franja angosta (el contenedor es `.hud-cima`): los botones sin icono,
-       que "Compartir" quepa. */
-    @container (max-width: 15rem) {
-        .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion:not(:last-child) .hud-dato__ic { display: none; }
-    }
+    /* Copiar / Compartir SIN icono, siempre en la tarjeta: antes solo con la
+       franja angosta (consulta de contenedor), y según el teléfono la franja
+       medía un poco más, salían los iconos y "Compartir" se desbordaba
+       (reportado: iPhone X en Safari sí, Brave no). La × sí lo lleva. */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion:not(:last-child) .hud-dato__ic { display: none; }
 
     .hud-lectura:not(.hud-lectura--guia) .hud-dato--ancho { grid-column: 1 / -1; }
 
