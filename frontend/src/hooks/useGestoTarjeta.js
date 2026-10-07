@@ -1,0 +1,187 @@
+/**
+ * El gesto de las tarjetas flotantes del mapa (la lectura de un punto, las
+ * leyendas de vegetación y de capas), con FÍSICA y sin salir de su sitio:
+ *
+ *   · Jalar hacia su borde la APLASTA contra él; hacia el otro lado la
+ *     ESTIRA. De lado también se estira hacia donde se jala, anclada al
+ *     lado contrario (reportado: "no tiene animación a los laterales"). Es
+ *     goma: cuanto más se jala, menos cede.
+ *   · Al soltar rebota con la velocidad que llevaba el dedo.
+ *   · Pasado el umbral (o con impulso), se minimiza APACHURRÁNDOSE en su
+ *     sitio hasta el tamaño de su botón minimizado, en la esquina donde ese
+ *     botón queda. Abrirla de nuevo la hace crecer desde ahí (`abrir`).
+ *   · `salir`: encoge y se desvanece (la × de la lectura).
+ *   · Solo se estira hacia donde hay mapa libre (`hayHueco`).
+ *
+ * Reportado del primer intento: "no se deforma con física", "en vez de
+ * apachurrarse en su contexto se deslizan hacia abajo saliendo de su zona".
+ * Por eso aquí no hay ningún desplazamiento: solo escalas desde `origen`.
+ *
+ * `borde`: el borde de la pantalla donde vive ('arriba' la lectura, 'abajo'
+ * las leyendas). `origen`: la esquina donde queda su botón minimizado.
+ * `tamMini(el)`: el tamaño de ese botón, `{ w, h }`.
+ *
+ * Con `onPan` y no `drag` de motion: `drag` mueve la caja. Los dos ejes son
+ * nuestros (`touch-action: none`).
+ */
+import { useCallback, useLayoutEffect, useRef } from 'react';
+import { animate, useMotionValue } from 'motion/react';
+import { animacionesActivas } from '../utils/movimiento';
+
+// Pasado esto hacia el borde (o con este impulso), se minimiza.
+const UMBRAL_PX = 48;
+const UMBRAL_VELOCIDAD = 500;
+// Goma: tiende a `tope` sin llegar nunca.
+const goma = (d, tope) => tope * (1 - 1 / (d / 110 + 1));
+// El rebote al soltar: poco amortiguado, se nota la materia.
+const REBOTE = { stiffness: 620, damping: 14 };
+// Sin rebote (amortiguado crítico): llega justo al tamaño del botón y ahí se
+// cambia por él.
+const APACHURRA = { stiffness: 560, damping: 48, restDelta: 0.01, restSpeed: 0.05 };
+
+// ¿Hay sitio para estirarse hacia `lado` ('izq', 'der', 'arriba', 'abajo')?
+// Solo sobre el mapa libre: el borde de la pantalla u otra pieza (botones,
+// controles, la otra leyenda) lo bloquean (pedido: "si tiene contenido en
+// su lateral o está en un borde, no debería poder hacerse hacia esa
+// dirección"). Se mira justo más allá de hasta donde llega el estirón.
+function hayHueco(el, lado) {
+    const r = el.getBoundingClientRect();
+    const horizontal = lado === 'izq' || lado === 'der';
+    const alcance = (horizontal ? r.width * 0.12 : r.height * 0.18) + 4;
+    for (const f of [0.2, 0.5, 0.8]) {
+        const x = horizontal ? (lado === 'der' ? r.right + alcance : r.left - alcance) : r.left + r.width * f;
+        const y = horizontal ? r.top + r.height * f : (lado === 'abajo' ? r.bottom + alcance : r.top - alcance);
+        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return false;
+        const hay = document.elementFromPoint(x, y);
+        if (!hay || !hay.closest('.maplibregl-map') || hay.closest('.maplibregl-ctrl')) return false;
+    }
+    return true;
+}
+
+/** El alto de un control del mapa: el tamaño de los botones minimizados. */
+export const altoControlMapa = () => document.querySelector('.maplibregl-ctrl-group button')?.offsetHeight || 36;
+
+export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini, onMinimizar }) {
+    const sx = useMotionValue(1);
+    const sy = useMotionValue(1);
+    const op = useMotionValue(1);
+    // El punto fijo de la deformación: la esquina de `origen`, salvo de lado,
+    // que se ancla al lado contrario al que se jala.
+    const [ox0, oy0] = [origen.includes('right') ? 1 : 0, origen.includes('bottom') ? 1 : 0];
+    const ox = useMotionValue(ox0);
+    const oy = useMotionValue(oy0);
+    // Lo vivo del gesto: la tarjeta montada, si se está abriendo desde su
+    // botón y lo último que pasó el componente. (Quien use el hook pasa
+    // `montar` a `ref` por separado: dentro del objeto devuelto, el
+    // compilador de React lo tomaba todo por un ref.)
+    const vivo = useRef({ el: null, abriendo: false, tamMini, onMinimizar });
+    useLayoutEffect(() => { vivo.current.tamMini = tamMini; vivo.current.onMinimizar = onMinimizar; });
+    const signo = borde === 'arriba' ? -1 : 1;
+
+    const resorte = (v, a, extra = REBOTE) => animate(v, a, animacionesActivas() ? { type: 'spring', ...extra } : { duration: 0 });
+
+    // Al montarse la tarjeta: recién abierta desde su botón, crece desde él;
+    // si no, en su tamaño (los valores pueden venir de la última minimizada).
+    const montar = useCallback((el) => {
+        vivo.current.el = el;
+        if (!el) return;
+        const desdeMini = vivo.current.abriendo && animacionesActivas();
+        vivo.current.abriendo = false;
+        // Si ya está creciendo, nada: StrictMode (desarrollo) vuelve a
+        // enganchar el ref al montar, y ese segundo aviso la dejaba en su
+        // tamaño de golpe, sin la animación de abrir (medido).
+        if (!desdeMini) {
+            if (!sx.isAnimating()) { sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0); }
+            return;
+        }
+        ox.jump(ox0);
+        const m = vivo.current.tamMini(el);
+        const x0 = Math.min(1, m.w / el.offsetWidth);
+        const y0 = Math.min(1, m.h / el.offsetHeight);
+        // Opaca desde el primer cuadro y del tamaño exacto del botón: el
+        // relevo botón → tarjeta no pasa por "nada" (con un fundido desde 0
+        // se veía desaparecer y aparecer; medido cuadro a cuadro).
+        sx.jump(x0); sy.jump(y0); op.jump(1);
+        // Escrito ya, antes del primer pintado (motion lo aplica en su
+        // cuadro), y sin la animación de entrada del CSS, que pisaría la
+        // escala con la suya.
+        el.style.transform = `scaleX(${x0}) scaleY(${y0})`;
+        el.style.animation = 'none';
+        resorte(sx, 1, { stiffness: 380, damping: 24 });
+        resorte(sy, 1, { stiffness: 380, damping: 24 });
+    }, [sx, sy, op, ox, ox0]);
+
+    // Hacia dónde puede estirarse, medido al empezar el gesto.
+    const onPanStart = () => {
+        const el = vivo.current.el;
+        if (!el) return;
+        vivo.current.hueco = {
+            izq: hayHueco(el, 'izq'),
+            der: hayHueco(el, 'der'),
+            // Estirarse es ALEJARSE de su borde; aplastarse contra él siempre
+            // se puede (encoge).
+            lejos: hayHueco(el, borde === 'arriba' ? 'abajo' : 'arriba'),
+        };
+    };
+
+    const onPan = (_, info) => {
+        const hueco = vivo.current.hueco ?? { izq: true, der: true, lejos: true };
+        // Vertical. > 0: hacia su borde (aplasta); < 0: estira, si hay sitio.
+        const d = info.offset.y * signo;
+        const v = d > 0 ? goma(d, 0.32) : (hueco.lejos ? -goma(-d, 0.18) : 0);
+        // Lateral: se estira hacia donde se jala (si hay sitio) y adelgaza.
+        const dx = info.offset.x;
+        const libre = dx > 0 ? hueco.der : hueco.izq;
+        const h = libre ? goma(Math.abs(dx), 0.12) : 0;
+        if (dx && libre) ox.set(dx > 0 ? 0 : 1);
+        sy.set((1 - v) * (1 - h * 0.3));
+        sx.set((v > 0 ? 1 + v * 0.3 : 1 + v * 0.35) * (1 + h));
+    };
+
+    const minimizar = (velocidad = 0) => {
+        const el = vivo.current.el;
+        if (!el || !animacionesActivas()) { vivo.current.onMinimizar?.(); return; }
+        const m = vivo.current.tamMini(el);
+        // De vuelta a su esquina: ahí queda el botón.
+        animate(ox, ox0, { duration: 0.12 });
+        // Se apachurra hasta el tamaño EXACTO de su botón, opaca, y entonces
+        // se cambia por él (que entra sin animación propia): sin fundidos de
+        // por medio, que dejaban un instante sin nada (medido; reportado
+        // como "el botón parpadea, desaparece, aparece").
+        resorte(sx, Math.min(1, m.w / el.offsetWidth), APACHURRA);
+        resorte(sy, Math.min(1, m.h / el.offsetHeight), { ...APACHURRA, velocity: velocidad })
+            .then(() => vivo.current.onMinimizar?.());
+    };
+
+    const onPanEnd = (_, info) => {
+        const v = info.velocity.y * signo;
+        // La velocidad del dedo pasa a la escala (px/s → alto/s): suelta con
+        // impulso y el rebote lo lleva.
+        const velocidad = -v / (vivo.current.el?.offsetHeight || 1);
+        if (info.offset.y * signo > UMBRAL_PX || v > UMBRAL_VELOCIDAD) { minimizar(velocidad); return; }
+        // Lo lateral también rebota con el impulso del dedo.
+        const w = vivo.current.el?.offsetWidth || 1;
+        const velX = (info.offset.x >= 0 ? info.velocity.x : -info.velocity.x) / w;
+        resorte(sx, 1, { ...REBOTE, velocity: velX });
+        resorte(sy, 1, { ...REBOTE, velocity: velocidad });
+    };
+
+    const salir = (alTerminar) => {
+        if (!vivo.current.el || !animacionesActivas()) { alTerminar(); return; }
+        resorte(sx, 0.9, APACHURRA);
+        resorte(sy, 0.9, APACHURRA);
+        animate(op, 0, { duration: 0.16 }).then(alTerminar);
+    };
+
+    return {
+        montar,
+        onPanStart,
+        onPan,
+        onPanEnd,
+        minimizar: () => minimizar(),
+        salir,
+        // Llamar ANTES de volver a mostrar la tarjeta desde su botón.
+        abrir: () => { vivo.current.abriendo = true; },
+        style: { scaleX: sx, scaleY: sy, opacity: op, originX: ox, originY: oy, touchAction: 'none' },
+    };
+}

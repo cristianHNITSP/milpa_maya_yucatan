@@ -10,10 +10,16 @@
  * en español; flechas del teclado; los toques no suben al documento (el
  * gesto del menú lateral de Ionic se los llevaba); con reducir movimiento o
  * gama baja, sin giro ni resorte. `loop` y `autoplay` como el original.
+ *
+ * Añadidos: `flechas` (‹ › y "2 de 5" para recorrerlas sin arrastrar),
+ * `onCambio(i)` (cuál está a la vista: los consejos del mapa resaltan el botón
+ * del que habla cada uno), `inicial` (en cuál empieza) y `relleno` (0 para
+ * meterlo sin marco dentro de otra tarjeta, con `className="carrusel--plano"`).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useMotionValue, useTransform } from 'motion/react';
 import { IonIcon } from '@ionic/react';
+import { chevronBackOutline, chevronForwardOutline } from 'ionicons/icons';
 import { animacionesActivas } from '../../utils/movimiento';
 import './Carousel.css';
 
@@ -49,6 +55,13 @@ export default function Carousel({
     pauseOnHover = false,
     loop = false,
     className = '',
+    flechas = false,
+    onCambio,
+    inicial = 0,
+    relleno = PAD,
+    // El alto del carrusel es el de la tarjeta A LA VISTA (no el de la más
+    // alta): sin hueco bajo un texto corto. Va animado (CSS).
+    altoActivo = false,
 }) {
     const [anim] = useState(animacionesActivas);
     const cajaRef = useRef(null);
@@ -62,7 +75,7 @@ export default function Carousel({
         ro.observe(el);
         return () => ro.disconnect();
     }, []);
-    const ancho = Math.max(0, anchoCaja - PAD * 2);
+    const ancho = Math.max(0, anchoCaja - relleno * 2);
     const paso = ancho + GAP;
 
     const lista = useMemo(() => {
@@ -70,7 +83,7 @@ export default function Carousel({
         return [items[items.length - 1], ...items, items[0]];
     }, [items, loop]);
 
-    const inicio = loop ? 1 : 0;
+    const inicio = (loop ? 1 : 0) + Math.max(0, Math.min(inicial, items.length - 1));
     const [pos, setPos] = useState(inicio);
     const x = useMotionValue(0);
     const [encima, setEncima] = useState(false);
@@ -131,6 +144,16 @@ export default function Carousel({
     const activa = items.length === 0 ? 0
         : loop ? (posSegura - 1 + items.length) % items.length : Math.min(posSegura, items.length - 1);
     const ir = (i) => setPos(loop ? i + 1 : i);
+    const ventanaRef = useRef(null);
+    useLayoutEffect(() => {
+        const ventana = ventanaRef.current;
+        if (!altoActivo || !ventana) return;
+        const tarjeta = ventana.querySelectorAll('.carrusel__item')[posSegura];
+        if (tarjeta) ventana.style.height = `${tarjeta.offsetHeight}px`;
+    });
+    const cambioRef = useRef(onCambio);
+    useEffect(() => { cambioRef.current = onCambio; });
+    useEffect(() => { cambioRef.current?.(activa); }, [activa]);
     const alTeclado = (e) => {
         if (e.key === 'ArrowRight') { e.preventDefault(); ir(Math.min(activa + 1, items.length - 1)); }
         if (e.key === 'ArrowLeft') { e.preventDefault(); ir(Math.max(activa - 1, 0)); }
@@ -149,6 +172,7 @@ export default function Carousel({
             onMouseLeave={pauseOnHover ? () => setEncima(false) : undefined}
         >
             {ancho > 0 && (
+                <div ref={ventanaRef} className={altoActivo ? 'carrusel__ventana' : undefined}>
                 <motion.div
                     className="carrusel__pista"
                     drag={animando ? false : 'x'}
@@ -179,9 +203,17 @@ export default function Carousel({
                         />
                     ))}
                 </motion.div>
+                </div>
             )}
             {items.length > 1 && (
-                <div className="carrusel__puntos">
+                <div className={`carrusel__puntos${flechas ? ' carrusel__puntos--flechas' : ''}`}>
+                    {flechas && (
+                        <button type="button" className="carrusel__flecha" aria-label="Anterior"
+                                disabled={!loop && activa === 0}
+                                onClick={() => ir(loop ? (activa - 1 + items.length) % items.length : Math.max(activa - 1, 0))}>
+                            <IonIcon icon={chevronBackOutline} aria-hidden="true" />
+                        </button>
+                    )}
                     {items.map((_, i) => (
                         <motion.button
                             type="button"
@@ -195,6 +227,16 @@ export default function Carousel({
                             transition={{ duration: anim ? 0.15 : 0 }}
                         />
                     ))}
+                    {flechas && (
+                        <>
+                            <button type="button" className="carrusel__flecha" aria-label="Siguiente"
+                                    disabled={!loop && activa === items.length - 1}
+                                    onClick={() => ir(loop ? (activa + 1) % items.length : Math.min(activa + 1, items.length - 1))}>
+                                <IonIcon icon={chevronForwardOutline} aria-hidden="true" />
+                            </button>
+                            <span className="carrusel__cuenta mono" aria-live="polite">{`${activa + 1} de ${items.length}`}</span>
+                        </>
+                    )}
                 </div>
             )}
         </div>

@@ -16,7 +16,10 @@
     background: var(--surface-solid);
     border: 1px solid var(--border-light);
     box-shadow: var(--shadow-sm);
-    pointer-events: none;
+    /* Atrapa el toque: se jala para plegarla o estirarla (useGestoTarjeta).
+       Antes `none` para no robarle arrastres al mapa; ahora la tarjeta es
+       una pieza que se toca, como la lectura de arriba. */
+    pointer-events: auto;
     max-width: 11rem;
 }
 
@@ -64,9 +67,8 @@
    un título solo para colgar de él el botón haría la tarjeta más alta, justo
    lo contrario de lo que se busca al poder plegarla.
 
-   `pointer-events: auto` porque la tarjeta los tiene desactivados (para no
-   robarle arrastres al mapa): la excepción es este botón, el único que sí se
-   toca. */
+   `pointer-events: auto` explícito: la tarjeta los tuvo desactivados, y
+   este botón tiene que seguir tocándose si eso vuelve. */
 .leyenda-plegar {
     position: absolute;
     top: 0.15rem;
@@ -153,8 +155,10 @@
     }
 }
 
-.leyenda-raster,
-.leyenda-raster--plegada {
+/* El botón plegado entra SIN animación propia: lo trae la tarjeta, que se
+   apachurra hasta su tamaño exacto (hooks/useGestoTarjeta.js). Con su
+   fundido de entrada quedaba un instante sin nada entre los dos. */
+.leyenda-raster:not(.leyenda-raster--plegada) {
     transform-origin: bottom right;
     animation: leyenda-aparece 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }

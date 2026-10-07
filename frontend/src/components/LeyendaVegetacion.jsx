@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { motion } from 'motion/react';
+import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
 import { IonIcon } from '@ionic/react';
 import { removeOutline } from 'ionicons/icons';
 import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
@@ -39,13 +41,27 @@ const LeyendaVegetacion = () => {
     useEffect(() => onCambioPlegadas(() => setPlegada(estaPlegada(LEYENDA_VEGETACION))), []);
 
     const alternar = () => alternarPlegada(LEYENDA_VEGETACION);
+    // Jalarla hacia abajo (su borde) la pliega; hacia arriba se estira. Se
+    // apachurra hacia su esquina de abajo a la derecha, donde queda su botón.
+    const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
+        borde: 'abajo',
+        origen: 'bottom right',
+        tamMini: () => ({ w: altoControlMapa(), h: altoControlMapa() }),
+        onMinimizar: alternar,
+    });
+    const abrir = () => { gesto.abrir(); alternar(); };
 
     if (plegada) {
         return (
-            <button
+            <motion.button
+                // Al plegarse o desplegarse la otra leyenda, esta se recoloca
+                // VIAJANDO con un resorte (LayoutGroup en MapPage); antes se
+                // teletransportaba (reportado).
+                layout="position"
+                transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }}
                 type="button"
                 className="leyenda-veg leyenda-veg--plegada"
-                onClick={alternar}
+                onClick={abrir}
                 aria-label="Mostrar referencia de vegetación"
                 title="Referencia de vegetación"
             >
@@ -66,12 +82,13 @@ const LeyendaVegetacion = () => {
                         />
                     ))}
                 </span>
-            </button>
+            </motion.button>
         );
     }
 
     return (
-        <div className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación">
+        <motion.div ref={montarTarjeta} layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación"
+                    style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
             {/* El botón va superpuesto en la esquina y NO en una cabecera
                 propia: añadir un título solo para colgar de él el botón haría
                 la tarjeta más alta y más ruidosa, justo lo contrario de lo que
@@ -79,7 +96,7 @@ const LeyendaVegetacion = () => {
             <button
                 type="button"
                 className="leyenda-plegar"
-                onClick={alternar}
+                onClick={gesto.minimizar}
                 aria-label="Ocultar referencia de vegetación"
                 title="Ocultar"
             >
@@ -113,7 +130,7 @@ const LeyendaVegetacion = () => {
                     <span className="leyenda-veg__texto">{c.nombre}</span>
                 </div>
             ))}
-        </div>
+        </motion.div>
     );
 };
 

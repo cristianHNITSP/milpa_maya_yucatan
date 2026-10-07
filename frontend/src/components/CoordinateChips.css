@@ -42,15 +42,49 @@
     max-width: 100%;
 }
 
-/* En el renglón de escritorio lo de dentro mide lo SUYO (si no, el ancho que
-   anima AltoSuave sería el del propio contenedor y nunca cambiaría), con
-   tope en lo que deja la franja (`.hud-cima` es contenedor, MapPage.css):
-   más allá, la fila se desliza como siempre. */
-@media (min-width: 768px) {
-    .hud-lectura__alto > div {
-        width: max-content;
-        max-width: 100cqi;
-    }
+/* Lo de dentro mide lo SUYO, en el renglón de escritorio y en la tarjeta del
+   teléfono: la tarjeta crece o encoge con el texto ("Sac-Nicté" o un nombre
+   largo; reportado: "no se acomoda según cuánto texto hay") y AltoSuave anima
+   ese ancho. Tope: lo que deja la franja (`.hud-cima` es contenedor,
+   MapPage.css) menos el filo; más allá, el renglón se desliza. */
+.hud-lectura__alto > div {
+    width: max-content;
+    max-width: calc(100cqi - 2px);
+}
+
+/* Minimizada (jalada hacia arriba, hooks/useGestoTarjeta.js): una pastilla
+   con el lugar, del alto de un control del mapa; un toque la abre. */
+.hud-lectura-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: var(--map-ctrl-size);
+    padding: 0 14px 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-light);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-sm);
+    color: var(--text-strong);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    pointer-events: auto;
+    /* Sin animación de entrada: la trae la tarjeta, que se apachurra hasta
+       su tamaño exacto (useGestoTarjeta). */
+}
+
+.hud-lectura-mini ion-icon {
+    flex: none;
+    font-size: 1rem;
+    color: var(--ion-color-primary);
+}
+
+.hud-lectura-mini span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 /* La guía antes de tocar el mapa: la misma barra, a todo el ancho. */
@@ -173,14 +207,9 @@
    pantalla ancha sigue el renglón de siempre, que ahí cabe. */
 @media (max-width: 767px) {
     .hud-lectura:not(.hud-lectura--guia) {
-        width: 100%;
+        width: fit-content;
         position: relative;
     }
-
-    /* Llena la tarjeta: la fila es contenedor (`container-type`) y su ancho
-       propio cuenta como 0, así que sin esto la tarjeta se quedaba en una
-       tira vacía. */
-    .hud-lectura__alto { flex: 1 1 0; }
 
     .hud-lectura:not(.hud-lectura--guia) .hud-lectura__fila {
         display: grid;
@@ -194,20 +223,30 @@
         padding: 10px 12px 12px;
         overflow: visible;
         box-sizing: border-box;
-        container-type: inline-size;
     }
 
-    /* Tarjeta muy angosta: los botones sin icono, que "Compartir" quepa. */
-    @container (max-width: 12rem) {
+    /* Franja angosta (el contenedor es `.hud-cima`): los botones sin icono,
+       que "Compartir" quepa. */
+    @container (max-width: 15rem) {
         .hud-lectura:not(.hud-lectura--guia) .hud-dato--accion:not(:last-child) .hud-dato__ic { display: none; }
     }
 
     .hud-lectura:not(.hud-lectura--guia) .hud-dato--ancho { grid-column: 1 / -1; }
 
-    /* Las coordenadas: el par se parte por la coma si no cabe, nunca un
-       número a la mitad. */
-    .hud-lectura:not(.hud-lectura--guia) .hud-dato__val.hud-dato__val--par { white-space: normal; }
-    .hud-dato__val--par > span { white-space: nowrap; }
+    /* Latitud y longitud: un renglón cada una, la unidad al lado del
+       número (con la unidad debajo eran cuatro renglones). */
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea {
+        grid-template-columns: auto auto minmax(0, 1fr);
+        grid-template-rows: auto;
+        align-items: baseline;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea > * {
+        grid-row: auto;
+        grid-column: auto;
+    }
+
+    .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea .hud-dato__ic { align-self: center; }
 
     .hud-lectura:not(.hud-lectura--guia) .hud-dato {
         display: grid;

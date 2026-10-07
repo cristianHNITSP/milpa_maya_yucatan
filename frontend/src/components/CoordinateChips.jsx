@@ -1,18 +1,16 @@
 import { useRef, useState, useEffect } from 'react';
 import { IonIcon } from '@ionic/react';
-import { locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
+import { navigateOutline, locationOutline, earthOutline, leafOutline, pinOutline, copyOutline, shareOutline, layersOutline, closeOutline } from 'ionicons/icons';
 import { PiezaFranja } from './FranjaMapa';
 import PistaFlotante from './PistaFlotante';
+import { motion } from 'motion/react';
 import { AltoSuave } from './HojaPaso';
+import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
 import './CoordinateChips.css';
 
 // Sin dato se dice con palabras, no con un guion (§3 del sistema de diseño).
 const fmt = (v, digits) =>
     v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(digits);
-
-// Escritorio/tableta: la lectura es un renglón (CoordinateChips.css) y su
-// ANCHO también se anima; en el teléfono es una tarjeta a todo el ancho.
-const esRenglon = () => window.matchMedia?.('(min-width: 768px)').matches ?? false;
 
 const menosMovimiento = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -46,11 +44,11 @@ function useRodante(valor, ms = 450) {
 // crece para llenar la fila y nunca se encoge por debajo de lo que mide
 // (así "Marcar parcela" baja de fila solo cuando la lectura no cabe entera).
 // Chip de lectura: icono con el color semántico + valor mono + unidad muted.
-const ChipLectura = ({ icono, tono, numero, digitos, unidad }) => {
+const ChipLectura = ({ icono, tono, numero, digitos, unidad, clase = '' }) => {
     const rodando = useRodante(numero);
     const valor = fmt(rodando, digitos);
     return (
-    <span className="hud-dato">
+    <span className={`hud-dato ${clase}`}>
         <IonIcon
             icon={icono}
             className={`hud-dato__ic hud-dato__ic--${tono}`}
@@ -65,23 +63,6 @@ const ChipLectura = ({ icono, tono, numero, digitos, unidad }) => {
                 </>
             )}
     </span>
-    );
-};
-
-// Latitud y longitud en UN dato: son un par (así se pegan en cualquier mapa),
-// y por separado partían la tarjeta en cuatro casillas de números largos que
-// no cabían en un teléfono angosto (reportado con captura).
-const ChipCoordenadas = ({ lat, lng }) => {
-    const y = fmt(useRodante(lat), 6);
-    const x = fmt(useRodante(lng), 6);
-    return (
-        <span className="hud-dato hud-dato--ancho">
-            <IonIcon icon={locationOutline} className="hud-dato__ic hud-dato__ic--primary" aria-hidden="true" />
-            <span className="hud-dato__val hud-dato__val--par">
-                <span>{y},</span> <span>{x}</span>
-            </span>
-            <span className="hud-dato__unit">latitud, longitud</span>
-        </span>
     );
 };
 
@@ -221,8 +202,36 @@ const ChipCerrar = ({ onCerrar }) => (
     </button>
 );
 
+// La pastilla minimizada: lo que mide, para que la tarjeta se apachurre
+// justo hasta ella (CoordinateChips.css: 10 + 14 de relleno, icono de 16,
+// hueco de 6 y el filo). Texto a 0.8125rem/600 como en el CSS.
+const TEXTO_PASTILLA = 'Datos del punto';
+let lienzoMedir = null;
+function anchoPastilla(el, texto) {
+    lienzoMedir ??= document.createElement('canvas').getContext('2d');
+    const cs = getComputedStyle(el);
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    lienzoMedir.font = `600 ${0.8125 * rem}px ${cs.fontFamily}`;
+    const tope = el.parentElement?.clientWidth ?? el.offsetWidth;
+    return Math.min(tope, Math.ceil(lienzoMedir.measureText(texto).width) + 10 + 14 + 16 + 6 + 2);
+}
+
 const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
     const filaRef = useRef(null);
+    // Minimizada (jalándola hacia arriba o con su gesto, useGestoTarjeta)
+    // queda como una pastilla con el lugar que la vuelve a abrir. SIGUE
+    // minimizada aunque se toquen otros puntos (antes cada toque la volvía a
+    // abrir; reportado): la pastilla dice el último lugar y al abrirla
+    // enseña el último punto.
+    const [minimizada, setMinimizada] = useState(false);
+    // Se apachurra hacia su esquina de arriba a la izquierda: ahí queda la
+    // pastilla minimizada.
+    const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
+        borde: 'arriba',
+        origen: 'top left',
+        tamMini: (el) => ({ w: anchoPastilla(el, readout?.lugar || TEXTO_PASTILLA), h: altoControlMapa() }),
+        onMinimizar: () => setMinimizada(true),
+    });
     // Sin detección de scroll: se quitó el degradado de "hay más a la derecha"
     // (ver CoordinateChips.css), así que ya no hay nada que encender y sobra
     // todo el aparato de medir el scroll — un listener, un ResizeObserver y un
@@ -231,19 +240,30 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
 
     return (
         <PiezaFranja className="hud-cima">
-            {readout ? (
+            {readout && minimizada ? (
+                <button type="button" className="hud-lectura-mini" onClick={() => { gesto.abrir(); setMinimizada(false); }} aria-label="Ver los datos del punto">
+                    <IonIcon icon={pinOutline} aria-hidden="true" />
+                    <span>{readout.lugar || TEXTO_PASTILLA}</span>
+                </button>
+            ) : readout ? (
                 // UNA barra de lectura (el HUD), no ocho chips sueltos: los
                 // datos son segmentos con un filete entre ellos y las
                 // acciones van al final, en la misma pieza.
-                <div className="hud-lectura chip-scroll-wrap">
+                <motion.div ref={montarTarjeta} className="hud-lectura chip-scroll-wrap" style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
                     {/* El alto va con un resorte: al llegar el lugar o el
                         dosel la tarjeta cambiaba de tamaño de golpe. */}
-                    <AltoSuave className="hud-lectura__alto" ancho={esRenglon()}>
+                    <AltoSuave className="hud-lectura__alto" ancho>
                     {/* `key` por punto: cada toque nuevo vuelve a hacer
                         entrar los datos, uno tras otro (CoordinateChips.css). */}
                     <div className="hud-lectura__fila hud-lectura__fila--entra" ref={filaRef} key={`${readout.x},${readout.y}`}>
                         <ChipLugar lugar={readout.lugar} />
-                        <ChipCoordenadas lat={readout.y} lng={readout.x} />
+                        {/* Latitud y longitud cada una en su renglón, con la
+                            unidad al lado: juntas en un par partido en dos
+                            renglones se leían incómodas (reportado). */}
+                        <ChipLectura icono={locationOutline} tono="primary" numero={readout.y} digitos={6}
+                                     unidad="° latitud" clase="hud-dato--ancho hud-dato--linea" />
+                        <ChipLectura icono={navigateOutline} tono="primary" numero={readout.x} digitos={6}
+                                     unidad="° longitud" clase="hud-dato--ancho hud-dato--linea" />
                         <ChipLectura
                             icono={earthOutline}
                             tono="tertiary"
@@ -252,13 +272,16 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
                             unidad="m s.n.m."
                         />
                         <ChipDosel altura={readout.dosel} />
-                        {readout.raster !== false && <ChipRaster raster={readout.raster} />}
+                        {/* Un dato por capa elegida (pueden ser varias). */}
+                        {readout.raster === undefined && <ChipRaster raster={undefined} />}
+                        {Array.isArray(readout.raster) && readout.raster.map((ra) => <ChipRaster key={ra.dim.id} raster={ra} />)}
                         <ChipCopiar onCopiar={onCopiar} />
                         {onCompartir && <ChipCompartir onCompartir={onCompartir} />}
-                        {onCerrar && <ChipCerrar onCerrar={onCerrar} />}
+                        {/* La ×: encoge y se desvanece antes de irse. */}
+                        {onCerrar && <ChipCerrar onCerrar={() => gesto.salir(onCerrar)} />}
                     </div>
                     </AltoSuave>
-                </div>
+                </motion.div>
             ) : (
                 // `chip-scroll-wrap` también aquí: es el MISMO elemento en
                 // otro estado —la guía cuando aún no has tocado el mapa— y

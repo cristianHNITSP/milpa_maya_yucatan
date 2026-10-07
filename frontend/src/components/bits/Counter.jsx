@@ -3,9 +3,11 @@
  * Adaptado de React Bits (Counter). Para los números que cambian delante de
  * ti: la insignia de avisos, "N seleccionados" de las barras de selección.
  *
- * Frente al original: solo enteros (las cifras que tenga el valor, sin
- * `places` a mano), tamaño heredado del texto (`1em`), sin degradados, y el
- * valor entero para el lector de pantalla. El rodar de las cifras es el
+ * Frente al original: las cifras que tenga el valor, sin `places` a mano
+ * (con `decimales`, también las de después del punto, y el signo si es
+ * negativo: el valor de una capa del mapa, "135.5"), tamaño heredado del
+ * texto (`1em`), sin degradados, y el valor entero para el lector de
+ * pantalla. El rodar de las cifras es el
  * componente (van dentro de su caja, recortadas). Con reducir movimiento o
  * gama baja, el número cambia sin rodar.
  */
@@ -45,14 +47,25 @@ function Posicion({ valor, lugar, animar }) {
     );
 }
 
-export default function Counter({ value, className = '' }) {
+export default function Counter({ value, decimales = 0, className = '' }) {
     const [animar] = useState(animacionesActivas);
-    const v = Math.max(0, Math.round(Number(value) || 0));
-    const lugares = String(v).split('').map((_, i, a) => 10 ** (a.length - i - 1));
+    const n = Number(value) || 0;
+    // Se rueda el número ENTERO de décimas (135.5 → 1355) y el punto se pone
+    // entre sus cifras: así cada cifra es una rueda, también las decimales.
+    const escala = 10 ** decimales;
+    const v = Math.round(Math.abs(n) * escala);
+    const cifras = String(v).padStart(decimales + 1, '0');
+    const lugares = cifras.split('').map((_, i, a) => 10 ** (a.length - i - 1));
     return (
         <span className={`contador ${className}`.trim()}>
-            {lugares.map((l) => <Posicion key={l} valor={v} lugar={l} animar={animar} />)}
-            <span className="bits-lector">{v}</span>
+            {n < 0 && v > 0 && <span aria-hidden="true">−</span>}
+            {lugares.map((l) => (
+                <span key={l} className="contador__grupo">
+                    {decimales > 0 && l === escala / 10 && <span className="contador__punto" aria-hidden="true">.</span>}
+                    <Posicion valor={v} lugar={l} animar={animar} />
+                </span>
+            ))}
+            <span className="bits-lector">{decimales > 0 ? n.toFixed(decimales) : v}</span>
         </span>
     );
 }

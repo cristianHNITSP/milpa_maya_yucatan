@@ -3,7 +3,7 @@ import maplibregl from 'maplibre-gl';
 import Boton from '../components/bits/Boton';
 import { IonFab, IonFabButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
 import {
-    water, mapOutline, leafOutline, informationCircleOutline, checkmarkOutline, closeCircleOutline, createOutline, moveOutline, syncOutline, chevronUpOutline, chevronDownOutline, closeOutline, chevronForwardOutline,
+    water, mapOutline, leafOutline, informationCircleOutline, createOutline, moveOutline, syncOutline, closeOutline, chevronForwardOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
@@ -15,6 +15,7 @@ import { precargarMunicipios } from '../utils/buscarLugar';
 import { BASE_LAYERS } from '../components/mapBaseLayers';
 import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
+import { LayoutGroup } from 'motion/react';
 import CoordinateChips from '../components/CoordinateChips';
 import { FranjaMapa, PiezaFranja } from '../components/FranjaMapa';
 import LeyendaVegetacion from '../components/LeyendaVegetacion';
@@ -23,6 +24,8 @@ import ControlesSuelo from '../components/ControlesSuelo';
 import { crearCamaraSuelo } from '../utils/camaraSuelo';
 import LeyendaRaster from '../components/LeyendaRaster';
 import TrazadoPanel from '../components/TrazadoPanel';
+import GotaAyuda from '../components/GotaAyuda';
+import CapasDatosHoja from '../components/CapasDatosHoja';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
 import {
@@ -58,8 +61,8 @@ import {
 } from '../utils/ubicarUsuario';
 import { ESTADO as ESTADO_PERMISO, consultarPermiso } from '../utils/permisoUbicacion';
 import PreguntaUbicacion from '../components/PreguntaUbicacion';
-import { DIMENSIONES_RASTER, obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
-import { obtenerRasterCapa, establecerActivo as establecerRasterActivo, establecerDimension as establecerRasterDimension, establecerOpacidad as establecerRasterOpacidad } from '../utils/rasterCapaEstilo';
+import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
+import { obtenerRasterCapa } from '../utils/rasterCapaEstilo';
 import { muestraGrilla } from '../utils/rasterCapaColor';
 import './MapPage.css';
 import { leerVista, guardarVista } from '../utils/vistaMapa';
@@ -115,6 +118,23 @@ export const NOMBRE_PARCELA_POR_DEFECTO = 'Parcela sin nombre';
 // ras con colisión (utils/camaraSuelo.js); los dos mueven la cámara, así que
 // es uno u otro.
 const MODO_A_PIE = false;
+
+// ── Consejos si te quedas sin hacer nada en el mapa ──────────────────────
+// Pedido: "si me quedo en el mapa sin hacer nada, que diga presiona «Marcar
+// parcela» o el botón del Dock brillando…; consejos si me quedo atrapado".
+// Cada vez que te quedas quieto sale el SIGUIENTE; `brilla` es el control
+// del que habla, que late mientras el consejo está abierto (GotaAyuda).
+// 12 s y no 20: había demasiado tiempo muerto entre consejos (reportado).
+// Todos van en un carrusel (GotaAyuda): sale abierto en el siguiente y se
+// recorren con flechas.
+const CONSEJO_INACTIVO_MS = 12000;
+const consejosDelMapa = (hayParcelas) => [
+    { id: 'marcar', texto: 'Toca «Marcar parcela», arriba, y luego toca las esquinas de tu terreno para dibujar tu parcela.', brilla: '.map-accion-crear' },
+    { id: 'mas', texto: 'También puedes empezar una parcela nueva con el botón «+» del menú, desde cualquier pantalla.', brilla: '.bits-dock__item--destacado' },
+    { id: 'punto', texto: 'Toca cualquier punto del mapa para ver su elevación, la vegetación y sus coordenadas.', brilla: null },
+    { id: 'capas', texto: 'Con el botón de capas puedes ver la lluvia, el sol o la aptitud del suelo pintados en el mapa. Toca el mapa para dejar una banderita con el valor de ese punto.', brilla: '.raster-ctrl' },
+    ...(hayParcelas ? [{ id: 'parcelas', texto: 'Toca una de tus parcelas, o el número que las agrupa, para acercarte y ver su detalle.', brilla: '.parcelas-ctrl' }] : []),
+];
 
 const YUCATAN_CENTER = [-89.624, 20.967];
 const YUCATAN_BOUNDS = [[-90.9, 19.2], [-87.0, 22.1]]; 
@@ -192,7 +212,6 @@ const MapPage = () => {
         && perfil.municipio_centro.length === 2
         ? perfil.municipio_centro
         : null;
-    const [presentActionSheet] = useIonActionSheet();
     const [readout, setReadout] = useState(null);
 
     // Precarga del catálogo de municipios (utils/buscarLugar.js) en cuanto
@@ -562,6 +581,13 @@ const MapPage = () => {
     };
     const [formAbierto, setFormAbierto] = useState(false);
 
+    // Consejos por inactividad (ver CONSEJO_INACTIVO_MS). `n`: cuál toca;
+    // cualquier toque, rueda o tecla reinicia la cuenta y cierra el abierto.
+    // No salen trazando, con una ventana abierta, con la lectura de un punto
+    // a la vista (la tarjeta iría encima) ni en otra pestaña.
+    const [consejoMapa, setConsejoMapa] = useState({ activo: false, n: 0 });
+    const hayLectura = Boolean(readout);
+
     // ── Al trazar, el Dock se va (con animación) ─────────────────────────
     // Pedido en iOS: entrar a marcar —por "Marcar parcela" o por el botón
     // especial del Dock, que acaban los dos en `modoDibujo`— despeja la
@@ -576,6 +602,33 @@ const MapPage = () => {
         document.body.classList.toggle('trazando', trazando);
         return () => document.body.classList.remove('trazando');
     }, [mapaALaVista, modoDibujo, formAbierto]);
+
+    useEffect(() => {
+        if (!mapaALaVista || modoDibujo || formAbierto || hayLectura) return undefined;
+        let t = 0;
+        const armar = () => {
+            clearTimeout(t);
+            t = setTimeout(() => {
+                // Con una ventana, hoja o alerta abierta, no: se vuelve a esperar.
+                if (document.querySelector('ion-modal:not(.overlay-hidden), ion-alert:not(.overlay-hidden), ion-action-sheet:not(.overlay-hidden)')) { armar(); return; }
+                setConsejoMapa((c) => ({ activo: true, n: c.activo ? c.n : c.n + 1 }));
+            }, CONSEJO_INACTIVO_MS);
+        };
+        const alActuar = (e) => {
+            // Recorrer los consejos (sus flechas, arrastrar el carrusel) no
+            // es "hacer algo": no los cierra.
+            if (e.target?.closest?.('.gota-ayuda')) return;
+            setConsejoMapa((c) => (c.activo ? { ...c, activo: false } : c));
+            armar();
+        };
+        armar();
+        const eventos = ['pointerdown', 'wheel', 'keydown'];
+        eventos.forEach((ev) => window.addEventListener(ev, alActuar, { passive: true, capture: true }));
+        return () => {
+            clearTimeout(t);
+            eventos.forEach((ev) => window.removeEventListener(ev, alActuar, { capture: true }));
+        };
+    }, [mapaALaVista, modoDibujo, formAbierto, hayLectura]);
     // Con el asistente abierto, el panel del trazo ("217 mecates ·
     // Dimensionar") no se ve ni un cuadro: el modal entra con un fundido y lo
     // dejaba asomar justo al abrirse (al editar, medido). Antes de pintar.
@@ -656,6 +709,9 @@ const MapPage = () => {
     // aquí no hay tarjetas que voltear), porque hasta ahora solo la traía
     // Mis Parcelas y entrar directo al mapa la dejaba vacía.
     const [misParcelasLista, setMisParcelasLista] = useState([]);
+    const consejosMapa = consejosDelMapa(misParcelasLista.length > 0);
+    // El primero que sale es el 0 (`n` empieza en 0 y sube al salir el siguiente).
+    const consejoIndice = Math.max(0, consejoMapa.n - 1) % consejosMapa.length;
     useEffect(() => onCambioParcelasTrazadas((lista) => setMisParcelasLista(lista ?? [])), []);
     useEffect(() => { recargarParcelasTrazadas(true).catch(() => { /* sin lista, sin chinchetas */ }); }, []);
 
@@ -1556,6 +1612,9 @@ const MapPage = () => {
         // agua" en vez de "fuera de Yucatán", aunque el punto ni siquiera
         // esté en territorio del estado.
         // 1) Fuera del estado: el polígono traza la frontera/costa con precisión.
+        // "Fuera de Yucatán" sale SIEMPRE (pedido). Los de agua, manglar y
+        // humedal (abajo) solo trazando: fuera del trazo, tocar el mar es ver
+        // un dato o plantar una banderita, y ese aviso solo estorbaba.
         if (!pointInFeature(lng, lat, yucatanFrontera)) {
             setAviso('fueraDeYucatan');
             if (!modoDibujo) setReadout(null);
@@ -1579,9 +1638,11 @@ const MapPage = () => {
         // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
         const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
         if (impideMarcar(tipo)) {
-            setAviso(tipo === 'manglar' ? 'manglar'
-                : tipo === 'cienaga' ? 'cienaga'
-                    : 'agua');
+            if (modoDibujo) {
+                setAviso(tipo === 'manglar' ? 'manglar'
+                    : tipo === 'cienaga' ? 'cienaga'
+                        : 'agua');
+            }
             // En modo dibujo NO se borra el readout: no hay ninguno, y ponerlo
             // a null dispararía un render de más por cada esquina rechazada.
             if (!modoDibujo) setReadout(null);
@@ -1697,15 +1758,15 @@ const MapPage = () => {
         // que se esté viendo — mismo patrón que dosel arriba. Solo si la
         // capa está activa; `false` (ni número, ni `null`) es la misma señal
         // de "no se consultó" que ya usa el chip de dosel.
+        // Con VARIAS capas elegidas, un dato por cada una (en su orden).
         const rasterCapa = obtenerRasterCapa();
         if (rasterCapa.activo) {
-            obtenerCapaRaster(rasterCapa.dimension).then((capa) => {
+            Promise.all(rasterCapa.dimensiones.map((dim) => obtenerCapaRaster(dim).then((capa) => ({
+                valor: capa?.grid ? muestraGrilla(capa.grid, lng, lat) : null,
+                dim: dimensionPorId(dim),
+            })))).then((rasters) => {
                 if (toqueIdRef.current !== idToque) return;
-                const valor = capa?.grid ? muestraGrilla(capa.grid, lng, lat) : null;
-                setReadout((r) => (r ? {
-                    ...r,
-                    raster: { valor, dim: dimensionPorId(rasterCapa.dimension) },
-                } : r));
+                setReadout((r) => (r ? { ...r, raster: rasters } : r));
             });
         } else {
             setReadout((r) => (r ? { ...r, raster: false } : r));
@@ -2518,7 +2579,9 @@ const MapPage = () => {
         if (typeof r.dosel === 'number') {
             lineas.push(r.dosel > 0 ? `Vegetación: árboles de ${r.dosel.toFixed(1)} m de alto` : 'Vegetación: sin árboles en el punto');
         }
-        if (r.raster?.valor != null) lineas.push(`${r.raster.dim.label}: ${r.raster.valor.toFixed(1)} ${r.raster.dim.unidad}`);
+        for (const ra of Array.isArray(r.raster) ? r.raster : []) {
+            if (ra.valor != null) lineas.push(`${ra.dim.label}: ${ra.valor.toFixed(1)} ${ra.dim.unidad}`);
+        }
         return lineas.join('\n');
     };
 
@@ -2551,88 +2614,12 @@ const MapPage = () => {
         }
     };
 
-    // Menú de capas de datos. Es un ACTION SHEET nativo, no un panel propio:
-    // §1.5 pide componentes de Ionic siempre que existan, y §14.5 ya viste los
-    // action sheets con los colores del sistema en iOS. Además resuelve solo el
-    // problema que tenía el panel hecho a mano — se salía de la pantalla cuando
-    // no había hueco encima del botón, sin poder reposicionarse.
-    //
-    // La capa activa se marca con un icono de palomita (icono real, no un
-    // carácter decorativo — §3), y hay una salida explícita para apagarla en
-    // vez de "vuelve a tocar la que ya está activa", que no se adivina.
-    //
-    // ── Opacidad, aquí también ───────────────────────────────────────────
-    //
-    // El control DE VERDAD (un deslizador, bits/WakeSlider) vive en
-    // AjustesMapaModal.jsx — un action sheet nativo es solo una lista de
-    // botones de texto, no puede llevar un deslizador. Pedido explícito de
-    // todos modos: "me gustaría que ese ajuste de opacidad también esté
-    // aquí", y luego "un botón que suba y otro que baje" — dos botones,
-    // uno por sentido, cada uno un escalón fijo por toque. Sin vuelta al
-    // extremo opuesto (a diferencia del primer intento, un solo botón que
-    // envolvía): con los dos sentidos disponibles, envolver solo
-    // confundiría ("le di subir y bajó a 10 %"). Cada botón desaparece
-    // solo al llegar a su propio tope — no tiene sentido ofrecer "subir"
-    // ya en el máximo. Mismos topes que el deslizador de escritorio
-    // (10 %–80 %), así que los dos controles llegan a los mismos valores
-    // por caminos distintos.
-    //
-    // Cierra el menú en cada toque, como cualquier botón de un action
-    // sheet — para moverla varios escalones hay que volver a abrirlo y
-    // tocarla otra vez. Es la limitación real de usar el componente nativo
-    // (no hay forma de "quedarse abierto" y refrescar solo un renglón), y
-    // se acepta a cambio de no inventar un panel propio para esto.
-    const MIN_OPACIDAD_RASTER = 0.1;
-    const MAX_OPACIDAD_RASTER = 0.8;
-    const PASO_OPACIDAD_RASTER = 0.1;
-    const abrirCapasDatos = () => {
-        const estado = obtenerRasterCapa();
-        // Redondeo a 2 decimales: sumar/restar 0.1 en punto flotante deja
-        // basura (0.30000000000000004) que luego se compara mal contra
-        // MAX/MIN.
-        const mover = (paso) => establecerRasterOpacidad(
-            Math.round((estado.opacidad + paso) * 100) / 100,
-        );
-        presentActionSheet({
-            header: 'Capas de datos',
-            buttons: [
-                ...DIMENSIONES_RASTER.map((d) => {
-                    const activa = estado.activo && estado.dimension === d.id;
-                    return {
-                        text: d.label,
-                        icon: activa ? checkmarkOutline : undefined,
-                        handler: () => {
-                            establecerRasterDimension(d.id);
-                            establecerRasterActivo(true);
-                        },
-                    };
-                }),
-                ...(estado.activo && estado.opacidad < MAX_OPACIDAD_RASTER
-                    ? [{
-                        text: `Subir opacidad (${Math.round(estado.opacidad * 100)}%)`,
-                        icon: chevronUpOutline,
-                        handler: () => mover(PASO_OPACIDAD_RASTER),
-                    }]
-                    : []),
-                ...(estado.activo && estado.opacidad > MIN_OPACIDAD_RASTER
-                    ? [{
-                        text: `Bajar opacidad (${Math.round(estado.opacidad * 100)}%)`,
-                        icon: chevronDownOutline,
-                        handler: () => mover(-PASO_OPACIDAD_RASTER),
-                    }]
-                    : []),
-                ...(estado.activo
-                    ? [{
-                        text: 'Quitar la capa',
-                        icon: closeCircleOutline,
-                        role: 'destructive',
-                        handler: () => establecerRasterActivo(false),
-                    }]
-                    : []),
-                { text: 'Cancelar', role: 'cancel' },
-            ],
-        });
-    };
+    // Menú de capas de datos: una HOJA que se queda abierta (CapasDatosHoja),
+    // ya no el action sheet nativo. Ese se cerraba en cada toque y la
+    // opacidad iba a escalones con dos botones; ahora se eligen varias capas
+    // y la opacidad va con el deslizador de ola, sin cerrarse (pedido).
+    const [capasAbierta, setCapasAbierta] = useState(false);
+    const abrirCapasDatos = () => setCapasAbierta(true);
 
     // Resultado elegido en el buscador (utils/buscarLugar.js): volar la
     // cámara ahí. `essentials: true` respeta prefers-reduced-motion (Ionic/
@@ -2929,6 +2916,25 @@ const MapPage = () => {
                 </div>
             )}
 
+            {/* Consejos si te quedas sin hacer nada (CONSEJO_INACTIVO_MS). */}
+            {/* Nunca a la vez que la del trazo ni con el asistente abierto:
+                comparten la animación de gota y dos montadas daban dos
+                tarjetas y un salto raro (reportado). */}
+            {!modoDibujo && !formAbierto && mapaListo && (
+                <GotaAyuda
+                    mapa={mapaListo}
+                    // Estilo de consejo (bombilla, neutro), no de alerta.
+                    modo={consejoMapa.activo ? 'consejo' : null}
+                    clave={`mapa-${consejoMapa.n}`}
+                    titulo="¿Por dónde empiezo?"
+                    tituloConsejo="Consejos"
+                    etiqueta="Ver consejos para empezar"
+                    bajoHud
+                    carrusel={consejosMapa}
+                    inicioCarrusel={consejoIndice}
+                />
+            )}
+
             {modoDibujo && (
                 <TrazadoPanel
                     mapa={mapaListo}
@@ -3109,8 +3115,12 @@ const MapPage = () => {
             <div className="leyendas-mapa">
                 {/* Autocontrolada: se suscribe directo a rasterCapaEstilo.js
                     y decide sola si mostrarse, salvo en modo dibujo. */}
-                {!modoDibujo && <LeyendaRaster />}
-                {mostrarDosel && !modoDibujo && <LeyendaVegetacion />}
+                {/* Un grupo: cuando una se pliega, la otra se entera y viaja a
+                    su nuevo sitio en vez de saltar. */}
+                <LayoutGroup id="leyendas">
+                    {!modoDibujo && <LeyendaRaster />}
+                    {mostrarDosel && !modoDibujo && <LeyendaVegetacion />}
+                </LayoutGroup>
             </div>
             <CreditosMapaModal
                 isOpen={creditos}
@@ -3125,6 +3135,7 @@ const MapPage = () => {
             />
 
             {aviso && <AvisoModal isOpen onDidDismiss={() => setAviso(null)} {...AVISOS[aviso]} />}
+            <CapasDatosHoja abierta={capasAbierta} onCerrar={() => setCapasAbierta(false)} />
 
             {/* (la sugerencia de ubicación del trazado vive en TrazadoPanel) */}
             {/* La pregunta de la ubicación: aquí, una vez, y sin volver si

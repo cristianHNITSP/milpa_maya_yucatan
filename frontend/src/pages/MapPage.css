@@ -48,7 +48,10 @@
     flex-wrap: nowrap;
     align-items: flex-start;
     gap: 8px;
-    padding: 0 var(--map-gutter) 0 8px;
+    /* El mismo aire a los dos lados que los controles del mapa: la pista
+       (minimizada, un botón) queda en la MISMA columna que el buscador de
+       abajo (reportado: "no está alineado"). */
+    padding: 0 var(--map-gutter);
     pointer-events: none;
 }
 
@@ -149,6 +152,9 @@
         z-index: 900;
         align-items: flex-end;
         transition: right 320ms cubic-bezier(0.22, 1, 0.36, 1);
+        /* El hueco junto a la leyenda más angosta es del mapa: sin esto se
+           comía los arrastres y tapaba el mapa al gesto de las leyendas. */
+        pointer-events: none;
     }
 
     .leyendas-mapa .leyenda-raster,
@@ -428,4 +434,12 @@
 .hud-cima .pista-sombra,
 .hud-cima .pista {
     max-width: 100%;
+}
+
+/* La pista de la franja (minimizada es un botón) del MISMO tamaño y material
+   que los controles del mapa (el buscador de debajo): celda de
+   `--map-ctrl-size` más su filo, superficie y radio de grupo. */
+.map-hud-arriba .pista {
+    --boton-mapa: calc(var(--map-ctrl-size) + 2px);
+    background: var(--surface-raised);
 }

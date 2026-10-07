@@ -5,6 +5,8 @@ import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { gradienteCss } from '../utils/rasterColorRampas';
 import { LEYENDA_RASTER, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
+import { motion } from 'motion/react';
+import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
 import './LeyendaRaster.css';
 
 // Se muestra SOLO mientras la capa de datos está activa — igual criterio que
@@ -17,7 +19,9 @@ import './LeyendaRaster.css';
 // MapView para pintar el mapa (utils/gisRasterDatos.js): si no coincidieran,
 // la leyenda mentiría sobre lo que se está viendo.
 const LeyendaRaster = () => {
-    const [activo, setActivo] = useState(() => obtenerRasterCapa().activo);
+    // Solo cuando se PINTA (una capa elegida): con varias no hay colores en
+    // el mapa que explicar (utils/rasterCapaEstilo.js).
+    const [activo, setActivo] = useState(() => obtenerRasterCapa().pinta);
     const [estado, setEstado] = useState(null);
 
     // onCambioRasterCapa (pub-sub simple, ver rasterCapaEstilo.js) no admite
@@ -25,7 +29,7 @@ const LeyendaRaster = () => {
     // useEffect — por eso el descarte de una respuesta ya obsoleta se hace a
     // mano comparando contra la dimensión más reciente, no con un flag de
     // limpieza que aquí nunca se ejecutaría.
-    useEffect(() => onCambioRasterCapa(({ activo: a, dimension }) => {
+    useEffect(() => onCambioRasterCapa(({ pinta: a, dimension }) => {
         setActivo(a);
         if (!a) return;
         obtenerCapaRaster(dimension).then((r) => {
@@ -35,22 +39,37 @@ const LeyendaRaster = () => {
 
     const [plegada, setPlegada] = useState(() => estaPlegada(LEYENDA_RASTER));
     useEffect(() => onCambioPlegadas(() => setPlegada(estaPlegada(LEYENDA_RASTER))), []);
+    // Jalarla hacia abajo (su borde) la pliega; hacia arriba se estira. Se
+    // apachurra hacia la esquina donde queda su botón: abajo a la izquierda,
+    // o a la derecha en pantalla angosta (apilada con la de vegetación,
+    // MapPage.css).
+    const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
+        borde: 'abajo',
+        origen: window.matchMedia?.('(max-width: 30rem)').matches ? 'bottom right' : 'bottom left',
+        tamMini: () => ({ w: altoControlMapa(), h: altoControlMapa() }),
+        onMinimizar: () => alternarPlegada(LEYENDA_RASTER),
+    });
 
     if (!activo || !estado) return null;
     const { min, max, dimension } = estado;
     const dim = dimensionPorId(dimension.id);
     const fmt = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
-    const alternar = () => alternarPlegada(LEYENDA_RASTER);
+    const abrir = () => { gesto.abrir(); alternarPlegada(LEYENDA_RASTER); };
 
     // Plegada: un botón del tamaño de un control de mapa. Se recuerda entre
     // sesiones (utils/leyendasPlegadas.js) — plegarla es "ya me la sé", y
     // tener que repetirlo en cada visita haría inútil el botón.
     if (plegada) {
         return (
-            <button
+            <motion.button
+                // Al plegarse o desplegarse la otra leyenda, esta se recoloca
+                // VIAJANDO con un resorte (LayoutGroup en MapPage); antes se
+                // teletransportaba (reportado).
+                layout="position"
+                transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }}
                 type="button"
                 className="leyenda-raster leyenda-raster--plegada"
-                onClick={alternar}
+                onClick={abrir}
                 aria-label={`Mostrar referencia de color: ${dim.label}`}
                 title={dim.label}
             >
@@ -63,16 +82,17 @@ const LeyendaRaster = () => {
                     style={{ background: gradienteCss(dim.id) }}
                     aria-hidden="true"
                 />
-            </button>
+            </motion.button>
         );
     }
 
     return (
-        <div className="leyenda-raster" role="note" aria-label={`Referencia de color: ${dim.label}`}>
+        <motion.div ref={montarTarjeta} layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-raster" role="note" aria-label={`Referencia de color: ${dim.label}`}
+                    style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
             <button
                 type="button"
                 className="leyenda-plegar"
-                onClick={alternar}
+                onClick={gesto.minimizar}
                 aria-label={`Ocultar referencia de color: ${dim.label}`}
                 title="Ocultar"
             >
@@ -88,7 +108,7 @@ const LeyendaRaster = () => {
                 <span className="leyenda-raster__unidad">{dim.unidad}</span>
                 <span>{fmt(max)}</span>
             </div>
-        </div>
+        </motion.div>
     );
 };
 

@@ -1479,24 +1479,28 @@ const NuevaParcelaModal = ({
     }
     const siguientePaso = PASOS[paso]?.titulo?.toLowerCase();
     const recienListo = listoDe === paso && puedeSeguir;
+    // Con el paso YA completo, quedarse quieto no trae la recomendación de
+    // cómo hacerlo (reportado: "ya completé el paso y me dice cómo"), sino el
+    // MISMO aviso de "listo", con la misma clave: si ya se cerró, no vuelve a
+    // salir (antes salían dos avisos seguidos para lo mismo).
+    const avisoListo = recienListo || (Boolean(guiaInactivo?.texto) && puedeSeguir);
     // La tarjeta de ayuda (bombilla persistente). Va en el pie, flotando
     // encima; en iOS, que no lleva pie, al fondo de la página (`sinPie`).
     const ayudaPaso = (sinPie) => (
         <AyudaPaso
             sinPie={sinPie}
             consejo={consejoPaso.texto}
-            modo={recienListo ? 'listo' : guiaInactivo?.texto ? 'trabado' : null}
-            clave={recienListo ? `listo-${paso}` : `trabado-${firmaAvance}`}
+            modo={avisoListo ? 'listo' : guiaInactivo?.texto ? 'trabado' : null}
+            clave={avisoListo ? `listo-${paso}` : `trabado-${firmaAvance}`}
             // Dice QUÉ tocar en vez de repetir el botón de abajo.
-            texto={recienListo
+            texto={avisoListo
                 ? (esUltimo
                     ? `Toca «${textoBoton}» abajo para quedarte con tu parcela.`
                     : `Toca «${textoBoton}» abajo para seguir con ${siguientePaso}.`)
                 : guiaInactivo?.texto}
             // En el paso del pozo el consejo ya dice lo que falta.
             falta={!puedeSeguir && paso !== 4 ? motivoBloqueo : null}
-            // Con el paso ya completo, "¿te atoraste?" no aplica.
-            titulo={!recienListo && puedeSeguir ? '¿Necesitas ayuda?' : null}
+            titulo={null}
         />
     );
 

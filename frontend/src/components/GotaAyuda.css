@@ -1,0 +1,222 @@
+/* ── La gota de ayuda (GotaAyuda.jsx) ───────────────────────────────────────
+   La bombilla es una celda más de la columna de controles (arriba de todo);
+   la tarjeta, arriba del mapa con los bordes de la franja del HUD: el
+   izquierdo de la franja y el derecho de la columna. En escritorio, en la
+   esquina de arriba a la DERECHA, sobre la columna de donde sale. */
+.gota-ayuda__ranura {
+    width: var(--map-ctrl-size);
+    height: var(--map-ctrl-size);
+}
+
+.gota-ayuda__bombilla {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-sm);
+    color: var(--ion-color-warning);
+    font-size: 1.1rem;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.gota-ayuda__icono-bombilla {
+    display: inline-flex;
+}
+
+.gota-ayuda__bombilla:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+.gota-ayuda {
+    position: absolute;
+    top: calc(var(--ion-safe-area-top, 0px) + 8px);
+    left: 8px;
+    right: var(--map-gutter);
+    z-index: 1000;
+    display: flex;
+    justify-content: flex-end;
+    pointer-events: none;
+}
+
+.gota-ayuda__tarjeta {
+    width: 100%;
+    pointer-events: auto;
+    overflow: hidden;
+    border: 1px solid var(--border-light);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-md, var(--shadow-sm));
+}
+
+@media (min-width: 768px) {
+    .gota-ayuda__tarjeta { width: min(100%, 30rem); }
+}
+
+.gota-ayuda__tarjeta--listo { background: var(--tint-success); border-color: transparent; }
+.gota-ayuda__tarjeta--trabado { background: var(--tint-warning); border-color: transparent; }
+
+.gota-ayuda__cuerpo {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+    align-items: start;
+    padding: 12px 8px 12px 12px;
+}
+
+.gota-ayuda__icono {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    font-size: 1.15rem;
+    background: var(--surface-sunken);
+    color: var(--ion-color-warning);
+}
+
+.gota-ayuda__icono--listo { background: var(--ion-color-success); color: var(--ion-color-success-contrast); }
+.gota-ayuda__icono--trabado { background: var(--ion-color-warning); color: var(--ion-color-warning-contrast); }
+
+.gota-ayuda__textos { min-width: 0; }
+
+.gota-ayuda__titulo {
+    margin: 0 0 2px;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--text-strong);
+}
+
+.gota-ayuda__texto {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.gota-ayuda__tarjeta--listo .gota-ayuda__texto { color: var(--tint-success-fg); }
+.gota-ayuda__tarjeta--trabado .gota-ayuda__texto { color: var(--tint-warning-fg); }
+
+.gota-ayuda__cerrar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.gota-ayuda__cerrar:focus-visible {
+    outline: 2px solid var(--id-foco, var(--ion-color-primary));
+    outline-offset: 2px;
+}
+
+/* El asistente trae su propio foquito: este no asoma detrás. */
+body.asistente-abierto .gota-ayuda,
+body.asistente-abierto .gota-ayuda__ranura {
+    display: none;
+}
+
+/* En el mapa grande: debajo de la franja de arriba (lectura y «Marcar
+   parcela»), que no tape lo que el consejo pide tocar. */
+.gota-ayuda--bajo-hud {
+    top: calc(var(--ion-safe-area-top, 0px) + 8px + var(--map-ctrl-size) + 1.5rem);
+}
+
+/* El control del que habla el consejo, RESALTADO mientras está abierto: el
+   mismo anillo que "llama" en el asistente (NuevaParcelaModal.css,
+   `alta-llama`): se abre hacia fuera y se apaga. GotaAyuda coloca el halo
+   sobre el botón con una holgura de 12 px y RECORTA los lados donde hay otra
+   pieza o el borde (`clip-path`), para que no se monte sobre nada. */
+.consejo-halo {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 10;
+    pointer-events: none;
+}
+
+.consejo-halo__anillo {
+    position: absolute;
+    inset: 12px;
+    animation: consejo-llama 1.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+/* Ámbar y no el color de marca: los botones resaltados SON del color de marca
+   («Marcar parcela», el «+») y un anillo igual se perdía (reportado). */
+@keyframes consejo-llama {
+    0% { outline: 3px solid color-mix(in srgb, var(--ion-color-warning) 90%, transparent); outline-offset: 0; }
+    70%, 100% { outline: 3px solid color-mix(in srgb, var(--ion-color-warning) 0%, transparent); outline-offset: 10px; }
+}
+
+/* El botón resaltado VIBRA: un meneo corto y luego quieto, una y otra vez.
+   Con `rotate` (propiedad aparte): no pisa la `scale` propia del botón (el
+   «+» del Dock va a 0.82). */
+.consejo-vibra {
+    animation: consejo-vibra 1.8s ease-in-out infinite;
+}
+
+@keyframes consejo-vibra {
+    0%, 30%, 100% { rotate: 0deg; }
+    5% { rotate: -4deg; }
+    10% { rotate: 4deg; }
+    15% { rotate: -3deg; }
+    20% { rotate: 2deg; }
+    25% { rotate: -1deg; }
+}
+
+/* Con el asistente abierto, nada del trazo que quedó debajo. */
+body.asistente-abierto .consejo-halo {
+    display: none;
+}
+
+/* Lo que la tarjeta empuja hacia abajo para hacer sitio: la esquina de
+   arriba que tapa (GotaAyuda le pone `margin-top`); aquí, la transición. */
+.maplibregl-map .maplibregl-ctrl-top-left,
+.maplibregl-map .maplibregl-ctrl-top-right {
+    transition: margin-top 320ms cubic-bezier(0.34, 1.25, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .consejo-halo__anillo {
+        animation: none;
+        outline: 3px solid var(--ion-color-warning);
+    }
+
+    .consejo-vibra { animation: none; }
+    .maplibregl-map .maplibregl-ctrl-top-left,
+    .maplibregl-map .maplibregl-ctrl-top-right { transition: none; }
+}
+
+/* En el teléfono, más compacta (pedido: "ocupa mucho espacio"). */
+@media (max-width: 767px) {
+    .gota-ayuda__cuerpo {
+        gap: 8px;
+        padding: 9px 6px 9px 10px;
+    }
+
+    .gota-ayuda__icono {
+        width: 1.75rem;
+        height: 1.75rem;
+        font-size: 1rem;
+    }
+
+    .gota-ayuda__titulo {
+        font-size: 0.85rem;
+    }
+
+    .gota-ayuda__cerrar {
+        width: 1.75rem;
+        height: 1.75rem;
+    }
+}

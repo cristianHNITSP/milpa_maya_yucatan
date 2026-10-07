@@ -1,6 +1,6 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useIonViewDidEnter } from '@ionic/react';
+import { useIonViewDidEnter, useIonViewWillLeave } from '@ionic/react';
 import maplibregl from 'maplibre-gl';
 import { animate as animarMotion } from 'motion/react';
 import { animacionesActivas } from '../utils/movimiento';
@@ -17,7 +17,7 @@ import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/
 import { IonIcon } from '@ionic/react';
 import {
     alertCircleOutline, closeOutline, cubeOutline, flashOutline, gitCommitOutline, gridOutline,
-    hardwareChipOutline, rainyOutline, refreshOutline, sunnyOutline, waterOutline,
+    hardwareChipOutline, rainyOutline, refreshOutline, sunnyOutline, trashOutline, waterOutline,
 } from 'ionicons/icons';
 import {
     webglDisponible, webglSoloBasico, marcarSinWebgl, MOTIVO_SIN_MAPA,
@@ -42,6 +42,7 @@ import {
 import { LLUVIA_HABILITADA, obtenerLluviaActiva, onCambioLluviaActiva } from '../utils/lluviaEstilo';
 import { obtenerLluviaModo, onCambioLluviaModo } from '../utils/lluviaModo';
 import LluviaOverlay from './LluviaOverlay';
+import ValorCapaCursor from './ValorCapaCursor';
 import {
     puntosArbolesEnVista, registrarMovimiento, resumenMemoriaArboles,
 } from '../utils/arbolesDatos';
@@ -751,7 +752,7 @@ const ICONO_INFRAESTRUCTURA_EXPR = [
 // que nunca deben heredar la preferencia GLOBAL de la capa GIS. `dimension`
 // no importa mientras `activo` sea false (la capa no llega a pedir teselas),
 // pero tiene que ser una cadena válida para que `rasterColorTiles` no truene.
-const RASTER_CAPA_APAGADA = { activo: false, dimension: 'aptitud', opacidad: 0 };
+const RASTER_CAPA_APAGADA = { activo: false, dimension: 'aptitud', dimensiones: ['aptitud'], opacidad: 0, pinta: false };
 
 // Estilo con tres bases que se alternan por visibilidad:
 //   · 'satelite' → imagen satelital Esri + capa de etiquetas aparte
@@ -1361,7 +1362,9 @@ const buildStyle = (
                 id: 'raster-capa-color',
                 type: 'raster',
                 source: 'raster-capa-color',
-                layout: { visibility: rasterCapa.activo ? 'visible' : 'none' },
+                // Se PINTA solo con una capa elegida (`pinta`); con varias,
+                // sirven para las banderitas (utils/rasterCapaEstilo.js).
+                layout: { visibility: rasterCapa.pinta ? 'visible' : 'none' },
                 paint: { 'raster-opacity': rasterCapa.opacidad },
             },
             // Desde z10: más lejos los nombres los ponen `capasRotulosEstado`
@@ -1904,7 +1907,7 @@ class ParcelasControl {
     constructor(alPulsar) { this._alPulsar = alPulsar; }
     onAdd() {
         this._container = document.createElement('div');
-        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group parcelas-ctrl';
         this._btn = document.createElement('button');
         this._btn.type = 'button';
         this._btn.innerHTML = SVG_PARCELAS;
@@ -3336,6 +3339,32 @@ const MapView = ({
     // mientras el cursor seguía encima") una forma de ocultarla sin
     // duplicar el nodo ni su lógica.
     const ocultarRasterCursorRef = useRef(null);
+    // El valor bajo el cursor es un componente (ValorCapaCursor) que se
+    // cuelga dentro del mapa con un portal: su ranura se crea una vez.
+    const valorCursorRef = useRef(null);
+    // Las "banderitas": valores fijados con clic o toque (ValorCapaCursor
+    // fija); puede haber varias. `banderas` es lo que se pinta; `banderasVivas`
+    // guarda el punto del mapa y la API de cada una (para seguir al mapa).
+    const [banderas, setBanderas] = useState([]);
+    const banderasVivas = useRef(new Map());
+    // "Quitar todas las banderitas" de un toque (pedido): un control más de la
+    // columna, solo con dos o más. Cada una se cierra con su animación.
+    const [ranuraQuitarBanderas] = useState(() => {
+        const div = document.createElement('div');
+        div.className = 'maplibregl-ctrl maplibregl-ctrl-group banderas-ctrl';
+        return div;
+    });
+    const variasBanderas = banderas.length >= 2;
+    useLayoutEffect(() => {
+        const esquina = mapRef.current?.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+        if (!variasBanderas || !esquina) return undefined;
+        esquina.prepend(ranuraQuitarBanderas);
+        return () => ranuraQuitarBanderas.remove();
+    }, [variasBanderas, ranuraQuitarBanderas]);
+    const quitarBanderas = () => {
+        for (const b of banderasVivas.current.values()) b.api?.ocultar();
+    };
+    const [ranuraValorCursor] = useState(() => document.createElement('div'));
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -4207,81 +4236,154 @@ const MapView = ({
     // siendo una promesa que resolver, y un `mousemove` dispara docenas de
     // veces por segundo — nada de async en ese camino. Se resuelve UNA vez
     // por cambio de dimensión y se guarda ya lista.
-    const capaRasterActualRef = useRef(null);
+    // Las grillas de TODAS las capas elegidas (las banderitas enseñan el
+    // valor de cada una), por dimensión.
+    const capaRasterActualRef = useRef(new Map());
+    const clavesCapas = rasterCapa.activo ? rasterCapa.dimensiones.join(',') : '';
     useEffect(() => {
-        if (!rasterCapa.activo) return undefined;
+        const listas = new Map();
+        capaRasterActualRef.current = listas;
+        if (!clavesCapas) return undefined;
         let cancelado = false;
-        obtenerCapaRaster(rasterCapa.dimension).then((capa) => {
-            if (!cancelado) capaRasterActualRef.current = { dimension: rasterCapa.dimension, capa };
-        });
+        for (const dim of clavesCapas.split(',')) {
+            obtenerCapaRaster(dim).then((capa) => {
+                if (!cancelado && capa?.grid) listas.set(dim, capa);
+            });
+        }
         return () => { cancelado = true; };
-    }, [rasterCapa.activo, rasterCapa.dimension]);
+    }, [clavesCapas]);
 
-    // El elemento en sí: creado y movido con DOM directo, no JSX — un
-    // `mousemove` real puede disparar más rápido que un frame de React, y
-    // ahí un `setState` por evento se notaría (mismo criterio de
-    // rendimiento que ya usa este archivo para todo lo que se mueve con el
-    // cursor/la cámara). Se cuelga de `containerRef.current`, que es
-    // `position: absolute` — sus hijos absolutos se posicionan relativos a
-    // ÉL, así que `e.point` (relativo al lienzo del mapa) sirve tal cual,
-    // sin ninguna resta de offsets.
+    // Los elementos son dos ValorCapaCursor (su comentario dice cómo se
+    // colocan, abren y cierran): la FLOTANTE sigue al ratón; la FIJA (la
+    // banderita) se planta con clic o con el dedo y se quita con su ×. Aquí
+    // solo se les pasa el valor del punto. Su ranura cuelga del mapa (debajo
+    // de los controles); `e.point` es relativo a él.
     useEffect(() => {
         const map = mapRef.current;
-        const cont = containerRef.current;
-        if (!map || !cont) return undefined;
+        if (!map) return undefined;
+        const cont = map.getContainer();
+        // Dentro del mapa, debajo de sus controles y de todo lo que flota
+        // encima (ValorCapaCursor.css).
+        cont.appendChild(ranuraValorCursor);
+        const tactil = () => window.matchMedia?.('(hover: none)').matches ?? false;
 
-        const el = document.createElement('div');
-        el.className = 'raster-cursor-valor';
-        el.innerHTML = '<span class="raster-cursor-valor__muestra"></span>'
-            + '<span class="raster-cursor-valor__texto"></span>';
-        cont.appendChild(el);
-        const muestraEl = el.querySelector('.raster-cursor-valor__muestra');
-        const textoEl = el.querySelector('.raster-cursor-valor__texto');
-
-        const ocultar = () => el.classList.remove('raster-cursor-valor--visible');
+        // El punto del MAPA de cada una (no el de la pantalla): al moverse el
+        // mapa se quedan pegadas a él (`alMoverMapa`).
+        let anclaFlotante = null;
+        let siguiente = 0;
+        const ocultarFlotante = () => { anclaFlotante = null; valorCursorRef.current?.ocultar(); };
+        const ocultar = () => {
+            ocultarFlotante();
+            banderasVivas.current.clear();
+            setBanderas([]);
+        };
         ocultarRasterCursorRef.current = ocultar;
 
-        const alMover = (e) => {
-            if (!rasterCapaRef.current.activo) { ocultar(); return; }
-            const actual = capaRasterActualRef.current;
-            // Dimensión distinta a la que ya se resolvió: la grilla nueva
-            // está en camino (el efecto de arriba), mejor no mostrar el
-            // valor de la variable VIEJA bajo el ícono de la nueva.
-            if (!actual || actual.dimension !== rasterCapaRef.current.dimension || !actual.capa?.grid) {
-                ocultar();
-                return;
+        // Los valores de las capas elegidas en un punto (uno por capa, en su
+        // orden), o null si no hay ninguno (sin capa, grillas en camino, fuera
+        // de Yucatán o celda sin dato).
+        const datoEn = (lngLat) => {
+            const estadoCapa = rasterCapaRef.current;
+            if (!estadoCapa.activo) return null;
+            const valores = [];
+            for (const dim of estadoCapa.dimensiones) {
+                const capa = capaRasterActualRef.current.get(dim);
+                if (!capa) continue;
+                const valor = muestraGrilla(capa.grid, lngLat.lng, lngLat.lat);
+                if (valor == null) continue;
+                const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
+                const [r, g, b] = colorEnRampa(dim, t);
+                const d = dimensionPorId(dim);
+                valores.push({
+                    id: dim,
+                    etiqueta: d.label,
+                    valor: Math.round(valor * 10) / 10,
+                    unidad: d.unidad,
+                    color: `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`,
+                });
             }
-            const { capa } = actual;
-            const valor = muestraGrilla(capa.grid, e.lngLat.lng, e.lngLat.lat);
-            el.style.left = `${e.point.x}px`;
-            el.style.top = `${e.point.y}px`;
-            if (valor == null) { ocultar(); return; } // fuera de Yucatán, o celda sin dato
-            const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
-            const [r, g, b] = colorEnRampa(rasterCapaRef.current.dimension, t);
-            muestraEl.style.background = `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
-            const dim = dimensionPorId(rasterCapaRef.current.dimension);
-            textoEl.textContent = `${valor.toFixed(1)} ${dim.unidad}`;
-            el.classList.add('raster-cursor-valor--visible');
+            return valores.length ? { valores } : null;
+        };
+
+        // Ratón encima: la flotante. Encima de la banderita se esconde (serían
+        // dos iguales una sobre otra).
+        const alMover = (e) => {
+            if (tactil()) return;
+            if (!rasterCapaRef.current.activo) { ocultar(); return; }
+            const dato = datoEn(e.lngLat);
+            if (!dato) { anclaFlotante = null; valorCursorRef.current?.sinDato(); return; }
+            for (const b of banderasVivas.current.values()) {
+                if (!b.api?.abierta()) continue;
+                const q = map.project(b.lngLat);
+                if (Math.hypot(q.x - e.point.x, q.y - e.point.y) < 24) { ocultarFlotante(); return; }
+            }
+            valorCursorRef.current?.mover(e.point, dato, cont);
+            anclaFlotante = e.lngLat;
+        };
+        // Clic o toque con dato: una banderita NUEVA en ese punto (las de
+        // antes se quedan; cada una se quita con su ×).
+        const alClic = (e) => {
+            // Trazando, tocar el mapa pone ESQUINAS: nada de banderitas hasta
+            // salir del trazo (cada esquina plantaba una; reportado). La clase
+            // la pone el efecto del modo trazado, en este mismo contenedor.
+            if (cont.classList.contains('mapa-en-dibujo')) return;
+            const dato = datoEn(e.lngLat);
+            if (!dato) return;
+            ocultarFlotante();
+            siguiente += 1;
+            const id = siguiente;
+            banderasVivas.current.set(id, { lngLat: e.lngLat, api: null });
+            setBanderas((bs) => [...bs, { id, inicio: { p: e.point, dato, cont } }]);
+        };
+        // Con ratón, pasar a un marcador o a la cruceta (están DENTRO del
+        // mapa) no es salir. Con el dedo no hay "salir" (el `mouseout` que
+        // llega tras un toque la cerraba en el acto; medido).
+        const alSalir = (e) => {
+            const a = e.originalEvent?.relatedTarget;
+            if (tactil() || (a && cont.contains(a))) return;
+            ocultarFlotante();
+        };
+        // Pegadas al punto, EXACTAS y continuas: en cada cuadro que el mapa se
+        // mueve (arrastre, zoom, giro, o la cámara que se recoloca) se vuelve a
+        // proyectar el punto (reportado: "debe ser exacto y continuo"). Con el
+        // tamaño que MapLibre ya sabe: nada de leer el DOM por cuadro.
+        const alMoverMapa = () => {
+            const W = map.transform.width;
+            const H = map.transform.height;
+            const fuera = (p) => p.x < 0 || p.y < 0 || p.x > W || p.y > H;
+            if (anclaFlotante) {
+                const p = map.project(anclaFlotante);
+                valorCursorRef.current?.seguir(p, cont, fuera(p));
+            }
+            for (const b of banderasVivas.current.values()) {
+                const p = map.project(b.lngLat);
+                b.api?.seguir(p, cont, fuera(p));
+            }
         };
 
         map.on('mousemove', alMover);
-        map.on('mouseout', ocultar);
+        map.on('click', alClic);
+        map.on('mouseout', alSalir);
+        map.on('move', alMoverMapa);
 
         return () => {
             map.off('mousemove', alMover);
-            map.off('mouseout', ocultar);
+            map.off('click', alClic);
+            map.off('mouseout', alSalir);
+            map.off('move', alMoverMapa);
             ocultarRasterCursorRef.current = null;
-            el.remove();
+            ranuraValorCursor.remove();
         };
-    }, []);
+    }, [ranuraValorCursor]);
 
     // Capa apagada MIENTRAS el cursor seguía encima: sin esto la insignia se
     // quedaba pegada con el último valor hasta el próximo `mousemove`, que a
     // veces no llega (cursor quieto tras soltar el interruptor en
     // Preferencias). `ocultarRasterCursorRef` la puso el efecto de arriba.
+    // Y al cambiar de capa: la banderita enseñaría el valor de la ANTERIOR.
     useEffect(() => {
-        if (!rasterCapa.activo) ocultarRasterCursorRef.current?.();
-    }, [rasterCapa.activo]);
+        ocultarRasterCursorRef.current?.();
+    }, [clavesCapas]);
 
     // Los nombres de zoom de estado (utils/rotulosEstado.js): se piden una
     // vez por sesión y se ponen en sus fuentes en cuanto llegan.
@@ -4425,7 +4527,7 @@ const MapView = ({
         const map = mapRef.current;
         if (!map || !map.getLayer('raster-capa-color')) return;
         const swap = () => {
-            const visibilidad = rasterCapa.activo ? 'visible' : 'none';
+            const visibilidad = rasterCapa.pinta ? 'visible' : 'none';
             map.removeLayer('raster-capa-color');
             map.removeSource('raster-capa-color');
             map.addSource('raster-capa-color', { type: 'raster', tiles: rasterColorTiles(rasterCapa.dimension), tileSize: 256 });
@@ -4457,8 +4559,8 @@ const MapView = ({
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !map.getLayer('raster-capa-color')) return;
-        map.setLayoutProperty('raster-capa-color', 'visibility', rasterCapa.activo ? 'visible' : 'none');
-    }, [rasterCapa.activo]);
+        map.setLayoutProperty('raster-capa-color', 'visibility', rasterCapa.pinta ? 'visible' : 'none');
+    }, [rasterCapa.pinta]);
 
     // Opacidad aparte, más liviana: mover el slider no debe repetir ninguna
     // petición, solo el paint de opacidad.
@@ -7996,6 +8098,11 @@ const MapView = ({
 
     // Ionic monta la página fuera de pantalla durante la transición; recalculamos
     // el tamaño cuando ya está visible y con su tamaño final.
+    // El valor de la capa va fijo sobre la página (ValorCapaCursor): al irse
+    // a otra pestaña no debe quedarse flotando encima de ella.
+    // Las banderitas no: cuelgan de la página y se esconden con ella.
+    useIonViewWillLeave(() => valorCursorRef.current?.ocultar());
+
     useIonViewDidEnter(() => {
         mapRef.current?.resize();
     });
@@ -8871,6 +8978,29 @@ const MapView = ({
     return (
         <div ref={outerRef} style={style}>
             {createPortal(<>{lienzo}{avisoLienzo}</>, anclaRef.current)}
+            {variasBanderas && createPortal(
+                <button type="button" title="Quitar las banderitas" aria-label={`Quitar las ${banderas.length} banderitas`} onClick={quitarBanderas}>
+                    <IonIcon icon={trashOutline} aria-hidden="true" />
+                    <span className="banderas-ctrl__n mono" aria-hidden="true">{banderas.length}</span>
+                </button>,
+                ranuraQuitarBanderas,
+            )}
+            {createPortal(
+                <>
+                    <ValorCapaCursor ref={valorCursorRef} />
+                    {banderas.map((b) => (
+                        <ValorCapaCursor
+                            key={b.id}
+                            fija
+                            inicio={b.inicio}
+                            ref={(api) => { const viva = banderasVivas.current.get(b.id); if (viva) viva.api = api; }}
+                            onCerrar={() => { banderasVivas.current.delete(b.id); setBanderas((bs) => bs.filter((x) => x.id !== b.id)); }}
+                            onIr={() => { const viva = banderasVivas.current.get(b.id); if (viva) mapRef.current?.easeTo({ center: viva.lngLat, duration: 700 }); }}
+                        />
+                    ))}
+                </>,
+                ranuraValorCursor,
+            )}
             {hayFiltro && (
                 <FiltroCapasMenu
                     evento={eventoFiltro}

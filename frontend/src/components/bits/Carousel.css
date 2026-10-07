@@ -97,3 +97,92 @@
 .ion-palette-high-contrast .carrusel__item {
     border-color: var(--border-strong);
 }
+
+/* Con flechas: ‹ puntos › y "2 de 5". */
+.carrusel__puntos--flechas {
+    align-items: center;
+    margin-top: 10px;
+}
+
+.carrusel__flecha {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+
+.carrusel__flecha:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.carrusel__cuenta {
+    margin-left: 4px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+/* Sin marco, dentro de otra tarjeta (la gota de ayuda): solo el texto. */
+.carrusel--plano {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+
+.carrusel--plano .carrusel__item {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+
+.carrusel--plano .carrusel__puntos--flechas {
+    margin-top: 6px;
+}
+
+.carrusel--plano .carrusel__texto {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+/* `altoActivo`: la ventana mide lo que la tarjeta a la vista (JS) y cambia
+   de alto con suavidad; las tarjetas miden su contenido, no la más alta. */
+.carrusel__ventana {
+    overflow: hidden;
+    transition: height 240ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.carrusel__ventana .carrusel__pista {
+    align-items: flex-start;
+}
+
+/* En pantalla táctil, más compacto: se desliza Y lleva sus flechitas
+   (pedido: "no solo arrastrar"), pero sin los puntos, en una fila corta
+   ‹ › "3 de 5". */
+@media (hover: none) {
+    .carrusel--plano .carrusel__punto {
+        display: none;
+    }
+
+    .carrusel--plano .carrusel__puntos--flechas {
+        justify-content: flex-start;
+        gap: 6px;
+        margin-top: 4px;
+    }
+
+    .carrusel--plano .carrusel__flecha {
+        width: 1.5rem;
+        height: 1.5rem;
+        font-size: 0.85rem;
+    }
+}

@@ -13,11 +13,7 @@ import {
 } from '../utils/mecates';
 import JellyRadio from './bits/JellyRadio';
 import { HojaPaso } from './HojaPaso';
-import { createPortal } from 'react-dom';
-import { LayoutGroup, motion } from 'motion/react';
-import { IonIcon } from '@ionic/react';
-import { alertCircleOutline, bulbOutline, checkmarkCircle } from 'ionicons/icons';
-import { animacionesActivas } from '../utils/movimiento';
+import GotaAyuda from './GotaAyuda';
 import './TrazadoPanel.css';
 
 // Panel del modo "marcar parcela": la medida en vivo y los tres controles del
@@ -72,118 +68,6 @@ function consejoTrazado({ vertices, cerrado, presetElegido, moviendo, rotando, a
     if (vertices.length === 0) return 'Acerca el mapa a tu terreno (o toca «Empezar en mi ubicación») y toca cada esquina de tu parcela, una tras otra, rodeándola. Si ya sabes cuántos mecates mide, toca «Tamaño» y colócala de un toque.';
     if (vertices.length < 3) return 'Sigue tocando las esquinas en orden, dándole la vuelta a tu parcela. Con 3 ya se forma el contorno. ¿Te equivocaste? Toca Deshacer (la flecha).';
     return 'Cuando hayas marcado todas las esquinas, toca la primera o «Unir el trazo» para cerrar el contorno.';
-}
-
-// ── La gota: la bombilla del hub que se ESTIRA en la tarjeta ────────────────
-// La bombilla vive arriba de la columna de controles (abajo a la derecha);
-// al tocarla —o cuando la ayuda se abre sola— sube y se expande en la
-// tarjeta de arriba como una gota, y al cerrarla se compacta y vuelve a su
-// sitio (pedido tal cual). Es UN elemento compartido (`layoutId`): motion
-// lleva la caja de un sitio al otro con un resorte, y el radio de 12 (el de
-// los controles) al de la tarjeta.
-//
-// Se monta en una ranura propia de la columna de MapLibre (que es DOM, no
-// React): un portal. La ranura conserva el hueco mientras la gota está
-// arriba, así la columna no salta.
-function GotaAyuda({ mapa, modo, clave, titulo, texto, consejo }) {
-    const [ranura] = useState(() => {
-        const div = document.createElement('div');
-        div.className = 'maplibregl-ctrl gota-ayuda__ranura';
-        return div;
-    });
-    useLayoutEffect(() => {
-        const esquina = mapa?.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
-        if (!esquina) return undefined;
-        esquina.prepend(ranura);
-        return () => ranura.remove();
-    }, [mapa, ranura]);
-    // Cerrada = este mensaje ya se cerró (se guarda CUÁL: uno nuevo sale
-    // abierto otra vez). `aMano`: abierta desde la bombilla.
-    const [cerradaPara, setCerradaPara] = useState(null);
-    const [aMano, setAMano] = useState(false);
-    const conAviso = Boolean(modo) && cerradaPara !== clave;
-    const abierta = conAviso || aMano;
-    const cerrar = () => { setCerradaPara(clave); setAMano(false); };
-    const ver = conAviso ? modo : 'consejo';
-    const animar = animacionesActivas();
-    // Con algo de rebote: una gota, no una caja que se desliza.
-    const resorte = animar ? { type: 'spring', stiffness: 320, damping: 26, mass: 0.9 } : { duration: 0 };
-    return (
-        <LayoutGroup id="gota-ayuda">
-            {createPortal(
-                !abierta && (
-                    <motion.button
-                        type="button"
-                        layoutId="gota-ayuda"
-                        className="gota-ayuda__bombilla"
-                        // El fondo EN LÍNEA: mientras vuela queda bajo el
-                        // puntero, y el `:hover`/`:active` de los botones de
-                        // MapLibre (más específicos) lo dejaban transparente.
-                        style={{ borderRadius: 12, backgroundColor: 'var(--surface-raised)' }}
-                        // Sin fundido: la gota es UNA pieza opaca que viaja,
-                        // no dos que se cruzan (se veía translúcida).
-                        layoutCrossfade={false}
-                        transition={resorte}
-                        aria-label="¿Cómo marco mi parcela? Ver la ayuda"
-                        onClick={() => setAMano(true)}
-                    >
-                        {/* `layout`: el icono no se deforma mientras la caja
-                            cambia de tamaño. */}
-                        <motion.span layout className="gota-ayuda__icono-bombilla">
-                            <IonIcon icon={bulbOutline} aria-hidden="true" />
-                        </motion.span>
-                    </motion.button>
-                ),
-                ranura,
-            )}
-            {abierta && (
-                <div className="gota-ayuda">
-                    <motion.div
-                        layoutId="gota-ayuda"
-                        className={`gota-ayuda__tarjeta gota-ayuda__tarjeta--${ver}`}
-                        style={{ borderRadius: 16 }}
-                        layoutCrossfade={false}
-                        transition={resorte}
-                        role="status"
-                        aria-live="polite"
-                    >
-                        <div className="gota-ayuda__cuerpo">
-                            {/* El icono viaja con la gota desde el primer
-                                cuadro (sin deformarse, `layout`), igual que
-                                el foquito del botón al volver. */}
-                            <motion.span layout className={`gota-ayuda__icono gota-ayuda__icono--${ver}`} aria-hidden="true">
-                                <IonIcon icon={ver === 'listo' ? checkmarkCircle : ver === 'trabado' ? alertCircleOutline : bulbOutline} />
-                            </motion.span>
-                            {/* El texto aparece cuando la gota ya casi llegó. */}
-                            <motion.div
-                                layout
-                                key={`${ver}-${clave}`}
-                                className="gota-ayuda__textos"
-                                initial={animar ? { opacity: 0 } : false}
-                                animate={{ opacity: 1 }}
-                                transition={{ delay: animar ? 0.18 : 0, duration: 0.2 }}
-                            >
-                                <p className="gota-ayuda__titulo">{conAviso ? titulo : 'Cómo marcar tu parcela'}</p>
-                                <p className="gota-ayuda__texto">{conAviso ? texto : consejo}</p>
-                            </motion.div>
-                            <motion.button
-                                layout
-                                type="button"
-                                className="gota-ayuda__cerrar"
-                                aria-label="Cerrar la ayuda"
-                                onClick={cerrar}
-                                initial={animar ? { opacity: 0 } : false}
-                                animate={{ opacity: 1 }}
-                                transition={{ delay: animar ? 0.18 : 0, duration: 0.2 }}
-                            >
-                                <IonIcon icon={closeOutline} aria-hidden="true" />
-                            </motion.button>
-                        </div>
-                    </motion.div>
-                </div>
-            )}
-        </LayoutGroup>
-    );
 }
 
 const TrazadoPanel = ({
@@ -354,10 +238,25 @@ const TrazadoPanel = ({
         const t = setTimeout(() => setInactivoEn(firmaAvance), 12000);
         return () => clearTimeout(t);
     }, [firmaAvance]);
-    const recienUnido = cerrado && puedeCerrar && !modoArmado;
-    const modoAyuda = recienUnido ? 'listo'
-        : inactivoEn === firmaAvance ? 'trabado'
-            : vertices.length === 0 && !cerrado && !presetElegido ? 'consejo' : null;
+    // Terminado = contorno unido (y válido): se abre YA el consejo de seguir
+    // («Dimensionar»), con ese botón resaltado. Esquinas puestas y válidas
+    // sin unir, quedándose quieto: el consejo de «Unir el trazo», resaltado.
+    // Ya no hay aviso verde de "listo" en el trazo (pedido: "el aviso de que
+    // terminé no debe salir; que sea el consejo de presionar para continuar
+    // enfatizando el botón"), y entre los dos manda el MÁS RECIENTE: un solo
+    // aviso, nunca dos encimados.
+    const unido = cerrado && puedeCerrar && !modoArmado;
+    const contornoListo = !cerrado && puedeCerrar && !modoArmado;
+    const inactivo = inactivoEn === firmaAvance;
+    const aviso = unido
+        ? { modo: 'consejo', clave: 'unido', titulo: 'Ahora toca «Dimensionar»', brilla: '.trazado-panel__principal' }
+        : inactivo && contornoListo
+            ? { modo: 'consejo', clave: `contorno-${firmaAvance}`, titulo: 'Ahora toca «Unir el trazo»', brilla: '.trazado-panel__principal' }
+            : inactivo
+                ? { modo: 'trabado', clave: `trabado-${firmaAvance}`, titulo: '¿Te atoraste?', brilla: null }
+                : vertices.length === 0 && !cerrado && !presetElegido
+                    ? { modo: 'consejo', clave: 'inicio', titulo: 'Cómo marcar tu parcela', brilla: null }
+                    : { modo: null, clave: 'nada', titulo: '', brilla: null };
 
     // Qué pista dar debajo de la cifra. Una sola variable en vez de cuatro
     // bloques condicionales: así siempre ocupa la MISMA ranura y el panel no
@@ -382,12 +281,13 @@ const TrazadoPanel = ({
             <GotaAyuda
                 mapa={mapa}
                 consejo={consejo}
-                modo={modoAyuda}
-                clave={modoAyuda === 'listo' ? 'listo-unido' : modoAyuda === 'consejo' ? 'inicio' : `trabado-${firmaAvance}`}
-                titulo={modoAyuda === 'listo' ? '¡Listo, ya está tu contorno!' : modoAyuda === 'trabado' ? '¿Te atoraste?' : 'Cómo marcar tu parcela'}
-                texto={modoAyuda === 'listo'
-                    ? 'Toca «Dimensionar» abajo para elegir qué siembras y cómo riegas. Si el contorno no quedó bien, edítalo antes con el botón de editar.'
+                modo={aviso.modo}
+                clave={aviso.clave}
+                titulo={aviso.titulo}
+                texto={contornoListo
+                    ? 'Toca «Unir el trazo» abajo (o la primera esquina) para cerrar el contorno. Si te falta alguna esquina, sigue tocando.'
                     : consejo}
+                brilla={aviso.brilla}
             />
         )}
         {/* SIN `lq-sheet`: esa clase la neutraliza `theme/ios-overlays.css` en
@@ -584,6 +484,7 @@ const TrazadoPanel = ({
                     ventana, junto a "Salir") y luego "Dimensionar" (no
                     "Guardar": abre el formulario, no guarda nada). */}
                 <Boton
+                    className="trazado-panel__principal"
                     tam="sm"
                     destacado
                     icono={checkmarkCircleOutline}

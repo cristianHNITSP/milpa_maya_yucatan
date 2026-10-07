@@ -1,0 +1,268 @@
+/* El valor de la capa bajo el cursor o el toque (ValorCapaCursor.jsx).
+   Cuelga DENTRO del mapa, debajo de sus controles (z-index 1; las esquinas
+   de MapLibre van en 2) y de todo lo que flota encima (tarjetas, leyendas,
+   franja de arriba) y de las ventanas: pedido, "la bandera debajo del hub".
+   Los controles la EMPUJAN para que no quede tapada (ValorCapaCursor.jsx).
+   Colgada del <body> quedaba encima de los avisos ("Es manglar").
+
+   `.valor-capa` está EN el punto; `__sitio` lleva la tarjeta a su lado y
+   `__guia` dibuja la línea del punto a la tarjeta. Las posiciones
+   las escribe JS en `transform`, exactas y sin transición (un resorte las
+   hacía llegar tarde). Solo se anima abrir y cerrar. */
+.valor-capa {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 1;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    user-select: none;
+    will-change: transform;
+}
+
+/* La banderita (fija), si el punto salió de la vista: fuera del todo
+   (`display: none`), no solo invisible. Con `visibility: hidden` WebKit en
+   iOS seguía pintando el vidrio (`backdrop-filter`) de la tarjeta como un
+   recuadro claro junto a la flechita (reportado con captura). */
+.valor-capa[data-fuera] {
+    display: none;
+}
+
+.valor-capa__sitio {
+    position: absolute;
+    left: 0;
+    top: 0;
+    will-change: transform;
+}
+
+.valor-capa__tarjeta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.6rem 0.25rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-light);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-sm);
+    color: var(--text-strong);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    transform: scale(0.6);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+        transform 200ms cubic-bezier(0.4, 0, 1, 1),
+        opacity 140ms ease,
+        visibility 0s linear 160ms;
+}
+
+.valor-capa--abierta .valor-capa__tarjeta {
+    transform: scale(1);
+    opacity: 1;
+    visibility: visible;
+    transition:
+        transform 280ms cubic-bezier(0.34, 1.45, 0.64, 1),
+        opacity 120ms ease,
+        visibility 0s;
+}
+
+/* La tarjeta crece cuando la línea ya casi llegó. */
+.valor-capa--abierta .valor-capa__tarjeta {
+    transition-delay: 110ms;
+}
+
+/* Crece desde (y se encoge hacia) la esquina que mira al punto. */
+.valor-capa[data-esquina='abajo-der'] .valor-capa__tarjeta { transform-origin: top left; }
+.valor-capa[data-esquina='arriba-der'] .valor-capa__tarjeta { transform-origin: bottom left; }
+.valor-capa[data-esquina='abajo-izq'] .valor-capa__tarjeta { transform-origin: top right; }
+.valor-capa[data-esquina='arriba-izq'] .valor-capa__tarjeta { transform-origin: bottom right; }
+
+/* La muestra de color: el mismo punto de la rampa que pinta el píxel bajo el
+   cursor (JS le pone el color exacto). */
+.valor-capa__muestra {
+    flex: none;
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 999px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-strong) 20%, transparent);
+}
+
+.valor-capa__cifra {
+    font-family: var(--font-mono);
+}
+
+/* La ×: lo único que se toca (el resto deja pasar los gestos al mapa). */
+.valor-capa__cerrar {
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: -0.15rem -0.35rem -0.15rem 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1rem;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.valor-capa__cerrar:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 1px;
+}
+
+/* La línea guía y el punto. La línea se DIBUJA desde el punto al abrir y se
+   recoge al cerrar. */
+.valor-capa__guia {
+    position: absolute;
+    left: 0;
+    top: 0;
+    overflow: visible;
+}
+
+.valor-capa__guia line {
+    stroke: var(--text-strong);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    transition: stroke-dashoffset 180ms ease 60ms;
+}
+
+.valor-capa__guia circle {
+    stroke: var(--surface-raised);
+    stroke-width: 1.5;
+    transform: scale(0);
+    transition: transform 160ms ease;
+}
+
+.valor-capa--abierta .valor-capa__guia line {
+    stroke-dashoffset: 0;
+    transition-delay: 0s;
+}
+
+.valor-capa--abierta .valor-capa__guia circle {
+    transform: scale(1);
+}
+
+/* El vidrio de iOS, SOLO abierta y a la vista: el de una tarjeta cerrada o
+   escondida lo seguía pintando WebKit como un recuadro claro. */
+html.ios .valor-capa--abierta .valor-capa__tarjeta {
+    background: var(--surface-glass);
+    backdrop-filter: var(--fx-lente);
+    -webkit-backdrop-filter: var(--fx-lente);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .valor-capa__tarjeta,
+    .valor-capa--abierta .valor-capa__tarjeta {
+        transition: opacity 120ms ease, visibility 0s;
+    }
+
+    .valor-capa__guia line,
+    .valor-capa__guia circle {
+        transition: none;
+    }
+}
+
+/* La flechita de "la banderita está por allá" (su punto salió de la vista):
+   en el borde del mapa, apuntando hacia él (`--ang`, JS). Tocarla lleva ahí.
+   El BOTÓN solo se posiciona (transparente, sin fondo, borde ni sombra); lo
+   que se ve es un SVG (abajo). */
+.valor-capa__flecha {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 1;
+    width: 2rem;
+    height: 2rem;
+    margin: -1rem 0 0 -1rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+    outline: none;
+    cursor: pointer;
+}
+
+/* El dibujo: un anillo tenue (en vez de sombra), el círculo con el borde
+   del color del valor y la flecha (girada por JS con `transform` de SVG). */
+.valor-capa__flecha-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    animation: valor-capa-flecha 180ms ease;
+}
+
+.valor-capa__flecha-sombra {
+    fill: none;
+    stroke: color-mix(in srgb, var(--text-strong) 14%, transparent);
+    stroke-width: 1.5;
+}
+
+.valor-capa__flecha-fondo {
+    fill: var(--surface-raised);
+    stroke: var(--color, var(--ion-color-primary));
+    stroke-width: 2;
+}
+
+.valor-capa__flecha-punta path {
+    fill: none;
+    stroke: var(--text-strong);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.valor-capa__flecha:focus-visible .valor-capa__flecha-svg {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+    border-radius: 50%;
+}
+
+/* Solo opacidad: nada de escala en WebKit. */
+@keyframes valor-capa-flecha {
+    from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .valor-capa__flecha-svg { animation: none; }
+}
+
+/* Los valores: uno por capa elegida. Con varias, uno debajo de otro y cada
+   uno con el nombre de su capa. */
+.valor-capa__valores {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.valor-capa__renglon {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.valor-capa__tarjeta--varias {
+    border-radius: 14px;
+    padding: 0.4rem 0.6rem 0.4rem 0.5rem;
+    align-items: flex-start;
+}
+
+.valor-capa__etiqueta {
+    margin-right: 0.35rem;
+    color: var(--text-muted);
+    font-weight: 500;
+}

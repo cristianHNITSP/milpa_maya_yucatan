@@ -23,3 +23,12 @@
     align-items: center;
     justify-content: center;
 }
+
+.contador__grupo {
+    display: inline-flex;
+}
+
+.contador__punto {
+    display: inline-flex;
+    align-items: center;
+}
