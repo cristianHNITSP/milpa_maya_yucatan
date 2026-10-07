@@ -7,9 +7,14 @@
  *     lado contrario (reportado: "no tiene animación a los laterales"). Es
  *     goma: cuanto más se jala, menos cede.
  *   · Al soltar rebota con la velocidad que llevaba el dedo.
- *   · Pasado el umbral (o con impulso), se minimiza APACHURRÁNDOSE en su
- *     sitio hasta el tamaño de su botón minimizado, en la esquina donde ese
- *     botón queda. Abrirla de nuevo la hace crecer desde ahí (`abrir`).
+ *   · Pasado el umbral (o con impulso), se minimiza RECOGIÉNDOSE hacia la
+ *     esquina donde queda su botón, hasta su tamaño exacto: un recorte
+ *     (`clip-path`), no una escala. Escalada, el texto se encogía con ella
+ *     y al final saltaba al botón (reportado: "todo se hace más pequeño y de
+ *     la nada la info desaparece y cambia al otro"); recortada, lo de dentro
+ *     se queda a su tamaño y lo último que queda a la vista es su esquina
+ *     —en la lectura, el renglón del lugar, que es lo que dice la pastilla—.
+ *     Abrirla de nuevo la despliega desde ahí (`abrir`).
  *   · `salir`: encoge y se desvanece (la × de la lectura).
  *   · Solo se estira hacia donde hay mapa libre (`hayHueco`).
  *
@@ -38,6 +43,38 @@ const REBOTE = { stiffness: 620, damping: 14 };
 // Sin rebote (amortiguado crítico): llega justo al tamaño del botón y ahí se
 // cambia por él.
 const APACHURRA = { stiffness: 560, damping: 48, restDelta: 0.01, restSpeed: 0.05 };
+// El recorte hacia el botón y de vuelta: casi crítico (un pelo de materia,
+// sin pasarse del botón).
+const RECOGE = { stiffness: 420, damping: 38, restDelta: 0.002, restSpeed: 0.02 };
+const DESPLIEGA = { stiffness: 340, damping: 30, restDelta: 0.002, restSpeed: 0.02 };
+// El recorte arranca por FUERA de la tarjeta (su sombra no se corta de golpe).
+const SOMBRA = 18;
+
+const mezcla = (a, b, t) => a + (b - a) * t;
+// Su caja y la del botón (`m`, de `tamMini`), al empezar a recogerse o
+// desplegarse.
+function medirCaja(v, el) {
+    const m = v.tamMini(el);
+    v.caja = {
+        W: el.offsetWidth,
+        H: el.offsetHeight,
+        w: Math.min(m.w, el.offsetWidth),
+        h: Math.min(m.h, el.offsetHeight),
+        r0: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0,
+        r1: m.r ?? 12,
+    };
+}
+// El `clip-path` con la tarjeta recogida `k` (0 entera, 1 del tamaño del
+// botón) hacia su esquina (`ox`, `oy`: 0 izquierda/arriba, 1 derecha/abajo).
+function recorteEn(c, k, ox, oy) {
+    const cerca = -SOMBRA * (1 - k);
+    const lejosX = mezcla(-SOMBRA, c.W - c.w, k);
+    const lejosY = mezcla(-SOMBRA, c.H - c.h, k);
+    const [izq, der] = ox ? [lejosX, cerca] : [cerca, lejosX];
+    const [arr, aba] = oy ? [lejosY, cerca] : [cerca, lejosY];
+    const r = mezcla(c.r0 + SOMBRA, c.r1, k);
+    return `inset(${arr.toFixed(1)}px ${der.toFixed(1)}px ${aba.toFixed(1)}px ${izq.toFixed(1)}px round ${r.toFixed(1)}px)`;
+}
 
 // ¿Hay sitio para estirarse hacia `lado` ('izq', 'der', 'arriba', 'abajo')?
 // Solo sobre el mapa libre: el borde de la pantalla u otra pieza (botones,
@@ -78,12 +115,26 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
     const [ox0, oy0] = [origen.includes('right') ? 1 : 0, origen.includes('bottom') ? 1 : 0];
     const ox = useMotionValue(ox0);
     const oy = useMotionValue(oy0);
+    // Cuánto está recogida hacia su botón (ver `recorteEn`).
+    const recogida = useMotionValue(0);
     // Lo vivo del gesto: la tarjeta montada, si se está abriendo desde su
     // botón y lo último que pasó el componente. (Quien use el hook pasa
     // `montar` a `ref` por separado: dentro del objeto devuelto, el
     // compilador de React lo tomaba todo por un ref.)
     const vivo = useRef({ el: null, abriendo: false, tamMini, onMinimizar });
     useLayoutEffect(() => { vivo.current.tamMini = tamMini; vivo.current.onMinimizar = onMinimizar; });
+    // El recorte se escribe directo en el DOM (con la caja medida al empezar:
+    // nada de leer la página por cuadro).
+    useLayoutEffect(() => recogida.on('change', (k) => {
+        const { el, caja } = vivo.current;
+        if (!el || !caja) return;
+        el.style.clipPath = k <= 0 ? '' : recorteEn(caja, k, ox0, oy0);
+        // Para el CSS de la tarjeta: lo de dentro se desvanece y aparece lo
+        // que dirá su botón (ver `.hud-lectura__fantasma`).
+        if (k <= 0) el.style.removeProperty('--recogida');
+        else el.style.setProperty('--recogida', k.toFixed(3));
+    }), [recogida, ox0, oy0]);
+
     const signo = borde === 'arriba' ? -1 : 1;
 
     const resorte = (v, a, extra = REBOTE) => animate(v, a, animacionesActivas() ? { type: 'spring', ...extra } : { duration: 0 });
@@ -99,25 +150,22 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         // enganchar el ref al montar, y ese segundo aviso la dejaba en su
         // tamaño de golpe, sin la animación de abrir (medido).
         if (!desdeMini) {
-            if (!sx.isAnimating()) { sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0); }
+            if (!sx.isAnimating() && !recogida.isAnimating()) { sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0); recogida.jump(0); }
             return;
         }
-        ox.jump(ox0);
-        const m = vivo.current.tamMini(el);
-        const x0 = Math.min(1, m.w / el.offsetWidth);
-        const y0 = Math.min(1, m.h / el.offsetHeight);
-        // Opaca desde el primer cuadro y del tamaño exacto del botón: el
-        // relevo botón → tarjeta no pasa por "nada" (con un fundido desde 0
-        // se veía desaparecer y aparecer; medido cuadro a cuadro).
-        sx.jump(x0); sy.jump(y0); op.jump(1);
-        // Escrito ya, antes del primer pintado (motion lo aplica en su
-        // cuadro), y sin la animación de entrada del CSS, que pisaría la
-        // escala con la suya.
-        el.style.transform = `scaleX(${x0}) scaleY(${y0})`;
-        el.style.animation = 'none';
-        resorte(sx, 1, { stiffness: 380, damping: 24 });
-        resorte(sy, 1, { stiffness: 380, damping: 24 });
-    }, [sx, sy, op, ox, ox0]);
+        sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0);
+        // Opaca desde el primer cuadro y recortada al tamaño exacto del
+        // botón: el relevo botón → tarjeta no pasa por "nada" (con un fundido
+        // desde 0 se veía desaparecer y aparecer; medido cuadro a cuadro).
+        // Escrito ya, antes del primer pintado, y sin la animación de entrada
+        // del CSS (que pisaría todo con la suya).
+        soltarEntradaCss(el);
+        medirCaja(vivo.current, el);
+        recogida.jump(1);
+        el.style.clipPath = recorteEn(vivo.current.caja, 1, ox0, oy0);
+        el.style.setProperty('--recogida', '1');
+        resorte(recogida, 0, DESPLIEGA);
+    }, [sx, sy, op, ox, ox0, oy0, recogida]);
 
     // Hacia dónde puede estirarse, medido al empezar el gesto.
     const onPanStart = () => {
@@ -151,15 +199,17 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         const el = vivo.current.el;
         if (!el || !animacionesActivas()) { vivo.current.onMinimizar?.(); return; }
         soltarEntradaCss(el);
-        const m = vivo.current.tamMini(el);
-        // De vuelta a su esquina: ahí queda el botón.
+        medirCaja(vivo.current, el);
+        // De vuelta a su esquina y a su forma (lo que el dedo deformó): el
+        // recogerse lo hace el recorte.
         animate(ox, ox0, { duration: 0.12 });
-        // Se apachurra hasta el tamaño EXACTO de su botón, opaca, y entonces
-        // se cambia por él (que entra sin animación propia): sin fundidos de
-        // por medio, que dejaban un instante sin nada (medido; reportado
-        // como "el botón parpadea, desaparece, aparece").
-        resorte(sx, Math.min(1, m.w / el.offsetWidth), APACHURRA);
-        resorte(sy, Math.min(1, m.h / el.offsetHeight), { ...APACHURRA, velocity: velocidad })
+        resorte(sx, 1, APACHURRA);
+        resorte(sy, 1, APACHURRA);
+        // Se recoge hasta el tamaño EXACTO de su botón, opaca, y entonces se
+        // cambia por él (que entra sin animación propia): sin fundidos de por
+        // medio, que dejaban un instante sin nada (medido; reportado como "el
+        // botón parpadea, desaparece, aparece"). Con el impulso del dedo.
+        resorte(recogida, 1, { ...RECOGE, velocity: Math.max(0, -velocidad) })
             .then(() => vivo.current.onMinimizar?.());
     };
 
@@ -193,6 +243,8 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         salir,
         // Llamar ANTES de volver a mostrar la tarjeta desde su botón.
         abrir: () => { vivo.current.abriendo = true; },
-        style: { scaleX: sx, scaleY: sy, opacity: op, originX: ox, originY: oy, touchAction: 'none' },
+        // Sin seleccionar texto al jalarla (se pintaba de azul a medio gesto;
+        // copiar va por su botón).
+        style: { scaleX: sx, scaleY: sy, opacity: op, originX: ox, originY: oy, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' },
     };
 }

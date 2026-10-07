@@ -29,6 +29,13 @@ import yucatanFrontera from '../pages/data/yucatan-frontera.json';
 import { obtenerCapaRaster } from './gisRasterDatos';
 import { colorEnRampa } from './rasterColorRampas';
 import { perfEvento } from './perfLog';
+import { pointInFeature } from './geo';
+
+// ¿El punto cae donde la capa se pinta? La misma frontera que la máscara de
+// abajo: el valor que se ENSEÑA (cursor, banderitas) no puede salir donde
+// no hay nada pintado. Sin esto salían valores sobre el mar (reportado):
+// `muestraGrilla` fuera de su recuadro repite el de la orilla.
+export const dentroDeYucatan = (lng, lat) => pointInFeature(lng, lat, yucatanFrontera);
 
 // MapLibre espera una imagen para una fuente `type: 'raster'`, no
 // `{ data: null }` — con null el tile queda "pendiente" para siempre y

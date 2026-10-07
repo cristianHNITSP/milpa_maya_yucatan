@@ -32,10 +32,17 @@
  * veía a saltos). API por `ref`: `mover(punto, dato, contenedor)`,
  * `seguir(punto, contenedor, fuera)`, `sinDato()`, `ocultar()`, `abierta()`.
  * La fija también se abre sola con `inicio` y avisa al cerrarse (`onCerrar`).
+ *
+ * En el mapa grande cada toque deja una banderita (una "chincheta"), con
+ * capa o sin ella: sin capa dice solo "Punto N". TOCARLA la elige
+ * (`onElegir`): la tarjeta de coordenadas pasa a enseñar ese punto, y la
+ * elegida se distingue (`elegida`). Pedido: "si tengo 3 chinchetas y
+ * selecciono la primera, los datos cambian a ese valor".
+ * `cambiarDato(dato)`: otra capa elegida, el mismo punto.
  */
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { IonIcon } from '@ionic/react';
-import { closeOutline } from 'ionicons/icons';
+import { closeOutline, pinOutline } from 'ionicons/icons';
 import Counter from './bits/Counter';
 import { animacionesActivas } from '../utils/movimiento';
 import './ValorCapaCursor.css';
@@ -162,7 +169,7 @@ function ponerFlecha(flecha, p, v, cont) {
     flecha.querySelector('.valor-capa__flecha-punta')?.setAttribute('transform', `rotate(${ang.toFixed(1)} 16 16)`);
 }
 
-export default function ValorCapaCursor({ ref, fija = false, inicio = null, onCerrar, onIr }) {
+export default function ValorCapaCursor({ ref, fija = false, inicio = null, numero = null, elegida = false, onCerrar, onIr, onElegir }) {
     // { valores: [{ id, etiqueta, valor, unidad, color }] }: uno por capa
     // elegida (con varias capas, la banderita enseña todas).
     const [dato, setDato] = useState(inicio?.dato ?? null);
@@ -224,6 +231,9 @@ export default function ValorCapaCursor({ ref, fija = false, inicio = null, onCe
             v.gracia = setTimeout(cerrar, GRACIA_MS);
         },
         ocultar: cerrar,
+        cambiarDato(nuevo) {
+            setDato((d) => (d && JSON.stringify(d) === JSON.stringify(nuevo) ? d : nuevo));
+        },
         abierta: () => vivo.current.abierta,
     }));
 
@@ -255,9 +265,26 @@ export default function ValorCapaCursor({ ref, fija = false, inicio = null, onCe
 
     const visible = abierta && dato;
     const varias = (dato?.valores?.length ?? 0) > 1;
+    const sinCapa = !dato?.valores?.length;
+    const nombre = `Punto ${numero ?? ''}`.trim();
+    const contenido = sinCapa ? (
+        <span className="valor-capa__renglon">
+            <IonIcon icon={pinOutline} className="valor-capa__pin" aria-hidden="true" />
+            <span className="valor-capa__texto">{nombre}</span>
+        </span>
+    ) : dato.valores.map((v) => (
+        <span key={v.id} className="valor-capa__renglon">
+            <span className="valor-capa__muestra" style={{ background: v.color }} />
+            <span className="valor-capa__texto">
+                {varias && <span className="valor-capa__etiqueta">{v.etiqueta}</span>}
+                <Counter value={v.valor} decimales={1} className="valor-capa__cifra" />
+                {' '}{v.unidad}
+            </span>
+        </span>
+    ));
     return (
         <>
-            <div ref={posRef} className={`valor-capa${visible ? ' valor-capa--abierta' : ''}${fija ? ' valor-capa--fija' : ''}`}
+            <div ref={posRef} className={`valor-capa${visible ? ' valor-capa--abierta' : ''}${fija ? ' valor-capa--fija' : ''}${elegida ? ' valor-capa--elegida' : ''}`}
                  data-esquina={esquina} aria-hidden={!visible}>
                 <svg className="valor-capa__guia" width="1" height="1" aria-hidden="true">
                     <line ref={guiaRef} x1="0" y1="0" x2="0" y2="0" pathLength="1" />
@@ -265,18 +292,17 @@ export default function ValorCapaCursor({ ref, fija = false, inicio = null, onCe
                 </svg>
                 <div ref={sitioRef} className="valor-capa__sitio">
                     <div ref={tarjetaRef} className={`valor-capa__tarjeta${varias ? ' valor-capa__tarjeta--varias' : ''}`}>
-                        <span className="valor-capa__valores">
-                            {(dato?.valores ?? []).map((v) => (
-                                <span key={v.id} className="valor-capa__renglon">
-                                    <span className="valor-capa__muestra" style={{ background: v.color }} />
-                                    <span className="valor-capa__texto">
-                                        {varias && <span className="valor-capa__etiqueta">{v.etiqueta}</span>}
-                                        <Counter value={v.valor} decimales={1} className="valor-capa__cifra" />
-                                        {' '}{v.unidad}
-                                    </span>
-                                </span>
-                            ))}
-                        </span>
+                        {fija && onElegir ? (
+                            // Tocarla (clic o dedo) la elige: la tarjeta de
+                            // coordenadas enseña ESTE punto.
+                            <button type="button" className="valor-capa__valores valor-capa__elegir"
+                                    aria-pressed={elegida} aria-label={`Ver los datos del ${nombre.toLowerCase()}`}
+                                    onClick={onElegir}>
+                                {contenido}
+                            </button>
+                        ) : (
+                            <span className="valor-capa__valores">{contenido}</span>
+                        )}
                         {fija && (
                             <button type="button" className="valor-capa__cerrar" aria-label="Quitar el valor" onClick={cerrar}>
                                 <IonIcon icon={closeOutline} aria-hidden="true" />
@@ -291,7 +317,7 @@ export default function ValorCapaCursor({ ref, fija = false, inicio = null, onCe
                     type="button"
                     className="valor-capa__flecha"
                     style={{ '--color': dato?.valores?.[0]?.color }}
-                    aria-label={`Ir a la banderita: ${(dato?.valores ?? []).map((v) => `${v.etiqueta} ${v.valor} ${v.unidad}`).join(', ')}`}
+                    aria-label={sinCapa ? `Ir al ${nombre.toLowerCase()}` : `Ir a la banderita: ${dato.valores.map((v) => `${v.etiqueta} ${v.valor} ${v.unidad}`).join(', ')}`}
                     onClick={() => onIr?.()}
                 >
                     {/* Un dibujo SVG y no un botón redondeado con fondo, sombra

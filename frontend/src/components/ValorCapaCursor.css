@@ -120,6 +120,47 @@
     outline-offset: 1px;
 }
 
+/* Tocar la banderita la ELIGE (la tarjeta de coordenadas enseña su punto):
+   el contenido es un botón sin aspecto de botón. */
+.valor-capa__elegir {
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.valor-capa__elegir:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 3px;
+    border-radius: 999px;
+}
+
+/* Sin capa: solo "Punto N", con su alfiler. */
+.valor-capa__pin {
+    flex: none;
+    font-size: 0.85rem;
+    color: var(--ion-color-primary);
+}
+
+/* La elegida (la que enseña la tarjeta de coordenadas): tintada. */
+.valor-capa--elegida .valor-capa__tarjeta {
+    border-color: color-mix(in srgb, var(--ion-color-primary) 55%, transparent);
+    background: color-mix(in srgb, var(--ion-color-primary) 12%, var(--surface-raised));
+}
+
+.valor-capa__guia circle {
+    fill: var(--ion-color-primary);
+}
+
 /* La línea guía y el punto. La línea se DIBUJA desde el punto al abrir y se
    recoge al cerrar. */
 .valor-capa__guia {
@@ -160,6 +201,10 @@ html.ios .valor-capa--abierta .valor-capa__tarjeta {
     background: var(--surface-glass);
     backdrop-filter: var(--fx-lente);
     -webkit-backdrop-filter: var(--fx-lente);
+}
+
+html.ios .valor-capa--abierta.valor-capa--elegida .valor-capa__tarjeta {
+    background: color-mix(in srgb, var(--ion-color-primary) 14%, var(--surface-glass));
 }
 
 @media (prefers-reduced-motion: reduce) {

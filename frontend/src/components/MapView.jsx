@@ -65,7 +65,7 @@ import { registrarIconoMecate, quitarIconosMecate } from '../utils/iconosMecate'
 import { registrarIconoParcela, quitarIconosParcela } from '../utils/iconoParcela';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { onCambioCalidadVisual, obtenerCalidadVisual, calidadEfectiva } from '../utils/calidadVisual';
-import { registrarProtocoloRasterColor, rasterColorTiles, muestraGrilla } from '../utils/rasterCapaColor';
+import { registrarProtocoloRasterColor, rasterColorTiles, muestraGrilla, dentroDeYucatan } from '../utils/rasterCapaColor';
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { colorEnRampa } from '../utils/rasterColorRampas';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
@@ -2858,6 +2858,15 @@ const MapView = ({
     // efectos de abajo) no se entera del cambio: siguen usando `mapRef`
     // exactamente igual.
     portalDestino = null,
+    // Las CHINCHETAS del mapa grande: quien lee el punto (MapPage) las planta
+    // con `chinchetasRef.current.plantar(lngLat, punto)`; sin capa dicen
+    // "Punto N" (N, su lugar entre las que HAY: quitar una renumera). `puntoActual` ([lng, lat])
+    // es el que enseña su tarjeta (esa chincheta va tintada) y tocar otra
+    // avisa con `onElegirPunto(lngLat)`. Sin `chinchetasRef`, las banderitas
+    // salen solas con un clic con dato de capa, como siempre.
+    chinchetasRef = null,
+    puntoActual = null,
+    onElegirPunto,
     onReady,
     onClick,
     style,
@@ -3343,11 +3352,11 @@ const MapView = ({
     // aquí se evita a propósito, no hace falta repetirlo.
     const rasterCapaRef = useRef(rasterCapa);
     useEffect(() => { rasterCapaRef.current = rasterCapa; }, [rasterCapa]);
-    // La insignia se crea/oculta con DOM directo (ver el efecto grande más
-    // abajo) — esta ref le da a OTRO efecto (el de "se apagó la capa
-    // mientras el cursor seguía encima") una forma de ocultarla sin
-    // duplicar el nodo ni su lógica.
-    const ocultarRasterCursorRef = useRef(null);
+    // Al cambiar de capa (o llegar su grilla): la flotante se esconde (si no,
+    // se quedaba con el valor de la anterior con el cursor quieto) y cada
+    // banderita enseña el valor nuevo en su punto. La pone el efecto de las
+    // banderitas, más abajo.
+    const refrescarBanderasRef = useRef(null);
     // El valor bajo el cursor es un componente (ValorCapaCursor) que se
     // cuelga dentro del mapa con un portal: su ranura se crea una vez.
     const valorCursorRef = useRef(null);
@@ -4252,11 +4261,14 @@ const MapView = ({
     useEffect(() => {
         const listas = new Map();
         capaRasterActualRef.current = listas;
+        refrescarBanderasRef.current?.();
         if (!clavesCapas) return undefined;
         let cancelado = false;
         for (const dim of clavesCapas.split(',')) {
             obtenerCapaRaster(dim).then((capa) => {
-                if (!cancelado && capa?.grid) listas.set(dim, capa);
+                if (cancelado || !capa?.grid) return;
+                listas.set(dim, capa);
+                refrescarBanderasRef.current?.();
             });
         }
         return () => { cancelado = true; };
@@ -4281,19 +4293,13 @@ const MapView = ({
         let anclaFlotante = null;
         let siguiente = 0;
         const ocultarFlotante = () => { anclaFlotante = null; valorCursorRef.current?.ocultar(); };
-        const ocultar = () => {
-            ocultarFlotante();
-            banderasVivas.current.clear();
-            setBanderas([]);
-        };
-        ocultarRasterCursorRef.current = ocultar;
 
         // Los valores de las capas elegidas en un punto (uno por capa, en su
         // orden), o null si no hay ninguno (sin capa, grillas en camino, fuera
         // de Yucatán o celda sin dato).
         const datoEn = (lngLat) => {
             const estadoCapa = rasterCapaRef.current;
-            if (!estadoCapa.activo) return null;
+            if (!estadoCapa.activo || !dentroDeYucatan(lngLat.lng, lngLat.lat)) return null;
             const valores = [];
             for (const dim of estadoCapa.dimensiones) {
                 const capa = capaRasterActualRef.current.get(dim);
@@ -4318,7 +4324,7 @@ const MapView = ({
         // dos iguales una sobre otra).
         const alMover = (e) => {
             if (tactil()) return;
-            if (!rasterCapaRef.current.activo) { ocultar(); return; }
+            if (!rasterCapaRef.current.activo) { ocultarFlotante(); return; }
             const dato = datoEn(e.lngLat);
             if (!dato) { anclaFlotante = null; valorCursorRef.current?.sinDato(); return; }
             for (const b of banderasVivas.current.values()) {
@@ -4329,20 +4335,34 @@ const MapView = ({
             valorCursorRef.current?.mover(e.point, dato, cont);
             anclaFlotante = e.lngLat;
         };
+        // Lo que enseña la banderita: los valores de las capas, o nada (solo
+        // "Punto N").
+        const datoBandera = (lngLat) => ({ valores: datoEn(lngLat)?.valores ?? [] });
+        const plantar = (lngLat, punto) => {
+            ocultarFlotante();
+            siguiente += 1;
+            const id = siguiente;
+            banderasVivas.current.set(id, { lngLat, api: null });
+            setBanderas((bs) => [...bs, { id, lngLat, inicio: { p: punto, dato: datoBandera(lngLat), cont } }]);
+        };
+        // Otra capa (o ninguna): cada banderita enseña lo de AHORA en su punto
+        // (antes se quitaban todas, y con ellas las chinchetas).
+        refrescarBanderasRef.current = () => {
+            ocultarFlotante();
+            for (const b of banderasVivas.current.values()) b.api?.cambiarDato(datoBandera(b.lngLat));
+        };
+        if (chinchetasRef) chinchetasRef.current = { plantar };
         // Clic o toque con dato: una banderita NUEVA en ese punto (las de
-        // antes se quedan; cada una se quita con su ×).
+        // antes se quedan; cada una se quita con su ×). Con chinchetas, las
+        // planta quien lee el punto (ya validado: dentro de Yucatán, no en
+        // una parcela…).
         const alClic = (e) => {
             // Trazando, tocar el mapa pone ESQUINAS: nada de banderitas hasta
             // salir del trazo (cada esquina plantaba una; reportado). La clase
             // la pone el efecto del modo trazado, en este mismo contenedor.
-            if (cont.classList.contains('mapa-en-dibujo')) return;
-            const dato = datoEn(e.lngLat);
-            if (!dato) return;
-            ocultarFlotante();
-            siguiente += 1;
-            const id = siguiente;
-            banderasVivas.current.set(id, { lngLat: e.lngLat, api: null });
-            setBanderas((bs) => [...bs, { id, inicio: { p: e.point, dato, cont } }]);
+            if (chinchetasRef || cont.classList.contains('mapa-en-dibujo')) return;
+            if (!datoEn(e.lngLat)) return;
+            plantar(e.lngLat, e.point);
         };
         // Con ratón, pasar a un marcador o a la cruceta (están DENTRO del
         // mapa) no es salir. Con el dedo no hay "salir" (el `mouseout` que
@@ -4380,19 +4400,11 @@ const MapView = ({
             map.off('click', alClic);
             map.off('mouseout', alSalir);
             map.off('move', alMoverMapa);
-            ocultarRasterCursorRef.current = null;
+            refrescarBanderasRef.current = null;
+            if (chinchetasRef) chinchetasRef.current = null;
             ranuraValorCursor.remove();
         };
-    }, [ranuraValorCursor]);
-
-    // Capa apagada MIENTRAS el cursor seguía encima: sin esto la insignia se
-    // quedaba pegada con el último valor hasta el próximo `mousemove`, que a
-    // veces no llega (cursor quieto tras soltar el interruptor en
-    // Preferencias). `ocultarRasterCursorRef` la puso el efecto de arriba.
-    // Y al cambiar de capa: la banderita enseñaría el valor de la ANTERIOR.
-    useEffect(() => {
-        ocultarRasterCursorRef.current?.();
-    }, [clavesCapas]);
+    }, [ranuraValorCursor, chinchetasRef]);
 
     // Los nombres de zoom de estado (utils/rotulosEstado.js): se piden una
     // vez por sesión y se ponen en sus fuentes en cuanto llegan.
@@ -8997,11 +9009,14 @@ const MapView = ({
             {createPortal(
                 <>
                     <ValorCapaCursor ref={valorCursorRef} />
-                    {banderas.map((b) => (
+                    {banderas.map((b, i) => (
                         <ValorCapaCursor
                             key={b.id}
                             fija
+                            numero={i + 1}
                             inicio={b.inicio}
+                            elegida={Boolean(puntoActual) && b.lngLat.lng === puntoActual[0] && b.lngLat.lat === puntoActual[1]}
+                            onElegir={onElegirPunto ? () => onElegirPunto(b.lngLat) : undefined}
                             ref={(api) => { const viva = banderasVivas.current.get(b.id); if (viva) viva.api = api; }}
                             onCerrar={() => { banderasVivas.current.delete(b.id); setBanderas((bs) => bs.filter((x) => x.id !== b.id)); }}
                             onIr={() => { const viva = banderasVivas.current.get(b.id); if (viva) mapRef.current?.easeTo({ center: viva.lngLat, duration: 700 }); }}

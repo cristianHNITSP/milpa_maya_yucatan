@@ -213,6 +213,8 @@ const MapPage = () => {
         ? perfil.municipio_centro
         : null;
     const [readout, setReadout] = useState(null);
+    // Las chinchetas que deja cada toque (MapView: `chinchetasRef`).
+    const chinchetasRef = useRef(null);
 
     // Precarga del catálogo de municipios (utils/buscarLugar.js) en cuanto
     // se monta el mapa, no solo cuando se abre el buscador. Reportado tal
@@ -1552,172 +1554,9 @@ const MapPage = () => {
         }
     };
 
-    const handleClick = (e, map) => {
-        const { lng, lat } = e.lngLat;
-
-        // Un toque en una pieza del riego abre su globo (MapView.jsx) y nada
-        // más. Antes también abría o cerraba la tarjeta de la parcela, así
-        // que cada pieza que se tocaba hacía aparecer o desaparecer la
-        // tarjeta de abajo (reportado).
-        if (!modoDibujo && e.pieza) return;
-
-        // Un toque sobre una chincheta o un racimo de "Mis parcelas" ya lo
-        // atendió MapView (abre la parcela / acerca el racimo): aquí no se
-        // valida el punto. Se validaba, y una parcela pegada a la costa —
-        // cuya chincheta cae fuera de la frontera de INEGI por metros —
-        // contestaba "Fuera de Yucatán" al tocarla. Reportado con captura.
-        if (map?.getLayer?.('mis-parcelas-icono') && map.queryRenderedFeatures(e.point, {
-            layers: ['mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n', 'mis-parcelas-rotulo']
-                .filter((id) => map.getLayer(id)),
-        }).length) return;
-
-        // Tocar una parcela la CARGA (mecates, riego, equipo; mientras, el
-        // mapa pinta su esqueleto — ver `esqueleto` en MapView.jsx). Tocar la
-        // que ya se mira abre o cierra su tarjeta; tocar fuera la cierra y
-        // sigue con la lectura del punto. Solo mirando, no trazando.
-        if (!modoDibujo) {
-            const tocada = parcelaEnPunto(misParcelasLista, [lng, lat]);
-            if (tocada) {
-                const idTocada = Number(String(tocada.id).replace(/^PRC-/, ''));
-                if (idTocada === idParcelaVista) {
-                    setTarjetaAbierta((v) => !v);
-                } else if (!acercarANada(tocada)) {
-                    // Ya de cerca: se carga (de lejos solo se acercó, ver
-                    // `acercarANada`).
-                    setParcelaVista(tocada);
-                }
-                return;
-            }
-            setTarjetaAbierta(false);
-        }
-
-        // La elevación YA NO se pregunta aquí, síncrona, contra el mesh 3D
-        // (`map.queryTerrainElevation()` — el relieve 3D real está
-        // desactivado en todas partes, así que siempre habría devuelto
-        // null). `clasificarPunto` recibe `null` y usa su camino principal
-        // (consultar los polígonos de agua/manglar/océano, ver
-        // utils/aguaEnMapa.js) — la elevación ahí era solo un RESPALDO
-        // para cuando esos polígonos todavía no habían cargado. El número
-        // real para el readout se pide aparte, asíncrono, más abajo (ver
-        // `elevacionEnPunto`).
-        const elevation = null;
-
-        // Dos validaciones DISTINTAS, cada una con su aviso (icono + texto
-        // simple, ver AVISOS arriba — nada de jerga técnica para el usuario).
-        // El ORDEN importa: primero el polígono (frontera oficial de INEGI,
-        // trazada con precisión), después la elevación. Al revés, cualquier
-        // punto fuera del estado con elevación <= 0 (mar real, o el borde del
-        // recorte del DEM, que fuera de la cobertura real del CEM queda en 0m
-        // por diseño — ver backend/scripts/inegi_cem.py) se leía como "es
-        // agua" en vez de "fuera de Yucatán", aunque el punto ni siquiera
-        // esté en territorio del estado.
-        // 1) Fuera del estado: el polígono traza la frontera/costa con precisión.
-        // "Fuera de Yucatán" sale SIEMPRE (pedido). Los de agua, manglar y
-        // humedal (abajo) solo trazando: fuera del trazo, tocar el mar es ver
-        // un dato o plantar una banderita, y ese aviso solo estorbaba.
-        if (!pointInFeature(lng, lat, yucatanFrontera)) {
-            setAviso('fueraDeYucatan');
-            if (!modoDibujo) setReadout(null);
-            return;
-        }
-
-        // 2) Agua o humedal DENTRO del estado — ya sabemos que el punto cae en
-        // Yucatán.
-        //
-        // Se pregunta a los POLÍGONOS (océano, agua de OSM, humedal de
-        // WorldCover), no a la elevación. El porqué completo está en
-        // utils/aguaEnMapa.js; en corto: el DEM rellena con 0 lo que no midió,
-        // así que `elevación <= 0` no distinguía "nivel del mar" de "sin
-        // dato" — y con el mapa alejado, donde no hay teselas de relieve,
-        // TODO el estado se leía como agua.
-        //
-        // Cada tipo tiene su aviso: un manglar no es "agua" para quien lo
-        // está mirando en la foto, y llamarlo por su nombre convierte el
-        // bloqueo en información sobre el terreno.
-        // `e.point` es el píxel real que se tocó; ver la nota en aguaEnMapa.js
-        // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
-        const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
-        if (impideMarcar(tipo)) {
-            if (modoDibujo) {
-                setAviso(tipo === 'manglar' ? 'manglar'
-                    : tipo === 'cienaga' ? 'cienaga'
-                        : 'agua');
-            }
-            // En modo dibujo NO se borra el readout: no hay ninguno, y ponerlo
-            // a null dispararía un render de más por cada esquina rechazada.
-            if (!modoDibujo) setReadout(null);
-            return;
-        }
-
-        // ── Modo dibujo: el toque pone una esquina ──────────────────────────
-        //
-        // Va DESPUÉS de las dos validaciones a propósito: una esquina fuera del
-        // estado o en agua es tan inválida como un punto de lectura, y el
-        // usuario recibe exactamente el mismo aviso que ya conoce. Si se
-        // comprobara antes, se podrían trazar parcelas en el mar.
-        if (modoDibujo) {
-            // Con el polígono ya cerrado, tocar el mapa no añade nada: para
-            // cambiarlo hay que deshacer. Sin esta guarda, un toque suelto tras
-            // cerrar reabría el contorno y el área saltaba sin explicación.
-            if (dibujoCerrado) return;
-
-            // ── Colocar la parcela de un toque, por tamaño elegido ──────────
-            //
-            // Con un preset armado ("Elegir tamaño" en TrazadoPanel.jsx), el
-            // toque deja de poner UNA esquina y en su lugar coloca el
-            // rectángulo COMPLETO, centrado en el punto tocado — sin pasar
-            // por "toca la primera esquina para cerrar".
-            if (presetElegido) {
-                const { cols, filas } = presetElegido;
-                const candidato = rectanguloDesdeCentro(
-                    [lng, lat], cols * MECATE_LADO_M, filas * MECATE_LADO_M,
-                );
-                if (!verticesValidos(map, candidato)) {
-                    avisarPorQueInvalido(map, candidato);
-                    return;
-                }
-                registrarEstadoAnteriorTrazo();
-                setVertices(candidato);
-                setDibujoCerrado(true);
-                setPresetElegido(null);
-                return;
-            }
-
-            // Cerrar tocando la PRIMERA esquina, que es como se cierra un
-            // trazo a mano: se vuelve al punto de partida. El botón "Cerrar"
-            // sigue estando para quien no acierte a darle al vértice.
-            //
-            // La distancia se mide en PÍXELES de pantalla y no en grados: con
-            // la cámara inclinada, un mismo margen en grados es una diana
-            // enorme cerca del horizonte y minúscula al pie. `map.project`
-            // devuelve justo dónde se está pintando el vértice.
-            // Tampoco se cierra tocando el primer vértice si el área se pasó
-            // del tope: si no, ese camino se saltaba la validación del panel.
-            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido && !trazadoEncimado && !trazadoSobreCiudad) {
-                const primero = map.project(vertices[0]);
-                const aqui = map.project([lng, lat]);
-                const dx = primero.x - aqui.x;
-                const dy = primero.y - aqui.y;
-                // 18 px: algo más que el radio pintado del vértice (6 px + 3 de
-                // borde), para que se pueda acertar con el dedo sin tener que
-                // afinar, pero sin tragarse toques que iban a una esquina nueva
-                // cercana.
-                if (Math.hypot(dx, dy) <= 18) {
-                    registrarEstadoAnteriorTrazo();
-                    setDibujoCerrado(true);
-                    return;
-                }
-            }
-
-            registrarEstadoAnteriorTrazo();
-            setVertices((v) => [...v, [lng, lat]]);
-            return;
-        }
-
-        // Tocar el mapa SOLO enseña lo que hay ahí (la barra de arriba): sin
-        // marca en el punto. Probado con varias personas: al ver el alfiler
-        // intentaban apretarlo y no sabían qué hacer. El alfiler queda para lo
-        // que se BUSCA (handleSeleccionarLugar).
+    // Lo que hay en un punto, en la tarjeta de arriba (coordenadas, altura,
+    // dosel, capas, lugar).
+    const leerPunto = (lng, lat) => {
         setReadout({ x: lng, y: lat, elev: undefined, dosel: undefined, lugar: undefined, raster: undefined });
 
         // Altura de dosel: consulta aparte (lee el pixel del PMTiles, ver
@@ -1787,6 +1626,182 @@ const MapPage = () => {
             })
             .catch(() => {}); // abortado o sin red: el chip se queda en "Buscando…" hasta el siguiente toque, no es grave
     };
+
+    const handleClick = (e, map) => {
+        const { lng, lat } = e.lngLat;
+
+        // Un toque en una pieza del riego abre su globo (MapView.jsx) y nada
+        // más. Antes también abría o cerraba la tarjeta de la parcela, así
+        // que cada pieza que se tocaba hacía aparecer o desaparecer la
+        // tarjeta de abajo (reportado).
+        if (!modoDibujo && e.pieza) return;
+
+        // Un toque sobre una chincheta o un racimo de "Mis parcelas" ya lo
+        // atendió MapView (abre la parcela / acerca el racimo): aquí no se
+        // valida el punto. Se validaba, y una parcela pegada a la costa —
+        // cuya chincheta cae fuera de la frontera de INEGI por metros —
+        // contestaba "Fuera de Yucatán" al tocarla. Reportado con captura.
+        if (map?.getLayer?.('mis-parcelas-icono') && map.queryRenderedFeatures(e.point, {
+            layers: ['mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n', 'mis-parcelas-rotulo']
+                .filter((id) => map.getLayer(id)),
+        }).length) return;
+
+        // Tocar una parcela la CARGA (mecates, riego, equipo; mientras, el
+        // mapa pinta su esqueleto — ver `esqueleto` en MapView.jsx). Tocar la
+        // que ya se mira abre o cierra su tarjeta; tocar fuera la cierra y
+        // sigue con la lectura del punto. Solo mirando, no trazando.
+        if (!modoDibujo) {
+            const tocada = parcelaEnPunto(misParcelasLista, [lng, lat]);
+            if (tocada) {
+                const idTocada = Number(String(tocada.id).replace(/^PRC-/, ''));
+                if (idTocada === idParcelaVista) {
+                    setTarjetaAbierta((v) => !v);
+                } else if (!acercarANada(tocada)) {
+                    // Ya de cerca: se carga (de lejos solo se acercó, ver
+                    // `acercarANada`).
+                    setParcelaVista(tocada);
+                }
+                return;
+            }
+            setTarjetaAbierta(false);
+        }
+
+        // La elevación YA NO se pregunta aquí, síncrona, contra el mesh 3D
+        // (`map.queryTerrainElevation()` — el relieve 3D real está
+        // desactivado en todas partes, así que siempre habría devuelto
+        // null). `clasificarPunto` recibe `null` y usa su camino principal
+        // (consultar los polígonos de agua/manglar/océano, ver
+        // utils/aguaEnMapa.js) — la elevación ahí era solo un RESPALDO
+        // para cuando esos polígonos todavía no habían cargado. El número
+        // real para el readout se pide aparte, asíncrono, más abajo (ver
+        // `elevacionEnPunto`).
+        const elevation = null;
+
+        // Dos validaciones DISTINTAS, cada una con su aviso (icono + texto
+        // simple, ver AVISOS arriba — nada de jerga técnica para el usuario).
+        // El ORDEN importa: primero el polígono (frontera oficial de INEGI,
+        // trazada con precisión), después la elevación. Al revés, cualquier
+        // punto fuera del estado con elevación <= 0 (mar real, o el borde del
+        // recorte del DEM, que fuera de la cobertura real del CEM queda en 0m
+        // por diseño — ver backend/scripts/inegi_cem.py) se leía como "es
+        // agua" en vez de "fuera de Yucatán", aunque el punto ni siquiera
+        // esté en territorio del estado.
+        // 1) Fuera del estado: el polígono traza la frontera/costa con precisión.
+        // "Fuera de Yucatán" sale SIEMPRE (pedido). Los de agua, manglar y
+        // humedal (abajo) solo trazando: fuera del trazo, tocar el mar es ver
+        // un dato o plantar una banderita, y ese aviso solo estorbaba.
+        //
+        // Qué hay en el punto (agua, manglar, ciénaga…; ver abajo), ya aquí:
+        // MIRANDO, el mar que queda fuera de la frontera no es "otro estado".
+        // `e.point` es el píxel real que se tocó; ver la nota en aguaEnMapa.js
+        // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
+        const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
+        // Mirando, en el agua (mar, ciénaga, manglar) se puede leer el punto y
+        // dejar chincheta: el bloqueo es solo para TRAZAR (pedido: "ese
+        // bloqueo solo es para dimensionar"). Fuera de Yucatán en tierra (otro
+        // estado), nunca.
+        const aguaMirando = !modoDibujo && impideMarcar(tipo);
+        if (!pointInFeature(lng, lat, yucatanFrontera) && !aguaMirando) {
+            setAviso('fueraDeYucatan');
+            if (!modoDibujo) setReadout(null);
+            return;
+        }
+
+        // 2) Agua o humedal DENTRO del estado — ya sabemos que el punto cae en
+        // Yucatán.
+        //
+        // Se pregunta a los POLÍGONOS (océano, agua de OSM, humedal de
+        // WorldCover), no a la elevación. El porqué completo está en
+        // utils/aguaEnMapa.js; en corto: el DEM rellena con 0 lo que no midió,
+        // así que `elevación <= 0` no distinguía "nivel del mar" de "sin
+        // dato" — y con el mapa alejado, donde no hay teselas de relieve,
+        // TODO el estado se leía como agua.
+        //
+        // Cada tipo tiene su aviso: un manglar no es "agua" para quien lo
+        // está mirando en la foto, y llamarlo por su nombre convierte el
+        // bloqueo en información sobre el terreno. Solo trazando.
+        if (modoDibujo && impideMarcar(tipo)) {
+            setAviso(tipo === 'manglar' ? 'manglar'
+                : tipo === 'cienaga' ? 'cienaga'
+                    : 'agua');
+            return;
+        }
+
+        // ── Modo dibujo: el toque pone una esquina ──────────────────────────
+        //
+        // Va DESPUÉS de las dos validaciones a propósito: una esquina fuera del
+        // estado o en agua es tan inválida como un punto de lectura, y el
+        // usuario recibe exactamente el mismo aviso que ya conoce. Si se
+        // comprobara antes, se podrían trazar parcelas en el mar.
+        if (modoDibujo) {
+            // Con el polígono ya cerrado, tocar el mapa no añade nada: para
+            // cambiarlo hay que deshacer. Sin esta guarda, un toque suelto tras
+            // cerrar reabría el contorno y el área saltaba sin explicación.
+            if (dibujoCerrado) return;
+
+            // ── Colocar la parcela de un toque, por tamaño elegido ──────────
+            //
+            // Con un preset armado ("Elegir tamaño" en TrazadoPanel.jsx), el
+            // toque deja de poner UNA esquina y en su lugar coloca el
+            // rectángulo COMPLETO, centrado en el punto tocado — sin pasar
+            // por "toca la primera esquina para cerrar".
+            if (presetElegido) {
+                const { cols, filas } = presetElegido;
+                const candidato = rectanguloDesdeCentro(
+                    [lng, lat], cols * MECATE_LADO_M, filas * MECATE_LADO_M,
+                );
+                if (!verticesValidos(map, candidato)) {
+                    avisarPorQueInvalido(map, candidato);
+                    return;
+                }
+                registrarEstadoAnteriorTrazo();
+                setVertices(candidato);
+                setDibujoCerrado(true);
+                setPresetElegido(null);
+                return;
+            }
+
+            // Cerrar tocando la PRIMERA esquina, que es como se cierra un
+            // trazo a mano: se vuelve al punto de partida. El botón "Cerrar"
+            // sigue estando para quien no acierte a darle al vértice.
+            //
+            // La distancia se mide en PÍXELES de pantalla y no en grados: con
+            // la cámara inclinada, un mismo margen en grados es una diana
+            // enorme cerca del horizonte y minúscula al pie. `map.project`
+            // devuelve justo dónde se está pintando el vértice.
+            // Tampoco se cierra tocando el primer vértice si el área se pasó
+            // del tope: si no, ese camino se saltaba la validación del panel.
+            if (vertices.length >= 3 && !trazadoEnorme && !trazadoInvalido && !trazadoEncimado && !trazadoSobreCiudad) {
+                const primero = map.project(vertices[0]);
+                const aqui = map.project([lng, lat]);
+                const dx = primero.x - aqui.x;
+                const dy = primero.y - aqui.y;
+                // 18 px: algo más que el radio pintado del vértice (6 px + 3 de
+                // borde), para que se pueda acertar con el dedo sin tener que
+                // afinar, pero sin tragarse toques que iban a una esquina nueva
+                // cercana.
+                if (Math.hypot(dx, dy) <= 18) {
+                    registrarEstadoAnteriorTrazo();
+                    setDibujoCerrado(true);
+                    return;
+                }
+            }
+
+            registrarEstadoAnteriorTrazo();
+            setVertices((v) => [...v, [lng, lat]]);
+            return;
+        }
+
+        // Cada toque deja una CHINCHETA en el punto (MapView) y la tarjeta de
+        // arriba enseña lo que hay ahí. Tocar una chincheta de antes vuelve a
+        // enseñar la suya (`leerPunto`, pedido: "si tengo 3 chinchetas y
+        // selecciono la primera, los datos cambian a ese valor"). Antes no
+        // había marca ("intentaban apretarla y no sabían qué hacer"): ahora
+        // apretarla hace justo eso.
+        leerPunto(lng, lat);
+        chinchetasRef.current?.plantar(e.lngLat, e.point);
+    };
+
 
     // ── Mover el trazo entero (traslación rígida) ───────────────────────────
     //
@@ -2550,6 +2565,9 @@ const MapPage = () => {
     // La ✕ de la lectura quita las dos cosas. El alfiler, además, se va solo
     // al salir de la vista: moverse lejos lo dejaba colgado en un sitio que
     // ya no se estaba mirando.
+    // La × de la tarjeta solo la CIERRA: su chincheta se queda (pedido: "la
+    // tacha de la tarjeta solo la cierra; el punto se borra con SU tacha o
+    // quitando todas").
     const quitarPunto = () => { setReadout(null); setMarker(null); };
     useEffect(() => {
         const map = mapaListo;
@@ -2729,6 +2747,9 @@ const MapPage = () => {
                 enDibujo={modoDibujo}
                 topeTrazado={topeParaControles}
                 marker={marker}
+                chinchetasRef={chinchetasRef}
+                puntoActual={readout ? [readout.x, readout.y] : null}
+                onElegirPunto={(ll) => leerPunto(ll.lng, ll.lat)}
                 // Trazando: el polígono en curso. MIRANDO una parcela
                 // guardada: su contorno, ya cerrado y como ÁREA (sin las
                 // esquinas numeradas ni sus rótulos — esos son andamio de

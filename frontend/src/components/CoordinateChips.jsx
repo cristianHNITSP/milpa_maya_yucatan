@@ -230,7 +230,7 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
     const { montar: montarTarjeta, minimizar: minimizarTarjeta, ...gesto } = useGestoTarjeta({
         borde: 'arriba',
         origen: 'top left',
-        tamMini: (el) => ({ w: anchoPastilla(el, readout?.lugar || TEXTO_PASTILLA), h: altoControlMapa() }),
+        tamMini: (el) => ({ w: anchoPastilla(el, readout?.lugar || TEXTO_PASTILLA), h: altoControlMapa(), r: altoControlMapa() / 2 }),
         onMinimizar: () => setMinimizada(true),
     });
     // Si pisa la de consejos (en el teléfono), gana la más reciente: al
@@ -267,6 +267,15 @@ const CoordinateChips = ({ readout, onCopiar, onCompartir, onCerrar }) => {
                 // datos son segmentos con un filete entre ellos y las
                 // acciones van al final, en la misma pieza.
                 <motion.div ref={refTarjeta} data-tarjeta-hud className="hud-lectura chip-scroll-wrap" style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
+                    {/* Lo que dirá la pastilla, en su mismo sitio: aparece
+                        mientras la tarjeta se recoge hacia ella (y se va al
+                        desplegarse). Sin esto, al final del recorte se veía
+                        el título partido en dos renglones y luego saltaba a
+                        la pastilla (reportado en el iPhone). */}
+                    <span className="hud-lectura-mini hud-lectura__fantasma" aria-hidden="true">
+                        <IonIcon icon={pinOutline} />
+                        <span>{readout.lugar || TEXTO_PASTILLA}</span>
+                    </span>
                     {/* El alto va con un resorte: al llegar el lugar o el
                         dosel la tarjeta cambiaba de tamaño de golpe. */}
                     <AltoSuave className="hud-lectura__alto" ancho>
