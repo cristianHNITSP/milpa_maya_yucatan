@@ -1690,18 +1690,9 @@ const MapPage = () => {
         // "Fuera de Yucatán" sale SIEMPRE (pedido). Los de agua, manglar y
         // humedal (abajo) solo trazando: fuera del trazo, tocar el mar es ver
         // un dato o plantar una banderita, y ese aviso solo estorbaba.
-        //
-        // Qué hay en el punto (agua, manglar, ciénaga…; ver abajo), ya aquí:
-        // MIRANDO, el mar que queda fuera de la frontera no es "otro estado".
-        // `e.point` es el píxel real que se tocó; ver la nota en aguaEnMapa.js
-        // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
-        const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
-        // Mirando, en el agua (mar, ciénaga, manglar) se puede leer el punto y
-        // dejar chincheta: el bloqueo es solo para TRAZAR (pedido: "ese
-        // bloqueo solo es para dimensionar"). Fuera de Yucatán en tierra (otro
-        // estado), nunca.
-        const aguaMirando = !modoDibujo && impideMarcar(tipo);
-        if (!pointInFeature(lng, lat, yucatanFrontera) && !aguaMirando) {
+        // Fuera de la frontera, NUNCA (ni en el mar abierto: ahí se ponían
+        // chinchetas; reportado con captura).
+        if (!pointInFeature(lng, lat, yucatanFrontera)) {
             setAviso('fueraDeYucatan');
             if (!modoDibujo) setReadout(null);
             return;
@@ -1719,7 +1710,12 @@ const MapPage = () => {
         //
         // Cada tipo tiene su aviso: un manglar no es "agua" para quien lo
         // está mirando en la foto, y llamarlo por su nombre convierte el
-        // bloqueo en información sobre el terreno. Solo trazando.
+        // bloqueo en información sobre el terreno. Solo TRAZANDO: mirando, en
+        // una ciénaga, laguna o la costa del estado se lee el punto y queda
+        // su chincheta (pedido: "ese bloqueo solo es para dimensionar").
+        // `e.point` es el píxel real que se tocó; ver la nota en aguaEnMapa.js
+        // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
+        const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
         if (modoDibujo && impideMarcar(tipo)) {
             setAviso(tipo === 'manglar' ? 'manglar'
                 : tipo === 'cienaga' ? 'cienaga'
