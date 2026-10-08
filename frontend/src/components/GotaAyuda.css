@@ -136,8 +136,8 @@ body.asistente-abierto .gota-ayuda__ranura {
 /* El control del que habla el consejo, RESALTADO mientras está abierto: el
    mismo anillo que "llama" en el asistente (NuevaParcelaModal.css,
    `alta-llama`): se abre hacia fuera y se apaga. GotaAyuda coloca el halo
-   sobre el botón con una holgura de 12 px y RECORTA los lados donde hay otra
-   pieza o el borde (`clip-path`), para que no se monte sobre nada. */
+   sobre el botón con una holgura de 12 px; se abre ENTERO hacia todos lados
+   (recortado junto a bordes y vecinos se veía a medias; pedido). */
 .consejo-halo {
     position: fixed;
     left: 0;

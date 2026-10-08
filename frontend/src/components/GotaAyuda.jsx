@@ -28,22 +28,6 @@ import './GotaAyuda.css';
 // Lo que el anillo de resaltado se abre por fuera del botón.
 const HOLGURA_HALO = 12;
 
-// ¿Hay sitio para que el anillo se abra hacia `lado`? No, si justo ahí está
-// el borde de la pantalla u OTRA pieza (no el propio botón ni lo que lo
-// contiene); el lienzo del mapa cuenta como libre.
-function ladoLibre(el, r, lado) {
-    const d = HOLGURA_HALO - 2;
-    for (const f of [0.2, 0.5, 0.8]) {
-        const x = lado === 'izq' ? r.left - d : lado === 'der' ? r.right + d : r.left + r.width * f;
-        const y = lado === 'arriba' ? r.top - d : lado === 'abajo' ? r.bottom + d : r.top + r.height * f;
-        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return false;
-        const hay = document.elementFromPoint(x, y);
-        if (!hay || hay.classList?.contains('maplibregl-canvas')) continue;
-        if (!hay.contains(el) && !el.contains(hay)) return false;
-    }
-    return true;
-}
-
 // Mueve `el` en el DOM (`mover`) y anima el salto desde donde estaba (FLIP):
 // se ve viajar, no aparecer de golpe en el otro lado.
 function viajar(el, mover) {
@@ -105,9 +89,9 @@ export default function GotaAyuda({
     // gusta más la de la paleta"). Es un elemento PROPIO encima del botón
     // (sigue su caja cada cuadro), no un estilo en el botón: los botones
     // tienen sus sombras, escalas y paneles que recortan.
-    //   · Hacia los lados donde hay otra pieza o el borde de la pantalla, el
-    //     anillo NO se abre (se recorta): no se monta sobre el encabezado ni
-    //     sobre el botón de al lado (pedido).
+    //   · Se abre ENTERO hacia todos los lados, haya borde o pieza al lado
+    //     (pedido: "ya no importa si se sale"; recortado por lados se veía
+    //     un anillo a medias).
     //   · Si el botón no está a la vista (p. ej. el panel del trazo escondido
     //     bajo el asistente), el anillo tampoco: se quedaba un destello
     //     ámbar sobre el «Continuar» del asistente (reportado).
@@ -123,8 +107,7 @@ export default function GotaAyuda({
         halo.appendChild(anillo);
         document.body.appendChild(halo);
         let raf = 0;
-        let ladosEn = 0;
-        const seguir = (t) => {
+        const seguir = () => {
             const r = el.getBoundingClientRect();
             const visible = r.width > 0 && (el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true);
             halo.style.display = visible ? '' : 'none';
@@ -132,16 +115,10 @@ export default function GotaAyuda({
                 halo.style.transform = `translate3d(${Math.round(r.left - HOLGURA_HALO)}px, ${Math.round(r.top - HOLGURA_HALO)}px, 0)`;
                 halo.style.width = `${Math.round(r.width + 2 * HOLGURA_HALO)}px`;
                 halo.style.height = `${Math.round(r.height + 2 * HOLGURA_HALO)}px`;
-                // Los lados libres, cada medio segundo (lecturas de página).
-                if (!ladosEn || t - ladosEn > 500) {
-                    ladosEn = t || 1;
-                    const corte = ['arriba', 'der', 'abajo', 'izq'].map((lado) => (ladoLibre(el, r, lado) ? 0 : HOLGURA_HALO));
-                    halo.style.clipPath = `inset(${corte.map((c) => `${c}px`).join(' ')})`;
-                }
             }
             raf = requestAnimationFrame(seguir);
         };
-        seguir(0);
+        seguir();
         // Y el botón mismo VIBRA (un meneo, luego quieto): con solo el anillo,
         // sobre un botón del mismo color se perdía (reportado).
         el.classList.add('consejo-vibra');
