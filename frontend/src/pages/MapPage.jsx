@@ -3015,8 +3015,9 @@ const MapPage = () => {
                         icono={createOutline}
                         data-chispa
                         onClick={entrarEnDibujo}
+                        aria-label="Marcar parcela"
                     >
-                        Marcar parcela
+                        Marcar<span className="map-accion-crear__resto"> parcela</span>
                     </Boton>
                 </PiezaFranja>
             </FranjaMapa>

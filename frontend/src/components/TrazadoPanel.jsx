@@ -25,9 +25,9 @@ import './TrazadoPanel.css';
 // En la milpa la tierra se mide en mecates (20 × 20 m), no en hectáreas. El
 // área en m²/ha va debajo y en tono apagado: hace falta para el
 // dimensionamiento, pero no es la cifra con la que el usuario piensa.
-// `onTopeCambia(pxDesdeArribaDelViewport)`: quien lo use (pages/MapPage.jsx)
+// `onTopeCambia({ top, left, right })`: quien lo use (pages/MapPage.jsx)
 // sube el resto de controles justo lo necesario para no taparse con este
-// panel. Se manda la POSICIÓN (`getBoundingClientRect().top`), no el alto:
+// panel (solo si le queda debajo). Se manda la POSICIÓN (su caja), no el alto:
 // un primer intento sumaba alto+margen a mano asumiendo que el panel y la
 // columna de controles arrancan del mismo cero, y no es así (hay varios
 // márgenes de por medio, de MapLibre y del CSS propio) — el hueco resultante
@@ -150,9 +150,18 @@ const TrazadoPanel = ({
     useEffect(() => {
         const el = panelRef.current;
         if (!el || !onTopeCambia) return;
-        const ro = new ResizeObserver(() => onTopeCambia(el.getBoundingClientRect().top));
+        // La caja entera (no solo el borde de arriba): quien se aparta mira
+        // también si el panel le queda debajo (utils/elevarSobrePanel.js).
+        // Y al girar el aparato: el panel puede no cambiar de tamaño pero sí
+        // de sitio.
+        const avisar = () => {
+            const { top, left, right } = el.getBoundingClientRect();
+            onTopeCambia({ top, left, right });
+        };
+        const ro = new ResizeObserver(avisar);
         ro.observe(el);
-        return () => ro.disconnect();
+        window.addEventListener('resize', avisar);
+        return () => { ro.disconnect(); window.removeEventListener('resize', avisar); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 

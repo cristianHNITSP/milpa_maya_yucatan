@@ -40,3 +40,12 @@ ion-tab-button ion-icon {
 .ax-bold * {
     font-weight: 700 !important;
 }
+
+/* El «tamaño de texto» de Safari en iPhone (aA) agranda solo las letras y
+   rompía la pantalla. Se ignora aquí y se aplica con la escala propia de la
+   app, que agranda todo junto (utils/zoomTextoNavegador.js). */
+@supports (-webkit-text-zoom: reset) {
+    html {
+        -webkit-text-zoom: reset;
+    }
+}

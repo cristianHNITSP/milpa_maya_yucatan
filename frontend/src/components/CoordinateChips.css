@@ -354,3 +354,41 @@
         background: none;
     }
 }
+
+/* ── La tarjeta ANGOSTA (consulta de contenedor, en rem) ─────────────────
+   La tarjeta comparte fila con «Marcar parcela» y en un teléfono chico o con
+   el texto grande (Preferencias o el aA de Safari) le tocan 7–9 rem: las dos
+   columnas y la latitud en un renglón no cabían y las palabras se partían
+   letra por letra («l o n g i t u d», «Sin dat o»; reportado con captura).
+   Ahí va todo en UNA columna y la unidad DEBAJO del número. En rem, el corte
+   crece con la letra solo: lo decide cuánto texto cabe, no los píxeles. */
+@media (max-width: 767px) {
+    @container (max-width: 12rem) {
+        .hud-lectura:not(.hud-lectura--guia) .hud-lectura__fila {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea {
+            grid-template-columns: auto minmax(0, 1fr);
+            grid-template-rows: auto auto;
+            align-items: center;
+        }
+
+        .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea > .hud-dato__ic { grid-row: 1 / span 2; grid-column: 1; }
+        .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea > .hud-dato__val { grid-row: 1; grid-column: 2; }
+        .hud-lectura:not(.hud-lectura--guia) .hud-dato.hud-dato--linea > .hud-dato__unit { grid-row: 2; grid-column: 2; }
+    }
+}
+
+/* Una unidad o una frase corta nunca se parte a media palabra (Ionic pone
+   `word-wrap: break-word` en todo el body): si no cabe, baja entera. */
+.hud-dato__unit {
+    overflow-wrap: normal;
+}
+
+/* El nombre del lugar en la tarjeta angosta: si no cabe, se divide con guion
+   («Progre-so»), no cortado en seco («Progre so»). */
+.hud-lectura .hud-dato:first-child .hud-dato__val {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+}

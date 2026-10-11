@@ -549,20 +549,28 @@ button.chip-mapa:disabled {
    nota completa en el `title`) y Recalcular al final. */
 .modal-parcela__documento {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 0 10px;
     padding: 2px 0;
     min-width: 0;
 }
 
+/* El texto pide al menos 9 em: con la letra grande (o el teléfono chico)
+   «Volver a calcular» lo dejaba en «Gen… Saldrí…»; ahora es el botón el que
+   baja a su renglón, a la derecha. */
 .modal-parcela__documento-texto {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    flex: 1 1 auto;
+    flex: 1 1 9em;
     min-width: 0;
     font-size: 0.875rem;
     color: var(--text-strong);
+}
+
+.modal-parcela__documento > .modal-parcela__recalcular {
+    margin-inline-start: auto;
 }
 
 .modal-parcela__documento-texto > * {

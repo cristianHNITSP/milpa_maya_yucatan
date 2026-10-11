@@ -223,8 +223,9 @@
 
 .mc-pie {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
     margin-top: auto;
 }
 
@@ -238,9 +239,13 @@
     color: var(--ion-color-success);
 }
 
+/* Pide al menos 8 em: con la letra grande (o la tarjeta angosta) el texto se
+   encogía hasta partirse («Falta calcul ar», «aprox .»; reportado con
+   captura); ahora es el botón el que baja de renglón. */
 .mc-pie__texto {
-    flex: 1 1 auto;
+    flex: 1 1 8em;
     min-width: 0;
+    overflow-wrap: normal;
     font-size: 0.9375rem;
     color: var(--text-strong);
 }

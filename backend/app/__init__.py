@@ -141,6 +141,24 @@ def create_app(env: str | None = None) -> Flask:
 
     _validar_entorno(app, env)
 
+    # ── La IP del CLIENTE, no la de nginx ────────────────────────────────────
+    # La API vive detrás de UN proxy (nginx: el `edge` en producción, el de
+    # :5443 en desarrollo). Sin esto `request.remote_addr` era la IP interna
+    # de nginx para TODOS: la auditoría guardaba 172.18.x.x (comprobado: ni
+    # una IP de cliente en `audit.auditoria`) y el limitador de login contaba
+    # a todo el mundo como una sola IP — un abusador agotaba el cupo de los
+    # demás y no había freno por IP para él.
+    #
+    # `x_for=1`: se confía en UN salto, el último valor de X-Forwarded-For,
+    # que es el que añade nuestro nginx (`$proxy_add_x_forwarded_for`). Lo
+    # que el cliente ponga a la izquierda en esa cabecera se ignora, así que
+    # no puede inventarse la IP. Si algún día hay otro proxy delante
+    # (Cloudflare, un balanceador), sube `PROXY_SALTOS`.
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    saltos = int(os.getenv("PROXY_SALTOS", "1"))
+    if saltos > 0:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=saltos, x_proto=saltos)
+
     # ── Flask-Talisman — Headers de seguridad HTTP (OWASP / NIST CSF) ────────
     #
     # Cabeceras inyectadas en CADA respuesta:
@@ -298,7 +316,14 @@ def create_app(env: str | None = None) -> Flask:
     def _check_blocklist(jwt_header, jwt_payload):
         from app.auth.models import Sesion, TokenBlocklist
         jti = jwt_payload["jti"]
-        if db.session.query(TokenBlocklist.id).filter_by(jti=jti).first() is not None:
+        revocado = db.session.query(TokenBlocklist.created_at).filter_by(jti=jti).first()
+        if revocado is not None:
+            # Un REFRESH ya rotado que vuelve: reintento (dentro de 2 min) o
+            # robo (después). El robo cierra la sesión en su propia
+            # transacción, para que este 401 no lo deshaga: auth/reuso.py.
+            if jwt_payload.get("type") == "refresh":
+                from app.auth.reuso import refresh_reusado
+                return refresh_reusado(jwt_payload, revocado.created_at)
             return True
 
         # Búsqueda por clave primaria: es un índice, no un recorrido. Los
@@ -319,6 +344,18 @@ def create_app(env: str | None = None) -> Flask:
     # la persona pulsando botones que ya no funcionan.
     @jwt.revoked_token_loader
     def _token_revocado(jwt_header, jwt_payload):
+        # Un refresh robado y reusado (auth/reuso.py): se dice qué pasó, no
+        # un "se cerró" a secas — quien lo lea puede ser el dueño, y tiene
+        # que saber que alguien tenía una copia de su acceso.
+        from flask import request as _peticion
+
+        from app.auth.reuso import MARCA_COMPROMETIDA
+        if _peticion.environ.get(MARCA_COMPROMETIDA):
+            return jsonify({
+                "error": ("Cerramos tu sesión por seguridad: alguien usó una copia de tu acceso. "
+                          "Vuelve a entrar y, si no reconoces esto, cambia tu contraseña."),
+                "codigo": "sesion_comprometida",
+            }), 401
         return jsonify({
             "error": "Tu sesión se cerró. Vuelve a entrar para continuar.",
             "codigo": "sesion_revocada",

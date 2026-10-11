@@ -59,6 +59,20 @@
     pointer-events: auto;
 }
 
+/* Con la franja justa (teléfono chico o letra grande: Preferencias o el aA
+   de Safari), «Marcar parcela» se queda en «Marcar» con su icono: entero se
+   salía por la derecha y le quitaba el sitio a la lectura (reportado con
+   captura). En rem: el corte crece con la letra. */
+.map-hud-arriba {
+    container-type: inline-size;
+}
+
+@container (max-width: 18.5rem) {
+    .map-accion-crear__resto {
+        display: none;
+    }
+}
+
 .hud-cima {
     flex: 1 1 0;
     max-width: 100%;

@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { zoomTextoNavegador, alCambiarZoomTexto } from '../utils/zoomTextoNavegador';
 
 const AccessibilityContext = createContext(null);
 
@@ -100,6 +101,10 @@ export const AccessibilityProvider = ({ children }) => {
         return Number.isFinite(v) ? Math.min(ESCALA_MAX, Math.max(ESCALA_MIN, v)) : A11Y_DEFAULTS.escalaTexto;
     });
     const anclaRef = useRef(null);
+    // Lo que pidió el NAVEGADOR (Safari aA): se suma a la escala de la app
+    // con el mismo tope (utils/zoomTextoNavegador.js).
+    const [zoomNavegador, setZoomNavegador] = useState(zoomTextoNavegador);
+    useEffect(() => alCambiarZoomTexto(setZoomNavegador), []);
     const setEscalaTexto = useCallback((v) => {
         // Siempre dentro de los límites y en su paso, venga de donde venga
         // (un control que se pase, un valor guardado viejo): llegó a
@@ -119,7 +124,7 @@ export const AccessibilityProvider = ({ children }) => {
     // De layout (antes de pintar): la corrección del scroll entra en el mismo
     // cuadro que el cambio de tamaño, sin un salto visible entre los dos.
     useLayoutEffect(() => {
-        document.documentElement.style.fontSize = `${BASE_FONT_PX * escalaTexto}px`;
+        document.documentElement.style.fontSize = `${BASE_FONT_PX * Math.min(ESCALA_MAX, escalaTexto * zoomNavegador)}px`;
         const ancla = anclaRef.current;
         anclaRef.current = null;
         if (!ancla?.el.isConnected) return undefined;
@@ -135,7 +140,7 @@ export const AccessibilityProvider = ({ children }) => {
         let r2 = 0;
         const r1 = requestAnimationFrame(() => { corregir(); r2 = requestAnimationFrame(corregir); });
         return () => { cancelAnimationFrame(r1); cancelAnimationFrame(r2); };
-    }, [escalaTexto]);
+    }, [escalaTexto, zoomNavegador]);
 
     // Alto contraste: paletas nativas de Ionic (clase en el <html>).
     useEffect(() => {

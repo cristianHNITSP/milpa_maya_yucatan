@@ -188,8 +188,14 @@ function avisarSesionTerminada(error) {
     // `codigo` lo pone el backend (revoked_token_loader en app/__init__.py):
     // distingue "te cerraron la sesión" de "se te venció", que para quien
     // está delante no son lo mismo.
-    const revocada = error?.data?.codigo === 'sesion_revocada';
-    for (const oyente of oyentes) oyente({ revocada, error, invitado: error?.invitado, motivo: error?.motivo });
+    // `sesion_comprometida`: alguien reusó una copia del acceso y el backend
+    // cerró la sesión por seguridad (backend/app/auth/reuso.py). También es
+    // un cierre, y además hay que decir por qué.
+    const comprometida = error?.data?.codigo === 'sesion_comprometida';
+    const revocada = comprometida || error?.data?.codigo === 'sesion_revocada';
+    for (const oyente of oyentes) {
+        oyente({ revocada, comprometida, error, invitado: error?.invitado, motivo: error?.motivo });
+    }
 }
 
 // ── Mantenimiento ───────────────────────────────────────────────────────────

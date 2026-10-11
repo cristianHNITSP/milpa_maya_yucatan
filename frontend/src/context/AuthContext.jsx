@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, useMemo, useCallback, u
 import { Network } from '@capacitor/network';
 import { detenerHub, hubConSesion } from '../utils/hubSocket';
 import { apiFetch, alTerminarSesion, sesionRecuperada, reanudarInvitado } from '../utils/apiCliente';
-import { avisoOk, avisoError, avisoInfo } from '../utils/avisos';
+import { avisoOk, avisoError, avisoInfo, presentarAviso } from '../utils/avisos';
 import { cargarCatalogos } from '../utils/catalogos';
 import { cargarPrimerosPasos } from '../utils/primerosPasos';
 import { ROLES_ADMIN } from '../pages/data/perfil.data';
@@ -507,7 +507,7 @@ export const AuthProvider = ({ children }) => {
     // decirlo y mandar al login. Sin `cerrarSesion()`, que llamaría a
     // /logout con una cookie que ya no vale para revocar un token que ya
     // está revocado.
-    useEffect(() => alTerminarSesion(({ revocada, invitado, motivo }) => {
+    useEffect(() => alTerminarSesion(({ revocada, comprometida, error, invitado, motivo }) => {
         // Un invitado llega aquí SOLO si tampoco se pudo reanudar (apiCliente
         // ya intentó `/invitado/resume`): lo resuelve `sustituirInvitado` con
         // el motivo REAL — antes decía "caducó (30 días)" a todos.
@@ -516,7 +516,18 @@ export const AuthProvider = ({ children }) => {
             return;
         }
         detenerHub();
-        avisoInfo(revocada
+        if (comprometida) {
+            // Un aviso que se queda: quien lo lee puede ser el dueño, y lo
+            // que importa es que sepa que alguien tenía una copia de su
+            // acceso y que puede cambiar la contraseña.
+            presentarAviso({
+                header: 'Cerramos tu sesión por seguridad',
+                message: error?.data?.error
+                    ?? 'Alguien usó una copia de tu acceso. Vuelve a entrar y, si no reconoces esto, cambia tu contraseña.',
+                color: 'warning',
+                duration: 15000,
+            });
+        } else avisoInfo(revocada
             ? 'Tu sesión se cerró desde otro dispositivo. Vuelve a entrar.'
             : sesionRef.current?.tipo === 'invitado'
                 ? 'Tu sesión sin cuenta ya no está disponible. Puedes entrar de nuevo sin cuenta.'
