@@ -1,7 +1,7 @@
 // Lo que comparten la mano guía (components/ManoGuia.jsx) y quien la mueve.
 import { mascotaSVG } from './mascota';
 import { animacionesActivas } from './movimiento';
-import { narrar, vozActiva, fijarVoz } from './vozHojita';
+import { narrar, vozActiva, fijarVoz, esperaToque, alCambiarEspera } from './vozHojita';
 
 export const esTactil = () => window.matchMedia?.('(hover: none)').matches ?? false;
 
@@ -98,6 +98,36 @@ export function enfocarCuandoQuieto(obtener, enfocar, { cuadros = 3, tope = 800,
     return () => { cancelAnimationFrame(raf); document.body.classList.remove('tutorial-esperando'); };
 }
 
+// La burbuja nunca más alta que la pantalla: si no cabe (teléfono en
+// horizontal), el TEXTO se desplaza dentro y la cabecera y los botones quedan
+// a la vista. driver.js la centra con un `top` negativo cuando es más alta
+// que la ventana, y se cortaba por arriba (reportado con captura). Se mide lo
+// que ocupa todo menos el texto y el CSS le da al texto el resto.
+function ajustarAlto(pop) {
+    const w = pop?.wrapper;
+    if (!w?.isConnected) return;
+    w.style.setProperty('--tutorial-resto', `${w.offsetHeight - pop.description.offsetHeight}px`);
+}
+
+// Al girar el aparato, iPhone avisa el `resize` ANTES de terminar de
+// acomodar la pantalla, y driver.js colocaba la burbuja con las medidas
+// viejas (quedaba fuera, cortada). Se vuelve a medir y se le pide a driver.js
+// que la recoloque (escucha `resize` de la ventana) cuando ya se asentó.
+if (typeof window !== 'undefined') {
+    let reloj = [];
+    const recolocar = () => {
+        reloj.forEach(clearTimeout);
+        reloj = [120, 400, 900].map((ms) => setTimeout(() => {
+            const w = document.querySelector('.driver-popover.tutorial-pop');
+            if (!w) return;
+            ajustarAlto({ wrapper: w, description: w.querySelector('.driver-popover-description') });
+            window.dispatchEvent(new Event('resize'));
+        }, ms));
+    };
+    window.addEventListener('orientationchange', recolocar);
+    window.visualViewport?.addEventListener('resize', recolocar);
+}
+
 // Las acciones SECUNDARIAS de la burbuja de driver.js (su `onPopoverRender`):
 // «Saltar este paso» (a la siguiente parte) y «Repetir esta parte» (de nuevo,
 // limpia). Van en su propio renglón, encima de «Salir de la guía» y del botón
@@ -110,6 +140,31 @@ export function enfocarCuandoQuieto(obtener, enfocar, { cuadros = 3, tope = 800,
 // El altavoz de la burbuja (prendido / silenciado), con el color del texto.
 const VOZ_SI = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
 const VOZ_NO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>';
+
+// «Toca para escucharme»: mientras el navegador no deja hablar (la guía se
+// abrió sola y nadie ha tocado la pantalla), la burbuja lo pide a la vista.
+// Cualquier toque sirve; con este botón se entiende que hace falta uno
+// (pedido). Se quita solo en cuanto Hojita empieza.
+function pedirToque(pop) {
+    const w = pop.wrapper;
+    w.__bajaEspera?.();
+    const pintar = () => {
+        if (!w.isConnected) { w.__bajaEspera?.(); return; }
+        const quiere = esperaToque() && vozActiva();
+        let b = w.querySelector('.tutorial-escuchar');
+        if (quiere && !b) {
+            b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'tutorial-escuchar';
+            b.innerHTML = `${VOZ_SI}<span>Toca para escucharme</span>`;
+            pop.description.before(b);
+        } else if (!quiere && b) b.remove();
+        else return;
+        ajustarAlto(pop);
+    };
+    w.__bajaEspera = alCambiarEspera(pintar);
+    pintar();
+}
 
 // `anterior`: volver al paso anterior del asistente. `ocultar`: esconder la
 // guía para trabajar sin la burbuja encima (en los pasos libres estorbaba;
@@ -199,22 +254,26 @@ export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], 
         // se pinta asentada (las guías esperan a que la fase se sostenga), así
         // que no habla de lo que solo pasó un instante.
         narrar(decir, pop.wrapper);
-        if (!saltarPaso && !repetir && !anterior) return;
-        const fila = document.createElement('nav');
-        fila.className = 'tutorial-acciones';
-        fila.setAttribute('aria-label', 'Moverse en la guía');
-        const boton = (texto, alPulsar, clase = '') => {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = `tutorial-accion${clase}`;
-            b.textContent = texto;
-            b.addEventListener('click', alPulsar);
-            fila.appendChild(b);
-        };
-        if (anterior) boton('‹ Paso anterior', anterior, ' tutorial-accion--atras');
-        if (saltarPaso) boton('Saltar este paso', saltarPaso);
-        if (repetir) boton('Repetir esta parte', repetir);
-        pop.footer.before(fila);
+        pedirToque(pop);
+        if (saltarPaso || repetir || anterior) {
+            const fila = document.createElement('nav');
+            fila.className = 'tutorial-acciones';
+            fila.setAttribute('aria-label', 'Moverse en la guía');
+            const boton = (texto, alPulsar, clase = '') => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = `tutorial-accion${clase}`;
+                b.textContent = texto;
+                b.addEventListener('click', alPulsar);
+                fila.appendChild(b);
+            };
+            if (anterior) boton('‹ Paso anterior', anterior, ' tutorial-accion--atras');
+            if (saltarPaso) boton('Saltar este paso', saltarPaso);
+            if (repetir) boton('Repetir esta parte', repetir);
+            pop.footer.before(fila);
+        }
+        // driver.js mide y coloca la burbuja justo después de este render.
+        ajustarAlto(pop);
     };
 }
 

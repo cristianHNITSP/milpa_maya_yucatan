@@ -27,6 +27,12 @@ body.tutorial-esperando .driver-popover {
 .driver-popover.tutorial-pop {
     font-family: inherit;
     min-width: 0;
+    /* El ancho, del contenido (con su tope), NUNCA de dónde está: con el
+       ancho automático, al girar el aparato la burbuja seguía en su `left`
+       de horizontal, el navegador la estrechaba a lo que quedaba a su
+       derecha (~140 px), salía altísima y driver.js la subía fuera de la
+       pantalla (reportado con captura: cortada arriba y corrida). */
+    width: max-content;
     max-width: min(22rem, calc(100vw - 2rem));
     padding: 14px 16px;
     border-radius: var(--radius-lg);
@@ -511,4 +517,48 @@ body.tutorial-libre .driver-overlay {
        traen su propia opacidad (p. ej. «Mis parcelas») y la ganaban. */
     opacity: 0.55 !important;
     transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+/* La burbuja nunca más alta que la pantalla (utils/manoGuia.js,
+   `ajustarAlto`): en horizontal el texto se desplaza dentro y la cabecera y
+   los botones quedan a la vista (se cortaba por arriba; reportado). */
+.driver-popover.tutorial-pop .driver-popover-description {
+    max-height: calc(100dvh - var(--tutorial-resto, 180px) - var(--ion-safe-area-top, 0px) - var(--ion-safe-area-bottom, 0px) - 24px);
+    min-height: 3em;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* «Toca para escucharme» (utils/manoGuia.js, `pedirToque`): el navegador no
+   deja hablar sin un toque; mientras tanto, se pide a la vista. */
+.driver-popover.tutorial-pop .tutorial-escuchar {
+    -webkit-appearance: none;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 2px 0 8px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    animation: tutorial-escuchar-latido 1.6s ease-in-out infinite;
+}
+
+.driver-popover.tutorial-pop .tutorial-escuchar:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+}
+
+@keyframes tutorial-escuchar-latido {
+    50% { transform: scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .driver-popover.tutorial-pop .tutorial-escuchar { animation: none; }
 }

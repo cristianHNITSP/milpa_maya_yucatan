@@ -15,6 +15,8 @@
 // tocado la página), espera al primer toque. Se apaga y se prende desde la
 // propia burbuja (el altavoz de su cabecera) y se recuerda.
 import EasySpeech from 'easy-speech';
+import { Capacitor } from '@capacitor/core';
+import { TextToSpeech } from '@capacitor-community/text-to-speech';
 
 const CLAVE = 'simdes:voz-hojita';
 // No repetir la misma burbuja si se vuelve a pintar en este rato.
@@ -33,6 +35,19 @@ let voz = null;
 let actual = null;
 let ultimo = { texto: '', en: 0 };
 let pendiente = null;
+// En la app instalada (Capacitor) habla la voz del SISTEMA del teléfono, que
+// no pide toque: Hojita arranca sola al abrirse la guía (pedido: "que al
+// iniciar se haga, sin que el usuario interactúe"). En el navegador eso es
+// imposible —ninguno deja sonar voz sin un toque— y se espera al primero.
+const NATIVO = Capacitor.isNativePlatform();
+// Quién espera saber si hay una frase esperando el primer toque (la burbuja
+// pinta «Toca para escucharme»).
+const esperas = new Set();
+function fijarPendiente(p) {
+    const antes = Boolean(pendiente);
+    pendiente = p;
+    if (antes !== Boolean(p)) esperas.forEach((f) => f(Boolean(p)));
+}
 
 // Cuánto vale una voz para Hojita (más es mejor).
 function puntos(v) {
@@ -76,22 +91,115 @@ const limpiar = (texto) => texto
     .replace(/\s+/g, ' ')
     .trim();
 
-function hablar({ texto, burbuja }) {
+// Vigila que la frase de verdad EMPIECE. Si el navegador la niega (sin
+// permiso del usuario: `not-allowed`) o se la traga en silencio (iPhone no da
+// error, simplemente no suena), la frase queda pendiente y se dice en el
+// siguiente toque. Antes se perdía para siempre: la primera guía, la que se
+// abre sola, salía muda y había que cerrarla y abrirla a mano para oír a
+// Hojita (reportado).
+const ESPERA_INICIO_MS = 2500;
+function vigilar(p) {
+    let empezo = false;
+    const fallo = () => {
+        if (empezo || actual !== p || !activa || (p.burbuja && !p.burbuja.isConnected)) return;
+        actual = null;
+        ultimo = { texto: '', en: 0 };
+        esperarToque(p);
+    };
+    setTimeout(() => { if (!window.speechSynthesis?.speaking) fallo(); }, ESPERA_INICIO_MS);
+    return {
+        start: () => { empezo = true; },
+        error: (e) => { if (e?.error === 'not-allowed') fallo(); },
+    };
+}
+
+function hablar(p) {
     preparar().then((ok) => {
-        if (!ok || !activa || (burbuja && !burbuja.isConnected)) return;
-        actual = { texto, burbuja };
-        ultimo = { texto, en: performance.now() };
-        EasySpeech.speak({ text: texto, voice: voz, rate: RITMO, pitch: TONO, volume: 1 }).catch(() => {});
+        if (!ok || !activa || (p.burbuja && !p.burbuja.isConnected)) return;
+        actual = p;
+        ultimo = { texto: p.texto, en: performance.now() };
+        EasySpeech.speak({ text: p.texto, voice: voz, rate: RITMO, pitch: TONO, volume: 1, ...vigilar(p) }).catch(() => {});
     });
 }
 
-// Si el navegador aún no deja hablar (nadie tocó la página), al primer toque.
-function alPrimerToque() {
-    window.removeEventListener('pointerdown', alPrimerToque, true);
-    window.removeEventListener('keydown', alPrimerToque, true);
+// Dentro del toque y SIN esperas: easy-speech habla tras un `setTimeout` y
+// las voces cargan por promesa; en iPhone eso ya cae fuera del toque y la
+// primera frase no suena. Aquí se habla en el acto (con la voz que ya haya;
+// si aún no hay, la del aparato en español). `p` vacío: frase muda que solo
+// desbloquea la voz para lo que venga.
+function hablarYa(p) {
+    const s = window.speechSynthesis;
+    if (!s || !window.SpeechSynthesisUtterance) return;
+    // Solo desbloquear y ya suena algo: ya está desbloqueada; cortarla
+    // dejaría a Hojita a media frase.
+    if (!p && (s.speaking || s.pending)) return;
+    try {
+        // `cancel` justo antes de `speak` hace que Safari se trague la frase:
+        // solo si de verdad algo suena.
+        if (s.speaking || s.pending) s.cancel();
+        const u = new window.SpeechSynthesisUtterance(p ? p.texto : ' ');
+        if (p) {
+            if (voz) { u.voice = voz; u.lang = voz.lang; } else u.lang = 'es-MX';
+            u.rate = RITMO;
+            u.pitch = TONO;
+            actual = p;
+            ultimo = { texto: p.texto, en: performance.now() };
+            const { start, error } = vigilar(p);
+            u.addEventListener('start', start);
+            u.addEventListener('error', error);
+        } else u.volume = 0;
+        s.speak(u);
+    } catch { /* sin voz en este aparato */ }
+}
+
+// Los toques que el navegador cuenta como «el usuario actuó» (estándar HTML:
+// con el dedo cuenta al LEVANTARLO —pointerup/touchend—; el pointerdown solo
+// con ratón). Antes se esperaba al pointerdown: en el iPhone ese toque aún no
+// daba permiso y la frase pendiente se gastaba en balde.
+const GESTOS = ['pointerdown', 'pointerup', 'touchend', 'mousedown', 'keydown'];
+let esperando = false;
+function esperarToque(p) {
+    fijarPendiente(p);
+    if (esperando) return;
+    esperando = true;
+    GESTOS.forEach((e) => window.addEventListener(e, alToque, true));
+}
+function alToque() {
+    // Este evento todavía no da permiso (un pointerdown con el dedo): el
+    // siguiente de la lista sí. Sin `userActivation` (Safari < 16.4) se
+    // intenta ya y, si falla, `vigilar` lo vuelve a dejar pendiente.
+    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    esperando = false;
+    GESTOS.forEach((e) => window.removeEventListener(e, alToque, true));
     const p = pendiente;
-    pendiente = null;
-    if (p && (!p.burbuja || p.burbuja.isConnected)) hablar(p);
+    fijarPendiente(null);
+    if (!activa) return;
+    hablarYa(p && (!p.burbuja || p.burbuja.isConnected) ? p : null);
+    preparar();
+}
+
+// La voz del teléfono (app instalada): la mejor en español con los mismos
+// puntos que en el navegador; su índice es el que pide el plugin.
+let vozNativa = null;
+function prepararNativa() {
+    vozNativa ??= TextToSpeech.getSupportedVoices()
+        .then(({ voices }) => {
+            const espanol = voices.map((v, i) => ({ v, i })).filter(({ v }) => (v.lang || '').toLowerCase().startsWith('es'));
+            return espanol.sort((a, b) => puntos(b.v) - puntos(a.v))[0]?.i;
+        })
+        .catch(() => undefined);
+    return vozNativa;
+}
+function hablarNativo(p) {
+    actual = p;
+    ultimo = { texto: p.texto, en: performance.now() };
+    prepararNativa().then((voice) => {
+        if (actual !== p || !activa || (p.burbuja && !p.burbuja.isConnected)) return;
+        TextToSpeech.stop()
+            .catch(() => {})
+            .then(() => TextToSpeech.speak({ text: p.texto, lang: 'es-MX', voice, rate: RITMO, pitch: TONO, volume: 1 }))
+            .catch(() => {});
+    });
 }
 
 /** Lee `texto` (una burbuja de la guía). `burbuja`: su elemento; si
@@ -106,20 +214,23 @@ export function narrar(texto, burbuja = null) {
         if (actual && actual.texto === limpio) actual.burbuja = burbuja;
         return;
     }
+    if (NATIVO) { hablarNativo({ texto: limpio, burbuja }); return; }
     preparar();
+    // Nadie ha tocado la página todavía (la guía se abrió sola): el
+    // navegador no deja hablar; se dice en el primer toque.
     if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
-        pendiente = { texto: limpio, burbuja };
-        window.addEventListener('pointerdown', alPrimerToque, true);
-        window.addEventListener('keydown', alPrimerToque, true);
+        esperarToque({ texto: limpio, burbuja });
         return;
     }
+    fijarPendiente(null);
     hablar({ texto: limpio, burbuja });
 }
 
 /** Deja de hablar ya. */
 export function callar() {
-    pendiente = null;
+    fijarPendiente(null);
     actual = null;
+    if (NATIVO) { TextToSpeech.stop().catch(() => {}); return; }
     try { EasySpeech.cancel(); } catch { /* sin voz en este aparato */ }
 }
 
@@ -138,6 +249,17 @@ export function fijarVoz(si, texto = null, burbuja = null) {
     if (!si) callar();
     else if (texto) { ultimo = { texto: '', en: 0 }; narrar(texto, burbuja); }
     oyentes.forEach((f) => f(si));
+}
+
+/** ¿Hay una frase esperando el primer toque? (el navegador aún no deja
+ *  hablar). */
+export const esperaToque = () => Boolean(pendiente);
+
+/** Avisa cuando empieza o termina la espera del toque. Devuelve cómo darse
+ *  de baja. */
+export function alCambiarEspera(f) {
+    esperas.add(f);
+    return () => esperas.delete(f);
 }
 
 /** Avisa cuando la voz se prende o se apaga. Devuelve cómo darse de baja. */
@@ -160,17 +282,7 @@ if (typeof window !== 'undefined') {
     }).observe(document.body, { childList: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) callar(); });
     // iPhone (y algún Android) solo deja hablar si la PRIMERA frase sale
-    // dentro de un toque: con el primer toque se dice una frase vacía y
-    // muda, y desde ahí ya se puede hablar cuando haga falta.
-    const desbloquear = () => {
-        window.removeEventListener('pointerdown', desbloquear, true);
-        if (!activa || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
-        try {
-            const u = new window.SpeechSynthesisUtterance(' ');
-            u.volume = 0;
-            window.speechSynthesis.speak(u);
-        } catch { /* sin voz en este aparato */ }
-        preparar();
-    };
-    window.addEventListener('pointerdown', desbloquear, true);
+    // dentro de un toque: con el primer toque se dice una frase muda (o la
+    // pendiente) y desde ahí ya se puede hablar cuando haga falta.
+    if (!NATIVO) esperarToque(null);
 }
