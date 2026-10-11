@@ -1229,6 +1229,19 @@ const CuadriculaPozo = ({
                 ];
                 const punto = (adelante, lado) => mapa.project(enMundo(adelante, lado));
 
+                // Dónde quedan el pozo y el recinto de los paneles (en el
+                // mundo), para la guía con la mano (GuiaAsistente: los
+                // resalta y los explica antes de pedir moverlos).
+                canvas.dataset.equipo = JSON.stringify({
+                    pozo: puntoEquipo,
+                    orientacion: orientacionEquipo,
+                    paneles: [
+                        [DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, -ARREGLO_ANCHO_M / 2],
+                        [DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, -ARREGLO_ANCHO_M / 2],
+                        [DISTANCIA_ARREGLO_M + ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2],
+                        [DISTANCIA_ARREGLO_M - ARREGLO_FONDO_M / 2, ARREGLO_ANCHO_M / 2],
+                    ].map(([a, l]) => enMundo(a, l)),
+                });
                 const bomba = punto(0, 0);
                 const centro = punto(DISTANCIA_ARREGLO_M, 0);
                 const esquinas = [

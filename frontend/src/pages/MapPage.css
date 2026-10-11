@@ -443,3 +443,12 @@
     --boton-mapa: calc(var(--map-ctrl-size) + 2px);
     background: var(--surface-raised);
 }
+
+/* El círculo de precisión de «Mi ubicación» (y su punto) van ENCIMA del
+   lienzo: se tragaban el toque y, dentro de él, no se podía agarrar la
+   parcela para moverla ni rotarla (Mover/Rotar escuchan al lienzo;
+   reportado como "la franja azul no me deja mover"). Son solo señal. */
+.maplibregl-user-location-accuracy-circle,
+.maplibregl-user-location-dot {
+    pointer-events: none;
+}

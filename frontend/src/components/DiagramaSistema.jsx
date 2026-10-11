@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import useBreakpoint from '../hooks/useBreakpoint';
 import './DiagramaSistema.css';
 import QueEsEsto from './QueEsEsto';
 
@@ -9,7 +8,11 @@ import QueEsEsto from './QueEsEsto';
 const PARTES = [
     { n: 1, clave: 'paneles', frase: 'El sol pega en los paneles y hace la corriente' },
     { n: 2, clave: 'bomba', frase: 'La bomba, metida en el pozo, sube el agua' },
-    { n: 3, clave: 'mangueras', frase: 'El agua sale por las mangueras y riega tu milpa' },
+    // La tubería y la manguera NO son lo mismo (se cotizan por separado;
+    // reportado): la tubería trae el agua del pozo hasta los mecates, la
+    // manguera riega dentro de ellos.
+    { n: 3, clave: 'tuberia', frase: 'La tubería lleva el agua del pozo hasta la orilla de tus mecates' },
+    { n: 4, clave: 'manguera', frase: 'La manguera reparte el agua entre los mecates y la cinta riega cada mata' },
 ];
 
 /**
@@ -94,7 +97,7 @@ const COMPACTA = {
     pozoX: 202,
     // Altura a la que corre la manguera principal.
     tuboY: 122,
-    milpaDesde: 252,
+    milpaDesde: 276,
     radioNumero: 12,
 };
 
@@ -169,9 +172,30 @@ const useAnchoEscena = (ref, alto, porDefecto) => {
     return ancho;
 };
 
+// La escena se elige por el ANCHO DE SU CAJA, no por el de la ventana: dentro
+// de una hoja de 600 px en un escritorio salía la panorámica apretada, con
+// bandas arriba y abajo y las frases cortadas (reportado). Desde este ancho
+// (px de su caja) cabe la panorámica.
+const ANCHO_PANORAMICA_PX = 640;
+
+const useAnchoCaja = (ref) => {
+    const [ancho, setAncho] = useState(0);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) return undefined;
+        const medir = () => setAncho(Math.round(el.getBoundingClientRect().width));
+        medir();
+        const ro = new ResizeObserver(medir);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [ref]);
+    return ancho;
+};
+
 const DiagramaSistema = () => {
-    const { isDesktop } = useBreakpoint();
-    const escena = isDesktop ? PANORAMICA : COMPACTA;
+    const cajaRef = useRef(null);
+    const anchoCaja = useAnchoCaja(cajaRef);
+    const escena = anchoCaja >= ANCHO_PANORAMICA_PX ? PANORAMICA : COMPACTA;
     const svgRef = useRef(null);
 
     const [solX, solY] = escena.sol;
@@ -188,7 +212,7 @@ const DiagramaSistema = () => {
     // causaba que la escena se viera "teletransportarse" a otro tamaño.
     if (ancho == null) {
         return (
-            <figure className="diagrama">
+            <figure ref={cajaRef} className="diagrama">
                 <svg ref={svgRef} className="diagrama__svg" aria-hidden="true" />
             </figure>
         );
@@ -209,9 +233,11 @@ const DiagramaSistema = () => {
     );
     const primeraMata = matas[0];
     const ultimaMata = matas[matas.length - 1];
+    // Donde acaba la tubería y empieza la manguera: la orilla de la milpa.
+    const inicioManguera = primeraMata - 18;
 
     return (
-        <figure className="diagrama">
+        <figure ref={cajaRef} className={`diagrama${escena === PANORAMICA ? ' diagrama--ancha' : ''}`}>
             <svg
                 ref={svgRef}
                 className="diagrama__svg"
@@ -309,14 +335,17 @@ const DiagramaSistema = () => {
                         <circle className="dg-bomba-eje" cx={pozoX} cy={suelo + 54} r="4" />
                     </g>
 
-                    {/* La manguera: sube desde la bomba y corre hasta la milpa.
-                        Es la pieza que cuenta el recorrido del agua, así que va
-                        más gruesa que todo lo demás y de un solo trazo. */}
+                    {/* La TUBERÍA: sube desde la bomba y corre hasta la orilla
+                        de la milpa. Gruesa y clara, como un tubo de PVC. */}
                     <path
-                        className="dg-tubo"
+                        className="dg-tubo-pvc"
                         d={`M${pozoX} ${suelo + 44} L${pozoX} ${tuboY + 8} `
-                            + `Q${pozoX} ${tuboY} ${pozoX + 8} ${tuboY} L${ultimaMata + 8} ${tuboY}`}
+                            + `Q${pozoX} ${tuboY} ${pozoX + 8} ${tuboY} L${inicioManguera} ${tuboY}`}
                     />
+                    {/* La MANGUERA: dentro de lo sembrado, más fina y azul. La
+                        unión entre las dos se marca con una llave. */}
+                    <path className="dg-tubo" d={`M${inicioManguera} ${tuboY} L${ultimaMata + 8} ${tuboY}`} />
+                    <circle className="dg-union" cx={inicioManguera} cy={tuboY} r="4.5" />
 
                     {/* Chorros que bajan a cada surco */}
                     <g className="dg-gota">
@@ -353,8 +382,12 @@ const DiagramaSistema = () => {
                     <text x={pozoX - 56} y={suelo + 53}>2</text>
                 </g>
                 <g className="dg-numero">
+                    <circle cx={(pozoX + inicioManguera) / 2} cy={tuboY - 20} r={rn} />
+                    <text x={(pozoX + inicioManguera) / 2} y={tuboY - 15}>3</text>
+                </g>
+                <g className="dg-numero">
                     <circle cx={matas[Math.min(2, matas.length - 1)] - 20} cy={tuboY - 26} r={rn} />
-                    <text x={matas[Math.min(2, matas.length - 1)] - 20} y={tuboY - 21}>3</text>
+                    <text x={matas[Math.min(2, matas.length - 1)] - 20} y={tuboY - 21}>4</text>
                 </g>
             </svg>
 

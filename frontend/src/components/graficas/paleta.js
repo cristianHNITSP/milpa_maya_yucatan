@@ -107,7 +107,12 @@ export const RIEGO_TINTA = '#4A4A4A';  // el gris metal del diagrama
 // uno y negro en el otro le obliga a aprenderse dos códigos para lo mismo.
 export const RIEGO_PANEL = '#3D6B8F';   // el azul del módulo
 export const RIEGO_METAL = '#7A7E77';   // postes, rieles y estructura
-export const RIEGO_TUBO = '#5AA9DD';    // la conducción
+export const RIEGO_TUBO = '#5AA9DD';    // la MANGUERA (dentro de los mecates)
+// La TUBERÍA de PVC (del pozo a la orilla de los mecates): clara y con filo
+// oscuro, como `.dg-tubo-pvc` del diagrama del sistema. Iba en el mismo azul
+// que la manguera y las cintas, y se leían como lo mismo (reportado).
+export const RIEGO_PVC = '#DCDED9';
+export const RIEGO_PVC_FILO = '#5F635E';
 // Lo que el agua MOJA (el disco del aspersor, el gotero): otro tono que la
 // tubería, un aguamarina claro. Con todo en el mismo azul, el riego se
 // perdía entre la cinta y la conducción — reportado: "todo es azul,

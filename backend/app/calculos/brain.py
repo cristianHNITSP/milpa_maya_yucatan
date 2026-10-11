@@ -21,6 +21,7 @@ from app.calculos.engine import (
     calcular_deficit_hidrico,
     calcular_potencia_bombeo,
     kc_del_mes,
+    fechas_de_temporada,
     perdidas_por_friccion,
 )
 # La conversión volumen·carga → kWh, de una sola fuente. Estaba escrita a
@@ -275,8 +276,16 @@ def dimensionar_proyecto(
     diametro_tuberia_pulg: Optional[float] = None,
     accesorios: Optional[dict] = None,
     separacion_cintas_m: Optional[float] = None,
+    # Cada cuánto trae gotero la cinta (la que eligió el agricultor). De ella
+    # sale el caudal por metro de cinta y, con él, los turnos. Sin ella, el
+    # supuesto de siempre (`CAUDAL_CINTA_DEFECTO_LPH_M`).
+    separacion_goteros_m: Optional[float] = None,
     fecha_siembra=None,
     etapas_cultivo: Optional[dict] = None,
+    # CUÁNDO se siembra, como ventana (`TemporadaSiembra.ventana()`). Sin
+    # fecha exacta, se prueba cada fecha de la ventana y se dimensiona con
+    # la PEOR. None = «no sé / todo el año»: Kc medio los doce meses.
+    temporada_siembra: Optional[dict] = None,
     # El reparto real de mecates: una lista de `CultivoEnParcela`. Va al
     # final y por palabra clave a propósito — con None el camino escalar
     # de siempre (`kc` y `area_ha`) corre idéntico y ninguna llamada
@@ -464,10 +473,12 @@ def dimensionar_proyecto(
     # las etapas se usa la curva de FAO-56; sin ellas, el kc_medio los doce
     # meses, que es lo que hacía el sistema. Sin este respaldo, una parcela
     # ya trazada cambiaría de resultado sin que nadie tocara nada.
-    usa_curva = bool(fecha_siembra) and bool(etapas_cultivo) and all(
-        etapas_cultivo.get(c) for c in
-        ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final")
-    )
+    def _con_fenologia(etapas) -> bool:
+        return bool(etapas) and all(
+            etapas.get(c) for c in
+            ("dias_inicial", "dias_desarrollo", "dias_media", "dias_final"))
+
+    usa_curva = bool(fecha_siembra) and _con_fenologia(etapas_cultivo)
 
     # ── Qué superficie manda ──────────────────────────────────────
     #
@@ -551,7 +562,7 @@ def dimensionar_proyecto(
     # `kc_del_dia`, de las cuales 1 460 devolvían lo mismo que la vuelta
     # anterior. Sacarlo del bucle no cambia ningún resultado y quita el
     # 80 % de ese trabajo.
-    def _serie_hidrica() -> list[dict]:
+    def _serie_hidrica(siembra) -> list[dict]:
         """Lo que pide el cultivo cada mes. Independiente de la tubería.
 
         Dos ramas: con `reparto` cada cultivo aporta su propia demanda y
@@ -567,7 +578,7 @@ def dimensionar_proyecto(
                     eficiencia_riego=eficiencia_riego,
                     lluvia_efectiva=parametros["lluvia_efectiva"],
                     fraccion_riego=fraccion_riego,
-                    fecha_siembra_defecto=fecha_siembra,
+                    fecha_siembra_defecto=siembra,
                     # Cada cultivo divide por el aprovechamiento de SU
                     # método. Con uno solo esto es el mismo número para
                     # todos y nada cambia; con dos, promediar y dividir al
@@ -589,9 +600,9 @@ def dimensionar_proyecto(
             else:
                 por_cultivo = None
                 kc_mes = (
-                    kc_del_mes(d.mes, fecha_siembra, etapas_cultivo,
+                    kc_del_mes(d.mes, siembra, etapas_cultivo,
                                fraccion_mojada=fraccion_mojada)
-                    if usa_curva else kc
+                    if siembra and _con_fenologia(etapas_cultivo) else kc
                 )
                 etc, deficit, demanda = calcular_deficit_hidrico(
                     d.et0_mm_dia, kc_mes, d.precipitacion_mm_dia,
@@ -630,7 +641,7 @@ def dimensionar_proyecto(
             })
         return serie
 
-    agua = _serie_hidrica()
+    agua = _serie_hidrica(fecha_siembra)
 
     # ── Dos pasadas sobre la hidráulica, y hacen falta ────────────
     #
@@ -688,6 +699,38 @@ def dimensionar_proyecto(
         volumen); ahí desempata el de más agua, que es el que más horas
         tiene a la bomba trabajando."""
         return (r["pfv_kwp"], r["demanda_m3_dia"])
+
+    # ── La temporada: la PEOR siembra de la ventana ─────────────────────
+    #
+    # Sin fecha exacta pero con temporada, cada fecha de la ventana da otra
+    # curva de Kc y otro mes crítico. Se dimensiona con la que más le exige
+    # al arreglo (mismo criterio que el mes crítico, `_exigencia`, con el
+    # diámetro supuesto) y se usa SU serie entera, no una envolvente: así el
+    # agua de la temporada y el mes crítico salen de una siembra posible.
+    #
+    # Solo cambia algo si hay curva que mover: un cultivo sin duraciones de
+    # etapa, o uno con su propia fecha, sigue igual.
+    temporada_usada = None
+    if temporada_siembra and not fecha_siembra:
+        aplica = (any(_con_fenologia(c.etapas) and not c.fecha_siembra for c in reparto)
+                  if reparto else _con_fenologia(etapas_cultivo))
+        temporada_usada = {"clave": temporada_siembra.get("clave"),
+                           "nombre": temporada_siembra.get("nombre"),
+                           "aplica": aplica}
+        if aplica:
+            peor = None
+            fechas = fechas_de_temporada(temporada_siembra)
+            for f in fechas:
+                serie = _serie_hidrica(f)
+                agua = serie  # `_correr` lee `agua`
+                exige = max(_exigencia(x) for x in _correr(diametro_supuesto_pulg))
+                if peor is None or exige > peor[0]:
+                    peor = (exige, f, serie)
+            _, fecha_siembra, agua = peor
+            usa_curva = _con_fenologia(etapas_cultivo)
+            temporada_usada.update(
+                peor_fecha=fecha_siembra.strftime("%m-%d"),
+                fechas_probadas=len(fechas))
 
     # Pasada 1: con el diámetro supuesto, solo para conocer el caudal.
     tanteo = _correr(diametro_supuesto_pulg)
@@ -839,6 +882,10 @@ def dimensionar_proyecto(
     separacion = (separacion_cintas_m if separacion_cintas_m is not None
                   else float(parametros.get("separacion_cintas_defecto_m") or 0.75))
     traslape_asp = float(parametros.get("traslape_aspersion") or 0.60)
+    from app.data import CAUDAL_CINTA_DEFECTO_LPH_M, CAUDAL_GOTERO_DEFECTO_LPH
+    caudal_cinta = (CAUDAL_GOTERO_DEFECTO_LPH / float(separacion_goteros_m)
+                    if separacion_goteros_m and float(separacion_goteros_m) > 0
+                    else CAUDAL_CINTA_DEFECTO_LPH_M)
     # Cuántos aspersores caben de verdad sobre los mecates (bloque por
     # bloque), con la misma colocación que el trazado. Ver
     # `trazado.contador_de_aspersores`.
@@ -903,6 +950,7 @@ def dimensionar_proyecto(
             areas_por_metodo=area_por_metodo(reparto),
             separacion_cintas_m=separacion,
             caudal_bomba_m3h=res_critico["caudal_m3_h"],
+            caudal_cinta_lph_m=caudal_cinta,
             traslape=traslape_asp,
             separaciones_por_metodo=separaciones_por_metodo(reparto),
             contar_aspersores=contar_aspersores)
@@ -911,9 +959,31 @@ def dimensionar_proyecto(
             # La cinta se compra para lo SEMBRADO, no para el barbecho.
             tuberias, area_ha=area_efectiva_ha, separacion_cintas_m=separacion,
             caudal_bomba_m3h=res_critico["caudal_m3_h"],
+            caudal_cinta_lph_m=caudal_cinta,
             metodo_riego=metodo.get("clave") or tipo_riego,
             traslape=traslape_asp,
             contar_aspersores=contar_aspersores)
+
+    # ── Qué goteros lleva la cinta, dicho en la propuesta ──────────────
+    #
+    # La separación que eligió el agricultor ya mueve el caudal por metro
+    # (arriba); aquí se publica junto con cuántos goteros son y QUÉ eligió,
+    # para que la previa, el detalle y el mapa lo digan. Antes solo lo
+    # anotaba `por_zona._detallar_goteo` en un camino, y la vista previa
+    # nunca decía la separación (reportado: "no dice mira, seleccionaste
+    # esto").
+    _partes_riego = ((reparto_riego or {}).get("partes")
+                     or ({"goteo": reparto_riego} if (reparto_riego or {}).get("metodo") == "goteo" else {}))
+    _goteo = _partes_riego.get("goteo")
+    if isinstance(_goteo, dict) and separacion_goteros_m and _goteo.get("metros_necesarios"):
+        from app.calculos.desde_parcela import EJE_GOTEROS, separacion_con_origen
+        _origen = separacion_con_origen(parcela_obj, EJE_GOTEROS)[1] if parcela_obj is not None else None
+        _preset = getattr(parcela_obj, "gotero_preset", None) if _origen == "preset" else None
+        _goteo.update(
+            separacion_goteros_m=round(float(separacion_goteros_m), 3),
+            origen_separacion_goteros=_origen,
+            nombre_separacion_goteros=getattr(_preset, "nombre", None),
+            goteros=int(round(float(_goteo["metros_necesarios"]) / float(separacion_goteros_m))))
 
     # ── Los aspersores en su sitio, ANTES de elegir equipo ──────────────
     #
@@ -941,7 +1011,21 @@ def dimensionar_proyecto(
             tendido = laterales_de_aspersores(
                 (emisores_riego or {}).get("features") or [], red.get("tramos") or [],
                 float((parcela_obj.rejilla_meta or {}).get("angulo") or 0.0))
-            if tendido:
+            # ── La MANGUERA de la red, con los laterales ────────────────
+            #
+            # Lo que la red tiende entre mecates del mismo bloque no es
+            # tubería de conducción: es manguera dentro de la siembra, como
+            # los laterales (ver `trazado.partir_red`). La conducción ya se
+            # cotiza solo hasta la orilla de cada bloque
+            # (`desde_parcela._longitud_conduccion_real(solo_tuberia=True)`),
+            # así que estos metros se suman aquí y no se pierden.
+            from app.calculos.trazado import partir_red
+            sin_tub = (zona.celdas_sin_tuberia() if zona is not None
+                       else set(red.get("sin_tuberia") or ()))
+            partes_red = partir_red(parcela_obj, red, getattr(zona, "numero", None), sin_tub)
+            manguera_red_m = (partes_red or {}).get("manguera_m") or 0.0
+            metros_laterales = (tendido or {}).get("longitud_m") or 0.0
+            if tendido or manguera_red_m > 0:
                 # Lo que lleva UN lateral: los aspersores que abren a la vez.
                 partes = (reparto_riego or {}).get("partes") or {
                     (reparto_riego or {}).get("metodo"): reparto_riego}
@@ -950,10 +1034,21 @@ def dimensionar_proyecto(
                                             if a.get("caudal_lph")])
                 caudal_lateral = (q_asp / 1000.0 * float(asp.get("aspersores_por_turno") or 1)
                                   if q_asp else None)
-                laterales = laterales_que_cumplen(tendido["longitud_m"], tuberias,
+                if manguera_red_m > 0:
+                    # La manguera de la red lleva el agua de TODO el turno
+                    # que entra al bloque, no la de una fila de aspersores.
+                    # ponytail: un solo diámetro para laterales y red interna
+                    # (el mayor); separarlos si el costo de los laterales pesa.
+                    caudal_lateral = max(caudal_lateral or 0.0, float(res_critico["caudal_m3_h"] or 0)) or None
+                laterales = laterales_que_cumplen(metros_laterales + manguera_red_m, tuberias,
                                                   caudal_lateral, velocidad_max)
                 if laterales:
-                    laterales.update(filas=tendido["filas"], cabezales=tendido["cabezales"])
+                    laterales.update(
+                        filas=(tendido or {}).get("filas"), cabezales=(tendido or {}).get("cabezales"),
+                        # El desglose, para que el documento diga de dónde
+                        # sale cada metro.
+                        metros_laterales_aspersion=round(metros_laterales, 1),
+                        metros_manguera_red=round(manguera_red_m, 1))
         except Exception:
             logger.exception("No se pudieron calcular los laterales de la parcela %s",
                              getattr(parcela_obj, "id", None))
@@ -1119,6 +1214,11 @@ def dimensionar_proyecto(
                 _incert.banda_del_agua(origen_fraccion_mojada, tipo_riego,
                                        altitud_m=altitud_climatologia)),
             "desglose_mensual": [r._asdict() for r in resultados_mensuales],
+            # Con qué temporada de siembra se calculó y qué fecha de ella
+            # resultó la peor. None = «no sé / todo el año» (Kc medio los
+            # doce meses). `aplica` falso: ningún cultivo tiene curva que
+            # mover, y el resultado es el de todo el año.
+            "temporada_siembra": temporada_usada,
             # Qué pide cada cultivo. None cuando no hay mecates pintados y
             # el cálculo corrió con un solo Kc, que es el caso de siempre.
             "reparto": resumen_cultivos,

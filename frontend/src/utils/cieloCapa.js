@@ -297,6 +297,7 @@ uniform float uPrecipMezcla;
 uniform vec4 uPrecipCaja;
 uniform vec2 uCamMerc;
 uniform float uMercPorMetro;
+uniform float uNubes;
 
 // Precipitacion del mes (0..1 = 0..250 mm) en un punto, del raster; y
 // "region": 1 sobre la peninsula y bajando POCO A POCO hasta 0 a ~450 km,
@@ -479,6 +480,9 @@ void main() {
         acc += (1.0 - al) * bajo; al += (1.0 - al) * aBajo;
     }
 
+    // Sin nubes (preferencia): queda el cielo solo.
+    acc *= uNubes; al *= uNubes;
+
     if (uModo < 0.5) {
         float e = d.z;
         vec3 cielo = e <= 0.0 ? mix(uHorizonte, uNiebla, 0.6) : mix(uHorizonte, uCenit, smoothstep(0.0, 0.5, e));
@@ -495,7 +499,7 @@ void main() {
         float prS; float regS;
         prS = precipEn(p, regS);
         float e = campo(p, vec2(0.0), prS, regS);
-        float s = cubre(e, 0.02, 0.12) * (0.1 + 0.12 * uTorm * prS) * uSombra * step(d.z, 0.0)
+        float s = cubre(e, 0.02, 0.12) * (0.1 + 0.12 * uTorm * prS) * uSombra * uNubes * step(d.z, 0.0)
                 * (1.0 - smoothstep(max(15000.0, uAlt * 1.5), max(60000.0, uAlt * 4.0), length(p)));
         acc += (1.0 - al) * s * uTormenta * 0.2;
         al += (1.0 - al) * s;
@@ -516,7 +520,7 @@ const aRgb = (color) => {
 
 // ── Lo que comparten los pintores (cielo y lluvia) ──────────────────────
 const NOMBRES_CAMPO = ['uO', 'uEvol', 'uFino', 'uCob', 'uTopeCob', 'uTorm', 'uRuido', 'uPrecip', 'uHayPrecip',
-    'uPrecipCaja', 'uPrecipMezcla', 'uCamMerc', 'uMercPorMetro'];
+    'uPrecipCaja', 'uPrecipMezcla', 'uCamMerc', 'uMercPorMetro', 'uNubes'];
 
 function compilar(gl, vert, frag) {
     const sh = (tipo, fuente) => {
@@ -583,6 +587,8 @@ function fijarCampo(gl, U, tex, est, cam, topeCob) {
     gl.uniform1f(U.uTorm, est.clima.lluvia);
     gl.uniform2f(U.uCamMerc, cam.mcX, cam.mcY);
     gl.uniform1f(U.uMercPorMetro, cam.u);
+    // "Nubes y lluvia" apagado en Ajustes avanzados: el cielo sigue, sin nubes.
+    gl.uniform1f(U.uNubes, est.nubes === false ? 0 : 1);
     const g = est.precip;
     tex.subirPrecip(g);
     gl.uniform1f(U.uHayPrecip, g ? 1 : 0);
@@ -1163,6 +1169,9 @@ export function crearCielo(map, colores, opciones = {}) {
     let camCache = null;
     const estado = {
         activo: false,
+        // Nubes y lluvia, aparte del cielo (Ajustes avanzados): sin ellas el
+        // cielo sigue con su degradado, sin nubes, chubascos ni rayos.
+        nubes: true,
         clima: { cobertura: 0, lluvia: 0 },
         mm: null,
         // Precipitación BAJO la cámara (0..1), del raster.
@@ -1275,7 +1284,7 @@ export function crearCielo(map, colores, opciones = {}) {
         // Delante: nubes por debajo de la cámara (desde lo alto o inclinada) y
         // las sombras en el suelo con la cámara inclinada.
         const sombra = suave(35, 60, cam.pitch);
-        const verFrente = on && (cam.alt > LAMINAS[0] || sombra > 0);
+        const verFrente = on && estado.nubes && (cam.alt > LAMINAS[0] || sombra > 0);
         fondo.pintar(estado, cam, verCielo);
         frente.pintar(estado, cam, verFrente, sombra);
         return verCielo || verFrente;
@@ -1356,7 +1365,7 @@ export function crearCielo(map, colores, opciones = {}) {
      *  del lugar — donde VERT_LLUVIA dibuja al menos su lluvia fina. Con el
      *  cielo apagado no llueve (no se ve llover). */
     const lluviaEn = (lng, lat) => {
-        if (!estado.activo) return 0;
+        if (!estado.activo || !estado.nubes) return 0;
         const pr = precipEn(lng, lat) ?? (estado.mm ?? 50) / 250;
         return estado.lluviaCiclo * suave(0.15, 0.5, pr);
     };
@@ -1364,7 +1373,7 @@ export function crearCielo(map, colores, opciones = {}) {
     // El reloj del clima: cada segundo, aritmética barata.
     const tic = () => {
         if (!estado.activo) return;
-        estado.clima = climaDelCiclo(Date.now(), estado.mm, t0Reloj);
+        estado.clima = estado.nubes ? climaDelCiclo(Date.now(), estado.mm, t0Reloj) : { cobertura: 0, lluvia: 0 };
         const cam = estado.camaraActual();
         // Lo que llueve donde se MIRA (al ras es donde está la cámara).
         const mira = cam ? map.getCenter() : null;
@@ -1399,6 +1408,17 @@ export function crearCielo(map, colores, opciones = {}) {
             opciones.alCambiarFondo?.(v && fondo.disponible());
             lluvia.despertar();
             map.triggerRepaint();
+        },
+        /** Nubes y lluvia (sin tocar el cielo). */
+        fijarNubes(v) {
+            const nubes = v !== false;
+            if (nubes === estado.nubes) return;
+            estado.nubes = nubes;
+            tic();
+            if (!nubes) { estado.lluviaLocal = 0; estado.lluviaCiclo = 0; opciones.alLatir?.(lluviaEn); }
+            pintar();
+            lluvia.despertar();
+            despertar();
         },
         fijarPrecipitacion(mm) {
             estado.mm = Number.isFinite(mm) ? mm : null;

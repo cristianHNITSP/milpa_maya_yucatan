@@ -57,6 +57,9 @@ export const ESTADO = {
     DENEGADO: 'denegado',
     SIN_SENAL: 'sin_senal',
     NO_DISPONIBLE: 'no_disponible',
+    // La pregunta del navegador se quedó sin contestar (ver
+    // `ubicarYGuardarMunicipio`, su tope).
+    SIN_RESPUESTA: 'sin_respuesta',
 };
 
 export const esNativo = () => Capacitor.isNativePlatform();

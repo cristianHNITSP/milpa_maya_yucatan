@@ -9,6 +9,8 @@ import LatticeLoader from '../bits/LatticeLoader';
 import { suscribirAvisos, avisosActuales } from '../../utils/avisosTienda';
 import { animacionesActivas } from '../../utils/movimiento';
 import '../../theme/avisos-flotantes.css';
+import Mascota from '../Mascota';
+import { animoDe } from '../../utils/mascota';
 
 /**
  * TODOS los avisos de la app: los de resultado de `utils/avisos.js`
@@ -81,11 +83,20 @@ function Aviso({ aviso }) {
         };
     }, [duracion, pausado, alCerrar]);
 
-    const icono = estado === 'cargando'
-        ? <LatticeLoader soloGlifo cellSize={4} color="var(--aviso-tono)" />
+    // La mascota con la cara del momento (feliz, triste, preocupada…), y la
+    // marca del estado chiquita en su esquina (pedido: "una carita dentro
+    // de una hoja con expresiones según las circunstancias").
+    const marcaEstado = estado === 'cargando'
+        ? <LatticeLoader soloGlifo cellSize={3} color="var(--aviso-tono)" />
         : estado === 'success' || estado === 'error'
-            ? <StatusMark status={marca} size={20} label={null} color="var(--aviso-tono)" doneColor="var(--aviso-tono)" errorColor="var(--aviso-tono)" fillOpacity={0} />
+            ? <StatusMark status={marca} size={14} label={null} color="var(--aviso-tono)" doneColor="var(--aviso-tono)" errorColor="var(--aviso-tono)" fillOpacity={0} />
             : <IonIcon icon={ICONO[estado] ?? informationCircleOutline} aria-hidden="true" />;
+    const icono = (
+        <>
+            <Mascota animo={animoDe(estado)} tam={34} />
+            <span className="aviso-flotante__marca">{marcaEstado}</span>
+        </>
+    );
 
     const quieto = anim ? undefined : false;
     // ── El gesto: deslizar HACIA ARRIBA lo descarta ──────────────────────

@@ -15,7 +15,7 @@ from app.parcelas.models import Parcela
 def _tronco(fc):
     return next(f["properties"]["longitud_m"] for f in fc["features"]
                 if f["properties"]["tipo"] == "tuberia_ramal"
-                and f["properties"]["etiqueta"] == "Desde el pozo")
+                and f["properties"]["etiqueta"] == "Tubería desde el pozo")
 
 
 def test_el_ejemplo_mide_la_distancia_elegida(app):

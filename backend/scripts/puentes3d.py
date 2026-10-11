@@ -33,7 +33,7 @@ geometría en su borde y el perfil vertical necesita la línea completa.
 import math
 
 from pyproj import Transformer
-from shapely.geometry import LineString, Point, shape
+from shapely.geometry import LineString, Point, Polygon, mapping, shape
 from shapely.ops import transform
 from shapely.strtree import STRtree
 
@@ -547,8 +547,21 @@ def alineamiento(mesetas, pendiente, v_kmh):
     return limpios, medias
 
 
+# ── Correcciones a OSM, por id de vía ───────────────────────────────────
+# Lo que OSM no trae y se midió aparte. El Andador Turístico de Progreso (el
+# paso de madera que cruza bajo el muelle de altura) no tiene `width` y salía
+# con los 2 m de un andador; sobre la foto de satélite (Esri z18) mide 7-9 m
+# (reportado: "sigo sin ver bien ese paso de madera").
+CORRECCIONES_OSM = {
+    1331678692: {"width": "8"},
+}
+
+
 def construir(osm_json: dict, agua_geojson: dict | None = None, oceano_geojson: dict | None = None) -> dict:
     elementos = [e for e in osm_json.get("elements", []) if e.get("type") == "way" and "geometry" in e]
+    for e in elementos:
+        if e["id"] in CORRECCIONES_OSM:
+            e["tags"] = {**e.get("tags", {}), **CORRECCIONES_OSM[e["id"]]}
 
     def es_puente(t):
         return t.get("bridge") not in (None, "no") and ("highway" in t or "railway" in t)
@@ -790,7 +803,115 @@ def construir(osm_json: dict, agua_geojson: dict | None = None, oceano_geojson: 
             f = estructura(ic, cadena, pasada)
             if f is not None:
                 por_cadena[ic] = f
-    return {"type": "FeatureCollection", "features": [por_cadena[k] for k in sorted(por_cadena)]}
+    return {"type": "FeatureCollection",
+            "features": [por_cadena[k] for k in sorted(por_cadena)] + muelles(elementos) + peatonales(elementos)}
+
+
+# ── Muelles (man_made=pier) ─────────────────────────────────────────────
+#
+# Se pedían a Overpass y se TIRABAN: `construir` solo hace estructura con lo
+# que tiene `bridge=*`. En Ciudad 3D no salía el muelle largo al oeste del
+# puerto de Progreso (en OSM es un POLÍGONO, ~300 m mar adentro) ni los
+# dedos de la marina de Yucalpetén (reportado con capturas: "no se ve en su
+# forma ni en tamaño real a escala").
+#
+# Cada muelle sale como un POLÍGONO a escala —el contorno de OSM si es área,
+# la línea con su ancho si no— con la cota de su tablero. El mapa lo levanta
+# con `fill-extrusion` (MapView.jsx, 'ciudad3d-muelles'); la capa de puentes
+# en Three.js lo ignora porque no trae `eje`.
+TABLERO_MUELLE_M = 0.35   # espesor de la losa o del entablado
+
+
+def ancho_muelle(tags: dict, largo: float) -> float:
+    """El `width` de OSM, o uno por tamaño: los dedos de una marina son
+    angostos (1.5 m), un muelle de playa ~2.5 m, uno largo 3.5 m."""
+    w = _numero(tags.get("width"))
+    if w and 0.8 <= w <= 30:
+        return w
+    if largo < 20:
+        return 1.5
+    return 2.5 if largo < 80 else 3.5
+
+
+def cota_muelle(largo: float) -> float:
+    """Altura del tablero sobre el agua: más alto el que se mete lejos al
+    mar, por el oleaje."""
+    return 1.2 if largo < 80 else 2.0
+
+
+def muelles(elementos: list) -> list:
+    out = []
+    for w in elementos:
+        t = w.get("tags", {})
+        if t.get("man_made") != "pier":
+            continue
+        pts = _utm([(p["lon"], p["lat"]) for p in w["geometry"]])
+        if len(pts) < 2:
+            continue
+        cerrado = len(pts) >= 4 and pts[0] == pts[-1]
+        if cerrado and t.get("area") != "no":
+            poly = Polygon(pts).buffer(0)
+            # El largo de un área: el lado mayor de su rectángulo mínimo.
+            r = poly.minimum_rotated_rectangle
+            lados = list(r.exterior.coords) if r.geom_type == "Polygon" else []
+            largo = max((math.dist(a, b) for a, b in zip(lados, lados[1:])), default=0.0)
+        else:
+            linea = LineString(pts)
+            largo = linea.length
+            poly = linea.buffer(ancho_muelle(t, largo) / 2, cap_style=2, join_style=2)
+        if poly.is_empty or poly.area < 2:
+            continue
+        cota = cota_muelle(largo)
+        geom = transform(lambda x, y, z=None: _A_WGS.transform(x, y), poly)
+        out.append({
+            "type": "Feature",
+            "properties": {
+                "id": w["id"],
+                "tipo": "muelle",
+                "name": t.get("name", ""),
+                "material": "madera" if t.get("surface") == "wood" or t.get("material") == "wood" else "concreto",
+                "cota_m": round(cota, 2),
+                "base_m": round(cota - TABLERO_MUELLE_M, 2),
+            },
+            "geometry": mapping(geom),
+        })
+    return out
+
+
+# ── Lo peatonal a ras de suelo: malecones, andadores, plazas ───────────
+#
+# Ciudad 3D solo traía calles de coches: el Malecón de Progreso, el brazo del
+# Andador Turístico junto al puerto y las plataformas peatonales no salían,
+# cuando el topográfico sí los enseña (reportado con capturas). Las vías con
+# su ancho (o 4 m) y las áreas (`area=yes`) con su contorno. Los puentes
+# peatonales siguen siendo estructura (arriba).
+ANCHO_PEATONAL_M = 4.0
+
+
+def peatonales(elementos: list) -> list:
+    out = []
+    for w in elementos:
+        t = w.get("tags", {})
+        if t.get("highway") != "pedestrian" or t.get("bridge") not in (None, "no"):
+            continue
+        pts = _utm([(p["lon"], p["lat"]) for p in w["geometry"]])
+        if len(pts) < 2:
+            continue
+        props = {"id": w["id"], "name": t.get("name", ""), "superficie": t.get("surface", "")}
+        if len(pts) >= 4 and pts[0] == pts[-1] and t.get("area") == "yes":
+            poly = Polygon(pts).buffer(0)
+            if poly.is_empty or poly.area < 4:
+                continue
+            geom = transform(lambda x, y, z=None: _A_WGS.transform(x, y), poly)
+            out.append({"type": "Feature", "properties": {**props, "tipo": "plaza"}, "geometry": mapping(geom)})
+        else:
+            w_m = _numero(t.get("width"))
+            out.append({"type": "Feature",
+                        "properties": {**props, "tipo": "peatonal",
+                                       "ancho": round(w_m if w_m and 1 <= w_m <= 40 else ANCHO_PEATONAL_M, 1)},
+                        "geometry": {"type": "LineString",
+                                     "coordinates": [[round(p["lon"], 7), round(p["lat"], 7)] for p in w["geometry"]]}})
+    return out
 
 
 def _paso_muestreo(largo, paso=4.0):

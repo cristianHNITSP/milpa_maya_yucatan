@@ -52,7 +52,7 @@ TTL_PRECALCULO_S = 14 * 24 * 3600
 # ningún número, y meterlos aquí haría que renombrar una parcela invalidara
 # su propuesta.
 CAMPOS_DE_ENTRADA = (
-    "cultivo_id", "ciclo_riego", "fecha_siembra", "criterio_riego",
+    "cultivo_id", "ciclo_riego", "fecha_siembra", "temporada_siembra_id", "criterio_riego",
     "fraccion_auxilio", "separacion_cintas_m", "ancho_mojado_m",
     "textura_suelo_id", "separacion_preset_id", "separacion_goteros_m",
     "gotero_preset_id", "longitud_tuberia_m", "diametro_tuberia_pulg",
@@ -60,6 +60,18 @@ CAMPOS_DE_ENTRADA = (
     "municipio_id", "estado_id", "pozo_id",
     "area_m2", "perimetro_m", "orientacion_equipo_grados",
 )
+
+
+def _sin_derivados(zona: dict) -> dict:
+    """La zona sin lo que se DEDUCE de la red y no la cambia: la marca de
+    qué ramal es manguera (`trazado.marcar_manguera`). Sin quitarla, marcar
+    las redes ya guardadas daba por vencidas todas las propuestas."""
+    red = zona.get("red_conduccion")
+    if not isinstance(red, dict) or not red.get("ramales"):
+        return zona
+    ramales = [{k: v for k, v in r.items() if k != "manguera"} if isinstance(r, dict) else r
+               for r in red["ramales"]]
+    return {**zona, "red_conduccion": {**red, "ramales": ramales}}
 
 
 def firma_de_instalacion(parcela) -> str:
@@ -118,7 +130,7 @@ def firma_de_instalacion(parcela) -> str:
         # El trazo, redondeado a ~1 cm: por debajo de eso es ruido de
         # coma flotante al ir y volver de la base, no un trazo movido.
         "trazo": [[round(c, 7) for c in v] for v in (parcela._vertices_lnglat() or [])],
-        "zonas": [z.to_dict() for z in parcela.todas_las_zonas()],
+        "zonas": [_sin_derivados(z.to_dict()) for z in parcela.todas_las_zonas()],
         "celdas": sorted(
             (c, cult, zona, num(area))
             for c, cult, zona, area in db.session.query(
@@ -130,6 +142,10 @@ def firma_de_instalacion(parcela) -> str:
              num(o.separacion_goteros_m), num(o.ancho_mojado_m),
              str(o.fecha_siembra) if o.fecha_siembra else None)
             for o in ParcelaCultivo.query.filter_by(parcela_id=parcela.id)),
+        # La VENTANA de la temporada, no solo su id: corregir sus fechas en
+        # el catálogo cambia el cálculo de las parcelas que la eligieron.
+        "temporada": (parcela.temporada_siembra.ventana()
+                      if getattr(parcela, "temporada_siembra", None) else None),
         "parcela": {c: num(getattr(parcela, c, None))
                     if isinstance(getattr(parcela, c, None), (int, float))
                     else getattr(parcela, c, None)
@@ -358,8 +374,14 @@ def materiales_de(resultado: dict) -> dict:
         # De dónde sale esa separación ('medida', 'preset'): el documento la
         # dice, porque no vale lo mismo una elegida que una medida en campo.
         "origen_separacion_goteros": got.get("origen_separacion_goteros"),
+        "nombre_separacion_goteros": got.get("nombre_separacion_goteros"),
         "goteros": got.get("goteros"),
         "caudal_cinta_lph_m": _f(got.get("caudal_cinta_lph_m"), 2),
+        # La MANGUERA dentro de los mecates (laterales de aspersión + red
+        # entre mecates del mismo bloque, ver `trazado.partir_red`): aparte
+        # de la tubería, que solo llega a la orilla.
+        "manguera_m": _f(((resultado.get("propuesta") or {}).get("laterales") or {})
+                         .get("metros_necesarios"), 1),
         "turnos": dist.get("sectores"),
         "riel_m": _f(estr.get("metros_necesarios"), 1),
     }
@@ -608,6 +630,18 @@ def detallar_equipo(resultado: dict) -> dict:
         (f"El agua va a {_num(perdidas.get('velocidad_ms'))} m/s y pierde "
          f"{_num(perdidas.get('total_m'))} m" if perdidas.get("velocidad_ms") else None),
     ]
+    # La tubería solo llega a la orilla de cada bloque; dentro de los
+    # mecates el agua sigue por manguera (`trazado.partir_red`).
+    lat = (resultado.get("propuesta") or {}).get("laterales") or {}
+    tuberia.append("Llega a la orilla de cada bloque sembrado; dentro de los mecates "
+                   "el agua sigue por manguera")
+    manguera = [
+        "Reparte el agua entre los mecates del mismo bloque: dentro de la siembra "
+        "va manguera, no tubería",
+        (f"Se cotiza con los laterales: {_num(lat.get('metros_necesarios'), 0)} m de "
+         f"{_num(lat.get('diametro_nominal_pulg'), 2)}\" en total" if lat.get("metros_necesarios")
+         and lat.get("diametro_nominal_pulg") else None),
+    ]
     riego = [
         (f"{dist.get('sectores')} turnos, "
          f"{dist.get('aspersores_por_turno') or 1} aspersor(es) por turno"
@@ -616,6 +650,7 @@ def detallar_equipo(resultado: dict) -> dict:
     por_tipo = {
         "panel": arreglo, "estructura": arreglo, "bomba": bomba,
         "controlador": controlador, "tuberia": tuberia, "tuberia_total": tuberia,
+        "manguera_red": manguera,
         "cable_cc": [f"Lleva hasta {_num(ing.get('potencia_hidraulica_w'), 0)} W"]
         if ing.get("potencia_hidraulica_w") else [],
         "cable_bomba": [f"Lleva hasta {_num(ing.get('potencia_hidraulica_w'), 0)} W"]

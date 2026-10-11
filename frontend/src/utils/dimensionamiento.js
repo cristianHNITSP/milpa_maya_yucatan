@@ -359,6 +359,9 @@ export function resultadoAPropuesta(resultado) {
         origenCaudal: hidraulica?.origen_caudal_diseno ?? null,
         horasBombeo: hidraulica?.horas_bombeo_dia ?? null,
         mesCritico: agronomia?.mes_critico?.mes ?? null,
+        // Con qué temporada de siembra se calculó y qué fecha de ella salió
+        // la peor (`brain`). null = todo el año, el peor caso.
+        temporadaSiembra: agronomia?.temporada_siembra ?? null,
         presionRiegoM: hidraulica?.presion_riego_m ?? null,
         // Emisor + filtrado + distribución — de qué se compone
         // `presionRiegoM`. `null` cuando al método le falta alguno de los
@@ -387,6 +390,9 @@ export function resultadoAPropuesta(resultado) {
         // 'medido' (lo capturaste a mano) o 'respaldo' (ninguno de los
         // dos, se usó el valor fijo de siempre).
         origenLongitudConduccion: hidraulica?.origen_longitud_conduccion ?? null,
+        // Lo que sigue por MANGUERA dentro de los mecates: la tubería de
+        // arriba solo llega a la orilla de cada bloque (trazado.partir_red).
+        mangueraRedM: resultado?.propuesta?.laterales?.metros_manguera_red ?? null,
         // Qué parte de la superficie moja el goteo, y si eso se MIDIÓ o se
         // estimó del tipo de suelo. El backend lo calculaba desde hace
         // tiempo y no lo publicaba nadie: es el dato que más mueve el agua
@@ -433,6 +439,18 @@ export function resultadoAPropuesta(resultado) {
  * mandaba y aquí se tiraban: no había ni una referencia a los tres en toda la
  * pantalla, así que el total sumaba renglones que no se podían ver.
  */
+/** "un gotero cada 50 cm (lo elegiste: «Goteros muy separados»)", o el
+ *  supuesto cuando no se eligió. Lo que el agricultor contestó al trazar
+ *  tiene que verse en lo que se le propone (reportado: "no dice mira,
+ *  seleccionaste esto"). */
+export function goteroElegido(parte) {
+    const sep = Number(parte?.separacion_goteros_m);
+    if (!(sep > 0)) return 'sin separación de goteros elegida: se supone uno cada 30 cm, la más común';
+    const cual = parte.nombre_separacion_goteros ? ` (lo elegiste: «${parte.nombre_separacion_goteros}»)`
+        : parte.origen_separacion_goteros === 'medida' ? ' (medido)' : '';
+    return `un gotero cada ${Math.round(sep * 100)} cm${cual}`;
+}
+
 function materialesDe(resultado) {
     const cond = resultado?.conduccion ?? null;
     const dist = resultado?.distribucion ?? null;
@@ -442,12 +460,14 @@ function materialesDe(resultado) {
     if (cond?.metros_comprados) {
         filas.push({
             clave: 'conduccion',
-            que: 'Tubería principal (del pozo a los bloques)',
+            que: 'Tubería (del pozo a la orilla de cada bloque)',
             cuanto: `${cond.metros_comprados} m`,
-            porque: cond.diametro_interior_mm
+            metros: Number(cond.metros_comprados) || null,
+            porque: (cond.diametro_interior_mm
                 ? `${cond.tramos} tramos de ${Math.round(cond.diametro_interior_mm)} mm `
                   + 'para que el agua no vaya demasiado rápido'
-                : `${cond.tramos} tramos`,
+                : `${cond.tramos} tramos`)
+                + '. Solo lo que cruza tierra sin sembrar: dentro de los mecates el agua sigue por manguera',
         });
     }
 
@@ -488,29 +508,14 @@ function materialesDe(resultado) {
                       + 'chorros se encimen y no queden zonas secas'),
             });
         }
-        // La manguera que une cada fila de aspersores con la principal
-        // (`trazado.laterales_de_aspersores`, la misma cuenta del plano del
-        // documento).
-        const tendido = resultado?.propuesta?.laterales;
-        if (metodo === 'aspersion' && tendido?.metros_necesarios) {
-            filas.push({
-                clave: 'laterales',
-                que: 'Laterales de aspersión',
-                cuanto: `${Math.round(tendido.metros_necesarios)} m`,
-                porque: `una línea de tubería por fila de aspersores (${tendido.filas} filas) `
-                    + 'hasta su cabezal y la tubería principal'
-                    + (tendido.diametro_nominal_pulg
-                        ? `, de ${tendido.diametro_nominal_pulg}" por el agua que lleva a la entrada `
-                          + '(en campo se puede reducir hacia el final)'
-                        : ''),
-            });
-        }
         if (metodo === 'goteo' && parte.metros_necesarios) {
             filas.push({
                 clave: 'goteo',
                 que: 'Cinta de goteo',
                 cuanto: `${Math.round(parte.metros_necesarios)} m`,
-                porque: `una línea cada ${parte.separacion_cintas_m} m sobre lo sembrado`,
+                metros: Number(parte.metros_necesarios) || null,
+                porque: `una línea cada ${parte.separacion_cintas_m} m sobre lo sembrado, `
+                    + goteroElegido(parte),
             });
         }
         if (parte.sectores > 1) {
@@ -524,6 +529,33 @@ function materialesDe(resultado) {
                     : 'la bomba no da para abrir todo a la vez, así que se riega por partes'),
             });
         }
+    }
+
+    // ── La MANGUERA dentro de los mecates ───────────────────────────────
+    // Los laterales de aspersión (una línea por fila hasta la red) y el
+    // tramo de la red que corre entre mecates del mismo bloque: dentro de la
+    // siembra el agua va por manguera, no por la tubería de conducción
+    // (`trazado.partir_red` en el backend). Un solo renglón, con su desglose.
+    const tendido = resultado?.propuesta?.laterales;
+    if (tendido?.metros_necesarios) {
+        const aspM = tendido.metros_laterales_aspersion ?? (tendido.filas ? tendido.metros_necesarios : 0);
+        const redM = tendido.metros_manguera_red ?? 0;
+        const partesTexto = [
+            aspM > 0 && `${Math.round(aspM)} m de laterales, una línea por fila de aspersores`
+                + (tendido.filas ? ` (${tendido.filas} filas)` : '') + ' hasta la red',
+            redM > 0 && `${Math.round(redM)} m entre mecates del mismo bloque, repartiendo el agua`,
+        ].filter(Boolean);
+        filas.push({
+            clave: 'laterales',
+            que: 'Manguera dentro de los mecates',
+            cuanto: `${Math.round(tendido.metros_necesarios)} m`,
+            metros: Number(tendido.metros_necesarios) || null,
+            porque: (partesTexto.join('; ') || 'lo que reparte el agua dentro de la siembra')
+                + (tendido.diametro_nominal_pulg
+                    ? `. De ${tendido.diametro_nominal_pulg}" por el agua que lleva a la entrada `
+                      + '(en campo se puede reducir hacia el final)'
+                    : ''),
+        });
     }
 
     if (estr?.metros_necesarios) {
@@ -580,7 +612,10 @@ export function riegoDeZona(resultado) {
         if (metodo === 'goteo' && parte.metros_necesarios) {
             const rollos = parte.rollos ? ` (${parte.rollos} rollo${parte.rollos === 1 ? '' : 's'})` : '';
             const goteros = parte.goteros && parte.separacion_goteros_m
-                ? `, con un gotero cada **${n(parte.separacion_goteros_m * 100, 0)} cm** (unos **${n(parte.goteros, 0)} goteros**)` : '';
+                ? `, con un gotero cada **${n(parte.separacion_goteros_m * 100, 0)} cm** (unos **${n(parte.goteros, 0)} goteros**`
+                  + `${parte.nombre_separacion_goteros ? `; lo elegiste: «${parte.nombre_separacion_goteros}»`
+                      : parte.origen_separacion_goteros === 'medida' ? '; medido' : ''})`
+                : ', sin separación de goteros elegida: se supone uno cada **30 cm**, la más común';
             const caudal = parte.caudal_cinta_lph_m ? ` que dan ${n(parte.caudal_cinta_lph_m, 2)} L/h por metro` : '';
             const turnos = parte.sectores > 1
                 ? ` Se riega en **${parte.sectores} sectores**, uno detrás de otro.` : ' Se riega todo a la vez.';
@@ -598,11 +633,12 @@ export const CATEGORIAS = [
     ['controladores', 'Controladores'],
     ['paneles', 'Paneles'],
     ['estructura', 'Estructura de montaje'],
-    // La red marcada, del pozo a cada bloque. Lo que une los aspersores de
-    // cada fila con ella son los laterales, aparte.
-    ['conduccion', 'Tubería principal (del pozo a los bloques)'],
+    // La red marcada, del pozo a la orilla de cada bloque. Lo que corre
+    // dentro de los mecates (laterales y el tramo entre mecates) es manguera,
+    // aparte.
+    ['conduccion', 'Tubería (del pozo a la orilla de cada bloque)'],
     ['aspersores', 'Aspersores'],
-    ['laterales', 'Laterales de aspersión'],
+    ['laterales', 'Manguera dentro de los mecates'],
     ['goteo', 'Cinta de goteo'],
 ];
 

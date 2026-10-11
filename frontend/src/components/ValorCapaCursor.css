@@ -168,10 +168,25 @@
     left: 0;
     top: 0;
     overflow: visible;
+    /* Un halo del color contrario alrededor de la línea y el punto: sin él,
+       la línea oscura se perdía sobre la foto satelital y el bosque
+       (reportado). Con el tema: claro en el claro, oscuro en el oscuro. */
+    --guia-trazo: var(--text-strong);
+    --guia-halo: var(--surface-raised);
+    filter:
+        drop-shadow(0 0 1px var(--guia-halo))
+        drop-shadow(0 0 1px var(--guia-halo));
+}
+
+/* Sobre la foto satelital (oscura en cualquier tema): línea clara con halo
+   oscuro. `mapa-base--satelite` lo pone MapView al cambiar de capa base. */
+.mapa-base--satelite .valor-capa__guia {
+    --guia-trazo: white;
+    --guia-halo: color-mix(in srgb, black 75%, transparent);
 }
 
 .valor-capa__guia line {
-    stroke: var(--text-strong);
+    stroke: var(--guia-trazo);
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-dasharray: 1;

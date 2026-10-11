@@ -16,14 +16,16 @@ const equipo = { type: 'FeatureCollection', features: [
     L([[3, 0], [3, 1]], { tipo: 'cable_cc' }), L([[4, 0], [4, 1]], { tipo: 'cable_bomba' }),
     { type: 'Feature', properties: { tipo: 'zona' }, geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] } },
     L([[5, 0]], { tipo: 'tuberia' }),
+    { type: 'Feature', properties: { tipo: 'manguera_red' }, geometry: { type: 'MultiLineString', coordinates: [[[6, 0], [6, 1]], [[7, 0], [7, 1]]] } },
 ] };
 const r = lineasDeRiego(emisores, equipo);
 assert(r.cinta.length === 2, `2 cintas (${r.cinta.length})`);
 assert(r.tuberia.length === 1 && r.tuberia[0].length === 3, 'tubería definida con su codo');
 assert(r.tuberiaSupuesta.length === 1, 'tubería supuesta aparte (discontinua)');
 assert(r.cable.length === 2, 'dos cables');
+assert(r.manguera.length === 2 && ESTILOS_RIEGO.manguera.ancho < ESTILOS_RIEGO.tuberia.ancho, 'la manguera entre mecates, aparte y más delgada que la tubería');
 assert(ESTILOS_RIEGO.tuberiaSupuesta.guion[1] > 0 && ESTILOS_RIEGO.cable.guion[1] > 0 && ESTILOS_RIEGO.tuberia.guion[1] === 0, 'discontinuo solo en supuesta y cables');
-assert(JSON.stringify(lineasDeRiego(null, undefined)) === JSON.stringify({ cinta: [], tuberia: [], tuberiaSupuesta: [], cable: [] }), 'sin datos');
+assert(JSON.stringify(lineasDeRiego(null, undefined)) === JSON.stringify({ cinta: [], tuberia: [], tuberiaSupuesta: [], manguera: [], cable: [] }), 'sin datos');
 
 const d = ordenDeseado(['fondo', 'riego-3d', 'riego-equipo', 'arboles-3d', 'trazado-3d', 'cultivos-3d', 'celdas-relleno']);
 const pos = (id) => d.indexOf(id);

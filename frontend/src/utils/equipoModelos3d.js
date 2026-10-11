@@ -71,7 +71,9 @@ import { RIEGO_MOJADO } from '../components/graficas/paleta';
 // mínimos: el botón y la mancha que moja.
 // 2026-10-06: bomba 90→72 y controlador 70→56 ("ligeramente más pequeños
 // si me alejo; se hacen bastante grandes que chocan entre sí").
-const MIN_PX = { estructura: 40, bomba: 72, controlador: 56, aspersor: 56, gotero: 5, mancha: 12 };
+// 2026-10-09: bomba 72→84 y controlador 56→66 ("el pozo y el controlador,
+// un poco más grandes").
+const MIN_PX = { estructura: 40, bomba: 84, controlador: 66, aspersor: 56, gotero: 5, mancha: 12 };
 // Las filas de paneles y los aspersores también con tope: sin él, a zoom de
 // parcela (~2 m/px) un arreglo de 4.6 m crecía hasta ~80 m (×17) y tapaba
 // calles y parcelas vecinas — reportado en una parcela de 9 ha como "paneles
@@ -81,7 +83,10 @@ const MIN_PX = { estructura: 40, bomba: 72, controlador: 56, aspersor: 56, goter
 // dos, se encimaban), y los paneles ×3→×1.3: crecen desde el centro del
 // arreglo y a ×3 sus filas salían del recuadro de la zona del equipo, que va
 // a tamaño real (reportado: "cuando me alejo se alejan de su zona").
-const ESCALA_MAX = { bomba: 3, controlador: 3, estructura: 1.3 };
+// 2026-10-09: paneles ×1.3→×1, a su tamaño REAL siempre (pedido: "iguala
+// los paneles tanto en z20 como a lo lejos"; al crecer de lejos cambiaban
+// de proporción respecto a su zona y a la parcela).
+const ESCALA_MAX = { bomba: 3.5, controlador: 3.5, estructura: 1 };
 // …pero con TOPE de exageración para los modelos 3D: el zoom máximo del mapa
 // es 22, y ahí una bomba real de 1.2 m medía ~50 px — los detalles del modelo
 // (válvula, manómetro, aletas) no se leían. Con 90 px de mínimo sin tope, a

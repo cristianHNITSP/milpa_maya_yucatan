@@ -13,7 +13,7 @@ import {
     registrarSpritesRiego, quitarSpritesRiego,
     CUADROS_POR_SEGUNDO, avanzarSprites,
 } from '../utils/spritesRiego';
-import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
+import { COLORES_SECTOR, RIEGO_HALO, RIEGO_AGUA, RIEGO_TINTA, RIEGO_TUBO, RIEGO_PVC, RIEGO_PVC_FILO } from './graficas/paleta';
 import { IonIcon } from '@ionic/react';
 import {
     alertCircleOutline, closeOutline, cubeOutline, flashOutline, gitCommitOutline, gridOutline,
@@ -32,6 +32,7 @@ import {
 } from '../utils/usoSuelo';
 import { rotulosEstado, rotulosEstadoActuales, ESTADOS } from '../utils/rotulosEstado';
 import { registrarProtocoloCoberturaGlobal, fuenteCoberturaGlobal } from '../utils/coberturaGlobal';
+import { registrarProtocoloSatelite, fuenteSatelite } from '../utils/sateliteTeselas';
 import { obtenerEstiloDosel, onCambioEstiloDosel, esModoArboles3D, paletaDeEstilo } from '../utils/doselEstilo';
 // Las tres capas 3D no se construyen aquí a mano: las da `utils/motor3d.js`.
 // Desde aquí las tres se piden y se sueltan igual.
@@ -86,10 +87,11 @@ import { remuestreoPermitidoEnSuelo, columnasEnSuelo, firmaMundoSuelo } from '..
 import { crearCielo } from '../utils/cieloCapa';
 import { colocarRotulos } from '../utils/rotulosSinChoque';
 import { conCercania, seguirCercania } from '../utils/simbolosCercanos';
-import { capasPorClase, idsPorClase } from '../utils/anchoVias';
+import { capasPorClase, idsPorClase, expresionAnchoVia } from '../utils/anchoVias';
 import { remuestreoPermitidoAPie } from '../utils/modoSuelo';
 import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import { acomodarCapas } from '../utils/ordenCapas';
+import { animarHub } from '../utils/hubAnimado';
 import { consultarPermiso, ESTADO as ESTADO_UBICACION } from '../utils/permisoUbicacion';
 import { seguirCargaDelMapa, marcarCarga, PRIORIDAD } from '../utils/cargaMapa';
 import { estadoDelPool, resumenMemoriaWorkers } from '../utils/arbolesWorkerPool';
@@ -122,6 +124,7 @@ registrarProtocoloHibrido();
 registrarProtocoloDoselColor();
 registrarProtocoloUsoSuelo();
 registrarProtocoloCoberturaGlobal();
+registrarProtocoloSatelite();
 registrarProtocoloRasterColor();
 
 // El relieve 3D real (`map.setTerrain()`, el mesh que de verdad inclina el
@@ -421,20 +424,11 @@ const aplicarCalidad = (map, calidad) => {
 };
 
 // Satélite keyless (Esri, sin API key ni cuenta — política del proyecto:
-// nada de servicios que dependan de una key para funcionar).
-const satelliteSource = () => ({
-    type: 'raster',
-    tiles: [`${ENTORNO.TESELAS_SATELITE}/{z}/{y}/{x}`],
-    tileSize: 256,
-    // Esri no tiene imagen de alta resolución en zonas rurales de Yucatán a
-    // partir de cierto zoom: en vez de foto real, sirve una tile placeholder
-    // con "Map data not yet available" quemado en el PNG. 18 es un punto
-    // medio: más detalle real en zonas con cobertura (la mayoría) que con
-    // 17, sin llegar al 19 original donde el placeholder aparecía muy
-    // seguido en rural.
-    maxzoom: 18,
-    attribution: 'Imágenes &copy; Esri, Maxar, Earthstar Geographics, GIS User Community',
-});
+// nada de servicios que dependan de una key para funcionar). Hasta nivel 19
+// donde lo hay, el de arriba ampliado donde no, y guardado en el dispositivo
+// para verse sin conexión: ver utils/sateliteTeselas.js. Estaba topado en 18
+// para todo el estado por el mosaico de relleno de Esri.
+const satelliteSource = fuenteSatelite;
 // El sombreado de relieve (hillshade), APAGADO (2026-10-07, pedido: "la malla
 // de relieve cuesta mucho, quítala; solo quiero lo plano"). Medido en el
 // arnés: al cargar zonas nuevas, el tiempo con la página trabada bajaba de
@@ -575,7 +569,7 @@ const CAPAS_CIUDAD3D = [
     // Cada capa de vía va partida por clase (utils/anchoVias.js::capasPorClase).
     ...idsPorClase(['ciudad3d-calles-tunel', 'ciudad3d-calles-filo', 'ciudad3d-calles',
         'ciudad3d-calles-puente-filo', 'ciudad3d-calles-puente-plano']),
-    'sonda-puentes-3d',
+    'sonda-puentes-3d', 'ciudad3d-plazas', 'ciudad3d-peatonales-filo', 'ciudad3d-peatonales', 'ciudad3d-muelles',
     'ciudad3d-edificios-huella', 'ciudad3d-edificios', 'ciudad3d-rotulos',
     'ciudad3d-historicos-huella', 'ciudad3d-historicos-volumen', 'ciudad3d-historicos-iconos', 'ciudad3d-historicos-rotulos',
     'ciudad3d-infraestructura-iconos', 'ciudad3d-infraestructura-rotulos',
@@ -1323,6 +1317,65 @@ const buildStyle = (
                 paint: { 'line-opacity': 0 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
+            // ── Lo peatonal: plazas, malecones y andadores ─────────────
+            // Ciudad 3D solo traía calles de coches; el Malecón de Progreso y
+            // el Andador Turístico junto al puerto no salían, y el
+            // topográfico sí los enseña (reportado con capturas). Mismo
+            // pavimento que las calles, más angosto (4 m, utils/anchoVias.js).
+            // Del archivo de estructuras: backend/scripts/puentes3d.py::peatonales.
+            {
+                id: 'ciudad3d-plazas',
+                type: 'fill',
+                source: 'ciudad3d-puentes3d-fuente',
+                'source-layer': 'puentes3d',
+                minzoom: 13,
+                filter: ['==', ['get', 'tipo'], 'plaza'],
+                paint: { 'fill-color': colors.ciudadCalle, 'fill-outline-color': colors.ciudadCalleFilo },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
+            {
+                id: 'ciudad3d-peatonales-filo',
+                type: 'line',
+                source: 'ciudad3d-puentes3d-fuente',
+                'source-layer': 'puentes3d',
+                minzoom: 13,
+                filter: ['==', ['get', 'tipo'], 'peatonal'],
+                paint: { 'line-color': colors.ciudadCalleFilo, 'line-opacity': 0.35,
+                         'line-width': expresionAnchoVia('peatonal', BORDE_FILO) },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
+            },
+            {
+                id: 'ciudad3d-peatonales',
+                type: 'line',
+                source: 'ciudad3d-puentes3d-fuente',
+                'source-layer': 'puentes3d',
+                minzoom: 13,
+                filter: ['==', ['get', 'tipo'], 'peatonal'],
+                paint: { 'line-color': colors.ciudadCalle, 'line-width': expresionAnchoVia('peatonal') },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D), 'line-cap': 'round', 'line-join': 'round' },
+            },
+            // ── Muelles, a escala ────────────────────────────────────────
+            // El tablero de cada `man_made=pier` de OSM, con su forma real
+            // (o la línea con su ancho) y a su cota sobre el agua: lo arma
+            // backend/scripts/puentes3d.py::muelles. No salían: el muelle
+            // largo de Progreso y los de la marina se tiraban al generar
+            // (reportado con capturas). Los colores, los de los puentes.
+            {
+                id: 'ciudad3d-muelles',
+                type: 'fill-extrusion',
+                source: 'ciudad3d-puentes3d-fuente',
+                'source-layer': 'puentes3d',
+                minzoom: 13,
+                filter: ['==', ['get', 'tipo'], 'muelle'],
+                paint: {
+                    'fill-extrusion-color': ['match', ['get', 'material'],
+                        'madera', colors.ciudadPuenteMadera, colors.ciudadPuenteConcreto],
+                    'fill-extrusion-base': ['coalesce', ['get', 'base_m'], 0.85],
+                    'fill-extrusion-height': ['coalesce', ['get', 'cota_m'], 1.2],
+                    'fill-extrusion-opacity': 1,
+                },
+                layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
+            },
             // Nombres de calle. Faltaban por completo: al reemplazar
             // OpenFreeMap por el PMTiles propio se trajeron las geometrías
             // de las vías pero ninguna capa dibujaba su `name`, y el dato
@@ -1458,7 +1511,10 @@ const buildStyle = (
                         0, colors.ciudadEdificioBajo,
                         40, colors.ciudadEdificioAlto,
                     ],
-                    'fill-extrusion-opacity': 0.92,
+                    // Sólidos: con 0.92 se veía a través de ellos y se leían
+                    // "algo translúcidos" (reportado). La transparencia solo
+                    // al pintar mecates encima (`edificiosTenues`, abajo).
+                    'fill-extrusion-opacity': 1,
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
@@ -1653,7 +1709,10 @@ const buildStyle = (
                     // de un color que no existe en ningún otro lado del
                     // mapa — que es justo lo reportado ("no está integrado").
                     'fill-extrusion-color': colors.ciudadEdificioBajo,
-                    'fill-extrusion-opacity': 0.92,
+                    // Sólidos: con 0.92 se veía a través de ellos y se leían
+                    // "algo translúcidos" (reportado). La transparencia solo
+                    // al pintar mecates encima (`edificiosTenues`, abajo).
+                    'fill-extrusion-opacity': 1,
                 },
                 layout: { visibility: vis(BASE_LAYERS.CIUDAD3D) },
             },
@@ -2327,7 +2386,8 @@ class RasterCapaControl {
 class DoselControl {
     onAdd() {
         this._container = document.createElement('div');
-        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+        // `dosel-ctrl`: su lugar fijo en la columna (MapView.css, `order`).
+        this._container.className = 'maplibregl-ctrl maplibregl-ctrl-group dosel-ctrl';
         this._btn = document.createElement('button');
         this._btn.type = 'button';
         this._btn.innerHTML = SVG_HOJA;
@@ -2396,7 +2456,8 @@ const NOMBRE_PIEZA = {
     aspersor: 'Aspersor',
     cable_cc: 'Cable de los paneles al controlador',
     cable_bomba: 'Cable del controlador a la bomba',
-    tuberia: 'Tubería: el agua al terreno',
+    tuberia: 'Tubería: del pozo a la orilla',
+    manguera_red: 'Manguera entre los mecates',
     zona_equipo: 'Zona del equipo',
 };
 
@@ -2418,7 +2479,7 @@ const RASGOS_ROTULO = new Set(['tuberia_total', 'tuberia_ramal', 'cultivo']);
 // emisores) en el primario; energía (paneles, controlador, cables) en el
 // tinte de advertencia, el mismo reparto que la leyenda del riego.
 const ICONO_PIEZA = {
-    bomba: waterOutline, tuberia: gitCommitOutline, aspersor: rainyOutline,
+    bomba: waterOutline, tuberia: gitCommitOutline, manguera_red: gitCommitOutline, aspersor: rainyOutline,
     cinta: waterOutline, gotero: waterOutline,
     panel: sunnyOutline, estructura: gridOutline, controlador: hardwareChipOutline,
     cable_cc: flashOutline, cable_bomba: flashOutline, zona_equipo: cubeOutline,
@@ -2837,6 +2898,8 @@ const MapView = ({
     // llevaría el mapa lejos de lo que estás marcando. No es cuestión de
     // espacio, es que la acción no tiene sentido ahí.
     enDibujo = false,
+    // Trazando pero sin esquinas: el buscador sí se deja (llegar al terreno).
+    buscadorEnDibujo = false,
     // Y de viewport del borde superior del panel de trazado (o null si no
     // aplica) — lo mide pages/MapPage.jsx con ResizeObserver sobre el panel
     // real. Con esto zoom+compás se suben lo justo para no quedar tapados
@@ -3287,6 +3350,7 @@ const MapView = ({
         };
         let vivo = true;
         const quitarPref = onCambioPreferenciasMapa((p) => {
+            cielo.fijarNubes(p.nubes);
             cielo.fijarActivo(p.cielo);
             // El raster de precipitación SIEMPRE: el cielo lo usa como textura
             // (tormentas donde el mes es lluvioso, casi nada donde es seco).
@@ -4163,7 +4227,11 @@ const MapView = ({
             onClickRef.current?.(e, map);
         });
 
+        // La columna de controles se acomoda con animación (utils/hubAnimado.js).
+        const soltarHub = animarHub(map.getContainer());
+
         return () => {
+            soltarHub();
             cancelAnimationFrame(volAnim);
             pararPulso?.();
             clearTimeout(esperaLienzoRef.current);
@@ -4229,7 +4297,7 @@ const MapView = ({
         // El buscador se oculta SIEMPRE que se esté trazando, no solo cuando
         // hay que limpiar la pantalla por espacio (ver la prop `enDibujo`).
         cont.querySelectorAll('.buscador-ctrl').forEach((el) => {
-            el.style.display = (limpiar || enDibujo) ? 'none' : '';
+            el.style.display = (limpiar || (enDibujo && !buscadorEnDibujo)) ? 'none' : '';
         });
         // Zoom + compás (lo único que queda) tenían el mismo anclaje fijo al
         // borde inferior que traían YA CON los demás controles encima —
@@ -4240,7 +4308,7 @@ const MapView = ({
         // elevarSobrePanel.js para el porqué de medir en vez de calcular.
         const columnaEsquina = cont.querySelector('.maplibregl-ctrl-bottom-right');
         elevarSobrePanel(columnaEsquina, limpiar ? topeTrazado : null);
-    }, [ocultarControlesExtra, topeTrazado, enDibujo, portalDestino]);
+    }, [ocultarControlesExtra, topeTrazado, enDibujo, buscadorEnDibujo, portalDestino]);
 
     // ── Valor de la capa de datos bajo el cursor, en vivo ────────────────
     //
@@ -4431,6 +4499,9 @@ const MapView = ({
         const apply = () => {
             const sat = baseLayer === BASE_LAYERS.SATELITE;
             const ciudad = baseLayer === BASE_LAYERS.CIUDAD3D;
+            // Lo que se dibuja ENCIMA del mapa (la línea de las chinchetas)
+            // ajusta su contraste al fondo: la foto satelital es oscura.
+            map.getContainer().classList.toggle('mapa-base--satelite', sat);
             map.setLayoutProperty('satelite', 'visibility', sat ? 'visible' : 'none');
             if (map.getLayer('etiquetas')) map.setLayoutProperty('etiquetas', 'visibility', sat ? 'visible' : 'none');
             map.setLayoutProperty('topo', 'visibility', baseLayer === BASE_LAYERS.TOPO ? 'visible' : 'none');
@@ -5867,7 +5938,7 @@ const MapView = ({
         if (!map) return;
         const aplicar = () => {
             if (!map.getLayer('ciudad3d-edificios')) return;
-            map.setPaintProperty('ciudad3d-edificios', 'fill-extrusion-opacity', edificiosTenues ? 0.35 : 0.92);
+            map.setPaintProperty('ciudad3d-edificios', 'fill-extrusion-opacity', edificiosTenues ? 0.35 : 1);
         };
         cuandoEstiloUsable(map, aplicar);
     }, [edificiosTenues]);
@@ -6088,6 +6159,7 @@ const MapView = ({
         const IDS = ['riego-lineas-halo', 'riego-lineas',
                      'riego-zona-equipo', 'riego-zona-equipo-filo',
                      'riego-cableado-halo', 'riego-cableado', 'riego-tuberia',
+                     'riego-manguera',
                      // Las tres etiquetas nuevas TIENEN que estar aquí:
                      // esta lista es la que las quita antes de volver a
                      // pintar, y una capa que no se quita hace que el
@@ -6468,13 +6540,17 @@ const MapView = ({
             map.addLayer({
                 id: 'riego-cableado-halo', type: 'line', source: 'riego-equipo-src',
                 filter: ['in', ['get', 'tipo'],
-                         ['literal', ['cable_cc', 'cable_bomba', 'tuberia']]],
+                         ['literal', ['cable_cc', 'cable_bomba', 'tuberia', 'manguera_red']]],
                 paint: {
-                    'line-color': RIEGO_HALO,
+                    // La tubería (PVC claro) lleva FILO oscuro; lo demás, el
+                    // halo claro de siempre.
+                    'line-color': ['match', ['get', 'tipo'], 'tuberia', RIEGO_PVC_FILO, RIEGO_HALO],
                     // Acompaña el engrosado de la tubería de abajo: un halo
-                    // más estrecho que su línea deja de ser halo.
+                    // más estrecho que su línea deja de ser halo. La
+                    // manguera, más delgada, con su halo a la medida.
                     'line-width': ['interpolate', ['linear'], ['zoom'],
-                                   14, 6.0, 19, 11.0],
+                                   14, ['match', ['get', 'tipo'], 'manguera_red', 3.6, 6.0],
+                                   19, ['match', ['get', 'tipo'], 'manguera_red', 7.4, 11.0]],
                     'line-opacity': 0.85,
                 },
             });
@@ -6497,7 +6573,7 @@ const MapView = ({
                     // de verdad se ve sale de `ESTILOS_RIEGO` en
                     // utils/riegoLineas.js. Los dos tienen que ir a la par:
                     // subir solo este no cambiaba nada en pantalla.
-                    'line-color': RIEGO_AGUA,
+                    'line-color': RIEGO_PVC,
                     'line-width': ['interpolate', ['linear'], ['zoom'],
                                    14, 3.2, 19, 7.5],
                     'line-opacity': 0.97,
@@ -6523,14 +6599,31 @@ const MapView = ({
             // `bloque: None` va primero, y luego cada ramal del más cercano
             // al más lejano). O sea que los guiones corren en la dirección
             // en la que de verdad empuja la bomba.
+            // ── La MANGUERA entre los mecates ───────────────────────────
+            //
+            // El tramo de la red que corre entre mecates del mismo bloque no
+            // es tubería: dentro de la siembra el agua va por manguera, y se
+            // cotiza con los laterales (calculos/trazado.py::partir_red).
+            // Más delgada que la tubería, como en el campo. Ancho a la par
+            // de `ESTILOS_RIEGO.manguera` (utils/riegoLineas.js).
+            map.addLayer({
+                id: 'riego-manguera', type: 'line', source: 'riego-equipo-src',
+                filter: ['==', ['get', 'tipo'], 'manguera_red'],
+                paint: {
+                    'line-color': RIEGO_TUBO,
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                                   14, 1.8, 19, 4.2],
+                    'line-opacity': 0.97,
+                },
+            });
             map.addLayer({
                 id: 'riego-tuberia-flujo', type: 'line', source: 'riego-equipo-src',
-                filter: ['==', ['get', 'tipo'], 'tuberia'],
+                filter: ['in', ['get', 'tipo'], ['literal', ['tuberia', 'manguera_red']]],
                 paint: {
                     // Claro sobre el azul de la tubería: es el reflejo del
                     // agua moviéndose, no otra conducción. Con otro azul
                     // encima del azul no se veía nada.
-                    'line-color': RIEGO_HALO,
+                    'line-color': ['match', ['get', 'tipo'], 'tuberia', RIEGO_AGUA, RIEGO_HALO],
                     'line-width': ['interpolate', ['linear'], ['zoom'],
                                    14, 1.4, 19, 3.4],
                     'line-opacity': 0.85,
@@ -6554,10 +6647,14 @@ const MapView = ({
                     // algoritmo, desde una esquina propuesta del terreno—
                     // pero parte de un supuesto, y un número medido y uno
                     // supuesto no pueden verse igual.
-                    'text-field': ['case',
-                        ['==', ['get', 'origen_punto'], 'supuesto'],
-                        ['concat', ['get', 'longitud_m'], ' m (ejemplo)'],
-                        ['concat', ['get', 'longitud_m'], ' m']],
+                    // "39.5 m de tubería" y, debajo, lo que sigue por
+                    // manguera dentro de los mecates: los dos se compran, y
+                    // por separado (ver `partir_red` en el backend).
+                    'text-field': ['concat',
+                        ['get', 'longitud_m'], ' m de tubería',
+                        ['case', ['==', ['get', 'origen_punto'], 'supuesto'], ' (ejemplo)', ''],
+                        ['case', ['>', ['coalesce', ['get', 'manguera_m'], 0], 0],
+                         ['concat', '\n+ ', ['get', 'manguera_m'], ' m de manguera'], '']],
                     'text-size': 12,
                     'text-font': ['Noto Sans Regular'],
                     'text-pitch-alignment': 'viewport',
@@ -6592,7 +6689,7 @@ const MapView = ({
                     ['==', ['get', 'tipo'], 'tuberia'],
                     ['==', ['get', 'origen_punto'], 'supuesto']],
                 paint: {
-                    'line-color': RIEGO_AGUA,
+                    'line-color': RIEGO_PVC,
                     'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2.4, 19, 4.5],
                     'line-dasharray': [2, 2],
                 },
@@ -6632,7 +6729,10 @@ const MapView = ({
                 paint: {
                     // Mismo color que el total, por lo mismo: es la misma
                     // magnitud, contada por trozos.
-                    'text-color': token('--map-equipo', '#a33c1f'),
+                    // La manguera, en su azul: "Manguera 20 m" y "Tubería al
+                    // bloque 1 · 23 m" no pueden verse igual (reportado).
+                    'text-color': ['case', ['==', ['get', 'manguera'], true], '#1F5F8B',
+                        token('--map-equipo', '#a33c1f')],
                     'text-halo-color': token('--map-equipo-halo', '#ffffff'),
                     'text-halo-width': 2,
                 },
@@ -6759,7 +6859,7 @@ const MapView = ({
             // (`CAPAS_PIEZA`), y una capa con `visibility: none` no responde.
             if (terrain) {
                 for (const id of ['riego-lineas-halo', 'riego-lineas', 'riego-cableado-halo',
-                    'riego-cableado', 'riego-tuberia', 'riego-tuberia-ejemplo']) {
+                    'riego-cableado', 'riego-tuberia', 'riego-manguera', 'riego-tuberia-ejemplo']) {
                     if (map.getLayer(id)) map.setPaintProperty(id, 'line-opacity', 0);
                 }
             }
@@ -6810,12 +6910,12 @@ const MapView = ({
         // cabeza que se ve no encontraba nada.
         const CAPAS_PIEZA = ['riego-equipo', 'riego-emisores', 'riego-emisores-alzado',
                              'riego-emisores-lejos', 'riego-gotas',
-                             'riego-gotas-lejos', 'riego-tuberia',
+                             'riego-gotas-lejos', 'riego-tuberia', 'riego-manguera',
                              'riego-cableado'];
         // Con relieve, de las capas planas solo valen las que coinciden con
         // lo que se ve: las conducciones (van a ras de suelo en los dos
         // sitios) y los goteros (puntos en el suelo).
-        const CAPAS_PLANAS_EN_3D = ['riego-gotas', 'riego-gotas-lejos', 'riego-tuberia', 'riego-cableado'];
+        const CAPAS_PLANAS_EN_3D = ['riego-gotas', 'riego-gotas-lejos', 'riego-tuberia', 'riego-manguera', 'riego-cableado'];
         const globo = new maplibregl.Popup({
             closeButton: false,
             closeOnClick: false,
@@ -6872,20 +6972,36 @@ const MapView = ({
                     r.push(`A más presión irían ${p.alternativa_piezas} en toda la zona, pero cada uno pide más agua y una bomba mayor: compáralo en «Otra forma de regar»`);
                 }
             }
-            if (p.tipo === 'cinta' && Number(p.separacion_goteros_m) > 0) {
-                r.push(`Un gotero cada ${Math.round(Number(p.separacion_goteros_m) * 100)} cm`
-                    + (p.origen_separacion_goteros === 'medida' ? ' (medido)'
-                        : p.origen_separacion_goteros === 'preset' ? ' (elegido al trazar)' : ''));
+            const deCinta = p.tipo === 'cinta' || p.tipo === 'gotero';
+            // La cinta y su gotero, COMPACTOS: dos renglones y no cuatro
+            // frases (reportado: "un poco redundante"). La explicación larga
+            // de cada término está en el glosario («?» de Ver detalles).
+            if (deCinta) {
+                const sg = Number(p.separacion_goteros_m);
+                const goteros = sg > 0
+                    ? `Goteros cada ${Math.round(sg * 100)} cm`
+                      + (p.origen_separacion_goteros === 'medida' ? ' (medido)'
+                          : p.origen_separacion_goteros === 'preset' ? ', los que elegiste' : '')
+                    : 'Goteros cada 30 cm (supuesto: no elegiste)';
+                const sc = Number(p.separacion_cintas_m);
+                r.push(sc > 0 ? `${goteros} · cintas cada ${sc.toFixed(2)} m` : goteros);
             }
-            if (p.cultivo) r.push(`Riega ${p.cultivo}`);
-            // El turno YA viene contado desde 1 (trazado.py): se le sumaba
-            // otro y el primero salía como "Turno 2". Y se explica: un
-            // "Turno 3" suelto no se entendía (reportado).
-            if (Number.isFinite(Number(p.sector)) && p.sector != null) {
-                const total = Number(p.turnos_total);
-                const deTotal = total > 0 ? ` de ${total}` : '';
-                const juntos = Number(p.por_turno) > 0 ? ` La bomba abre ${p.por_turno} a la vez` : ' La bomba no alcanza para todos a la vez';
-                r.push(`Turno ${Number(p.sector)}${deTotal}.${total > 1 ? `${juntos}; los demás esperan cerrados su turno.` : ''}`);
+            const hayTurno = Number.isFinite(Number(p.sector)) && p.sector != null;
+            const total = Number(p.turnos_total);
+            const turno = hayTurno ? `turno ${Number(p.sector)}${total > 0 ? ` de ${total}` : ''}` : null;
+            if (deCinta) {
+                const linea = [p.cultivo && `Riega ${p.cultivo}`, turno].filter(Boolean).join(' · ');
+                if (linea) r.push(linea.charAt(0).toUpperCase() + linea.slice(1));
+            } else {
+                if (p.cultivo) r.push(`Riega ${p.cultivo}`);
+                // El turno YA viene contado desde 1 (trazado.py): se le sumaba
+                // otro y el primero salía como "Turno 2". Y se explica: un
+                // "Turno 3" suelto no se entendía (reportado). En el aspersor
+                // sí cuenta cuántos abre la bomba a la vez.
+                if (hayTurno) {
+                    const juntos = Number(p.por_turno) > 0 ? ` La bomba abre ${p.por_turno} a la vez` : ' La bomba no alcanza para todos a la vez';
+                    r.push(`T${turno.slice(1)}.${total > 1 ? `${juntos}; los demás esperan cerrados su turno.` : ''}`);
+                }
             }
             return r;
         };
@@ -7636,11 +7752,18 @@ const MapView = ({
     useEffect(() => {
         const map = mapRef.current;
         if (!map || !mapaVivo(map)) return undefined;
+        // `hasControl` y no solo la referencia: al soltarse y recrearse el
+        // mapa (al volver de otra pantalla, ver `mantenerMapaOculto`) la
+        // referencia seguía apuntando al botón del mapa VIEJO, aquí solo se
+        // le cambiaba el manejador y el mapa nuevo se quedaba sin botón
+        // hasta recargar la página (reportado). Mismo criterio que el filtro.
+        const puesto = Boolean(parcelasCtrlRef.current && map.hasControl?.(parcelasCtrlRef.current));
         if (!onIrAMisParcelas) {
-            if (parcelasCtrlRef.current) { map.removeControl(parcelasCtrlRef.current); parcelasCtrlRef.current = null; }
+            if (puesto) map.removeControl(parcelasCtrlRef.current);
+            parcelasCtrlRef.current = null;
             return undefined;
         }
-        if (parcelasCtrlRef.current) { parcelasCtrlRef.current.establecer(onIrAMisParcelas); return undefined; }
+        if (puesto) { parcelasCtrlRef.current.establecer(onIrAMisParcelas); return undefined; }
         const ctrl = new ParcelasControl(onIrAMisParcelas);
         map.addControl(ctrl, 'bottom-right');
         parcelasCtrlRef.current = ctrl;

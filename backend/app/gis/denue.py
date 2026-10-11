@@ -137,3 +137,38 @@ def sql_giro(columna="actividad"):
         )
         ramas.append(f"WHEN {condicion} THEN '{giro}'")
     return "CASE " + " ".join(ramas) + " END"
+
+
+# ── Correcciones de ubicación ───────────────────────────────────────────
+#
+# El DENUE ubica cada negocio en la dirección con la que se REGISTRÓ, que no
+# siempre es donde está: la Reserva Natural El Corchito sale ~400 m al oeste,
+# en el Libramiento, lejos de la reserva (reportado con captura). Aquí va el
+# punto bueno, con de dónde se sacó, por `id_inegi` (estable entre cargas).
+#
+# Se aplica al CARGAR (`denue_carga.py`, así la recarga mensual no las
+# borra y el buscador las ve) y al GENERAR las teselas (`sql_punto`, por si
+# la tabla viene de una carga anterior).
+CORRECCIONES_DENUE = [
+    {"id_inegi": "11569335", "nombre": "RESERVA NATURAL EL CORCHITO",
+     "lat": 21.2785774, "lng": -89.6442584,
+     "fuente": "OpenStreetMap: mirador El Corchito, Libramiento Progreso–Chicxulub"},
+]
+
+
+def sql_punto(columna="punto"):
+    """La columna del punto con las correcciones encima, para la exportación."""
+    if not CORRECCIONES_DENUE:
+        return columna
+    ramas = " ".join(
+        f"WHEN id_inegi = '{c['id_inegi']}' THEN ST_SetSRID(ST_MakePoint({c['lng']}, {c['lat']}), 4326)"
+        for c in CORRECCIONES_DENUE)
+    return f"(CASE {ramas} ELSE {columna} END)"
+
+
+def aplicar_correcciones(ejecutar):
+    """Mueve en la tabla los negocios de `CORRECCIONES_DENUE`. `ejecutar(sql,
+    params)` es quien habla con la base (SQLAlchemy en la carga)."""
+    for c in CORRECCIONES_DENUE:
+        ejecutar("UPDATE gis.denue_negocio SET punto = ST_SetSRID(ST_MakePoint(:lng, :lat), 4326) "
+                 "WHERE id_inegi = :id_inegi", {"lng": c["lng"], "lat": c["lat"], "id_inegi": c["id_inegi"]})

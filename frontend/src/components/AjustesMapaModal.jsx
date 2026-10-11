@@ -75,7 +75,8 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
 
     const [cielo, setCielo] = useState(() => preferenciasMapa().cielo);
-    useEffect(() => onCambioPreferenciasMapa((p) => setCielo(p.cielo)), []);
+    const [nubes, setNubes] = useState(() => preferenciasMapa().nubes);
+    useEffect(() => onCambioPreferenciasMapa((p) => { setCielo(p.cielo); setNubes(p.nubes); }), []);
 
     const [doselCaido, setDoselCaido] = useState(doselEstaCaido);
     useEffect(() => onCapaCaida(() => setDoselCaido(doselEstaCaido())), []);
@@ -210,10 +211,29 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                             onIonChange={(e) => guardarPreferenciaMapa({ cielo: e.detail.checked })}
                         >
                             <Rotulo className="ion-text-wrap">
-                                Cielo, nubes y lluvia
+                                Cielo
                                 <Nota className="prefs-hint">
-                                    Nubes al inclinar la cámara y desde lo alto; de vez en cuando un
-                                    chubasco, más seguido donde el mes es más lluvioso.
+                                    El cielo con su luz al inclinar la cámara. Apagado, el horizonte
+                                    queda liso.
+                                </Nota>
+                            </Rotulo>
+                        </SquishSwitch>
+                    </Renglon>
+                    {/* Aparte del cielo (pedido: "quitar las nubes y la lluvia,
+                        pero que se siga viendo cielo"). Sin cielo no hay nubes,
+                        así que se deshabilita en vez de esconderse. */}
+                    <Renglon lines="none">
+                        <IonIcon slot="start" icon={rainyOutline} color="medium" aria-hidden="true" />
+                        <SquishSwitch
+                            checked={cielo && nubes}
+                            disabled={!cielo}
+                            onIonChange={(e) => guardarPreferenciaMapa({ nubes: e.detail.checked })}
+                        >
+                            <Rotulo className="ion-text-wrap">
+                                Nubes y lluvia
+                                <Nota className="prefs-hint">
+                                    Nubes desde lo alto y de vez en cuando un chubasco, más seguido
+                                    donde el mes es más lluvioso. Apagadas, el cielo queda despejado.
                                 </Nota>
                             </Rotulo>
                         </SquishSwitch>

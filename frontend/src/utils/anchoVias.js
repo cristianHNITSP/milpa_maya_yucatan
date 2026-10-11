@@ -21,10 +21,11 @@ const Z_METRICO = 14;
 const Z_MAX = 24;
 
 export const PRINCIPALES = ['motorway', 'trunk', 'primary'];
-export const ANCHO_VIA_M = { principal: 9, otra: 6 };
+// `peatonal`: malecones y andadores (backend/scripts/puentes3d.py::peatonales).
+export const ANCHO_VIA_M = { principal: 9, otra: 6, peatonal: 4 };
 // Mínimo legible en píxeles, por debajo de Z_METRICO.
-const MIN_PX = { principal: 2, otra: 1.2 };
-const PX_Z12 = { principal: 1.2, otra: 0.5 };
+const MIN_PX = { principal: 2, otra: 1.2, peatonal: 0.8 };
+const PX_Z12 = { principal: 1.2, otra: 0.5, peatonal: 0.3 };
 
 const mPorPx = (z) => (CIRCUNFERENCIA_M * Math.cos((LAT_REF * Math.PI) / 180)) / (512 * 2 ** z);
 

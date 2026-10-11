@@ -20,6 +20,8 @@
 .diagrama {
     margin: 0.75rem 1rem 0;
     padding: 0;
+    /* El tamaño sale de SU caja, no de la ventana (ver el JSX). */
+    container: diagrama / inline-size;
 }
 
 .diagrama__svg {
@@ -145,6 +147,21 @@
     fill: var(--dg-metal);
 }
 
+/* ── La tubería (PVC, del pozo a los mecates) ─────────────────────────────
+   Distinta de la manguera a propósito: gruesa, clara y con borde. */
+.dg-tubo-pvc {
+    fill: none;
+    stroke: color-mix(in srgb, var(--surface-solid) 70%, var(--dg-metal));
+    stroke-width: 7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 0.6px var(--dg-metal));
+}
+
+.dg-union {
+    fill: var(--dg-metal);
+}
+
 /* ── El agua en movimiento ───────────────────────────────────────────────── */
 
 .dg-tubo {
@@ -266,7 +283,7 @@
 }
 
 /* ── Tableta ─────────────────────────────────────────────────────────────── */
-@media (min-width: 34rem) {
+@container diagrama (min-width: 30rem) {
     .diagrama__svg {
         height: 13rem;
     }
@@ -279,10 +296,14 @@
    para que el ancho y la escena cambien EN EL MISMO PUNTO; si no coincidieran,
    habría un tramo con la escena compacta estirada, que es justo lo que se
    reportó. */
-@media (min-width: 62rem) {
-    .diagrama {
-        margin-top: 1.25rem;
-    }
+/* Por la CAJA (ver `ANCHO_PANORAMICA_PX` en el JSX, la misma raya): en una
+   hoja de 600 px dentro de un escritorio va la compacta y las frases en
+   lista. */
+.diagrama--ancha {
+    margin-top: 1.25rem;
+}
+
+@container diagrama (min-width: 40rem) {
 
     /* Antes iba topada a 56rem y centrada, así que en una hoja ancha quedaba
        una lámina en medio con hueco a los lados. Ahora el alto no se mueve y el ancho es el que haya; el `viewBox`
@@ -300,7 +321,7 @@
        tercio, que además es más o menos donde cae su número en el dibujo. */
     .diagrama__pies {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 0.75rem 1.5rem;
         max-width: none;
         margin-top: 1rem;
@@ -310,4 +331,19 @@
         margin: 0;
         font-size: 0.875rem;
     }
+}
+
+/* Dentro de una hoja (HojaPaso, «¿Qué se calcula con esto?»): más bajo, que
+   el dibujo y sus tres frases quepan sin desplazar (salían cortadas). */
+.hoja-paso .diagrama {
+    margin-inline: 0;
+}
+
+.hoja-paso .diagrama__svg {
+    height: 9.5rem;
+}
+
+/* Las frases: número, texto y su «?» alineados en columnas parejas. */
+.diagrama__pie {
+    align-items: center;
 }

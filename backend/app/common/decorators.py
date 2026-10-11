@@ -105,7 +105,7 @@ def es_invitado() -> bool:
     return get_jwt().get("rol") == CLAVE_ROL_INVITADO
 
 
-def rechazo_de_invitado(que: str):
+def rechazo_de_invitado(que: str, **extra):
     """La respuesta cuando un invitado toca algo que pide cuenta.
 
     409 y no 403: no es que no tenga permiso para siempre, es que le falta
@@ -121,4 +121,5 @@ def rechazo_de_invitado(que: str):
         "necesita_cuenta": True,
         "detalle": ("Tu trabajo no se pierde: al crear la cuenta se queda "
                     "todo lo que ya hiciste."),
+        **extra,
     }), 409

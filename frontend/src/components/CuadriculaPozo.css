@@ -648,3 +648,10 @@
         transition: none;
     }
 }
+
+/* Con la guía corriendo, el letrero «Toca donde está el pozo · Listo» repite
+   lo que dice la burbuja y tapaba el mapa (reportado: "es redundante, choca
+   con mi guía"). La guía lleva el paso. */
+body.tutorial-guiado .cuadricula-pozo__letrero {
+    display: none;
+}

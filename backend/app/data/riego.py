@@ -36,6 +36,11 @@ VELOCIDAD_MAX_DEFECTO: float = 1.5
 # México y es el caudal que cita el informe de Valladolid.
 CAUDAL_CINTA_DEFECTO_LPH_M: float = 3.33
 
+# L/h de UN gotero: el mismo formato de arriba (1 L/h). Con la separación
+# entre goteros que eligió el agricultor, el caudal por metro de cinta es
+# este ÷ esa separación (un gotero cada 50 cm → 2 L/h por metro).
+CAUDAL_GOTERO_DEFECTO_LPH: float = 1.0
+
 # Fracción del diámetro mojado que se usa como separación entre
 # aspersores. Respaldo: el traslape real es del EMISOR y vive en
 # `catalogo.tuberia.traslape`.
@@ -43,6 +48,23 @@ TRASLAPE_DEFECTO: float = 0.60
 
 # m entre cintas de goteo, cuando la parcela no la ha medido.
 SEPARACION_CINTAS_DEFECTO_M: float = 0.75
+
+# Cuánto de la superficie debe mojar la franja de goteo cuando la separación
+# entre cintas se ESTIMA de la tierra: una cinta cada `ancho mojado / esto`.
+# En tierra arenosa el agua casi no se abre a los lados, así que las cintas
+# van más juntas; en barrosa se abre más y pueden ir más separadas (nunca
+# más que las hileras del cultivo: ver `desde_parcela.separacion_con_origen`).
+# La mitad: el borde de lo que FAO-56 da como típico del goteo lineal sobre
+# hileras (ver FW_GOTEO_FAO_* abajo) con margen para la raíz.
+FW_OBJETIVO_GOTEO: float = 0.50
+
+
+def separacion_por_tierra(ancho_mojado_m) -> float | None:
+    """Cada cuánto conviene una cinta en esta tierra (m), o None."""
+    if not ancho_mojado_m:
+        return None
+    return round(float(ancho_mojado_m) / FW_OBJETIVO_GOTEO, 2)
+
 
 # Rango admisible para la fracción de superficie mojada. Fuera de él, o
 # el dato está mal medido o el sistema no es goteo.

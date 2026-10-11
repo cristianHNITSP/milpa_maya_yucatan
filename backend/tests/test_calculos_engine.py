@@ -1291,3 +1291,24 @@ def test_la_memoria_sobrevive_a_un_resultado_incompleto():
     assert construir({})["secciones"]
     assert construir(None)["secciones"] == []
     assert construir({"agronomia": {}})["secciones"]
+
+
+def test_un_ciclo_que_cruza_el_anio_no_pierde_enero():
+    """Sembrar en noviembre: enero es pleno desarrollo (año típico), no
+    «antes de la siembra». Antes salía 0 justo en la seca."""
+    siembra = date(2001, 11, 15)
+    assert kc_del_mes(1, siembra, MAIZ) > 0.5
+    # Y lo de antes sigue igual: junio con siembra de junio no cambia.
+    assert kc_del_mes(1, date(2026, 6, 15), MAIZ, anio=2026) == 0.0
+
+
+def test_las_fechas_de_una_temporada_cubren_la_ventana():
+    from app.calculos.engine import fechas_de_temporada
+    temporal = fechas_de_temporada({"inicio": (5, 1), "fin": (6, 30)})
+    assert temporal[0] == date(2001, 5, 1) and temporal[-1] == date(2001, 6, 30)
+    assert all((b - a).days <= 7 for a, b in zip(temporal, temporal[1:]))
+    # Cruza el año: de octubre a marzo del siguiente.
+    secas = fechas_de_temporada({"inicio": (10, 1), "fin": (3, 31)})
+    assert secas[0] == date(2001, 10, 1) and secas[-1] == date(2002, 3, 31)
+    # Un día que no existe se lleva al último del mes.
+    assert fechas_de_temporada({"inicio": (6, 31), "fin": (6, 31)}) == [date(2001, 6, 30)]

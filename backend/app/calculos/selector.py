@@ -956,11 +956,11 @@ _NOMBRE_CATEGORIA = {
     "controladores": "Controlador",
     # La red marcada, del pozo a cada bloque (no a cada aspersor: eso son
     # los laterales).
-    "conduccion": "Tubería principal (del pozo a los bloques)",
+    "conduccion": "Tubería (del pozo a la orilla de cada bloque)",
     "aspersores": "Aspersores",
     "goteo": "Cinta o manguera de goteo",
     "estructura": "Estructura de montaje",
-    "laterales": "Laterales de aspersión",
+    "laterales": "Manguera dentro de los mecates",
 }
 
 

@@ -65,8 +65,8 @@ function consejoTrazado({ vertices, cerrado, presetElegido, moviendo, rotando, a
     if (problema) return 'Toca Deshacer (la flecha) para quitar la última esquina, o, con el trazo unido, usa el botón de editar para moverlo o girarlo a un lugar libre.';
     if (cerrado) return 'Revisa que el contorno siga tu terreno. Con el botón de editar puedes moverlo, girarlo o ajustar la rejilla de mecates. Cuando esté bien, toca «Dimensionar».';
     if (presetElegido) return 'Toca el mapa donde va el centro de tu parcela: se coloca entera con el tamaño que elegiste. Después puedes moverla o girarla.';
-    if (vertices.length === 0) return 'Acerca el mapa a tu terreno (o toca «Empezar en mi ubicación») y toca cada esquina de tu parcela, una tras otra, rodeándola. Si ya sabes cuántos mecates mide, toca «Tamaño» y colócala de un toque.';
-    if (vertices.length < 3) return 'Sigue tocando las esquinas en orden, dándole la vuelta a tu parcela. Con 3 ya se forma el contorno. ¿Te equivocaste? Toca Deshacer (la flecha).';
+    if (vertices.length === 0) return 'Acerca el mapa a tu terreno (o toca «Empezar en mi ubicación»). Luego toca en cualquier parte del mapa para poner una esquina, y sigue tocando para poner las demás, rodeando tu parcela. Si ya sabes cuántos mecates mide, toca «Tamaño» y colócala de un toque.';
+    if (vertices.length < 3) return 'Sigue tocando el mapa donde va cada esquina, en orden, dándole la vuelta a tu parcela. Con 3 ya se forma el contorno. ¿Te equivocaste? Toca Deshacer (la flecha).';
     return 'Cuando hayas marcado todas las esquinas, toca la primera o «Unir el trazo» para cerrar el contorno.';
 }
 
@@ -103,6 +103,8 @@ const TrazadoPanel = ({
     sugerenciaUbicacion = null,
     // El mapa: la bombilla de ayuda se cuelga de su columna de controles.
     mapa = null,
+    // Retomar el tutorial guiado desde el foquito.
+    onGuiar = null,
 }) => {
     const [presentActionSheet] = useIonActionSheet();
     // "Tamaño": una hoja con los tamaños por grupo (pastillas) en vez de una
@@ -165,7 +167,7 @@ const TrazadoPanel = ({
     // Con un tamaño elegido, el toque coloca la parcela entera de una — ya
     // no se trata de ir marcando esquinas.
     else if (vertices.length === 0 && presetElegido) titulo = 'Toca el mapa para colocar tu parcela';
-    else if (vertices.length === 0) titulo = 'Toca las esquinas de tu parcela';
+    else if (vertices.length === 0) titulo = 'Toca el mapa para poner cada esquina';
     else if (vertices.length < 3) titulo = `${vertices.length} de 3 esquinas mínimo`;
     else titulo = textoMecates(area);
     // `textoArea` sin lo que ya dice el título (ver la cifra de abajo).
@@ -288,6 +290,7 @@ const TrazadoPanel = ({
                     ? 'Toca «Unir el trazo» abajo (o la primera esquina) para cerrar el contorno. Si te falta alguna esquina, sigue tocando.'
                     : consejo}
                 brilla={aviso.brilla}
+                onGuia={onGuiar}
             />
         )}
         {/* SIN `lq-sheet`: esa clase la neutraliza `theme/ios-overlays.css` en
@@ -358,7 +361,11 @@ const TrazadoPanel = ({
                         disabled={sugerenciaUbicacion.trabajando}
                         onClick={sugerenciaUbicacion.onUsar}
                     >
-                        Empezar en mi ubicación
+                        {/* Lo que está haciendo, en vivo (MapPage `etapaUbicacion`). */}
+                        {sugerenciaUbicacion.etapa === 'permiso' ? 'Esperando tu permiso…'
+                            : sugerenciaUbicacion.etapa === 'buscando' ? 'Buscando tu ubicación…'
+                                : sugerenciaUbicacion.etapa === 'guardando' ? 'Ubicado, guardando…'
+                                    : 'Empezar en mi ubicación'}
                     </Boton>
                     <Boton variante="claro" tam="sm" icono={closeOutline} aria-label="Ahora no" onClick={sugerenciaUbicacion.onDescartar} />
                 </div>
@@ -377,12 +384,13 @@ const TrazadoPanel = ({
                         variante="claro"
                         tam="sm"
                         icono={gridOutline}
+                        className="trazado-panel__tamano"
                         onClick={() => setHojaTamano(true)}
                     >
                         Tamaño
                     </Boton>
                 )}
-                <HojaPaso abierta={hojaTamano} onCerrar={() => setHojaTamano(false)} titulo="Tamaño de la parcela">
+                <HojaPaso abierta={hojaTamano} onCerrar={() => setHojaTamano(false)} titulo="Tamaño de la parcela" bloqueaFondo>
                     <div className="tamano-parcela">
                         <JellyRadio
                             etiqueta="Grupo de tamaños"

@@ -57,12 +57,35 @@ export function trazadoPrevioDe(puntoPozo, redPrevia, zonasDeParcela) {
             });
         }
         if (red?.tramos?.length) {
-            rasgos.push({
-                type: 'Feature',
-                geometry: { type: 'MultiLineString', coordinates: red.tramos },
-                properties: { tipo: 'tuberia', longitud_m: red.longitud_m },
-            });
-            (red.ramales ?? []).forEach((r, i) => {
+            // Tubería y MANGUERA por separado: el backend marca al guardar
+            // qué ramal corre entre mecates del mismo bloque
+            // (calculos/trazado.py::marcar_manguera). Una red guardada antes
+            // de eso no trae la marca y sale toda como tubería.
+            const ramales = red.ramales ?? [];
+            const esManguera = (i) => ramales[i]?.manguera === true;
+            const suma = (pred) => Math.round(ramales.reduce((t, r, i) => t + (pred(i) ? Number(r?.longitud_m) || 0 : 0), 0) * 100) / 100;
+            const mangueraM = suma(esManguera);
+            const tuberia = red.tramos.filter((_, i) => !esManguera(i));
+            const manguera = red.tramos.filter((_, i) => esManguera(i));
+            if (tuberia.length) {
+                rasgos.push({
+                    type: 'Feature',
+                    geometry: { type: 'MultiLineString', coordinates: tuberia },
+                    properties: {
+                        tipo: 'tuberia',
+                        longitud_m: mangueraM ? suma((i) => !esManguera(i)) : red.longitud_m,
+                        manguera_m: mangueraM || null,
+                    },
+                });
+            }
+            if (manguera.length) {
+                rasgos.push({
+                    type: 'Feature',
+                    geometry: { type: 'MultiLineString', coordinates: manguera },
+                    properties: { tipo: 'manguera_red', etiqueta: 'Manguera entre los mecates', longitud_m: mangueraM },
+                });
+            }
+            ramales.forEach((r, i) => {
                 const tramo = red.tramos[i];
                 if (!tramo || r?.longitud_m == null) return;
                 rasgos.push({
@@ -70,8 +93,10 @@ export function trazadoPrevioDe(puntoPozo, redPrevia, zonasDeParcela) {
                     geometry: { type: 'Point', coordinates: tramo[Math.floor(tramo.length / 2)] },
                     properties: {
                         tipo: 'tuberia_ramal',
-                        etiqueta: (r.bloque == null ? 'Desde el pozo' : `Al bloque ${r.bloque}`) + etiquetaZona,
+                        etiqueta: (esManguera(i) ? 'Manguera'
+                            : r.bloque == null ? 'Tubería desde el pozo' : `Tubería al bloque ${r.bloque}`) + etiquetaZona,
                         longitud_m: r.longitud_m,
+                        manguera: esManguera(i),
                     },
                 });
             });

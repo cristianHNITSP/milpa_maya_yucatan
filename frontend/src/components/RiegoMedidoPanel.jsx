@@ -190,7 +190,14 @@ const RiegoMedidoPanel = forwardRef(({
     // Sin cultivo que sugiera una separación, el preset elegido es lo que
     // hay — mismo respaldo que ya usa `textura` para el ancho mojado.
     const sepPresetM = separacionesDisponibles.find((s) => s.id === separacionPreset)?.separacion_m ?? null;
-    const sepEstimada = sepSugerida ?? sepPresetM;
+    // La misma regla que el cálculo (backend: `separacion_con_origen`): lo
+    // elegido manda; si no, lo que pide la TIERRA (en arenosa, más juntas;
+    // `separacion_cintas_m` de la textura), sin pasar de las hileras del
+    // cultivo.
+    const sepTierra = texturas.find((t) => t.id === textura)?.separacion_cintas_m ?? null;
+    const porTierraYCultivo = [sepTierra, sepSugerida].filter((x) => x != null).map(Number);
+    const sepEstimada = sepPresetM ?? (porTierraYCultivo.length ? Math.min(...porTierraYCultivo) : null);
+    const laTierraManda = sepPresetM == null && sepTierra != null && (sepSugerida == null || Number(sepTierra) < Number(sepSugerida));
 
     const fwMedida = fraccionMojada(separacion, ancho);
     const fwEstimada = fraccionMojada(sepEstimada, anchoSugerido);
@@ -362,7 +369,14 @@ const RiegoMedidoPanel = forwardRef(({
                             <h3>¿Cómo es tu tierra?</h3>
                             <Nota>
                                 De esto depende cuánto se abre el agua a los
-                                lados de la manguera.
+                                lados de la manguera, y con eso CADA CUÁNTO
+                                VA UNA CINTA: en tierra arenosa el agua casi
+                                no se abre y las cintas van más juntas (más
+                                metros de cinta); en barrosa se abre más y
+                                pueden ir más separadas, sin pasar de las
+                                hileras de tu cultivo. El agua que pide tu
+                                parcela no cambia: se calcula siempre para
+                                el mes más seco.
                             </Nota>
                         </Rotulo>
                     </Renglon>
@@ -509,10 +523,12 @@ const RiegoMedidoPanel = forwardRef(({
                                     )}.
                                 </p>
                                 <Nota>
-                                    {dominante?.marco_siembra_nota
-                                        ?? (sepSugerida != null
-                                            ? 'La separación sale del marco de siembra de tu cultivo.'
-                                            : 'La separación sale de lo que elegiste arriba.')}
+                                    {sepPresetM != null
+                                        ? 'La separación sale de lo que elegiste arriba.'
+                                        : laTierraManda
+                                            ? `La separación sale de tu tierra: el agua se abre ${anchoSugerido} m, y para mojar la mitad del suelo va una cinta cada ${sepTierra} m${sepSugerida != null ? ` (tu cultivo admitiría hasta ${sepSugerida} m)` : ''}.`
+                                            : (dominante?.marco_siembra_nota
+                                                ?? 'La separación sale del marco de siembra de tu cultivo: una cinta por hilera.')}
                                     {' '}Es una estimación: si ya tienes el riego
                                     puesto, medirlo da un número mejor.
                                 </Nota>

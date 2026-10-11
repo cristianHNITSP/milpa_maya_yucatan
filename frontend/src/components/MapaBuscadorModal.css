@@ -1,0 +1,18 @@
+/* La mascota dentro del buscador, con la guía del trazo (MapaBuscadorModal
+   `guiado`): qué hacer en cada momento. Tinte de marca, sin franjas. */
+.mapa-buscador__guia {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 16px 4px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+}
+
+.mapa-buscador__guia p {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
+}

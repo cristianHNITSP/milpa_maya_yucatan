@@ -1,0 +1,106 @@
+/* La mascota (utils/mascota.js). Global a propósito: también la pintan las
+   burbujas de driver.js, fuera de React. Colores por tokens: sigue al tema. */
+.mascota-caja {
+    display: inline-block;
+    flex: none;
+    line-height: 0;
+}
+
+.mascota {
+    --mascota-hoja: var(--ion-color-milpa, var(--ion-color-success));
+    /* La CARA va sobre la hoja (verde en los dos temas): sus colores no
+       siguen el tema. Con los de superficie, en el oscuro los ojos y la boca
+       salían oscuros sobre el verde y las pupilas claras. */
+    --mascota-tinta: color-mix(in srgb, var(--mascota-hoja) 22%, black);
+    /* Lo que se dibuja SOBRE la hoja (ojos, boca, cejas): claro, que se lea. */
+    --mascota-luz: color-mix(in srgb, white 94%, transparent);
+    /* El borde y la ramita SÍ siguen el tema: separan la hoja del fondo
+       (oscuro sobre claro, claro sobre oscuro). */
+    --mascota-borde: color-mix(in srgb, var(--mascota-hoja) 70%, var(--text-strong));
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    /* Duración y fase, en línea desde utils/mascota.js (reloj de la página). */
+    animation: mascota-respira 3.2s ease-in-out infinite;
+    transform-origin: 50% 90%;
+}
+
+/* El cuerpo lleva el gesto del ánimo; el SVG, la respiración. */
+.mascota__cuerpo {
+    transform-box: view-box;
+    transform-origin: 50% 90%;
+}
+
+.mascota__hoja {
+    fill: var(--mascota-hoja);
+    stroke: var(--mascota-borde);
+    stroke-width: 22;
+    stroke-linejoin: round;
+}
+
+/* La ramita: sale de la hoja, así que se pinta como su BORDE (con el tema).
+   Con el color de la superficie desaparecía sobre fondo claro (reportado). */
+.mascota__vena {
+    fill: none;
+    stroke: var(--mascota-borde);
+    stroke-width: 22;
+    stroke-linecap: round;
+}
+
+.mascota__blanco { fill: var(--mascota-luz); }
+.mascota__ojo { fill: var(--mascota-tinta); }
+
+.mascota__trazo {
+    fill: none;
+    stroke: var(--mascota-luz);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.mascota__boca-o { fill: var(--mascota-luz); }
+.mascota__mejilla { fill: color-mix(in srgb, var(--ion-color-danger) 45%, transparent); }
+.mascota__lagrima { fill: color-mix(in srgb, var(--ion-color-primary) 70%, var(--surface-solid)); }
+
+/* Se mueve según el ánimo: feliz brinca, preocupado tiembla un poco,
+   triste se agacha; pensativo se ladea. */
+.mascota--feliz .mascota__cuerpo,
+.mascota--saludo .mascota__cuerpo { animation: mascota-brinca 1.6s ease-in-out infinite; }
+.mascota--preocupado .mascota__cuerpo { animation: mascota-tiembla 2.4s ease-in-out infinite; }
+.mascota--triste .mascota__cuerpo { animation: mascota-agacha 3.4s ease-in-out infinite; }
+.mascota--pensativo .mascota__cuerpo { animation: mascota-ladea 3.6s ease-in-out infinite; }
+
+@keyframes mascota-respira {
+    0%, 100% { scale: 1 1; }
+    50% { scale: 1.02 0.98; }
+}
+
+@keyframes mascota-brinca {
+    0%, 60%, 100% { translate: 0 0; scale: 1 1; }
+    20% { translate: 0 -8%; scale: 0.97 1.04; }
+    40% { translate: 0 0; scale: 1.04 0.96; }
+}
+
+@keyframes mascota-tiembla {
+    0%, 70%, 100% { rotate: 0deg; }
+    75% { rotate: -5deg; }
+    80% { rotate: 5deg; }
+    85% { rotate: -3deg; }
+    90% { rotate: 2deg; }
+}
+
+@keyframes mascota-agacha {
+    0%, 100% { translate: 0 0; rotate: 0deg; }
+    50% { translate: 0 4%; rotate: -3deg; }
+}
+
+@keyframes mascota-ladea {
+    0%, 100% { rotate: 0deg; }
+    50% { rotate: 7deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mascota,
+    .mascota__cuerpo { animation: none !important; }
+}

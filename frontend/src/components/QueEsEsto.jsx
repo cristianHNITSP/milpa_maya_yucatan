@@ -28,8 +28,12 @@ import { Rotulo, Nota } from './bits/Seccion';
  * la CDT es un agrónomo, y no debería tener que abrir un componente de React
  * para hacerlo.
  */
-const QueEsEsto = ({ clave, tamano = 'small' }) => {
-    const [abierto, setAbierto] = useState(false);
+// `abiertoFuera`/`onCerrar`: abierta desde fuera y sin su botón (el glosario
+// de la guía con la mano, GuiaAsistente).
+const QueEsEsto = ({ clave, tamano = 'small', abiertoFuera = null, onCerrar = null }) => {
+    const [propio, setPropio] = useState(false);
+    const abierto = abiertoFuera ?? propio;
+    const setAbierto = (v) => { if (abiertoFuera != null) { if (!v) onCerrar?.(); } else setPropio(v); };
     const info = explicacionDe(clave);
 
     // Sin explicación no se enseña el botón: una ayuda que se abre vacía es
@@ -38,20 +42,21 @@ const QueEsEsto = ({ clave, tamano = 'small' }) => {
 
     return (
         <>
-            <button
+            {abiertoFuera == null && <button
                 type="button"
                 className={`que-es-esto que-es-esto--${tamano}`}
                 onClick={(e) => { e.stopPropagation(); setAbierto(true); }}
                 aria-label={`Qué es ${info.titulo}`}
             >
                 <IonIcon icon={helpCircleOutline} aria-hidden="true" />
-            </button>
+            </button>}
 
             {/* Hoja y no popover: en un teléfono el popover queda apretado
                 contra el borde y el texto sale en columna de cinco palabras.
                 `breakpoints` la deja a media pantalla, que es lo que ocupa
                 una explicación de tres frases. */}
             <IonModal
+                className="que-es-esto-hoja"
                 isOpen={abierto}
                 onDidDismiss={() => setAbierto(false)}
                 breakpoints={[0, 0.5, 0.9]}

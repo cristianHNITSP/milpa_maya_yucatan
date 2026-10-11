@@ -19,8 +19,13 @@
 // de grosor al apagar el relieve.
 export const ESTILOS_RIEGO = {
     cinta: { color: '#3D9BD6', ancho: 2.6, halo: 5.4, altura: 0.08, guion: [0, 0] },
-    tuberia: { color: '#3D9BD6', ancho: 7.5, halo: 11.0, altura: 0.14, guion: [0, 0] },
-    tuberiaSupuesta: { color: '#3D9BD6', ancho: 6.8, halo: 11.0, altura: 0.14, guion: [2, 4] },
+    // La tubería es PVC: clara con filo oscuro (`filo` en vez del halo
+    // blanco), como en el diagrama del sistema y en `RIEGO_PVC` (paleta.js).
+    tuberia: { color: '#DCDED9', filo: '#5F635E', ancho: 7.5, halo: 11.0, altura: 0.14, guion: [0, 0] },
+    tuberiaSupuesta: { color: '#DCDED9', filo: '#5F635E', ancho: 6.8, halo: 11.0, altura: 0.14, guion: [2, 4] },
+    // La red entre mecates del mismo bloque: manguera, más delgada que la
+    // tubería (calculos/trazado.py::partir_red). Capa `riego-manguera`.
+    manguera: { color: '#5AA9DD', ancho: 4.2, halo: 7.4, altura: 0.12, guion: [0, 0] },
     cable: { color: '#4A4A4A', ancho: 4.0, halo: 7.0, altura: 0.11, guion: [1.5, 2.5] },
 };
 export const HALO_RIEGO = '#FFFFFF';
@@ -32,7 +37,7 @@ export const HALO_RIEGO = '#FFFFFF';
  * @returns {Record<string, Array<Array<[number, number]>>>} líneas lng/lat por estilo
  */
 export function lineasDeRiego(emisores, equipo) {
-    const salida = { cinta: [], tuberia: [], tuberiaSupuesta: [], cable: [] };
+    const salida = { cinta: [], tuberia: [], tuberiaSupuesta: [], manguera: [], cable: [] };
     const lineas = (f) => {
         const g = f?.geometry;
         if (g?.type === 'LineString') return [g.coordinates];
@@ -44,7 +49,8 @@ export function lineasDeRiego(emisores, equipo) {
         const tipo = f?.properties?.tipo;
         const clave = tipo === 'tuberia'
             ? (f.properties.origen_punto === 'supuesto' ? 'tuberiaSupuesta' : 'tuberia')
-            : (tipo === 'cable_cc' || tipo === 'cable_bomba') ? 'cable' : null;
+            : tipo === 'manguera_red' ? 'manguera'
+                : (tipo === 'cable_cc' || tipo === 'cable_bomba') ? 'cable' : null;
         if (!clave) continue;
         for (const l of lineas(f)) if (l.length >= 2) salida[clave].push(l);
     }

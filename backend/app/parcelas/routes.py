@@ -211,6 +211,25 @@ def listar_cultivos():
         return safe_500("listar_cultivos")
 
 
+@parcelas_bp.get("/temporadas-siembra")
+def listar_temporadas_siembra():
+    """
+    Cuándo se siembra, como ventanas de fechas. Sin elegir ninguna el
+    cálculo usa el peor caso (todo el año). Ver `TemporadaSiembra`.
+    ---
+    get:
+      summary: Lista temporadas de siembra
+      tags: [Parcelas]
+      responses:
+        '200':
+          description: OK
+    """
+    from app.parcelas.models import TemporadaSiembra
+    filas = (TemporadaSiembra.query.filter_by(activo=True)
+             .order_by(TemporadaSiembra.orden).all())
+    return jsonify({"temporadas": [t.to_dict() for t in filas]}), 200
+
+
 @parcelas_bp.get("/texturas-suelo")
 def listar_texturas_suelo():
     """

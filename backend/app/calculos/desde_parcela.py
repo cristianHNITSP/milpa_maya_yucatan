@@ -152,9 +152,11 @@ def separacion_con_origen(parcela, eje: str = EJE_CINTAS) -> tuple[float | None,
 
         1. medida a mano en la parcela      → 'medida'
         2. el preset que eligió el agricultor → 'preset'
-        3. lo que sugiere el cultivo dominante (solo el eje de CINTAS: el
-           espaciamiento de goteros es propiedad de la manguera, no de la
-           planta)                          → 'estimada'
+        3. solo el eje de CINTAS: lo que pide la TIERRA (una cinta cada
+           `ancho mojado / FW_OBJETIVO_GOTEO`: en arenosa más juntas), sin
+           pasar de las hileras que sugiere el cultivo dominante; o la del
+           cultivo si no se dijo la tierra → 'estimada'. (El espaciamiento de
+           goteros es propiedad de la manguera, no de la planta.)
         4. nada                             → 'sin_dato'
 
     ── Por qué el preset va ANTES que el cultivo ───────────────────────
@@ -185,9 +187,17 @@ def separacion_con_origen(parcela, eje: str = EJE_CINTAS) -> tuple[float | None,
     if preset and preset.separacion_m:
         return float(preset.separacion_m), "preset"
     if eje == EJE_CINTAS:
+        # La tierra decide cada cuánto va una cinta (pedido: "que la tierra
+        # sirva para algo de verdad": antes solo movía la fracción mojada,
+        # que con el peor escenario no cambia el agua); el cultivo pone el
+        # techo (no más separadas que sus hileras).
+        from app.data.riego import separacion_por_tierra
+        textura = getattr(parcela, "textura_suelo", None)
+        por_tierra = separacion_por_tierra(textura.ancho_mojado_m if textura else None)
         sugerida = _separacion_sugerida(parcela)
-        if sugerida:
-            return float(sugerida), "estimada"
+        candidatas = [float(x) for x in (por_tierra, sugerida) if x]
+        if candidatas:
+            return min(candidatas), "estimada"
     return None, "sin_dato"
 
 
@@ -240,7 +250,8 @@ def _separacion_sugerida(parcela):
         return None
 
 
-def _longitud_conduccion_real(parcela: Parcela, zona=None) -> tuple[float | None, str | None]:
+def _longitud_conduccion_real(parcela: Parcela, zona=None,
+                              solo_tuberia: bool = False) -> tuple[float | None, str | None]:
     """Distancia real del equipo al borde de la parcela, en metros.
 
     `zona` (un `ZonaVista`) mide desde el pozo de ESA zona; `None` (por
@@ -288,6 +299,17 @@ def _longitud_conduccion_real(parcela: Parcela, zona=None) -> tuple[float | None
     # dibujo, y el que manda tiene que ser el que se enseñó.
     red = (zona.red_conduccion if zona is not None else parcela.red_conduccion) or {}
     if isinstance(red, dict) and red.get("longitud_m"):
+        if solo_tuberia:
+            # Lo que se COMPRA como tubería es solo lo que cruza tierra sin
+            # sembrar; lo que corre entre mecates del mismo bloque es
+            # manguera y se cotiza aparte (ver `trazado.partir_red`). La
+            # fricción sigue usando la red entera: el agua pasa por las dos.
+            from app.calculos.trazado import partir_red
+            partes = partir_red(
+                parcela, red, getattr(zona, "numero", None),
+                zona.celdas_sin_tuberia() if zona is not None else set(red.get("sin_tuberia") or ()))
+            if partes and partes["tuberia_m"] > 0:
+                return partes["tuberia_m"], "marcado"
         return float(red["longitud_m"]), "marcado"
 
     # Sin red guardada —una parcela de antes de que existiera, o un pozo
@@ -529,7 +551,7 @@ def contexto(parcela: Parcela) -> dict:
         longitud_hidraulica_m = longitud_tuberia_m
         origen_longitud_hidraulica = "medido"
     else:
-        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela)
+        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela, solo_tuberia=True)
         longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela)
 
     return {
@@ -540,6 +562,7 @@ def contexto(parcela: Parcela) -> dict:
         "tipo_riego": metodo,
         "municipio_id": parcela.municipio_id,
         "fecha_siembra": parcela.fecha_siembra,
+        "temporada_siembra": _ventana_de(parcela),
         "etapas_cultivo": etapas_de(dominante),
         # El reparto real de mecates. Es lo que el motor usa para calcular
         # por cultivo y para saber cuánta superficie se sembró de verdad;
@@ -556,9 +579,8 @@ def contexto(parcela: Parcela) -> dict:
         "fraccion_auxilio": auxilio,
         "separacion_cintas_m": separacion_cintas_m,
         "origen_separacion_cintas": origen_separacion_cintas,
-        # El eje de goteros. Todavía no entra en ningún cálculo —el caudal
-        # por metro sigue siendo el supuesto de `data/riego.py`— pero se
-        # captura y se publica ya, para que cuando entre haya con qué.
+        # El eje de goteros: de él sale el caudal por metro de cinta (ver
+        # `brain.dimensionar_proyecto(separacion_goteros_m=...)`).
         "separacion_goteros_m": separacion_goteros_m,
         "origen_separacion_goteros": origen_separacion_goteros,
         "ancho_mojado_m": (float(parcela.ancho_mojado_m)
@@ -697,7 +719,8 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
         longitud_hidraulica_m = longitud_tuberia_m
         origen_longitud_hidraulica = "medido"
     else:
-        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(parcela, zona=zona)
+        longitud_tuberia_m, origen_longitud_tuberia = _longitud_conduccion_real(
+            parcela, zona=zona, solo_tuberia=True)
         longitud_hidraulica_m, origen_longitud_hidraulica = _longitud_hidraulica(parcela, zona=zona)
 
     area_ha = sum(c.area_ha for c in reparto_zona) if reparto_zona else None
@@ -710,6 +733,7 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
         "tipo_riego": clave_riego,
         "municipio_id": parcela.municipio_id,
         "fecha_siembra": dominante_siembra,
+        "temporada_siembra": _ventana_de(parcela),
         "etapas_cultivo": dominante_etapas,
         "reparto": reparto_zona,
         "fraccion_riego": fraccion,
@@ -759,6 +783,13 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
     }
 
 
+def _ventana_de(parcela):
+    """La temporada de siembra de la parcela, si eligió una (y sigue activa
+    en el catálogo). None = «no sé / todo el año», el peor caso."""
+    t = getattr(parcela, "temporada_siembra", None)
+    return t.ventana() if t is not None and t.activo else None
+
+
 def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
                        tipo_riego, fraccion_riego, fecha_siembra, etapas_cultivo,
                        de_parcela: dict, reparto, parcela_obj=None,
@@ -787,6 +818,7 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
             tipo_riego=tipo_riego, escenario=escenario,
             fraccion_riego=fraccion_riego, fecha_siembra=fecha_siembra,
             etapas_cultivo=etapas_cultivo,
+            temporada_siembra=de_parcela.get("temporada_siembra"),
             longitud_tuberia_m=de_parcela.get("longitud_tuberia_m"),
             origen_longitud_tuberia=de_parcela.get("origen_longitud_tuberia"),
             longitud_hidraulica_m=de_parcela.get("longitud_hidraulica_m"),
@@ -797,6 +829,7 @@ def calcular_escenario(escenario: str, *, municipio_id, lat, lng, kc, area_ha,
             diametro_tuberia_pulg=de_parcela.get("diametro_tuberia_pulg"),
             accesorios=de_parcela.get("accesorios"),
             separacion_cintas_m=de_parcela.get("separacion_cintas_m"),
+            separacion_goteros_m=de_parcela.get("separacion_goteros_m"),
             reparto=reparto, parcela_obj=parcela_obj,
             # Solo para el TRAZADO: que el dibujo salga de esta zona y no de la
             # parcela entera. Ver `dimensionar_proyecto(zona=...)`.

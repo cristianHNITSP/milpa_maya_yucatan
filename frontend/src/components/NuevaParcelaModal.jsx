@@ -5,10 +5,11 @@ import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline, navigateOutline, sparklesOutline } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline, navigateOutline, sparklesOutline, handLeftOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import { HojaPaso, BarraHoja } from './HojaPaso';
 import AyudaPaso from './AyudaPaso';
+import GuiaAsistente from './GuiaAsistente';
 import CuadriculaPozo from './CuadriculaPozo';
 import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
 import { pozoADistancia, RUMBOS_POZO } from '../utils/planTuberia';
@@ -18,6 +19,7 @@ import { esModoIOS } from '../utils/platform';
 import './NuevaParcelaModal.css';
 import { gruposDeCultivo, cultivoPorNombre, cultivoPorId, SIN_USAR } from '../utils/cultivos';
 import PasoRiegoCultivos from './PasoRiegoCultivos';
+import PreguntaTemporada from './PreguntaTemporada';
 import PasoSeparacionGoteros from './PasoSeparacionGoteros';
 import { separacionesPreset } from '../utils/separacionesPreset';
 import Stepper from './bits/Stepper';
@@ -134,6 +136,9 @@ const NuevaParcelaModal = ({
     // ver el comentario grande en pages/MapPage.jsx. Solo se repasan hacia
     // abajo, ninguna lógica propia aquí.
     mapa, onPintorMontado, onPintorDesmontado, baseLayerActual, onCambiarBaseLayer, onCapasCambian,
+    // La mano guía en cada paso (sigue al tutorial del trazo; GuiaAsistente),
+    // y su «Saltar».
+    guiado = false, onSaltarGuia, onGuiar,
     // Parcela ya normalizada (utils/parcelasGuardadas.js) cuando se abre para
     // EDITAR en vez de trazar una nueva — `null` en el caso normal. `vertices`
     // en ese caso viene de `parcela.vertices` (el trazo real, ver MapPage.jsx),
@@ -286,6 +291,9 @@ const NuevaParcelaModal = ({
     // cultivo: una parcela se tiende con una cinta. Opcional a propósito
     // — ver `PasoSeparacionGoteros`.
     const [goteroPresetId, setGoteroPresetId] = useState(null);
+    // Cuándo siembra (id de `TemporadaSiembra`); null = «no sé / todo el
+    // año», el peor caso.
+    const [temporadaId, setTemporadaId] = useState(null);
     // Qué mecates el usuario partió en micromecates a mano ("Partir" en
     // PintorMecates.jsx) — {clave: tipo}, no un booleano por celda: la
     // inmensa mayoría de una parcela nunca se parte, así que guardar solo
@@ -767,6 +775,7 @@ const NuevaParcelaModal = ({
         setIsOpenAnteriorEdicion(isOpen);
         if (isOpen && parcelaExistente) {
             setNombre(parcelaExistente.nombre ?? '');
+            setTemporadaId(parcelaExistente.temporada_siembra_id ?? null);
             // El atajo arranca en el método que comparten TODOS los
             // cultivos, si es que comparten uno. Antes salía de
             // `parcelaExistente.metodo_riego_id`, que ya no existe.
@@ -891,11 +900,30 @@ const NuevaParcelaModal = ({
         }
     }
 
+    // «Repetir esta parte» de la guía (GuiaAsistente): el paso, como nuevo.
+    const reiniciarPaso = (n) => {
+        if (n === 2) { setCeldas({}); setPilaDeshacer([]); setPilaRehacer([]); }
+        if (n === 3) { setRiegoPorCultivo({}); setMismoParaTodos(false); setMetodoRiegoId(null); }
+        if (n === 4) {
+            setPuntoEquipo(null);
+            setRedConduccion(null);
+            setOrientacionEquipo(null);
+            setDistanciaPozo(null);
+            setPozoPorDistancia({});
+            setZonasExtra([]);
+            setZonaActiva(1);
+            setZonasManuales({});
+            setSinTuberiaPorZona({});
+        }
+        if (n === 5) setNombre('');
+    };
+
     // Al cerrarse queda listo para la siguiente parcela. Sin esto, la segunda
     // que trazara el usuario aparecía con el nombre de la primera.
     const limpiar = () => {
         setPaso(1);
         setNombre('');
+        setTemporadaId(null);
         setCeldas({});
         setRiegoPorCultivo({});
         setExpandidas({});
@@ -1038,6 +1066,9 @@ const NuevaParcelaModal = ({
             // (ver `separacion_con_origen` en el backend). Copiarlo aquí
             // sería un valor esperando a divergir del catálogo.
             gotero_preset_id: goteroPresetId ?? null,
+            // Cuándo siembra: el cálculo prueba esa ventana y usa la peor
+            // fecha. null = todo el año (el peor caso).
+            temporada_siembra_id: temporadaId,
             // Zona 2 en adelante ("Anexar otra infraestructura") — NO viaja
             // en este mismo POST/PATCH: `parcela_zona` pide un `parcela_id`
             // que una parcela nueva todavía no tiene. `MapPage.jsx::
@@ -1489,6 +1520,7 @@ const NuevaParcelaModal = ({
     const ayudaPaso = (sinPie) => (
         <AyudaPaso
             sinPie={sinPie}
+            onGuia={!guiado ? onGuiar : null}
             consejo={consejoPaso.texto}
             modo={avisoListo ? 'listo' : guiaInactivo?.texto ? 'trabado' : null}
             clave={avisoListo ? `listo-${paso}` : `trabado-${firmaAvance}`}
@@ -1558,7 +1590,7 @@ const NuevaParcelaModal = ({
                 </span>
             </Rotulo>
             {puedeSeguir && hojaRiego && (
-                <Boton slot="end" tam="sm" onClick={() => { setHojaRiego(false); avanzar(); }}>
+                <Boton slot="end" tam="sm" className="alta-parcela__seguir-hoja" onClick={() => { setHojaRiego(false); avanzar(); }}>
                     Continuar
                 </Boton>
             )}
@@ -1721,7 +1753,9 @@ const NuevaParcelaModal = ({
             // completa"). Hoja con tirador solo en escritorio.
             breakpoints={isTouch ? undefined : [0, 1]}
             initialBreakpoint={isTouch ? undefined : 1}
-            handle={!isTouch}
+            // Sin tirador: arriba ya está la × (o «Cancelar») para cerrar, y
+            // la barrita sola no decía nada (reportado).
+            handle={false}
             canDismiss={hayTrabajo ? confirmarSalida : true}
         >
             {menu.elemento}
@@ -1765,14 +1799,19 @@ const NuevaParcelaModal = ({
                         En Material se queda abajo, a ancho completo, que es su
                         convención. Los tokens son los mismos; lo que cambia es
                         la forma. */
-                fin={esModoIOS() ? (
-                    <Boton tam="sm" cargando={esUltimo && guardando} disabled={!puedeSeguir || guardando} onClick={avanzar} data-chispa>
+                // La mano: retomar la guía en cualquier paso (si se cerró sin
+                // querer no había por dónde volver; reportado).
+                fin={<>{!guiado && onGuiar && (
+                    <Boton variante="claro" icono={handLeftOutline} aria-label="Guíame paso a paso"
+                           title="Guíame paso a paso" onClick={onGuiar} />
+                )}{esModoIOS() ? (
+                    <Boton tam="sm" className="alta-parcela__seguir" cargando={esUltimo && guardando} disabled={!puedeSeguir || guardando} onClick={avanzar} data-chispa>
                         {esUltimo && guardando ? textoTrabajando : textoAccion}
                     </Boton>
                 ) : paso > 1 && (
                     <Boton variante="claro" icono={closeOutline} disabled={guardando}
                         aria-label="Cerrar y salir del trazado" onClick={salirDelTodo} />
-                )}
+                )}</>}
             >
                 {/* Progreso: los pasos de React Bits (bits/Stepper), decidido
                     con el usuario en lugar del IonProgressBar. Dice cuántos
@@ -2075,6 +2114,16 @@ const NuevaParcelaModal = ({
                             </Renglon>
                         </Seccion>
 
+                        <Seccion className="alta-parcela__temporada">
+                            <SeccionTitulo>¿Cuándo siembras?</SeccionTitulo>
+                            <PreguntaTemporada value={temporadaId} onCambio={setTemporadaId} />
+                            <Nota className="ion-margin-horizontal" style={{ display: 'block', fontSize: '0.78rem' }}>
+                                Si solo siembras en una temporada, el sistema sale más chico y barato, y
+                                aguanta la siembra más exigente de esa temporada. Si no estás seguro, deja
+                                «No sé»: aguanta todo el año.
+                            </Nota>
+                        </Seccion>
+
                         <Nota className="ion-margin" style={{ display: 'block', fontSize: '0.78rem' }}>
                             Se guarda en este dispositivo. Todavía no se calcula el sistema de
                             riego; eso es un paso aparte.
@@ -2095,6 +2144,23 @@ const NuevaParcelaModal = ({
             {/* Pie SOLO en Material (ver el comentario de la cabecera): allí la
                 acción principal a ancho completo abajo es la convención. En iOS
                 este bloque no se monta y la acción vive en la barra. */}
+            {isOpen && guiado && (
+                <GuiaAsistente
+                    paso={paso}
+                    mapa={mapa}
+                    vertices={vertices}
+                    nCultivos={grupos.length}
+                    // Los mecates aún sin cultivo (su centro): la mano pinta
+                    // en uno de verdad, no en la raya del medio.
+                    mecatesLibres={celdasParcela.filter((c) => !celdasVigentes[c.clave]).map((c) => c.centro)}
+                    puedeSeguir={puedeSeguir}
+                    hojaRiego={hojaRiego}
+                    onSaltar={onSaltarGuia}
+                    onReiniciar={reiniciarPaso}
+                    // «Paso anterior» de la burbuja: lo mismo que «Atrás».
+                    onAnterior={() => { setSentido('atras'); setPaso((p) => Math.max(1, p - 1)); }}
+                />
+            )}
             {esModoIOS() && isOpen && ayudaPaso(true)}
             {!esModoIOS() && (
                 <IonFooter className="alta-parcela__pie">
@@ -2117,7 +2183,8 @@ const NuevaParcelaModal = ({
                                 // reparto al riego), marcar el pozo (del riego
                                 // al pozo). Pedido.
                                 destacado={puedeSeguir ? (paso === 1 ? 'siembra' : paso === 3 ? 'pozo' : 'agua') : false}
-                                className={!puedeSeguir ? 'alta-parcela__seguir--bloqueado' : isTouch ? 'alta-parcela__seguir--listo' : undefined}
+                                // `alta-parcela__seguir`: lo señala la mano guía (GuiaAsistente).
+                                className={`alta-parcela__seguir${!puedeSeguir ? ' alta-parcela__seguir--bloqueado' : isTouch ? ' alta-parcela__seguir--listo' : ''}`}
                                 aria-disabled={!puedeSeguir}
                                 aria-description={!puedeSeguir ? motivoBloqueo : undefined}
                                 cargando={esUltimo && guardando}

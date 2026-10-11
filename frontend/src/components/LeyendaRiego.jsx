@@ -1,4 +1,4 @@
-import { RIEGO_AGUA, RIEGO_TINTA } from './graficas/paleta';
+import { RIEGO_AGUA, RIEGO_TINTA, RIEGO_TUBO, RIEGO_PVC, RIEGO_PVC_FILO } from './graficas/paleta';
 import './LeyendaRiego.css';
 
 /**
@@ -25,11 +25,13 @@ const LeyendaRiego = ({ hayGoteo, hayAspersion, hayEquipo }) => {
                         <svg viewBox="0 0 24 12">
                             <line
                                 x1="1" y1="6" x2="23" y2="6"
-                                stroke={RIEGO_AGUA} strokeWidth="3" strokeLinecap="round"
+                                stroke={RIEGO_AGUA} strokeWidth="2" strokeLinecap="round"
                             />
+                            <circle cx="7" cy="6" r="1.6" fill={RIEGO_TINTA} />
+                            <circle cx="17" cy="6" r="1.6" fill={RIEGO_TINTA} />
                         </svg>
                     </span>
-                    Manguera de goteo
+                    Cinta de goteo, con sus goteros
                 </li>
             )}
             {hayAspersion && (
@@ -55,13 +57,24 @@ const LeyendaRiego = ({ hayGoteo, hayAspersion, hayEquipo }) => {
                     <li>
                         <span className="leyenda-riego__marca" aria-hidden="true">
                             <svg viewBox="0 0 24 12">
-                                <line
-                                    x1="1" y1="6" x2="23" y2="6"
-                                    stroke={RIEGO_AGUA} strokeWidth="4" strokeLinecap="round"
-                                />
+                                {/* PVC: claro con filo oscuro, como en el mapa
+                                    (`riego-tuberia`) y en el diagrama. */}
+                                <line x1="2" y1="6" x2="22" y2="6"
+                                    stroke={RIEGO_PVC_FILO} strokeWidth="6.5" strokeLinecap="round" />
+                                <line x1="2" y1="6" x2="22" y2="6"
+                                    stroke={RIEGO_PVC} strokeWidth="4.5" strokeLinecap="round" />
                             </svg>
                         </span>
-                        Tubería: el agua de la bomba al terreno
+                        Tubería: del pozo a la orilla de los mecates
+                    </li>
+                    <li>
+                        <span className="leyenda-riego__marca" aria-hidden="true">
+                            <svg viewBox="0 0 24 12">
+                                <line x1="1" y1="6" x2="23" y2="6"
+                                    stroke={RIEGO_TUBO} strokeWidth="3" strokeLinecap="round" />
+                            </svg>
+                        </span>
+                        Manguera: reparte el agua entre los mecates
                     </li>
                     <li>
                         <span className="leyenda-riego__marca" aria-hidden="true">

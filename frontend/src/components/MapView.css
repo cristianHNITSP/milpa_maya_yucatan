@@ -376,6 +376,45 @@ html .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon
     margin-bottom: calc(var(--map-ctrl-bottom) - 10px);
 }
 
+/* ── El ORDEN de la columna, siempre el mismo ────────────────────────────
+   MapLibre mete cada control de una esquina de abajo ENCIMA de los que ya
+   están, así que el orden dependía de cuándo se montó cada uno: al prestar
+   el mapa al asistente y devolverlo (removeControl/addControl), o al
+   aparecer «Mis parcelas» o el filtro, la columna quedaba revuelta
+   (reportado: "regreso al mapa y el hub está tan cambiado que incomoda;
+   consejos al principio, el filtro en medio"). Con flex y `order`, el lugar
+   de cada uno lo decide esto, no la historia. Lo que aparece o se va lo
+   acomoda `utils/hubAnimado.js` con animación. */
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-top-right,
+.maplibregl-ctrl-top-left {
+    display: flex;
+    flex-direction: column;
+}
+
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-top-right {
+    align-items: flex-end;
+}
+
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-top-left {
+    align-items: flex-start;
+}
+
+.maplibregl-ctrl.parcelas-ctrl { order: 1; }
+.maplibregl-ctrl.gota-ayuda__ranura { order: 2; }
+.maplibregl-ctrl.tutorial-ctrl { order: 3; }
+.maplibregl-ctrl.buscador-ctrl { order: 4; }
+.maplibregl-ctrl.filtro-capas-ctrl { order: 5; }
+.maplibregl-ctrl.banderas-ctrl { order: 6; }
+.maplibregl-ctrl.raster-ctrl { order: 7; }
+.maplibregl-ctrl:has(> .maplibregl-ctrl-geolocate) { order: 8; }
+.maplibregl-ctrl.dosel-ctrl { order: 9; }
+.maplibregl-ctrl:has(> .maplibregl-ctrl-zoom-in) { order: 10; }
+.maplibregl-ctrl.base-layer-ctrl { order: 11; }
+
 /* ── Control de capas de datos (MapView.jsx: RasterCapaControl) ──────────────
    Solo el BOTÓN. El menú es un IonActionSheet que abre MapPage (§1.5:
    componentes de Ionic siempre que existan).
@@ -1103,25 +1142,10 @@ html.ios .arista-rotulo {
 }
 
 /* ── Controles que llegan DESPUÉS que el resto ───────────────────────────────
-   "Ir a mis parcelas" (cuando llegan tus parcelas), la bombilla de ayuda
-   (GotaAyuda) y "Quitar las banderitas": aparecían de golpe en la columna
-   (reportado). Entran con un pop corto desde su sitio. */
-.parcelas-ctrl,
-.gota-ayuda__ranura,
-.banderas-ctrl {
-    animation: mapa-ctrl-entra 320ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
-}
-
-@keyframes mapa-ctrl-entra {
-    from { opacity: 0; scale: 0.6; }
-    to { opacity: 1; scale: 1; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .parcelas-ctrl,
-    .gota-ayuda__ranura,
-    .banderas-ctrl { animation: none; }
-}
+   La entrada (y la salida) de «Mis parcelas», la bombilla, «Quitar las
+   banderitas»… la da `utils/hubAnimado.js`, igual para todos. Aquí había un
+   pop por CSS que se REINICIABA cada vez que MapLibre volvía a agregar el
+   control (al prestar el mapa al asistente) y se sumaba al de JS. */
 
 /* "Quitar las banderitas": el bote y cuántas hay, en una insignia. */
 .banderas-ctrl button {

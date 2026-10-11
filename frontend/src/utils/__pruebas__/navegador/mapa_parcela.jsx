@@ -47,7 +47,10 @@ const vertices = [aLL(0, 0), aLL(LADO, 0), aLL(LADO, LADO), aLL(0, LADO)];
 const NOMBRES = ['Maíz', 'Frijol', 'Calabaza', 'Maíz'];
 const celdas = Object.fromEntries(celdasMecate(vertices, vertices[0]).map((c, i) => [c.clave, NOMBRES[i % NOMBRES.length]]));
 const color = (n) => ({ 'Maíz': '#c9a227', Frijol: '#7a4e2d', Calabaza: '#d98c2b' })[n] ?? '#8b8f8a';
-const tuberia = [aLL(-10, -10), aLL(0, 0), aLL(40, 0), aLL(40, 40)];
+// Partida como la manda el backend (calculos/trazado.py::partir_red): la
+// tubería del pozo a la orilla y la MANGUERA entre mecates del bloque.
+const tuberia = [aLL(-10, -10), aLL(0, 0)];
+const mangueraRed = [aLL(0, 0), aLL(40, 0), aLL(40, 40)];
 // El RECINTO del equipo, FUERA del contorno de la parcela a propósito: es
 // donde de verdad cae (el hueco de al lado del pozo) y es lo que hace falta
 // para comprobar el claro de árboles del equipo — ver utils/claroEquipo.js.
@@ -59,8 +62,10 @@ const trazado = { type: 'FeatureCollection', features: [
   // Una fila de UN módulo al lado de la de dos: el arreglo real de 5 paneles
   // es 4 + 1, y cada fila crecía por su cuenta (la chica el doble).
   { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-24, -19) }, properties: { tipo: 'estructura', etiqueta: 'Estructura (1 panel)', n: 1, paneles_en_fila: 1, dim_m: [1.134, 2.278, 1.0] } },
-  { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [tuberia] }, properties: { tipo: 'tuberia', longitud_m: 100 } },
-  { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(40, 20) }, properties: { tipo: 'tuberia_ramal', etiqueta: 'Al bloque 1 (zona 2)', longitud_m: 20 } },
+  { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [tuberia] }, properties: { tipo: 'tuberia', longitud_m: 14.1, manguera_m: 80 } },
+  { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: [mangueraRed] }, properties: { tipo: 'manguera_red', etiqueta: 'Manguera entre los mecates', longitud_m: 80 } },
+  { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(-5, -5) }, properties: { tipo: 'tuberia_total', longitud_m: 14.1, manguera_m: 80 } },
+  { type: 'Feature', geometry: { type: 'Point', coordinates: aLL(40, 20) }, properties: { tipo: 'tuberia_ramal', etiqueta: 'Manguera', longitud_m: 40, manguera: true } },
   { type: 'Feature', geometry: { type: 'Polygon', coordinates: [recintoEquipo] }, properties: { tipo: 'zona_equipo' } },
 ] };
 // Las CINTAS: paralelas entre sí y con los arranques ESCALONADOS, que es el
@@ -69,7 +74,7 @@ const trazado = { type: 'FeatureCollection', features: [
 const cintasGrandes = Array.from({ length: Math.floor(LADO / 1.2) }, (_, i) => ({
   type: 'Feature',
   geometry: { type: 'LineString', coordinates: [aLL(2, 1 + i * 1.2), aLL(LADO - 2, 1 + i * 1.2)] },
-  properties: { tipo: 'cinta', metodo: 'goteo', sector: i % 3, cultivo_id: 1, cultivo: 'Maíz', separacion_goteros_m: 0.3 },
+  properties: { tipo: 'cinta', metodo: 'goteo', sector: i % 3 + 1, turnos_total: 3, cultivo_id: 1, cultivo: 'Maíz', separacion_goteros_m: 0.5, origen_separacion_goteros: 'preset', nombre_separacion_goteros: 'Goteros muy separados', separacion_cintas_m: 1.2 },
 }));
 const n13 = Math.floor(LADO / 13);
 const aspersoresGrandes = Array.from({ length: n13 * n13 }, (_, i) => ({
@@ -122,7 +127,7 @@ function Detalle() {
     <AvisosTrabajo />
     <EstadoCargaMapa />
     <MapView
-      center={aLL(Math.min(40, LADO / 2), Math.min(40, LADO / 2))} zoom={Number(q.get('zoom') ?? 19)} pitch={Number(q.get('pitch') ?? 55)} bearing={-20}
+      center={q.get('cx') ? aLL(Number(q.get('cx')), Number(q.get('cy'))) : aLL(Math.min(40, LADO / 2), Math.min(40, LADO / 2))} zoom={Number(q.get('zoom') ?? 19)} pitch={Number(q.get('pitch') ?? 55)} bearing={-20}
       baseLayer={q.get("base") ?? BASE_LAYERS.CIUDAD3D} terrain mostrarDosel interactive controles="basicos"
       dibujo={verticesVista} dibujoCerrado dibujoSoloArea={!DIBUJO}
       enDibujo={DIBUJO} arrastrandoTrazo={arrastrando} mostrarRejillaEnGesto

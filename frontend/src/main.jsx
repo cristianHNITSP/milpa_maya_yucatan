@@ -92,6 +92,7 @@ import { ParticlesProvider } from '@tsparticles/react'
 import { loadSlim } from '@tsparticles/slim'
 import { LLUVIA_HABILITADA } from './utils/lluviaEstilo.js'
 import { GAMA_BAJA } from './utils/movimiento';
+import { sinMenuAlGirar } from './utils/sinMenuAlGirar';
 
 // Lo que los componentes de React Bits animan SOLO con CSS (brillos,
 // entradas de texto, la luz de las tarjetas) no puede preguntar por la gama
@@ -144,6 +145,9 @@ cerrarTecladoConEnter()
 
 // Se van las claves que la aplicación dejó de usar. Ver el módulo.
 limpiarClavesRetiradas();
+
+// Girar la cámara con el botón derecho no abre el menú del navegador.
+sinMenuAlGirar();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

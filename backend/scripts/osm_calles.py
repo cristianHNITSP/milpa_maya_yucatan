@@ -159,6 +159,8 @@ CAPAS = {
         .d2 out body geom;
         way["man_made"="pier"]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
         out body geom;
+        way["highway"="pedestrian"]["bridge"!~"."]({LAT_MIN},{LON_MIN},{LAT_MAX},{LON_MAX});
+        out body geom;
     """,
     # `relation[...]` además de `way[...]`, y no es un detalle: en OSM los
     # humedales y lagunas GRANDES casi siempre se mapean como multipolígono

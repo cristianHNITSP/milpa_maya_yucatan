@@ -33,6 +33,7 @@ import {
     callOutline,
     warningOutline,
     speedometerOutline,
+    handLeftOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
@@ -93,6 +94,9 @@ import { trazadoPrevioDe, trazadoVisible } from '../utils/trazadoVisible';
 import { recargarPrimerosPasos } from '../utils/primerosPasos';
 import IconoCultivo from './IconoCultivo';
 import GlideSelect, { Opcion } from './bits/GlideSelect';
+import { nombreMes, temporadasSiembra, textoFecha } from '../utils/temporadasSiembra';
+import GuiaDetalle from './GuiaDetalle';
+import { guiaDetallePendiente, pedirGuiaDetalle } from '../utils/tutorialGuiado';
 import Pastilla from './bits/Pastilla';
 import Filtrado from './Filtrado';
 import JellyRadio from './bits/JellyRadio';
@@ -561,6 +565,54 @@ function EquiposPorZonas({ resumen, escenario, abierto }) {
  * las dos tenían el mismo defecto: llamar "tubería al pozo" / "tubería a la
  * zona N" a un número que es el tendido completo.
  */
+// "Kc 1.05, un 5 % más que el pasto": el número solo no dice nada.
+const kcComparado = (kc) => {
+    const d = Math.round((Number(kc) - 1) * 100);
+    if (!Number.isFinite(d)) return '';
+    if (d === 0) return ', lo mismo que el pasto';
+    return d > 0 ? `, un ${d} % más agua que el pasto` : `, un ${-d} % menos agua que el pasto`;
+};
+
+// Lo que se eligió al trazar, con su nombre del catálogo y su medida. Mismo
+// orden que `separacion_con_origen` (backend): medida a mano, preset, supuesto.
+const cm = (m) => `${Math.round(Number(m) * 100)} cm`;
+const textoGoteros = (parcela) => {
+    if (Number(parcela?.separacion_goteros_m) > 0) return `un gotero cada ${cm(parcela.separacion_goteros_m)} (medido).`;
+    if (parcela?.gotero_preset) {
+        return `elegiste «${parcela.gotero_preset}»`
+            + (Number(parcela.gotero_preset_m) > 0 ? `, un gotero cada ${cm(parcela.gotero_preset_m)}.` : '.');
+    }
+    return 'sin separación de goteros elegida: se supone uno cada 30 cm, la más común.';
+};
+const textoCintas = (parcela) => {
+    if (Number(parcela?.separacion_cintas_m) > 0) return `Una cinta cada ${cm(parcela.separacion_cintas_m)} (medido).`;
+    if (parcela?.separacion_preset) {
+        return `Entre cintas: «${parcela.separacion_preset}»`
+            + (Number(parcela.separacion_preset_m) > 0 ? `, cada ${cm(parcela.separacion_preset_m)}.` : '.');
+    }
+    // Sin elegir ni medir: la que sugiere cada cultivo de goteo (catálogo),
+    // y si no trae, el respaldo de 75 cm. Dicho por cultivo, no "la que
+    // sugiera": es la que el cálculo va a usar.
+    const cultivos = obtenerCatalogos().cultivos ?? [];
+    const sugeridas = (parcela?.reparto ?? [])
+        .filter((c) => c.metodo_riego === 'goteo')
+        .map((c) => {
+            const m = cultivos.find((x) => x.id === c.cultivo_id)?.separacion_cintas_sugerida_m;
+            return `${c.nombre} cada ${m ? cm(m) : '75 cm'}`;
+        });
+    return sugeridas.length
+        ? `Entre cintas, la que pide cada cultivo: ${sugeridas.join(', ')}.`
+        : 'Entre cintas: 75 cm, la de siempre.';
+};
+
+// La separación entre cintas de un cultivo, con la precedencia del backend
+// (`separacion_con_origen`): la suya medida, la de la parcela, el preset, la
+// que sugiere el cultivo, y 75 cm de respaldo.
+const sepCintasDe = (parcela, c) => Number(c?.separacion_cintas_m)
+    || Number(parcela?.separacion_cintas_m) || Number(parcela?.separacion_preset_m)
+    || Number((obtenerCatalogos().cultivos ?? []).find((x) => x.id === c?.cultivo_id)?.separacion_cintas_sugerida_m)
+    || 0.75;
+
 const troncoDeRed = (red) => {
     const primero = (red?.ramales ?? [])[0];
     return primero && primero.bloque == null
@@ -569,6 +621,17 @@ const troncoDeRed = (red) => {
 };
 
 const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
+    // ── La guía de esta pantalla (components/GuiaDetalle.jsx) ──────────
+    // En qué paso va (null = sin guía). Al ABRIR se retoma la pendiente de
+    // esta parcela (la pidió el asistente o se dejó a medias); al cerrar se
+    // suelta, pero el paso queda guardado para la próxima.
+    const idGuia = Number(String(parcela?.id ?? '').split('-')[1]) || null;
+    const [guiaDetalle, setGuiaDetalle] = useState(null);
+    const [abiertoAntes, setAbiertoAntes] = useState(false);
+    if (isOpen !== abiertoAntes) {
+        setAbiertoAntes(isOpen);
+        setGuiaDetalle(isOpen && idGuia ? guiaDetallePendiente(idGuia) : null);
+    }
     const [presentAlert] = useIonAlert();
     // Una SEGUNDA instancia para la segunda pregunta del documento (después
     // de elegir el escenario): con la misma, mientras la primera se cierra,
@@ -625,6 +688,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // separación/ancho mojado, que sí traen su propio estimado/medido con
     // varias piezas). Vacío = "editar", con valor = "guardar este".
     const [guardandoTuberia, setGuardandoTuberia] = useState(false);
+    // Cuándo siembra (ver PreguntaTemporada.jsx): el catálogo, y si se está
+    // guardando un cambio.
+    const [temporadas, setTemporadas] = useState([]);
+    const [guardandoTemporada, setGuardandoTemporada] = useState(false);
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        let vivo = true;
+        temporadasSiembra().then((t) => { if (vivo) setTemporadas(t); }).catch(() => {});
+        return () => { vivo = false; };
+    }, [isOpen]);
     // Arrastrar el equipo en el mapa para decir dónde está el pozo de
     // verdad — ver MapView.jsx (`moviendoEquipo`/`onMoverEquipo`) y el
     // redondeo a 45° en trazado.py::_direccion_hacia_fuera. Reportado tal
@@ -1482,6 +1555,22 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         preguntarEscenario('Generar mi documento', (escenario) => generarComoInvitadoCon(escenario));
     };
 
+    // Cambia la temporada de siembra. Entra en el cálculo: la propuesta que
+    // había deja de valer (`alGuardarEntrada`), igual que con la tubería.
+    const guardarTemporada = async (valor) => {
+        setGuardandoTemporada(true);
+        try {
+            const idNumerico = Number(parcela.id.split('-')[1]);
+            await actualizarParcelaTrazada(idNumerico, { temporada_siembra_id: valor === '' ? null : Number(valor) });
+            avisoOk('Temporada guardada. Calcula para ver la propuesta con esto.');
+            alGuardarEntrada();
+        } catch (err) {
+            avisoError(err, 'No se pudo guardar la temporada.');
+        } finally {
+            setGuardandoTemporada(false);
+        }
+    };
+
     // Guarda la distancia de tubería medida a mano — o, si se vacía el
     // campo, vuelve a estimarla de la geometría real (o al respaldo fijo
     // si tampoco hay pozo marcado). Mismo endpoint que ya usa
@@ -1705,6 +1794,16 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                 )}
                 fin={(
                     <>
+                        {/* La guía de esta pantalla: empezarla (o repetirla). */}
+                        {idGuia && guiaDetalle == null && (
+                            <Boton
+                                variante="claro"
+                                icono={handLeftOutline}
+                                onClick={() => { pedirGuiaDetalle(idGuia, 0); setGuiaDetalle(0); }}
+                                aria-label="Guíame en esta pantalla"
+                                title="Guíame en esta pantalla"
+                            />
+                        )}
                         {onEditar && (
                             <Boton variante="claro" icono={createOutline} onClick={onEditar} aria-label="Editar la parcela" />
                         )}
@@ -1983,6 +2082,22 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     <SeccionTitulo>
                         <Rotulo>Cultivos</Rotulo>
                     </SeccionTitulo>
+                    {/* El Kc, DICHO: salía "Kc 1.05" sin más, y nadie sabía
+                        qué era ni para qué se usaba (reportado). El texto
+                        largo vive en data/explicaciones.js (`kc`), el mismo
+                        del glosario del tutorial. */}
+                    {(parcela.reparto ?? []).some((c) => kcDeCultivo(c.cultivo_id) != null) && (
+                        <Renglon lines="none">
+                            <Rotulo className="ion-text-wrap">
+                                <Nota>
+                                    <strong>Kc</strong> es cuánta agua gasta cada cultivo comparado con un
+                                    pasto bien regado. Se multiplica por la ET₀ (lo que el clima evapora
+                                    al día): Kc × ET₀ es el agua a reponer, y de ahí sale el tamaño de
+                                    la bomba y de los paneles. <QueEsEsto clave="kc" />
+                                </Nota>
+                            </Rotulo>
+                        </Renglon>
+                    )}
                     {(parcela.reparto?.length ?? 0) > 0 ? (
                         parcela.reparto.map((c) => {
                             // El método de riego NO va aquí — esto es
@@ -2009,10 +2124,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                     <Rotulo>
                                         {c.nombre}
                                         <Nota className="ion-text-wrap" style={{ display: 'block' }}>
-                                            {kc != null && `Kc ${kc}`}
+                                            {kc != null && `Kc ${kc}${kcComparado(kc)}`}
                                             {mecates && (kc != null ? ', ' : '')}
                                             {mecates && `${mecates.cantidad} mecate${mecates.cantidad === 1 ? '' : 's'}`}
                                             {mecates && m2Promedio != null && ` (~${m2Promedio} m² c/u)`}
+                                            {c.metodo_riego === 'goteo' && m2Promedio != null
+                                                && `; unos ${Math.round(m2Promedio / sepCintasDe(parcela, c))} m de cinta por mecate`}
                                         </Nota>
                                         {usaKcPlano && (
                                             <Nota className="ion-text-wrap" color="warning" style={{ display: 'block' }}>
@@ -2221,6 +2338,29 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         )}
                         {guardandoTuberia && <LatticeLoader soloGlifo slot="end" cellSize={4} label="Guardando la tubería" />}
                     </Renglon>
+                    )}
+                    {temporadas.length > 0 && (
+                        <Renglon>
+                            <Rotulo>Cuándo siembras</Rotulo>
+                            {/* «No sé / todo el año» = el peor caso, el de
+                                siempre. Una temporada: el cálculo prueba esa
+                                ventana y usa la peor fecha. */}
+                            <GlideSelect
+                                slot="end"
+                                aria-label="Cuándo siembras"
+                                disabled={guardandoTemporada}
+                                value={parcela.temporada_siembra_id == null ? '' : String(parcela.temporada_siembra_id)}
+                                onIonChange={(e) => {
+                                    const v = e.detail.value;
+                                    if (v === (parcela.temporada_siembra_id == null ? '' : String(parcela.temporada_siembra_id))) return;
+                                    guardarTemporada(v);
+                                }}
+                            >
+                                <Opcion value="">No sé / todo el año</Opcion>
+                                {temporadas.map((t) => <Opcion key={t.id} value={String(t.id)}>{t.nombre}</Opcion>)}
+                            </GlideSelect>
+                            {guardandoTemporada && <LatticeLoader soloGlifo slot="end" cellSize={4} label="Guardando la temporada" />}
+                        </Renglon>
                     )}
                     <Renglon lines="none">
                         <Rotulo>Estado del proyecto</Rotulo>
@@ -2594,10 +2734,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 <Renglon lines="none">
                                     <Rotulo className="ion-text-wrap">
                                         <Nota>
-                                            Tubería de conducción: <strong>{p.longitudConduccionM} m</strong>
+                                            Tubería (del pozo a la orilla): <strong>{p.longitudConduccionM} m</strong>
                                             {p.origenLongitudConduccion === 'marcado' && ', de tu trazo (pozo marcado en el mapa)'}
                                             {p.origenLongitudConduccion === 'medido' && ', medida a mano'}
                                             {p.origenLongitudConduccion === 'respaldo' && ', valor por defecto (marca el pozo en el mapa para uno real)'}
+                                            {p.mangueraRedM > 0 && (
+                                                <>. Llega a la orilla de cada bloque; dentro de los mecates
+                                                    sigue <strong>{Math.round(p.mangueraRedM)} m de manguera</strong> <QueEsEsto clave="manguera" /></>
+                                            )}
                                         </Nota>
                                     </Rotulo>
                                 </Renglon>
@@ -2646,6 +2790,20 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                 cálculo que se ajusta a sí mismo con su
                                 propia incertidumbre deja de ser
                                 auditable. */}
+                            {/* Con qué temporada se calculó. Sin ella, todo el
+                                año (el peor caso); con ella, la peor fecha de
+                                su ventana (`brain`). */}
+                            <Renglon lines="none">
+                                <Rotulo className="ion-text-wrap">
+                                    <Nota>
+                                        {!p.temporadaSiembra
+                                            ? <>Calculado para <strong>todo el año</strong>: supone la planta ya crecida en el mes más seco, lo más seguro. Si solo siembras en una temporada, elígela en «Cuándo siembras» y el sistema puede salir más chico.</>
+                                            : p.temporadaSiembra.aplica
+                                                ? <>Calculado para tu temporada <strong>«{p.temporadaSiembra.nombre}»</strong>: se probaron {p.temporadaSiembra.fechas_probadas} fechas de siembra y se usó la que más agua pide, sembrar el <strong>{textoFecha(p.temporadaSiembra.peor_fecha)}</strong>{p.mesCritico ? <>; su mes más exigente es {nombreMes(p.mesCritico)}</> : null}. Si siembras fuera de esa temporada, el sistema puede quedarse corto.</>
+                                                : <>Elegiste «{p.temporadaSiembra.nombre}», pero tus cultivos no tienen registradas sus etapas de crecimiento, así que se calculó como <strong>todo el año</strong>.</>}
+                                    </Nota>
+                                </Rotulo>
+                            </Renglon>
                             {p.bandaDemanda && (
                                 <Renglon lines="none">
                                     <Rotulo className="ion-text-wrap">
@@ -2673,8 +2831,12 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                             {p.origenFraccionMojada === 'medida' && ', medido en tu parcela'}
                                             {p.origenFraccionMojada === 'estimada'
                                                 && ', estimado de tu tipo de tierra (medirlo da un número mejor)'}
-                                            . Ahorra agua mientras la planta es chica; ya crecida,
-                                            bebe igual aunque el pasillo entre mangueras esté seco
+                                            {p.temporadaSiembra?.aplica
+                                                ? '. Ahorra agua mientras la planta es chica; ya crecida, bebe igual aunque el pasillo entre mangueras esté seco'
+                                                // Sin temporada no hay planta chica: el
+                                                // cálculo la supone crecida todo el año
+                                                // (FAO-56 solo corrige la etapa inicial).
+                                                : '. Sin saber cuándo siembras no cambia el agua: se calcula con la planta ya crecida, que bebe igual aunque el pasillo esté seco'}
                                         </Nota>
                                     </Rotulo>
                                 </Renglon>
@@ -2910,6 +3072,19 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                                                 sinDato="Sin pozos con medición cerca"
                                             />
                                         </RejillaKpi>
+                                    {/* Lo que contestó al trazar, a la vista: "no dice
+                                        mira, seleccionaste esto" (reportado). */}
+                                    {metodosEnUso.has('goteo') && (
+                                        <Renglon lines="none">
+                                            <IonIcon slot="start" icon={waterOutline} color="primary" />
+                                            <Rotulo className="ion-text-wrap">
+                                                <Nota>
+                                                    Goteo: {textoGoteros(parcela)} <QueEsEsto clave="separacion_goteros" />
+                                                    {' '}{textoCintas(parcela)} <QueEsEsto clave="separacion_cintas" />
+                                                </Nota>
+                                            </Rotulo>
+                                        </Renglon>
+                                    )}
                                     <Renglon lines="none">
                                         <IonIcon slot="start" icon={informationCircleOutline} color="medium" />
                                         <Rotulo className="ion-text-wrap">
@@ -3031,6 +3206,31 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             <SeccionTitulo>
                                 <Rotulo>Cuánto hace falta de cada cosa</Rotulo>
                             </SeccionTitulo>
+                            {/* Los tres "tubos" por separado, de un vistazo:
+                                se compran aparte y se confundían (reportado:
+                                "quiero los totales por separado"). */}
+                            {(() => {
+                                const m = (clave) => p.materiales.find((x) => x.clave === clave)?.metros;
+                                const n = (v) => Math.round(v).toLocaleString('es-MX');
+                                const partes = [
+                                    m('conduccion') && <><strong>{n(m('conduccion'))} m de tubería</strong> (del pozo a la orilla)</>,
+                                    m('laterales') && <><strong>{n(m('laterales'))} m de manguera</strong> (entre los mecates)</>,
+                                    m('goteo') && <><strong>{n(m('goteo'))} m de cinta</strong> (con los goteros)</>,
+                                ].filter(Boolean);
+                                if (partes.length < 2) return null;
+                                return (
+                                    <Renglon lines="full">
+                                        <Rotulo className="ion-text-wrap">
+                                            <Nota>
+                                                En total:{' '}
+                                                {partes.map((x, i) => (
+                                                    <span key={i}>{i ? (i === partes.length - 1 ? ' y ' : ', ') : ''}{x}</span>
+                                                ))}. Cada uno se compra aparte.
+                                            </Nota>
+                                        </Rotulo>
+                                    </Renglon>
+                                );
+                            })()}
                             {p.materiales.map((m, i) => (
                                 <Renglon key={m.clave}
                                          lines={i === p.materiales.length - 1 ? 'none' : 'full'}>
@@ -3359,6 +3559,10 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         )}
 
                 </IonFooter>
+            )}
+            {/* La guía de esta pantalla, encima de todo (driver.js). */}
+            {isOpen && guiaDetalle != null && idGuia && (
+                <GuiaDetalle parcelaId={idGuia} pasoInicial={guiaDetalle} onTerminar={() => setGuiaDetalle(null)} />
             )}
         </IonModal>
     );

@@ -233,3 +233,55 @@ def test_enlace_que_nace_sobre_otro_puente_arranca_a_su_cota():
     assert eje[0][3] in ("1", "2")
     # Y baja a tierra por su otro extremo.
     assert float(eje[-1][2]) == pytest.approx(0, abs=0.05)
+
+
+def test_muelles_salen_a_escala_como_area_o_linea_con_ancho():
+    """Los `man_made=pier` se descargaban y se tiraban: el muelle largo de
+    Progreso (un ÁREA en OSM) y los dedos de la marina no salían en 3D."""
+    from puentes3d import muelles
+    from shapely.geometry import shape
+    from shapely.ops import transform
+    from puentes3d import _A_UTM
+
+    # Un área de ~10 x 300 m mar adentro y una línea de 50 m sin `width`.
+    lon, lat = -89.666, 21.288
+    area = [(lon, lat), (lon + 0.0001, lat), (lon + 0.0001, lat + 0.0027), (lon, lat + 0.0027), (lon, lat)]
+    linea = [(lon + 0.01, lat), (lon + 0.01, lat + 0.00045)]
+    els = [
+        {"type": "way", "id": 1, "tags": {"man_made": "pier", "area": "yes"},
+         "geometry": [{"lon": x, "lat": y} for x, y in area]},
+        {"type": "way", "id": 2, "tags": {"man_made": "pier", "surface": "wood"},
+         "geometry": [{"lon": x, "lat": y} for x, y in linea]},
+        {"type": "way", "id": 3, "tags": {"highway": "footway"},
+         "geometry": [{"lon": x, "lat": y} for x, y in linea]},
+    ]
+    salida = {f["properties"]["id"]: f for f in muelles(els)}
+    assert set(salida) == {1, 2}, "solo los muelles"
+    a = transform(_A_UTM.transform, shape(salida[1]["geometry"]))
+    assert 2500 < a.area < 3500, a.area           # ~10 x 300 m, su forma real
+    assert salida[1]["properties"]["cota_m"] == 2.0  # largo: más alto, por el oleaje
+    b = transform(_A_UTM.transform, shape(salida[2]["geometry"]))
+    assert 110 < b.area < 140, b.area             # 50 m x 2.5 m por omisión
+    assert salida[2]["properties"]["material"] == "madera"
+    assert salida[2]["properties"]["base_m"] < salida[2]["properties"]["cota_m"]
+
+
+def test_peatonales_y_correccion_de_ancho_de_osm():
+    """Malecones, andadores y plazas no salían en Ciudad 3D; el Andador
+    Turístico de Progreso salía con 2 m (OSM no trae su ancho)."""
+    from puentes3d import CORRECCIONES_OSM, peatonales
+    lon, lat = -89.66, 21.285
+    plaza = [(lon, lat), (lon + 0.0002, lat), (lon + 0.0002, lat + 0.0002), (lon, lat + 0.0002), (lon, lat)]
+    els = [
+        {"type": "way", "id": 10, "tags": {"highway": "pedestrian", "area": "yes"},
+         "geometry": [{"lon": x, "lat": y} for x, y in plaza]},
+        {"type": "way", "id": 11, "tags": {"highway": "pedestrian", "name": "Malecón"},
+         "geometry": [{"lon": lon, "lat": lat}, {"lon": lon + 0.001, "lat": lat}]},
+        {"type": "way", "id": 12, "tags": {"highway": "pedestrian", "bridge": "yes"},
+         "geometry": [{"lon": lon, "lat": lat}, {"lon": lon + 0.001, "lat": lat}]},
+    ]
+    salida = {f["properties"]["id"]: f["properties"] for f in peatonales(els)}
+    assert salida[10]["tipo"] == "plaza" and salida[11]["tipo"] == "peatonal"
+    assert salida[11]["ancho"] == 4.0
+    assert 12 not in salida, "un puente peatonal es estructura, no suelo"
+    assert CORRECCIONES_OSM[1331678692]["width"] == "8"

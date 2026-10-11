@@ -351,14 +351,14 @@ export class CapaRiego3D {
         let tramos = 0;
         // Orden de dibujo: cintas debajo, tubería, cables encima; en cada una,
         // rayos X, halo y trazo.
-        ['cinta', 'tuberia', 'tuberiaSupuesta', 'cable'].forEach((clave, capa) => {
+        ['cinta', 'manguera', 'tuberia', 'tuberiaSupuesta', 'cable'].forEach((clave, capa) => {
             if (!lineas[clave].length) return;
             const e = ESTILOS_RIEGO[clave];
             const geo = geometriaLineas(lineas[clave], e.altura, local);
             tramos += geo.index.count / 6;
             const pasadas = [
                 [e.color, e.ancho, 0.38, e.guion, true],
-                [HALO_RIEGO, e.halo, 0.85, [0, 0], false],
+                [e.filo ?? HALO_RIEGO, e.halo, 0.85, [0, 0], false],
                 [e.color, e.ancho, 1, e.guion, false],
             ];
             pasadas.forEach(([color, ancho, opacidad, guion, rayosX], k) => {
@@ -523,7 +523,7 @@ export class CapaRiego3D {
         // (interpolación 14 → 19) y las cintas solo desde z18.
         const escalaZoom = Math.max(0.4, Math.min(1, 0.4 + ((zoom - 14) / 5) * 0.6));
         const vis = this._visibles;
-        const claveVisible = { cinta: 'cinta', tuberia: 'tuberia', tuberiaSupuesta: 'tuberia', cable: 'cable' };
+        const claveVisible = { cinta: 'cinta', tuberia: 'tuberia', tuberiaSupuesta: 'tuberia', manguera: 'tuberia', cable: 'cable' };
         for (const m of this._mallas) {
             m.visible = (m.userData.clave !== 'cinta' || zoom >= 18)
                 && vis[claveVisible[m.userData.clave]] !== false;

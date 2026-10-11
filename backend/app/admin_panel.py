@@ -822,6 +822,15 @@ class TexturaSueloAdminView(_PresetAdminView):
                    "como_se_reconoce", "ancho_mojado_m", "fuente", "activo"]
 
 
+class TemporadaSiembraAdminView(_PresetAdminView):
+    """Cuándo se siembra: ventanas de fechas. El cálculo prueba cada fecha
+    de la ventana y dimensiona con la peor. `fin` antes que `inicio` en el
+    calendario = la ventana cruza el año.
+    """
+    column_list = ["orden", "clave", "nombre", "como_se_reconoce", "inicio_mes",
+                   "inicio_dia", "fin_mes", "fin_dia", "fuente", "activo"]
+
+
 class AccesoriosPresetAdminView(_PresetAdminView):
     """Qué lleva la tubería entre el pozo y la parcela.
 
@@ -967,7 +976,7 @@ def init_admin_panel(app):
     )
     from app.parcelas.models import (
         AccesoriosPreset, Cultivo, MetodoRiego, Parcela, ParcelaCultivo,
-        SeparacionCintaPreset, TexturaSuelo)
+        SeparacionCintaPreset, TemporadaSiembra, TexturaSuelo)
     from app.reportes.models import Reporte
 
     admin = Admin(
@@ -1005,6 +1014,8 @@ def init_admin_panel(app):
         name="Separaciones de cinta", category="Agronomía"))
     admin.add_view(TexturaSueloAdminView(
         TexturaSuelo, db.session, name="Texturas de suelo", category="Agronomía"))
+    admin.add_view(TemporadaSiembraAdminView(
+        TemporadaSiembra, db.session, name="Temporadas de siembra", category="Agronomía"))
     admin.add_view(AccesoriosPresetAdminView(
         AccesoriosPreset, db.session,
         name="Accesorios de la conducción", category="Agronomía"))

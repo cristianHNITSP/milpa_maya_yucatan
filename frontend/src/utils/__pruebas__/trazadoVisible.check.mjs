@@ -6,7 +6,7 @@
 // Aquí SÍ se importa el módulo real (no una réplica como en
 // `asignarZonas.check.mjs`): `trazadoVisible.js` no importa nada, así que
 // el resolutor de Node lo carga sin ayuda.
-import { trazadoVisible } from '../trazadoVisible.js';
+import { trazadoVisible, trazadoPrevioDe } from '../trazadoVisible.js';
 
 let fallas = 0;
 const ok = (cond, msg) => {
@@ -46,6 +46,25 @@ ok(trazadoVisible({ ...T, variasZonas: false, faltaCalcular: false, crudo: null 
 ok(trazadoVisible({
     ...T, variasZonas: false, faltaCalcular: false, crudo: null, guardado: null,
 }) === 'PREVIO', 'una zona con propuesta pero sin trazado guardado: la previa');
+
+// ── 4. La previa separa tubería y manguera ──────────────────────────────
+{
+    const red = {
+        tramos: [[[0, 0], [0, 1]], [[0, 1], [1, 1]], [[1, 1], [1, 2]]],
+        ramales: [{ bloque: null, longitud_m: 10 }, { bloque: 1, longitud_m: 20, manguera: true },
+                  { bloque: 2, longitud_m: 5 }],
+        longitud_m: 35,
+    };
+    const rasgos = trazadoPrevioDe([0, 0], red, []).equipo.features;
+    const de = (t) => rasgos.filter((f) => f.properties.tipo === t);
+    ok(de('tuberia')[0].geometry.coordinates.length === 2 && de('tuberia')[0].properties.longitud_m === 15,
+        'la tubería: lo que NO es manguera (15 m)');
+    ok(de('manguera_red')[0].properties.longitud_m === 20, 'la manguera aparte (20 m)');
+    ok(de('tuberia_ramal').map((f) => f.properties.etiqueta).join('|') === 'Tubería desde el pozo|Manguera|Tubería al bloque 2',
+        'rótulos: qué ES cada tramo');
+    const vieja = trazadoPrevioDe([0, 0], { ...red, ramales: red.ramales.map(({ manguera, ...r }) => r) }, []).equipo.features;
+    ok(!vieja.some((f) => f.properties.tipo === 'manguera_red'), 'red sin marca (vieja): toda tubería');
+}
 
 console.log(fallas === 0 ? '\nTodo OK (0 fallas)' : `\n${fallas} falla(s)`);
 process.exit(fallas === 0 ? 0 : 1);

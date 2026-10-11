@@ -8,10 +8,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGroup, animate, motion, useMotionValue } from 'motion/react';
 import { IonIcon } from '@ionic/react';
-import { alertCircleOutline, bulbOutline, checkmarkCircle, closeOutline } from 'ionicons/icons';
+import { bulbOutline, closeOutline, volumeHighOutline, volumeMuteOutline } from 'ionicons/icons';
 import { animacionesActivas } from '../utils/movimiento';
 import Carousel from './bits/Carousel';
+import Mascota from './Mascota';
+import { animoDe } from '../utils/mascota';
 import { abrirTarjetaHud } from '../utils/tarjetasHud';
+import { alCambiarVoz, callarSi, fijarVoz, narrar, vozActiva } from '../utils/vozHojita';
+import { useTutorialActivo } from '../utils/tutorialGuiado';
 import './GotaAyuda.css';
 
 // ── La gota: la bombilla del hub que se ESTIRA en la tarjeta ────────────────
@@ -25,6 +29,10 @@ import './GotaAyuda.css';
 // Se monta en una ranura propia de la columna de MapLibre (que es DOM, no
 // React): un portal. La ranura conserva el hueco mientras la gota está
 // arriba, así la columna no salta.
+// Cuánto espera, recién montada, antes de abrir su aviso (lo que tarda en
+// irse lo que había en su sitio: «Marcar parcela» sale en ~0.3 s).
+const RETRASO_ENTRADA_MS = 380;
+
 // Lo que el anillo de resaltado se abre por fuera del botón.
 const HOLGURA_HALO = 12;
 
@@ -59,6 +67,8 @@ export default function GotaAyuda({
     // `inicioCarrusel` y resalta el botón del que está a la vista.
     carrusel = null,
     inicioCarrusel = 0,
+    // Retomar el tutorial guiado (la mano) aunque se haya saltado.
+    onGuia = null,
 }) {
     const [ranura] = useState(() => {
         const div = document.createElement('div');
@@ -75,8 +85,26 @@ export default function GotaAyuda({
     // abierto otra vez). `aMano`: abierta desde la bombilla.
     const [cerradaPara, setCerradaPara] = useState(null);
     const [aMano, setAMano] = useState(false);
-    const conAviso = Boolean(modo) && cerradaPara !== clave;
-    const abierta = conAviso || aMano;
+    // Con el tutorial guiado en curso, ni tarjeta ni bombilla: habla él. Y al
+    // terminar, lo que tocaba decir ya lo dijo él: ese aviso no se abre
+    // encima (se encimaban; reportado).
+    const enTutorial = useTutorialActivo();
+    const [tutorialAntes, setTutorialAntes] = useState(enTutorial);
+    if (tutorialAntes !== enTutorial) {
+        setTutorialAntes(enTutorial);
+        if (!enTutorial) setCerradaPara(clave);
+    }
+    // Recién montada, un momento CERRADA (la bombilla en la columna) y luego
+    // se abre: así el aviso sale como gota desde la bombilla, cuando «Marcar
+    // parcela» ya se fue, en vez de aparecer de golpe en su sitio (reportado).
+    const [lista, setLista] = useState(!animacionesActivas());
+    useEffect(() => {
+        if (lista) return undefined;
+        const t = setTimeout(() => setLista(true), RETRASO_ENTRADA_MS);
+        return () => clearTimeout(t);
+    }, [lista]);
+    const conAviso = lista && Boolean(modo) && cerradaPara !== clave;
+    const abierta = !enTutorial && (conAviso || aMano);
     const cerrar = () => { setCerradaPara(clave); setAMano(false); };
     const ver = conAviso ? modo : 'consejo';
     // Cuál consejo del carrusel está a la vista (por aviso: uno nuevo empieza
@@ -84,6 +112,12 @@ export default function GotaAyuda({
     const [vistoDe, setVistoDe] = useState({ clave, i: inicioCarrusel });
     const visto = vistoDe.clave === clave ? vistoDe.i : inicioCarrusel;
     const brillaAhora = carrusel ? carrusel[visto % carrusel.length]?.brilla ?? null : brilla;
+    // Lo que dice la tarjeta AHORA (el consejo del carrusel que se ve), para
+    // la voz de Hojita.
+    const decirConsejo = `${conAviso ? titulo : tituloConsejo}. ${carrusel
+        ? carrusel[visto % carrusel.length]?.texto ?? '' : (conAviso ? texto : consejo) ?? ''}`;
+    const [conVoz, setConVoz] = useState(vozActiva);
+    useEffect(() => alCambiarVoz(setConVoz), []);
     // El control del que habla el consejo, RESALTADO con el mismo anillo que
     // "llama" en el asistente (se abre hacia fuera y se apaga; pedido: "me
     // gusta más la de la paleta"). Es un elemento PROPIO encima del botón
@@ -109,7 +143,13 @@ export default function GotaAyuda({
         let raf = 0;
         const seguir = () => {
             const r = el.getBoundingClientRect();
-            const visible = r.width > 0 && (el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true);
+            // Tapado por una hoja o ventana (p. ej. «Tamaño»): el anillo vive
+            // en el body, ENCIMA de toda la app, y se dibujaba sobre la hoja
+            // (reportado: "la animación se come mi modal"). Lo que está
+            // encima en su centro tiene que ser él (o lo que lo contiene).
+            const arriba = r.width > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+            const tapado = !arriba || (!el.contains(arriba) && !arriba.contains(el));
+            const visible = r.width > 0 && !tapado && (el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true);
             halo.style.display = visible ? '' : 'none';
             if (visible) {
                 halo.style.transform = `translate3d(${Math.round(r.left - HOLGURA_HALO)}px, ${Math.round(r.top - HOLGURA_HALO)}px, 0)`;
@@ -135,6 +175,14 @@ export default function GotaAyuda({
     // (la esquina de abajo a la izquierda) y vuelven a su sitio exacto al
     // cerrarse; si hay espacio, no se mueve nada (pedido tal cual).
     const tarjetaRef = useRef(null);
+    // Hojita lo dice en voz alta (si su voz está prendida) al abrirse y al
+    // pasar de consejo; al cerrarse, se calla (solo si era ella la que hablaba).
+    useEffect(() => {
+        const el = tarjetaRef.current;
+        if (!abierta || !el) return undefined;
+        narrar(decirConsejo, el);
+        return () => callarSi(el);
+    }, [abierta, decirConsejo]);
     useLayoutEffect(() => {
         const cont = mapa?.getContainer();
         const el = tarjetaRef.current;
@@ -216,7 +264,7 @@ export default function GotaAyuda({
     return (
         <LayoutGroup id="gota-ayuda">
             {createPortal(
-                !abierta && (
+                !abierta && !enTutorial && (
                     <motion.button
                         type="button"
                         layoutId="gota-ayuda"
@@ -279,9 +327,8 @@ export default function GotaAyuda({
                             animate={{ opacity: 1 }}
                             transition={{ delay: animar ? 0.18 : 0, duration: 0.2 }}
                         >
-                            <span className={`gota-ayuda__icono gota-ayuda__icono--${ver}`} aria-hidden="true">
-                                <IonIcon icon={ver === 'listo' ? checkmarkCircle : ver === 'trabado' ? alertCircleOutline : bulbOutline} />
-                            </span>
+                            {/* La mascota, con la cara del momento. */}
+                            <Mascota animo={animoDe(ver)} tam={38} className="gota-ayuda__mascota" />
                             <div
                                 className="gota-ayuda__textos"
                             >
@@ -301,7 +348,24 @@ export default function GotaAyuda({
                                 ) : (
                                     <p className="gota-ayuda__texto">{conAviso ? texto : consejo}</p>
                                 )}
+                                {onGuia && (
+                                    <button type="button" className="gota-ayuda__guia" onClick={() => { cerrar(); onGuia(); }}>
+                                        Guíame paso a paso
+                                    </button>
+                                )}
                             </div>
+                            {/* La voz de Hojita, a la vista: apagarla aquí la apaga
+                                en todas las guías (utils/vozHojita.js). */}
+                            <button
+                                type="button"
+                                className="gota-ayuda__voz"
+                                aria-pressed={conVoz}
+                                aria-label={conVoz ? 'Silenciar la voz de Hojita' : 'Escuchar a Hojita'}
+                                title={conVoz ? 'Silenciar la voz de Hojita' : 'Escuchar a Hojita'}
+                                onClick={() => fijarVoz(!conVoz, decirConsejo, tarjetaRef.current)}
+                            >
+                                <IonIcon icon={conVoz ? volumeHighOutline : volumeMuteOutline} aria-hidden="true" />
+                            </button>
                             <button
                                 type="button"
                                 className="gota-ayuda__cerrar"

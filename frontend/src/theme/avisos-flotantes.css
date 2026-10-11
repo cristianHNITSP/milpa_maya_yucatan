@@ -66,6 +66,7 @@
 
 /* El chip del tipo: el mismo de los renglones y el globo de las piezas. */
 .aviso-flotante__icono {
+    position: relative;
     transition: transform 0.28s cubic-bezier(0.3, 1.6, 0.5, 1);
     display: grid;
     place-items: center;
@@ -175,4 +176,20 @@
 @media (prefers-reduced-motion: reduce) {
     .aviso-flotante__tiempo { animation: none; opacity: 0; }
     .aviso-flotante__icono { transition: none; }
+}
+
+/* La marca del estado, chiquita, en la esquina de la mascota. */
+.aviso-flotante__marca {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    display: grid;
+    place-items: center;
+    inline-size: 18px;
+    block-size: 18px;
+    border-radius: 50%;
+    background: var(--surface-raised);
+    box-shadow: 0 0 0 1.5px var(--aviso-fondo-icono);
+    color: var(--aviso-tono);
+    font-size: 0.75rem;
 }

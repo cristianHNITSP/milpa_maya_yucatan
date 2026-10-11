@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import text  # noqa: E402
 
 from app import create_app, db  # noqa: E402
-from app.gis.denue import _grupo_icono  # noqa: E402
+from app.gis.denue import _grupo_icono, aplicar_correcciones  # noqa: E402
 
 CLAVE_ENTIDAD = "31"  # Yucatán
 URL = f"https://www.inegi.org.mx/contenidos/masiva/denue/denue_{CLAVE_ENTIDAD}_csv.zip"
@@ -132,6 +132,9 @@ def cargar(ruta_csv: Path) -> tuple[int, int]:
 
         if lote:
             insertados += _volcar(lote)
+        # Los negocios que el DENUE ubica mal (app/gis/denue.py::
+        # CORRECCIONES_DENUE): tras cada carga, o la mensual las borraría.
+        aplicar_correcciones(lambda sql, p: db.session.execute(text(sql), p))
         db.session.commit()
         return insertados, descartados
 

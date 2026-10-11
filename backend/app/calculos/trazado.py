@@ -551,6 +551,10 @@ def trazado_riego(parcela, reparto, metodo_clave: str, distribucion: dict | None
                 "separacion_cintas_m": round(float(sep), 3),
                 "separacion_goteros_m": round(float(sep_goteros), 3) if sep_goteros else None,
                 "origen_separacion_goteros": origen_goteros,
+                # QUÉ eligió, con el nombre del catálogo: el globo del mapa
+                # lo dice ("lo elegiste: Goteros muy separados").
+                "nombre_separacion_goteros": (getattr(getattr(parcela, "gotero_preset", None), "nombre", None)
+                                              if origen_goteros == "preset" else None),
                 "ancho_mojado_m": round(float(ancho_mojado), 3) if ancho_mojado else None,
             }
             for linea in _lineas_de_cinta(superficie, float(sep), lat, angulo):
@@ -1496,6 +1500,89 @@ def ruta_de_conduccion(parcela, desde=None, celdas_incluidas: set[str] | None = 
             "bloques": len(bloques)}
 
 
+def partir_red(parcela, red: dict | None, zona_numero: int | None = None,
+               sin_tuberia: set[str] | None = None) -> dict | None:
+    """Qué parte de la red es TUBERÍA y qué parte es MANGUERA.
+
+    La red (`ruta_de_conduccion` o su gemelo del frontend) se cuelga de CADA
+    mecate sembrado, a propósito: llegar a la orilla de un bloque no riega
+    sus mecates. Pero no todo ese metraje es lo mismo en el campo:
+
+      · TUBERÍA (PVC, enterrada): del pozo hasta la orilla de cada bloque
+        sembrado, cruzando tierra sin sembrar.
+      · MANGUERA: lo que corre entre mecates del MISMO bloque, por sus
+        orillas, repartiendo el agua a las cintas o a los aspersores.
+
+    Se cotizaba todo como tubería de conducción. Reportado: "dentro de los
+    mecates es zona de manguera y no tubería"; en "flambo" (29267) eran
+    50 de los 99.5 m de su red.
+
+    Un ramal es manguera si TODO él corre sobre la siembra de esta zona
+    (sus orillas incluidas, con 30 cm de holgura). El que cruza tierra sin
+    sembrar —el tronco desde el pozo, el que salta de un bloque a otro— es
+    tubería entero: lleva el agua de los bloques que alimenta. Se mide sobre
+    la geometría, así que vale igual para la red guardada desde la interfaz.
+
+    Devuelve `{tuberia_m, manguera_m, tramos_tuberia, tramos_manguera}`, o
+    None sin red.
+    """
+    tramos = (red or {}).get("tramos") or []
+    if not tramos:
+        return None
+    from shapely import wkb
+    from shapely.prepared import prep
+    from sqlalchemy import text
+
+    fila = db.session.execute(text("""
+        SELECT ST_AsBinary(ST_Buffer(ST_Union(geom::geometry)::geography, 0.3)::geometry)
+          FROM parcelas.parcela_celda
+         WHERE parcela_id = :p AND cultivo_id IS NOT NULL
+           AND (:z IS NULL OR zona_numero = :z)
+           AND NOT (clave_celda = ANY(:fuera))
+    """), {"p": parcela.id, "z": zona_numero, "fuera": sorted(sin_tuberia or ())}).first()
+    siembra = prep(wkb.loads(bytes(fila[0]))) if fila and fila[0] else None
+
+    ramales = (red or {}).get("ramales") or []
+    lat0 = tramos[0][0][1]
+    m_lat, m_lng = metros_por_grado(lat0)
+    salida = {"tuberia_m": 0.0, "manguera_m": 0.0, "tramos_tuberia": [], "tramos_manguera": []}
+    for i, tramo in enumerate(tramos):
+        if len(tramo) < 2:
+            continue
+        ramal = ramales[i] if len(ramales) == len(tramos) else {}
+        # El ramal rotulado ya redondeado, para que tubería + manguera sumen
+        # el total del mapa (que es la suma de esos mismos redondeos).
+        largo = ramal.get("longitud_m")
+        if largo is None:
+            largo = sum(math.hypot((b[0] - a[0]) * m_lng, (b[1] - a[1]) * m_lat)
+                        for a, b in zip(tramo, tramo[1:]))
+        del_pozo = i == 0 and ramal.get("bloque", 0) is None
+        dentro = (siembra is not None and not del_pozo
+                  and siembra.covers(LineString([p[:2] for p in tramo])))
+        clave = "manguera" if dentro else "tuberia"
+        salida[f"{clave}_m"] += float(largo)
+        salida[f"tramos_{clave}"].append(tramo)
+    salida["tuberia_m"] = round(salida["tuberia_m"], 2)
+    salida["manguera_m"] = round(salida["manguera_m"], 2)
+    return salida
+
+
+def marcar_manguera(parcela, red: dict | None, zona_numero: int | None = None) -> dict | None:
+    """La red con cada ramal marcado `manguera: true/false`, para guardarla.
+
+    El cálculo parte la red en vivo (`partir_red`); esto es para la PREVIA,
+    que se dibuja en el navegador sin calcular nada (utils/trazadoVisible.js)
+    y rotulaba "Al bloque 1" sobre tramos que son manguera (reportado).
+    """
+    if not red or not red.get("ramales") or len(red["ramales"]) != len(red.get("tramos") or ()):
+        return red
+    partes = partir_red(parcela, red, zona_numero, set(red.get("sin_tuberia") or ())) or {}
+    manguera = {id(t) for t in partes.get("tramos_manguera") or ()}
+    for ramal, tramo in zip(red["ramales"], red["tramos"]):
+        ramal["manguera"] = id(tramo) in manguera
+    return red
+
+
 def asignar_zonas(parcela) -> dict[str, int]:
     """A qué zona pertenece cada mecate, por cercanía SOBRE LA RETÍCULA (no
     en línea recta) al pozo de cada zona — así la asignación coincide con
@@ -2284,27 +2371,51 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
     # motor cobra el guardado (`_longitud_conduccion_real`): el mapa
     # rotularía un metraje y la bomba se elegiría con otro. Sin red
     # guardada —una parcela vieja, o un pozo puesto por API— se calcula.
-    guardada = parcela.red_conduccion if isinstance(parcela.red_conduccion, dict) else None
+    #
+    # La de ESTA zona: con dos pozos, la zona 2 dibujaba la red de la zona 1
+    # (la de `parcela`) mientras su cálculo cobraba la suya —en "flambo"
+    # (29267), 99.5 m dibujados contra 57.1 m cobrados, y ninguna tubería
+    # llegando a sus mecates—.
+    propia = zona.red_conduccion if zona is not None else parcela.red_conduccion
+    guardada = propia if isinstance(propia, dict) else None
     if guardada and guardada.get("tramos"):
         ruta = guardada
-    elif origen_punto == "supuesto":
-        # Sin pozo marcado: se traza desde la esquina propuesta, con el
-        # mismo algoritmo. Es un EJEMPLO —lo dice cada rasgo con
-        # `supuesto`— pero está bien calculado, no dibujado a ojo.
-        ruta = ruta_de_conduccion(parcela, desde=(lng0, lat0))
     else:
-        ruta = ruta_de_conduccion(parcela)
+        # Sin red guardada se calcula, desde el pozo de ESTA zona y solo a
+        # sus mecates. Sin pozo marcado, desde la esquina propuesta: es un
+        # EJEMPLO —lo dice cada rasgo con `supuesto`— pero está bien
+        # calculado, no dibujado a ojo.
+        ruta = ruta_de_conduccion(
+            parcela, desde=(lng0, lat0),
+            celdas_incluidas=_claves_de_zona(parcela, zona.numero) if zona is not None else None)
     if ruta and ruta.get("tramos"):
+        # Tubería y MANGUERA por separado (ver `partir_red`): lo que corre
+        # entre mecates del mismo bloque es manguera y se cotiza con los
+        # laterales, así que se dibuja y se rotula como tal.
+        partes = partir_red(
+            parcela, ruta, getattr(zona, "numero", None),
+            zona.celdas_sin_tuberia() if zona is not None else set(ruta.get("sin_tuberia") or ())) or {}
+        tramos_tuberia = partes.get("tramos_tuberia") or ruta["tramos"]
+        tuberia_m = partes.get("tuberia_m") if partes.get("tramos_tuberia") else ruta.get("longitud_m")
+        if partes.get("tramos_manguera"):
+            features.append({
+                "type": "Feature",
+                "geometry": {"type": "MultiLineString", "coordinates": partes["tramos_manguera"]},
+                "properties": {"tipo": "manguera_red",
+                               "etiqueta": "Manguera entre los mecates",
+                               "longitud_m": partes.get("manguera_m")},
+            })
         # UN solo `Feature` multilínea y no uno por ramal: es una sola
         # instalación, y así el rótulo del metraje sale una vez —con el
         # total— en vez de repetirse por cada rama y sumar visualmente algo
         # que ya está sumado.
         features.append({
             "type": "Feature",
-            "geometry": {"type": "MultiLineString", "coordinates": ruta["tramos"]},
+            "geometry": {"type": "MultiLineString", "coordinates": tramos_tuberia},
             "properties": {"tipo": "tuberia",
                            "etiqueta": "Tubería de la bomba a la siembra",
-                           "longitud_m": ruta.get("longitud_m"),
+                           "longitud_m": tuberia_m,
+                           "manguera_m": partes.get("manguera_m"),
                            # Cuántos bloques de siembra alcanza: con la
                            # milpa repartida en varios cuadros separados, la
                            # red se ramifica, y decirlo evita que el metraje
@@ -2323,7 +2434,8 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
             "geometry": {"type": "Point", "coordinates": medio},
             "properties": {"tipo": "tuberia_total",
                            "etiqueta": "Tubería en total",
-                           "longitud_m": ruta.get("longitud_m")},
+                           "longitud_m": tuberia_m,
+                           "manguera_m": partes.get("manguera_m")},
         })
 
         # ── Y cuánto mide CADA RAMAL, sobre su propio tramo ──────────────
@@ -2338,10 +2450,12 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
         # línea: con una multilínea, MapLibre repite el MISMO rótulo en
         # cada parte, así que el largo de un ramal aparecería encima de
         # todos los demás.
+        es_manguera = {id(t) for t in partes.get("tramos_manguera") or ()}
         for i, ramal in enumerate(ruta.get("ramales") or []):
             tramo = ruta["tramos"][i] if i < len(ruta["tramos"]) else None
             if not tramo or ramal.get("longitud_m") is None:
                 continue
+            manguera = id(tramo) in es_manguera
             features.append({
                 "type": "Feature",
                 "geometry": {"type": "Point", "coordinates": tramo[len(tramo) // 2]},
@@ -2350,8 +2464,13 @@ def sprites_equipo(parcela, propuesta: dict, num_paneles: int | None,
                     # De dónde a dónde va este trozo, en los términos del
                     # campo: el primero trae el agua del pozo y los demás
                     # alimentan un bloque.
-                    "etiqueta": ("Desde el pozo" if ramal.get("bloque") is None
-                                 else f"Al bloque {ramal['bloque']}"),
+                    # Qué ES el tramo, no solo adónde va: "Al bloque 1"
+                    # sobre un tramo de manguera se leía como tubería
+                    # (reportado). Tubería y manguera se compran aparte.
+                    "etiqueta": ("Tubería desde el pozo" if ramal.get("bloque") is None
+                                 else "Manguera" if manguera
+                                 else f"Tubería al bloque {ramal['bloque']}"),
+                    "manguera": manguera,
                     "longitud_m": ramal["longitud_m"],
                 },
             })

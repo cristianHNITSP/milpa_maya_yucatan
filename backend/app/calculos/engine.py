@@ -210,6 +210,13 @@ def kc_del_mes(
     suma = 0.0
     for dia in range(1, dias_del_mes + 1):
         transcurridos = (date(anio, mes, dia) - fecha_siembra).days
+        # El clima es de un AÑO TÍPICO: un mes anterior a la siembra es el
+        # de la vuelta siguiente. Sin esto, sembrar en noviembre dejaba
+        # enero-marzo en cero (antes de la siembra) justo cuando el cultivo
+        # está en pleno y no llueve. Ningún ciclo dura un año, así que un
+        # mes no cae dos veces dentro del mismo.
+        if transcurridos < 0:
+            transcurridos += 365
         suma += kc_del_dia(
             transcurridos,
             etapas["kc_inicial"], etapas["kc_medio"], etapas["kc_final"],
@@ -218,6 +225,41 @@ def kc_del_mes(
             fraccion_mojada=fraccion_mojada,
         )
     return round(suma / dias_del_mes, 4)
+
+
+# Un año sin 29 de febrero para fechar las candidatas de una temporada: el
+# clima es una climatología (un año típico), no un año concreto.
+ANIO_TIPICO = 2001
+# Cada cuántos días se prueba una fecha de siembra dentro de la ventana. A
+# una semana, la peor fecha probada queda a ≤3 días de la peor real; el
+# Kc mensual promedia 30 días, así que la diferencia es de centésimas.
+PASO_TEMPORADA_DIAS = 7
+
+
+def fechas_de_temporada(ventana: dict) -> list:
+    """Las fechas de siembra a probar dentro de una temporada.
+
+    `ventana`: `{"inicio": (mes, día), "fin": (mes, día)}` (ver
+    `parcelas.TemporadaSiembra.ventana`). Si `fin` cae antes que `inicio`
+    en el calendario, la ventana cruza el año. Incluye las dos orillas.
+    """
+    import calendar
+    from datetime import date, timedelta
+
+    def fecha(mes, dia):
+        # Un «31 de junio» capturado a mano se lleva al último día del mes.
+        return date(ANIO_TIPICO, mes, min(dia, calendar.monthrange(ANIO_TIPICO, mes)[1]))
+
+    inicio, fin = fecha(*ventana["inicio"]), fecha(*ventana["fin"])
+    if fin < inicio:
+        fin = fin.replace(year=ANIO_TIPICO + 1)
+    fechas = []
+    f = inicio
+    while f < fin:
+        fechas.append(f)
+        f += timedelta(days=PASO_TEMPORADA_DIAS)
+    fechas.append(fin)
+    return fechas
 
 
 def calcular_deficit_hidrico(

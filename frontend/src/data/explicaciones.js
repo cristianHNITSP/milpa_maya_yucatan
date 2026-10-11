@@ -39,9 +39,11 @@ export const EXPLICACIONES = {
             + 'pozo y la presión que piden tus emisores. Una bomba que sirve '
             + 'para uno y no para el otro deja el riego sin llegar al final.',
     },
+    // La tubería y la manguera NO son lo mismo (se cotizan por separado):
+    // ver `tuberia` y `manguera`, abajo.
     mangueras: {
         titulo: 'Mangueras y emisores',
-        quees: 'Por donde el agua llega hasta cada planta.',
+        quees: 'Por donde el agua llega hasta cada planta, ya DENTRO de tus mecates.',
         porque: 'En goteo el agua sale gota a gota junto a la mata y moja '
             + 'una franja; en aspersión sale a chorro y moja todo. De eso '
             + 'depende cuánta agua hace falta, y es la mitad del presupuesto.',
@@ -86,6 +88,67 @@ export const EXPLICACIONES = {
             + 'siembras, de cuánta superficie mojas de verdad y de la lluvia '
             + 'que se aprovecha.',
         ejemplo: 'Un metro cúbico son mil litros.',
+    },
+    // ── El glosario del cálculo (las mismas palabras que la propuesta y
+    //    el detalle de la parcela; acordado con quien hace el cálculo) ──
+    mecate: {
+        titulo: 'Mecate',
+        quees: 'La medida de tierra de la milpa: un cuadro de 20 × 20 metros, o sea 400 m².',
+        porque: 'Tu parcela se reparte por mecates: en cada uno dices qué siembras, y con eso se '
+            + 'calcula el agua de cada parte.',
+        ejemplo: 'Una hectárea son 25 mecates.',
+    },
+    kc: {
+        titulo: 'Kc (coeficiente de cultivo)',
+        quees: 'Cuánta agua gasta tu cultivo comparado con un pasto de referencia bien regado, '
+            + 'según la etapa en que va (chico, en desarrollo, en flor, por cosechar).',
+        porque: 'Se multiplica por la ET₀, lo que el clima evapora ese día: ETc = Kc × ET₀. Eso es '
+            + 'el agua que pierde tu cultivo al día; de ahí sale cuánta reponer, y con ella el '
+            + 'tamaño de la bomba y de los paneles.',
+        ejemplo: 'Por eso importa qué siembras en cada mecate: cada cultivo trae su Kc.',
+    },
+    et0: {
+        titulo: 'ET₀ (evapotranspiración de referencia)',
+        quees: 'El agua que el clima evapora en un día, medida sobre un pasto de referencia.',
+        porque: 'Multiplicada por el Kc de tu cultivo da el agua que pierde tu cultivo al día '
+            + '(ETc = Kc × ET₀). Sale del clima de tu zona, no se pregunta.',
+    },
+    separacion_goteros: {
+        titulo: 'Separación entre goteros',
+        quees: 'Cada cuánto trae un gotero la manguera de goteo (cinta).',
+        porque: 'Con ella sale cuánta agua da cada metro de cinta (un gotero de 1 L/h ÷ la '
+            + 'separación) y, con eso, en cuántos turnos se riega la parcela.',
+    },
+    separacion_cintas: {
+        titulo: 'Separación entre cintas',
+        quees: 'La distancia de una cinta de goteo a la siguiente.',
+        porque: 'Con ella salen los metros de cinta que hay que comprar y qué parte del suelo se moja. '
+            + 'Si no la sabes, sale de tu tierra: en arenosa el agua casi no se abre a los lados y las '
+            + 'cintas van más juntas; en barrosa pueden ir más separadas, sin pasar de las hileras de tu cultivo.',
+    },
+    tuberia: {
+        titulo: 'Tubería',
+        quees: 'El tubo (PVC) que lleva el agua del pozo hasta la orilla de cada bloque de mecates sembrados.',
+        porque: 'No es la manguera: la tubería va FUERA de los mecates, la manguera dentro. Se '
+            + 'cotizan por separado y la tubería, más larga, pierde más presión.',
+    },
+    manguera: {
+        titulo: 'Manguera de riego',
+        quees: 'Dentro de los mecates el agua va por manguera: la cinta de goteo, la manguera que '
+            + 'une los aspersores y el tramo que corre entre mecates del mismo bloque.',
+        porque: 'No es la tubería: la manguera es lo que riega, dentro de lo sembrado. Se cotizan por separado.',
+    },
+    temporada: {
+        titulo: 'Temporada de siembra',
+        quees: 'La época del año en que siembras: por ejemplo con las primeras lluvias, en secas con '
+            + 'riego, o en cualquier época.',
+        porque: 'Tu cultivo no bebe igual todo su ciclo (su Kc): recién sembrado pide poco y crecido, lo '
+            + 'más. Sabiendo tu temporada, el cálculo prueba cada semana de siembra dentro de ella y se '
+            + 'queda con la que más agua pide; así el mes más exigente cae cuando de verdad tienes '
+            + 'cultivo, y si ese mes llueve, el sistema sale más chico.',
+        ejemplo: 'Con «No sé / todo el año» se supone el cultivo ya crecido en el mes más seco: el '
+            + 'sistema más grande y el más seguro. Si eliges una temporada y luego siembras fuera de '
+            + 'ella, el sistema puede quedarse corto.',
     },
     hsp: {
         titulo: 'Horas de sol pico (HSP)',

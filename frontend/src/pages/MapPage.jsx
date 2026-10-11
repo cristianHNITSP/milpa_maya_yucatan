@@ -8,7 +8,7 @@ import {
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
 import AvisoModal from '../components/ui/AvisoModal';
-import { presentarAviso, AVISO_DESCARTABLE, avisoInfo, avisoOk, avisoError } from '../utils/avisos';
+import { presentarAviso, AVISO_DESCARTABLE, avisoInfo, avisoOk, avisoError, cerrarAvisosFijos } from '../utils/avisos';
 import { clasificarPunto, impideMarcar } from '../utils/aguaEnMapa';
 import { elevacionEnPunto } from '../utils/relieveHybrid';
 import { precargarMunicipios } from '../utils/buscarLugar';
@@ -25,6 +25,12 @@ import { crearCamaraSuelo } from '../utils/camaraSuelo';
 import LeyendaRaster from '../components/LeyendaRaster';
 import TrazadoPanel from '../components/TrazadoPanel';
 import GotaAyuda from '../components/GotaAyuda';
+import TutorialTrazo, { BotonTutorial } from '../components/TutorialTrazo';
+import Bienvenida from '../components/Bienvenida';
+import { FelicitacionGuia, TopeGuia } from '../components/GuiaAsistente';
+import {
+    bienvenidaVista, deshacerPermitido, marcarTutorialTrazoVisto, pedirGuiaDetalle, rehacerPermitido, toquesTutorial, tutorialTrazoVisto,
+} from '../utils/tutorialGuiado';
 import CapasDatosHoja from '../components/CapasDatosHoja';
 import '../components/TrazadoPanel.css';
 import NuevaParcelaModal from '../components/NuevaParcelaModal';
@@ -129,7 +135,7 @@ const MODO_A_PIE = false;
 // recorren con flechas.
 const CONSEJO_INACTIVO_MS = 12000;
 const consejosDelMapa = (hayParcelas) => [
-    { id: 'marcar', texto: 'Toca «Marcar parcela», arriba, y luego toca las esquinas de tu terreno para dibujar tu parcela.', brilla: '.map-accion-crear' },
+    { id: 'marcar', texto: 'Toca «Marcar parcela», arriba, y luego toca el mapa donde va cada esquina de tu terreno para dibujar tu parcela.', brilla: '.map-accion-crear' },
     { id: 'mas', texto: 'También puedes empezar una parcela nueva con el botón «+» del menú, desde cualquier pantalla.', brilla: '.bits-dock__item--destacado' },
     { id: 'punto', texto: 'Toca cualquier punto del mapa para ver su elevación, la vegetación y sus coordenadas.', brilla: null },
     { id: 'capas', texto: 'Con el botón de capas puedes ver la lluvia, el sol o la aptitud del suelo pintados en el mapa. Toca el mapa para dejar una banderita con el valor de ese punto.', brilla: '.raster-ctrl' },
@@ -430,6 +436,28 @@ const MapPage = () => {
     // toque pone una esquina; los chips de coordenadas se ocultan para que no
     // haya dos lecturas compitiendo por la misma pantalla.
     const [modoDibujo, setModoDibujo] = useState(false);
+    // El tutorial guiado del trazo (components/TutorialTrazo.jsx): pedido con
+    // su botón, o solo la primera vez (ver `tutorialActivo`, más abajo).
+    const [tutorialPedido, setTutorialPedido] = useState(false);
+    // La bienvenida de la primera vez (components/Bienvenida.jsx): la mascota
+    // presenta la app y sus zonas; se repite desde los consejos del mapa.
+    const [bienvenida, setBienvenida] = useState(() => !bienvenidaVista());
+    const [tutorialVisto, setTutorialVisto] = useState(tutorialTrazoVisto);
+    // `completo`: llegó al final (no lo saltó): la mano sigue guiando en el
+    // asistente (reparto, riego, pozo; NuevaParcelaModal `guiado`).
+    const [guiarAsistente, setGuiarAsistente] = useState(false);
+    // Guardada la parcela con la guía puesta: la felicitación (su id, para
+    // «Ver mis parcelas»).
+    const [felicitar, setFelicitar] = useState(null);
+    // Sin cuenta y en el tope de parcelas (409 `limite_parcelas`): la guía se
+    // suspende y lo explica (TopeGuia). Guarda el tope.
+    const [topeGuia, setTopeGuia] = useState(null);
+    const terminarTutorial = (completo = false) => {
+        marcarTutorialTrazoVisto();
+        setTutorialVisto(true);
+        setTutorialPedido(false);
+        if (completo === true) setGuiarAsistente(true);
+    };
 
     // ── Sugerir la ubicación al MARCAR una parcela ────────────────────────
     // La otra puerta a compartir la ubicación, además de la pregunta única
@@ -458,18 +486,36 @@ const MapPage = () => {
         setSugerir(false);
         try { sessionStorage.setItem(CLAVE_SIN_SUGERENCIA, '1'); } catch { /* sin almacenamiento */ }
     };
+    // Qué está pasando con la ubicación, EN VIVO (pedido: "no da estados de
+    // buscando, localizado…"): la etapa mientras trabaja ('permiso' |
+    // 'buscando' | 'guardando') y luego el resultado ({ ok, texto, en }).
+    // Lo leen el botón del panel y la guía del trazo.
+    const [etapaUbicacion, setEtapaUbicacion] = useState(null);
+    const [resultadoUbicacion, setResultadoUbicacion] = useState(null);
     const usarUbicacionEnTrazo = async () => {
         setUbicandoTrazo(true);
+        setResultadoUbicacion(null);
         let r;
-        try { r = await ubicarYGuardarMunicipio(); } finally { setUbicandoTrazo(false); }
+        try {
+            r = await ubicarYGuardarMunicipio({ alPaso: setEtapaUbicacion });
+        } finally {
+            setUbicandoTrazo(false);
+            setEtapaUbicacion(null);
+        }
         const m = mensajeDeUbicacion(r);
-        (m.ok ? avisoOk : avisoError)(m.texto);
+        // Con la guía, el error se queda hasta que se siga (la guía lo
+        // resalta y lo explica; a los 6 s se iba y la guía hablaba de un
+        // aviso que ya no estaba). La guía lo cierra al seguir.
+        if (m.ok) avisoOk(m.texto);
+        else avisoError(m.texto, undefined, null, { fijo: tutorialActivoRef.current });
+        setResultadoUbicacion({ ok: m.ok, texto: m.texto, en: Date.now() });
         if (r.perfil) actualizarPerfil(r.perfil);
         if (r.punto) mapaRef.current?.flyTo({ center: r.punto, zoom: 18, duration: 900 });
-        if (r.estado !== ESTADO_PERMISO.SIN_SENAL) setSugerir(false);
+        // Sin señal o sin respuesta se puede volver a intentar: el atajo se queda.
+        if (r.estado !== ESTADO_PERMISO.SIN_SENAL && r.estado !== ESTADO_PERMISO.SIN_RESPUESTA) setSugerir(false);
     };
     const sugerenciaUbicacion = sugerir && modoDibujo && !tieneUbicacion
-        ? { onUsar: usarUbicacionEnTrazo, onDescartar: descartarSugerencia, trabajando: ubicandoTrazo }
+        ? { onUsar: usarUbicacionEnTrazo, onDescartar: descartarSugerencia, trabajando: ubicandoTrazo, etapa: etapaUbicacion }
         : null;
     const [vertices, setVertices] = useState([]);
     const [dibujoCerrado, setDibujoCerrado] = useState(false);
@@ -562,6 +608,8 @@ const MapPage = () => {
         setPilaRehacerTrazo([]);
     };
     const deshacerTrazo = () => {
+        // El tutorial guiado decide cuántos deshacer valen en su paso.
+        if (!deshacerPermitido()) return;
         setPilaDeshacerTrazo((pila) => {
             if (pila.length === 0) return pila;
             const anterior = pila[pila.length - 1];
@@ -572,6 +620,7 @@ const MapPage = () => {
         });
     };
     const rehacerTrazo = () => {
+        if (!rehacerPermitido()) return;
         setPilaRehacerTrazo((pila) => {
             if (pila.length === 0) return pila;
             const siguiente = pila[pila.length - 1];
@@ -715,7 +764,53 @@ const MapPage = () => {
     // El primero que sale es el 0 (`n` empieza en 0 y sube al salir el siguiente).
     const consejoIndice = Math.max(0, consejoMapa.n - 1) % consejosMapa.length;
     useEffect(() => onCambioParcelasTrazadas((lista) => setMisParcelasLista(lista ?? [])), []);
-    useEffect(() => { recargarParcelasTrazadas(true).catch(() => { /* sin lista, sin chinchetas */ }); }, []);
+    // `parcelasCargadas`: ya se sabe si tiene parcelas (el tutorial del trazo
+    // arranca solo la primera vez, sin ninguna; ver `tutorialActivo`).
+    const [parcelasCargadas, setParcelasCargadas] = useState(false);
+    useEffect(() => {
+        recargarParcelasTrazadas(true)
+            .then(() => setParcelasCargadas(true))
+            .catch(() => { /* sin lista, sin chinchetas */ });
+    }, []);
+    // Solo la primera vez (sin parcelas registradas y sin haberlo visto);
+    // si no, con su botón (pedido).
+    const tutorialActivo = modoDibujo && !formAbierto && (tutorialPedido
+        || (parcelasCargadas && misParcelasLista.length === 0 && !tutorialVisto));
+    // Con la guía del trazo corriendo, «es agua / fuera de Yucatán» lo dice
+    // la guía (con qué hacer en ESE paso), no el modal (pedido: "que no se
+    // abra el modal en este caso, que lo diga la guía"). Ref: lo llaman
+    // también los gestos de Mover/Rotar, armados una vez por modo.
+    const tutorialActivoRef = useRef(tutorialActivo);
+    useLayoutEffect(() => { tutorialActivoRef.current = tutorialActivo; });
+    const [sitioMalo, setSitioMalo] = useState(null);
+    const avisarSitio = (clave) => {
+        if (tutorialActivoRef.current) setSitioMalo({ clave, en: Date.now() });
+        else setAviso(clave);
+    };
+    // Cuántas veces se eligió un lugar en el buscador: la guía del trazo
+    // avanza al ver que se usó.
+    const [lugaresElegidos, setLugaresElegidos] = useState(0);
+    // ¿Sirve este cuadro para una parcela? Lo pregunta la guía ANTES de
+    // practicar las esquinas (si no, se gastaban en un sitio donde el
+    // contorno no se puede unir). El detalle en palabras, o null si sirve.
+    const revisarLugar = async (anillo) => {
+        const m = mapaRef.current;
+        if (anillo.some(([lng, lat]) => !pointInFeature(lng, lat, yucatanFrontera))) {
+            return 'Esa zona queda fuera del estado de Yucatán';
+        }
+        if (m) {
+            const tipos = anillo.map(([lng, lat]) => clasificarPunto(m, { lng, lat }, null, m.project([lng, lat])).tipo);
+            const malo = tipos.find((t) => impideMarcar(t));
+            if (malo) {
+                return malo === 'manglar' ? 'Ahí hay manglar (suelo inundado y zona protegida)'
+                    : malo === 'cienaga' ? 'Ahí hay humedal (el suelo se inunda)' : 'Ahí hay agua';
+            }
+        }
+        const encima = parcelaEncimada(anillo, misParcelasLista, idEnEdicion);
+        if (encima) return `Pisa tu parcela «${encima.nombre}»`;
+        const suelo = await sueloDelTrazo(anillo);
+        return suelo?.texto ?? null;
+    };
 
     // En modo dibujo no: las chinchetas competirían con los vértices que se
     // están poniendo, justo encima y del mismo tamaño. Y la que ya se está
@@ -923,17 +1018,20 @@ const MapPage = () => {
     // que el guardado va a rechazar (409, gis/suelo_urbano.py).
     const claveSuelo = modoDibujo && vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme
         ? JSON.stringify(vertices) : null;
-    const [sueloTrazo, setSueloTrazo] = useState(null);
+    // Con la clave del trazo al que responde: el tutorial necesita saber si
+    // lo que dice es de ESTE trazo o del anterior (aún revisando).
+    const [suelo, setSuelo] = useState({ clave: null, valor: null });
     useEffect(() => {
         if (!claveSuelo) return undefined;
         const control = new AbortController();
         const espera = setTimeout(async () => {
             const valor = await sueloDelTrazo(JSON.parse(claveSuelo), { signal: control.signal });
-            if (!control.signal.aborted) setSueloTrazo(valor);
+            if (!control.signal.aborted) setSuelo({ clave: claveSuelo, valor });
         }, 450);
         return () => { clearTimeout(espera); control.abort(); };
     }, [claveSuelo]);
-    const trazadoSobreCiudad = claveSuelo ? sueloTrazo : null;
+    const trazadoSobreCiudad = claveSuelo ? suelo.valor : null;
+    const sueloRevisando = Boolean(claveSuelo) && suelo.clave !== claveSuelo;
 
     // "Nueva parcela" desde Mis Parcelas deja una bandera (ver
     // utils/parcelasGuardadas.js) y navega aquí.
@@ -1081,6 +1179,8 @@ const MapPage = () => {
 
     const salirDeDibujo = () => {
         setModoDibujo(false);
+        setTutorialPedido(false);
+        setGuiarAsistente(false);
         setVertices([]);
         setDibujoCerrado(false);
         setMoviendoTrazo(false);
@@ -1279,7 +1379,9 @@ const MapPage = () => {
                     // sesión (guardarla pide cuenta, y eso se dice en su
                     // tarjeta). Decir "guardada" aquí era la contradicción.
                     message: esInvitado ? `${datos.nombre} está en Mis Parcelas` : `${datos.nombre} guardada en Mis Parcelas`,
-                    duration: idCreada ? 6000 : 2600,
+                    // Con la guía, fijo (la felicitación lo señala y en 6 s
+                    // se iba mientras se leía); se cierra con su ×.
+                    duration: guiarAsistente ? 0 : idCreada ? 6000 : 2600,
                     position: 'top',
                     color: 'success',
                     // Este trae acción propia, así que el "Cerrar" se añade
@@ -1293,6 +1395,10 @@ const MapPage = () => {
                                 text: 'Calcular',
                                 role: 'info',
                                 handler: () => {
+                                    // Y la felicitación de la guía se va con él;
+                                    // la guía sigue en el detalle (GuiaDetalle).
+                                    setFelicitar(null);
+                                    if (guiarAsistente) pedirGuiaDetalle(idCreada);
                                     pedirAbrirDetalle(idCreada);
                                     router.push('/Parcelas', 'forward');
                                 },
@@ -1301,6 +1407,7 @@ const MapPage = () => {
                         { text: 'Cerrar', role: 'cancel' },
                     ],
                 });
+                if (guiarAsistente) setFelicitar({ id: idCreada });
             }
             // Le dice a NuevaParcelaModal.jsx que este guardado sí cuajó —
             // lo usa para no preguntar "¿Descartar esta parcela?" cuando
@@ -1309,6 +1416,20 @@ const MapPage = () => {
         } catch (err) {
             // No se sale del modo dibujo: el usuario sigue viendo su
             // trazado y el formulario, y puede reintentar sin perder nada.
+            // Sin cuenta, una invitación (con «Crear cuenta»), no un error
+            // rojo; y en el tope de parcelas con la guía puesta, la guía se
+            // detiene y lo explica.
+            if (err?.data?.necesita_cuenta) {
+                const conGuia = Boolean(err.data.limite_parcelas && (guiarAsistente || tutorialActivo));
+                // Con la guía señalándolo, el aviso se queda (se iba en 6 s).
+                avisoError(err, undefined, null, { fijo: conGuia });
+                if (conGuia) {
+                    setGuiarAsistente(false);
+                    setTutorialPedido(false);
+                    setTopeGuia(err.data.limite_parcelas);
+                }
+                return false;
+            }
             presentToast({
                 message: err?.data?.error || 'No se pudo guardar la parcela. Intenta de nuevo.',
                 duration: 3200,
@@ -1629,6 +1750,10 @@ const MapPage = () => {
 
     const handleClick = (e, map) => {
         const { lng, lat } = e.lngLat;
+        // El tutorial guiado decide qué toques valen en su paso (ver
+        // utils/tutorialGuiado.js): en los que no piden tocar el mapa, nada.
+        const reglaTutorial = modoDibujo ? toquesTutorial() : null;
+        if (reglaTutorial === 'nada') return;
 
         // Un toque en una pieza del riego abre su globo (MapView.jsx) y nada
         // más. Antes también abría o cerraba la tarjeta de la parcela, así
@@ -1693,7 +1818,7 @@ const MapPage = () => {
         // Fuera de la frontera, NUNCA (ni en el mar abierto: ahí se ponían
         // chinchetas; reportado con captura).
         if (!pointInFeature(lng, lat, yucatanFrontera)) {
-            setAviso('fueraDeYucatan');
+            avisarSitio('fueraDeYucatan');
             if (!modoDibujo) setReadout(null);
             return;
         }
@@ -1717,7 +1842,7 @@ const MapPage = () => {
         // sobre por qué con el mapa inclinado no vale reproyectar la coordenada.
         const { tipo } = clasificarPunto(map, e.lngLat, elevation, e.point);
         if (modoDibujo && impideMarcar(tipo)) {
-            setAviso(tipo === 'manglar' ? 'manglar'
+            avisarSitio(tipo === 'manglar' ? 'manglar'
                 : tipo === 'cienaga' ? 'cienaga'
                     : 'agua');
             return;
@@ -1742,6 +1867,7 @@ const MapPage = () => {
             // rectángulo COMPLETO, centrado en el punto tocado — sin pasar
             // por "toca la primera esquina para cerrar".
             if (presetElegido) {
+                if (reglaTutorial && reglaTutorial !== 'colocar') return;
                 const { cols, filas } = presetElegido;
                 const candidato = rectanguloDesdeCentro(
                     [lng, lat], cols * MECATE_LADO_M, filas * MECATE_LADO_M,
@@ -1783,6 +1909,8 @@ const MapPage = () => {
                 }
             }
 
+            // Una esquina NUEVA: solo si el paso del tutorial la pide.
+            if (reglaTutorial && reglaTutorial !== 'esquinas') return;
             registrarEstadoAnteriorTrazo();
             setVertices((v) => [...v, [lng, lat]]);
             return;
@@ -1863,10 +1991,10 @@ const MapPage = () => {
         });
         if (!invalido) return; // no debería pasar: solo se llama tras `!verticesValidos`
         const [lng, lat] = invalido;
-        if (!pointInFeature(lng, lat, yucatanFrontera)) { setAviso('fueraDeYucatan'); return; }
+        if (!pointInFeature(lng, lat, yucatanFrontera)) { avisarSitio('fueraDeYucatan'); return; }
         const punto = map.project([lng, lat]);
         const { tipo } = clasificarPunto(map, { lng, lat }, null, punto);
-        setAviso(tipo === 'manglar' ? 'manglar' : tipo === 'cienaga' ? 'cienaga' : 'agua');
+        avisarSitio(tipo === 'manglar' ? 'manglar' : tipo === 'cienaga' ? 'cienaga' : 'agua');
     };
 
     // Gesto de arrastre sobre el lienzo, SOLO mientras "Mover" está armado
@@ -1950,7 +2078,14 @@ const MapPage = () => {
             // el dedo vuelve a tierra el trazo lo sigue sin retraso que se
             // note.
             if (completo || !gesto.bloqueado) {
-                if (verticesValidos(mapa, candidato, { completo })) {
+                const valido = verticesValidos(mapa, candidato, { completo });
+                // Arrancó en un lugar inválido: se deja moverlo libre hasta
+                // que quede en uno válido (si no, cualquier posición vecina
+                // también era inválida y el trazo se quedaba clavado sin
+                // poder salir; reportado: "paso por una zona ilegal y ya no
+                // puedo mover").
+                if (valido && completo) gesto.libre = false;
+                if (valido || gesto.libre) {
                     gesto.bloqueado = false;
                     setVertices(candidato);
                     // Qué posición está PUESTA ahora mismo. La necesita el
@@ -1963,7 +2098,7 @@ const MapPage = () => {
                     // confirmado un rebote más tarde (ver la rama de abajo)
                     // podría volver a un punto que en realidad nunca se llegó
                     // a comprobar del todo.
-                    if (completo) gesto.ultimoConfirmado = candidato;
+                    if (completo && valido) gesto.ultimoConfirmado = candidato;
                 } else {
                     // Inválido: NO se congela en el candidato actual —ese pudo
                     // haber quedado puesto por un fotograma barato de hace un
@@ -2034,6 +2169,8 @@ const MapPage = () => {
                 aplicado: verticesRef.current,
                 // Ver el bloque del rechazo pegajoso en `paso()`.
                 bloqueado: false,
+                // Ya estaba en un lugar inválido: libre hasta salir de él.
+                libre: !verticesValidos(mapa, verticesRef.current, { completo: true }),
             };
             setArrastrandoTrazo(true);
             ev.preventDefault();
@@ -2066,7 +2203,7 @@ const MapPage = () => {
             // Aquí se paga UNA consulta cara al soltar —una por gesto, no
             // una por cuadro— y, si no pasa, se vuelve al último sitio que
             // sí pasó la completa, con el mismo aviso de siempre.
-            if (gesto.aplicado && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
+            if (gesto.aplicado && !gesto.libre && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
                 setVertices(gesto.ultimoConfirmado);
                 avisarPorQueInvalido(mapa, gesto.aplicado);
             }
@@ -2165,7 +2302,9 @@ const MapPage = () => {
             // fps (el parpadeo reportado) y 2 de cada 3 cuadros el trazo
             // estaba de verdad fuera de tierra firme.
             if (completo || !gesto.bloqueado) {
-                if (verticesValidos(mapa, candidato, { completo })) {
+                const valido = verticesValidos(mapa, candidato, { completo });
+                if (valido && completo) gesto.libre = false;
+                if (valido || gesto.libre) {
                     gesto.bloqueado = false;
                     setVertices(candidato);
                     // La rejilla gira con el MISMO delta, para que quede como
@@ -2175,7 +2314,7 @@ const MapPage = () => {
                     // Lo que está PUESTO ahora — lo comprueba completo el cierre
                     // del gesto (`alSoltar`), igual que en "Mover".
                     gesto.aplicado = candidato;
-                    if (completo) {
+                    if (completo && valido) {
                         gesto.ultimoConfirmado = candidato;
                         gesto.anguloConfirmado = gesto.anguloRejillaBase + deltaAngulo;
                     }
@@ -2245,6 +2384,8 @@ const MapPage = () => {
                 aplicado: verticesRef.current,
                 // Ver el bloque del rechazo pegajoso en `paso()` de "Mover".
                 bloqueado: false,
+                // Mismo criterio que "Mover": inválido de entrada, libre.
+                libre: !verticesValidos(mapa, verticesRef.current, { completo: true }),
             };
             setArrastrandoTrazo(true);
             ev.preventDefault();
@@ -2263,7 +2404,7 @@ const MapPage = () => {
             // El último fotograma, comprobado COMPLETO — mismo motivo y
             // mismo arreglo que en "Mover"; aquí además se restaura el
             // ángulo, que gira junto con el trazo.
-            if (gesto.aplicado && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
+            if (gesto.aplicado && !gesto.libre && !verticesValidos(mapa, gesto.aplicado, { completo: true })) {
                 setVertices(gesto.ultimoConfirmado);
                 setAnguloRejillaTrazo(gesto.anguloConfirmado);
                 avisarPorQueInvalido(mapa, gesto.aplicado);
@@ -2654,6 +2795,7 @@ const MapPage = () => {
     const handleSeleccionarLugar = ({ lng, lat, tipo }) => {
         mapaRef.current?.flyTo({ center: [lng, lat], zoom: tipo === 'negocio' ? 17.5 : 14, essential: true });
         setMarker([lng, lat]);
+        setLugaresElegidos((n) => n + 1);
     };
 
     return (
@@ -2741,6 +2883,9 @@ const MapPage = () => {
                 onAbrirBuscador={() => setBuscadorAbierto(true)}
                 ocultarControlesExtra={limpiarEnDibujo}
                 enDibujo={modoDibujo}
+                // Sin esquinas todavía no hay nada que perder: el buscador
+                // sirve para llegar al terreno (la guía lo enseña).
+                buscadorEnDibujo={modoDibujo && vertices.length === 0}
                 topeTrazado={topeParaControles}
                 marker={marker}
                 chinchetasRef={chinchetasRef}
@@ -2933,6 +3078,13 @@ const MapPage = () => {
                 </div>
             )}
 
+            {bienvenida && mapaListo && mapaALaVista && !modoDibujo && !formAbierto && (
+                <Bienvenida
+                    onTerminar={() => setBienvenida(false)}
+                    onEmpezar={() => { setBienvenida(false); entrarEnDibujo(); setTutorialPedido(true); }}
+                />
+            )}
+
             {/* Consejos si te quedas sin hacer nada (CONSEJO_INACTIVO_MS). */}
             {/* Nunca a la vez que la del trazo ni con el asistente abierto:
                 comparten la animación de gota y dos montadas daban dos
@@ -2949,8 +3101,76 @@ const MapPage = () => {
                     bajoHud
                     carrusel={consejosMapa}
                     inicioCarrusel={consejoIndice}
+                    // Repetir la bienvenida (la mascota y las zonas).
+                    onGuia={() => setBienvenida(true)}
                 />
             )}
+
+            {/* El tutorial guiado del trazo (la mano), o su botón para
+                repetirlo. */}
+            {topeGuia && (
+                <TopeGuia
+                    limite={topeGuia}
+                    onCerrar={() => { cerrarAvisosFijos(); setTopeGuia(null); }}
+                    onVer={() => {
+                        cerrarAvisosFijos();
+                        setTopeGuia(null);
+                        salirDeDibujo();
+                        router.push('/Parcelas', 'forward');
+                    }}
+                />
+            )}
+            {felicitar && (
+                <FelicitacionGuia
+                    onCerrar={() => { cerrarAvisosFijos(); setFelicitar(null); }}
+                    onVer={() => {
+                        cerrarAvisosFijos();
+                        if (felicitar.id) {
+                            // La guía sigue en el detalle: calcular y su resultado.
+                            pedirGuiaDetalle(felicitar.id);
+                            pedirAbrirDetalle(felicitar.id);
+                        }
+                        setFelicitar(null);
+                        router.push('/Parcelas', 'forward');
+                    }}
+                />
+            )}
+            {modoDibujo && mapaListo && !formAbierto && (tutorialActivo
+                ? (
+                    <TutorialTrazo
+                        mapa={mapaListo}
+                        vertices={vertices}
+                        cerrado={dibujoCerrado}
+                        presetElegido={presetElegido}
+                        moviendo={moviendoTrazo}
+                        rotando={rotandoTrazo}
+                        sitioMalo={sitioMalo}
+                        etapaUbicacion={etapaUbicacion}
+                        resultadoUbicacion={resultadoUbicacion}
+                        lugaresElegidos={lugaresElegidos}
+                        revisarLugar={revisarLugar}
+                        vistaEstado={{ center: YUCATAN_CENTER, zoom: 8 }}
+                        onBuscar={() => setBuscadorAbierto(true)}
+                        invalido={trazadoInvalido}
+                        enorme={trazadoEnorme}
+                        encimaDe={trazadoEncimado?.nombre ?? null}
+                        sobreCiudad={trazadoSobreCiudad?.texto ?? null}
+                        revisando={sueloRevisando}
+                        onTerminar={terminarTutorial}
+                        // Empezar limpio: el trazo de antes queda en la pila
+                        // de deshacer (se recupera después con Deshacer).
+                        onLimpiar={() => {
+                            registrarEstadoAnteriorTrazo();
+                            setVertices([]);
+                            setDibujoCerrado(false);
+                            setPresetElegido(null);
+                            setMoviendoTrazo(false);
+                            setRotandoTrazo(false);
+                            setAjustandoRejilla(false);
+                        }}
+                    />
+                )
+                : <BotonTutorial mapa={mapaListo} onIniciar={() => setTutorialPedido(true)} />)}
 
             {modoDibujo && (
                 <TrazadoPanel
@@ -2975,6 +3195,8 @@ const MapPage = () => {
                         setRotandoTrazo(false);
                         setAjustandoRejilla(false);
                         setPresetElegido(null);
+                        // Llegar a «Dimensionar» es acabar el tutorial.
+                        if (tutorialActivo) terminarTutorial(true);
                         setFormAbierto(true);
                     }}
                     onCancelar={salirDeDibujo}
@@ -3005,6 +3227,7 @@ const MapPage = () => {
                     onAjusteAleatorio={() => setAnguloRejillaTrazo(Math.random() * (Math.PI / 2))}
                     presetElegido={presetElegido}
                     onElegirPreset={setPresetElegido}
+                    onGuiar={() => setTutorialPedido(true)}
                 />
             )}
 
@@ -3027,6 +3250,9 @@ const MapPage = () => {
                 // Espejo real del mapa principal para PintorMecates.jsx — ver
                 // el comentario grande junto a `destinoPintor` más arriba.
                 mapa={mapaListo}
+                guiado={guiarAsistente}
+                onSaltarGuia={() => setGuiarAsistente(false)}
+                onGuiar={() => setGuiarAsistente(true)}
                 onPintorMontado={handlePintorMontado}
                 onPintorDesmontado={handlePintorDesmontado}
                 baseLayerActual={baseLayer}
@@ -3147,6 +3373,7 @@ const MapPage = () => {
             <MapaBuscadorModal
                 isOpen={buscadorAbierto}
                 onDidDismiss={() => setBuscadorAbierto(false)}
+                guiado={tutorialActivo}
                 onSeleccionar={handleSeleccionarLugar}
                 centro={() => mapaRef.current?.getCenter()}
             />

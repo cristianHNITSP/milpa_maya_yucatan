@@ -24,8 +24,11 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { IonIcon } from '@ionic/react';
-import { alertCircleOutline, bulbOutline, checkmarkCircle, closeOutline } from 'ionicons/icons';
+import { bulbOutline, closeOutline } from 'ionicons/icons';
 import { animacionesActivas } from '../utils/movimiento';
+import { useTutorialActivo } from '../utils/tutorialGuiado';
+import Mascota from './Mascota';
+import { animoDe } from '../utils/mascota';
 import './AyudaPaso.css';
 
 const TITULO = { trabado: '¿Te atoraste?', listo: '¡Listo, ya completaste este paso!', consejo: 'Consejo de este paso' };
@@ -61,12 +64,17 @@ function elevarSobreHerramientas(raiz) {
 const conRaton = () => typeof window !== 'undefined'
     && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
-export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = null, sinPie = false, titulo = null, enlace = null }) {
+// `onGuia`: retomar la guía con la mano (GuiaAsistente) aunque se haya
+// saltado; un enlace más en la tarjeta (pedido: "si doy Saltar no hay forma
+// de reanudarla").
+export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = null, sinPie = false, titulo = null, enlace = null, onGuia = null }) {
     // Cerrada = esta clave ya se cerró (se guarda CUÁL, así una nueva vuelve
     // a salir abierta sin un efecto). `aMano`: abierta desde la bombilla.
     const [cerradaPara, setCerradaPara] = useState(null);
     const [aMano, setAMano] = useState(false);
     const [colocada, setColocada] = useState(false);
+    // Con el tutorial guiado en curso, se calla (un solo aviso a la vez).
+    const enTutorial = useTutorialActivo();
     const raizRef = useRef(null);
     // En escritorio el aviso va en un portal; esta ancla se queda en su sitio
     // (el pie del asistente) para saber dónde empieza el pie y no taparlo.
@@ -138,10 +146,9 @@ export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = 
     // Minimizada enseña (recortado) el consejo: lo que abre la bombilla.
     const verModo = conAviso ? modo : 'consejo';
     const verTexto = conAviso ? texto : consejo;
-    if (!consejo && !conAviso) return null;
+    if (enTutorial || (!consejo && !conAviso)) return null;
 
     const cerrar = () => { setCerradaPara(clave); setAMano(false); };
-    const icono = verModo === 'listo' ? checkmarkCircle : verModo === 'trabado' ? alertCircleOutline : bulbOutline;
 
     // ── Una sola tarjeta, que se RECORTA hasta la bombilla ──────────────
     // Como la pista de arriba del mapa (PistaFlotante): minimizada es la
@@ -164,8 +171,10 @@ export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = 
                     dragElastic={{ top: 0, bottom: 0.7 }}
                     onDragEnd={(_, info) => { if (info.offset.y > 48 || info.velocity.y > 500) cerrar(); }}
                 >
-                    <span className={`ayuda-paso__icono ayuda-paso__icono--${verModo}`} aria-hidden="true" inert={!abierta || undefined}>
-                        <IonIcon icon={icono} />
+                    {/* La mascota, con la cara del momento (preocupada si te
+                        atoraste, feliz si terminaste, pensativa al aconsejar). */}
+                    <span className={`ayuda-paso__icono ayuda-paso__icono--${verModo} ayuda-paso__icono--mascota`} aria-hidden="true" inert={!abierta || undefined}>
+                        <Mascota animo={animoDe(verModo)} tam={34} />
                     </span>
                     {/* `key`: un mensaje nuevo entra con un fundido corto. */}
                     <div key={`${verModo}-${clave}`} className="ayuda-paso__cuerpo" role="status" aria-live="polite" inert={!abierta || undefined}>
@@ -181,6 +190,11 @@ export default function AyudaPaso({ modo, clave, texto, falta = null, consejo = 
                         {conAviso && enlace && (
                             <button type="button" className="ayuda-paso__enlace" onClick={enlace.onClick}>
                                 {enlace.texto}
+                            </button>
+                        )}
+                        {onGuia && (
+                            <button type="button" className="ayuda-paso__enlace" onClick={() => { cerrar(); onGuia(); }}>
+                                Guíame paso a paso
                             </button>
                         )}
                         <p className="ayuda-paso__como">

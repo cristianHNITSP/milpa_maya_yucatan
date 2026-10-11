@@ -36,6 +36,7 @@ _spec = importlib.util.spec_from_file_location(
 _denue = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_denue)
 sql_giro = _denue.sql_giro
+sql_punto = _denue.sql_punto
 
 AQUI = Path(__file__).resolve().parent
 DATA_DIR = AQUI / "data"
@@ -68,7 +69,7 @@ def exportar(pg: str, geojson: Path) -> Path:
             "-sql",
             # Solo lo que el mapa pinta (nombre, icono); `muestra` decide el zoom.
             # `giro`: la insignia fina (app/gis/denue.py::GIROS_DENUE).
-            f"SELECT nombre, categoria, {sql_giro()} AS giro, abs(hashtext(id_inegi)) % 16 AS muestra, punto "
+            f"SELECT nombre, categoria, {sql_giro()} AS giro, abs(hashtext(id_inegi)) % 16 AS muestra, {sql_punto()} AS punto "
             "FROM gis.denue_negocio",
         ],
         check=True,

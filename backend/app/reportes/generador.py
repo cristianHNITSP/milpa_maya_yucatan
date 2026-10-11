@@ -489,21 +489,52 @@ def _texto(d, x, y, cadena, tam=7.5, color=TINTA, fuente=None, ancla="start"):
                  fillColor=color, textAnchor=ancla))
 
 
-def _diagrama_sistema(profundidad_m, mat, ancho, alto=118):
-    """El sistema dibujado con SUS cantidades: panel, pozo con su
-    profundidad, la tubería con sus metros y los emisores con su separación.
-    Leer "42 m de tubería" no es lo mismo que verlo, y para quien nunca ha
-    montado un riego ese salto es el difícil. Un dibujo con las cifras de
+# La tubería de PVC (clara, con filo) y la manguera (azul): los mismos que el
+# mapa y el diagrama de la app (RIEGO_PVC / RIEGO_TUBO en paleta.js). Iban
+# las dos en el mismo azul y "24 m de tubería" con las cintas colgando se
+# leía como si fueran lo mismo (reportado).
+PVC = colors.HexColor("#DCDED9")
+PVC_FILO = colors.HexColor("#5F635E")
+MANGUERA = colors.HexColor("#5AA9DD")
+
+
+def _cota_al_lado(d, x0, y0, x1, y1, texto, tam=6.5, lado=1):
+    """Una cota con la medida AL LADO (la `_cota` del plano la pone encima de
+    la línea, y aquí taparía las cintas)."""
+    from reportlab.graphics.shapes import Line
+    d.add(Line(x0, y0, x1, y1, strokeColor=TINTA, strokeWidth=0.6))
+    vertical = abs(x1 - x0) < abs(y1 - y0)
+    for x, y in ((x0, y0), (x1, y1)):
+        if vertical:
+            d.add(Line(x - 2.5, y, x + 2.5, y, strokeColor=TINTA, strokeWidth=0.6))
+        else:
+            d.add(Line(x, y - 2.5, x, y + 2.5, strokeColor=TINTA, strokeWidth=0.6))
+    if vertical:
+        _texto(d, x0 + 4 * lado, (y0 + y1) / 2 - 2, texto, tam=tam, ancla="start" if lado > 0 else "end")
+    else:
+        _texto(d, (x0 + x1) / 2, y0 - 9 if lado > 0 else y0 + 4, texto, tam=tam, ancla="middle")
+
+
+def _diagrama_sistema(profundidad_m, mat, ancho, alto=150):
+    """El sistema dibujado con SUS cantidades, en dos vistas.
+
+    De lado: panel, pozo con su profundidad, la TUBERÍA (PVC, del pozo a la
+    orilla de los mecates) y la MANGUERA que sigue dentro de lo sembrado,
+    cada una con sus metros. Desde arriba: las cintas (o los aspersores) con
+    la separación ENTRE CINTAS y la separación ENTRE GOTEROS rotuladas
+    aparte, que son dos medidas distintas y se confundían (reportado: "una
+    línea cada 1.5 m… un gotero cada 50 cm"). Un dibujo con las cifras de
     esta zona se puede llevar al campo y comprobar."""
     from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect
 
     d = Drawing(ancho, alto)
-    suelo = 46
-    d.add(Line(0, suelo, ancho, suelo, strokeColor=FILO, strokeWidth=1.2))
+    suelo = 62
+    corte = ancho * 0.6
+    d.add(Line(0, suelo, corte - 8, suelo, strokeColor=FILO, strokeWidth=1.2))
 
     # Un panel, siempre: el dibujo enseña cómo se conectan las piezas, no
     # cuántas hay de cada una. Para eso está la tabla.
-    panel_x = 26
+    panel_x = 20
     d.add(Line(panel_x + 14, suelo, panel_x + 14, suelo + 18,
                strokeColor=TINTA, strokeWidth=1.4))
     d.add(Polygon([panel_x, suelo + 22, panel_x + 30, suelo + 34,
@@ -511,7 +542,7 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=118):
                   fillColor=AZUL, strokeColor=TINTA, strokeWidth=0.7))
     _texto(d, panel_x - 4, suelo + 42, "Paneles", fuente=NEGRITA, color=AZUL)
 
-    pozo_x = panel_x + 78
+    pozo_x = panel_x + 62
     d.add(Rect(pozo_x, suelo - 34, 15, 34, fillColor=GRIS_SUAVE,
                strokeColor=FILO, strokeWidth=0.6))
     d.add(Rect(pozo_x + 3, suelo - 26, 9, 15, fillColor=TINTA, strokeColor=None))
@@ -522,27 +553,69 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=118):
         _texto(d, pozo_x - 12, suelo - 20, f"{float(profundidad_m):.1f} m", tam=7,
                ancla="end")
 
+    # ── Tubería: del pozo a la orilla ──────────────────────────────────
+    y = suelo + 9
     tubo_ini = pozo_x + 15
-    tubo_fin = ancho - 16
-    d.add(Line(tubo_ini, suelo + 9, tubo_fin, suelo + 9,
-               strokeColor=AZUL, strokeWidth=2.4))
-    if mat.get("tuberia_m"):
-        _texto(d, (tubo_ini + tubo_fin) / 2, suelo + 14,
-               f"{float(mat['tuberia_m']):.0f} m de tubería", tam=7, ancla="middle")
+    orilla = tubo_ini + (corte - 8 - tubo_ini) * 0.48
+    d.add(Line(tubo_ini, y, orilla, y, strokeColor=PVC_FILO, strokeWidth=5))
+    d.add(Line(tubo_ini, y, orilla, y, strokeColor=PVC, strokeWidth=3.4))
+    _texto(d, (tubo_ini + orilla) / 2, y + 7,
+           f"{float(mat['tuberia_m']):.0f} m de tubería" if mat.get("tuberia_m") else "Tubería",
+           tam=7, ancla="middle", fuente=NEGRITA)
+    _texto(d, (tubo_ini + orilla) / 2, suelo - 10, "del pozo a la orilla", tam=6.5,
+           ancla="middle", color=GRIS)
 
-    if mat.get("marco_m"):
-        etiqueta = f"un aspersor cada {float(mat['marco_m']):.1f} m"
-    elif mat.get("separacion_cintas_m"):
-        etiqueta = f"una cinta cada {float(mat['separacion_cintas_m']):.2f} m"
-    else:
-        etiqueta = None
-    x = tubo_ini + 22
-    while x < tubo_fin - 6:
-        d.add(Line(x, suelo + 9, x, suelo + 2, strokeColor=TINTA, strokeWidth=0.7))
-        d.add(Circle(x, suelo, 2.2, fillColor=AZUL, strokeColor=None))
-        x += 26
-    if etiqueta:
-        _texto(d, tubo_ini + 16, suelo - 12, etiqueta, tam=7)
+    # ── Manguera: dentro de los mecates ────────────────────────────────
+    fin = corte - 10
+    d.add(Rect(orilla, suelo - 6, fin - orilla, 6, fillColor=colors.HexColor("#E7EEDC"),
+               strokeColor=None))
+    x = orilla + 8
+    while x < fin - 4:
+        d.add(Polygon([x - 3, suelo, x + 3, suelo, x, suelo + 7],
+                      fillColor=MILPA, strokeColor=None))
+        x += 11
+    d.add(Line(orilla, y, fin, y, strokeColor=MANGUERA, strokeWidth=2))
+    d.add(Circle(orilla, y, 2.6, fillColor=PVC_FILO, strokeColor=None))
+    manguera_m = mat.get("manguera_m")
+    _texto(d, (orilla + fin) / 2, y + 7,
+           f"{float(manguera_m):.0f} m de manguera" if manguera_m else "Manguera",
+           tam=7, ancla="middle", fuente=NEGRITA)
+    _texto(d, (orilla + fin) / 2, suelo - 16, "dentro de los mecates", tam=6.5,
+           ancla="middle", color=GRIS)
+
+    # ── Visto desde arriba ─────────────────────────────────────────────
+    x0, x1 = corte + 6, ancho - 8
+    techo, piso = alto - 16, 18
+    _texto(d, x0, alto - 8, "Visto desde arriba", tam=6.5, color=GRIS)
+    d.add(Line(x0 + 6, piso, x0 + 6, techo, strokeColor=MANGUERA, strokeWidth=2))
+    if mat.get("separacion_cintas_m"):
+        paso_y = (techo - piso) / 4
+        filas = [techo - paso_y * (k + 0.5) for k in range(4)]
+        fin_cinta = x1 - 46
+        for fy in filas:
+            d.add(Line(x0 + 6, fy, fin_cinta, fy, strokeColor=AZUL, strokeWidth=0.9))
+            gx = x0 + 16
+            while gx < fin_cinta - 2:
+                d.add(Circle(gx, fy, 1.4, fillColor=TINTA, strokeColor=None))
+                gx += 13
+        _texto(d, fin_cinta + 3, filas[2] - 2, "cinta", tam=6, color=AZUL)
+        _cota_al_lado(d, x1 - 40, filas[0], x1 - 40, filas[1],
+                      f"{float(mat['separacion_cintas_m']):.2f} m", lado=1)
+        _texto(d, x1 - 36, (filas[0] + filas[1]) / 2 - 10, "entre cintas", tam=6, color=GRIS)
+        sg = mat.get("separacion_goteros_m")
+        _cota_al_lado(d, x0 + 68, filas[-1] - 7, x0 + 81, filas[-1] - 7,
+                      (f"{float(sg) * 100:.0f} cm entre goteros" if sg
+                       else "goteros cada 30 cm (supuesto)"), lado=1)
+        _texto(d, x0 + 2, piso - 9, "manguera", tam=6, color=AZUL)
+    elif mat.get("marco_m"):
+        for fy in (techo - 18, piso + 22):
+            d.add(Line(x0 + 6, fy, x1 - 10, fy, strokeColor=MANGUERA, strokeWidth=1.2))
+            for ax in (x0 + 30, x0 + 70):
+                d.add(Circle(ax, fy, 8, fillColor=None, strokeColor=AZUL, strokeWidth=0.5,
+                             strokeDashArray=[2, 2]))
+                d.add(Circle(ax, fy, 2, fillColor=TINTA, strokeColor=None))
+        _cota_al_lado(d, x0 + 30, piso + 8, x0 + 70, piso + 8,
+              f"un aspersor cada {float(mat['marco_m']):.1f} m", lado=1)
     return d
 
 
@@ -1265,7 +1338,7 @@ _TABLAS_EQUIPO = {
                 [2.6, 4.2, 2.0, 1.6, 2.4, 2.9], {2: "RIGHT", 3: "RIGHT", 4: "RIGHT", 5: "RIGHT"}),
     "controladores": ("Controladores", ["Marca", "Modelo", "Tipo", "Entrada", "Salida", "Precio"],
                       [2.6, 4.2, 2.4, 2.2, 2.2, 2.9], {5: "RIGHT"}),
-    "conduccion": ("Tubería principal (del pozo a los bloques)", ["Marca", "Modelo", "Tramos", "Costo"],
+    "conduccion": ("Tubería (del pozo a la orilla de cada bloque)", ["Marca", "Modelo", "Tramos", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
     "aspersores": ("Aspersores", ["Marca", "Modelo", "Piezas", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
@@ -1273,7 +1346,7 @@ _TABLAS_EQUIPO = {
               [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
     "estructura": ("Estructura de montaje", ["Marca", "Modelo", "Tramos", "Costo"],
                    [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
-    "laterales": ("Laterales de aspersión", ["Marca", "Modelo", "Rollos", "Costo"],
+    "laterales": ("Manguera dentro de los mecates", ["Marca", "Modelo", "Rollos", "Costo"],
                   [3.6, 6.0, 3.0, 3.9], {2: "RIGHT", 3: "RIGHT"}),
 }
 
@@ -1627,6 +1700,22 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
         + (f", que aquí es <b>{NOMBRE_MES[mes_c - 1]}</b>" if 0 < mes_c < 13 else "")
         + ". Todo el equipo se dimensiona para ese mes: si aguanta el peor, "
           "aguanta el resto del año."))
+    # Con qué temporada de siembra (ver `brain`, `TemporadaSiembra`).
+    temporada = agro.get("temporada_siembra")
+    if not temporada or not temporada.get("aplica"):
+        h.append(_p(
+            ("Se eligió la temporada «" + temporada["nombre"] + "», pero los cultivos no tienen "
+             "registradas sus etapas de crecimiento, así que se calculó" if temporada
+             else "No se dijo cuándo se siembra, así que se calculó")
+            + " para <b>todo el año</b>: la planta ya crecida y bebiendo al máximo en el mes "
+              "más seco. Es el caso más exigente y el más seguro.", "nota"))
+    else:
+        mm, dd = (int(x) for x in temporada["peor_fecha"].split("-"))
+        h.append(_p(
+            f"Calculado para la temporada <b>«{temporada['nombre']}»</b>: se probaron "
+            f"{temporada['fechas_probadas']} fechas de siembra dentro de ella y se usó la que más "
+            f"agua pide, sembrar el <b>{dd} de {NOMBRE_MES[mm - 1]}</b>. Sembrar fuera de esa "
+            "temporada puede dejar el sistema corto.", "nota"))
     por_mes = {int(m.get("mes")): m for m in meses if m.get("mes")}
     h.append(_figura("Agua que hay que dar cada día (m³)",
                      _grafica_barras([(por_mes.get(i) or {}).get("demanda_m3_dia") for i in range(1, 13)],
@@ -1723,10 +1812,11 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
     filas = [["Material", "Cuánto", "Cómo se calculó"]]
     if mat.get("tuberia_m"):
         origen = _ORIGEN_TUBERIA.get(hid.get("origen_longitud_conduccion"), "medida")
-        filas.append(["Tubería de conducción",
+        filas.append(["Tubería (PVC)",
                       f"{_num(mat['tuberia_m'], 0, ' m')} ({_num(mat.get('tuberia_tramos'), 0)} tramos)",
-                      f"Del pozo a los mecates ({origen}), {_num(mat.get('tuberia_diametro_mm'), 1, ' mm')} "
-                      "por dentro para que el agua no vaya demasiado rápido"])
+                      f"Del pozo a la orilla de cada bloque de mecates ({origen}), "
+                      f"{_num(mat.get('tuberia_diametro_mm'), 1, ' mm')} por dentro para que el agua "
+                      "no vaya demasiado rápido. Dentro de los mecates sigue la manguera"])
     if mat.get("aspersores"):
         rango = (f" (de {_num(mat.get('marco_min_m'), 1)} a {_num(mat.get('marco_max_m'), 1, ' m')} "
                  "según el aspersor)" if mat.get("marco_min_m") and mat.get("marco_max_m") else "")
@@ -1747,7 +1837,8 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
         # De dónde sale la separación de goteros: la que se eligió al
         # trazar o la medida en campo. Sin decirlo, "cada 50 cm" se leía
         # como un dato del catálogo de la cinta.
-        origen_got = {"preset": ", la que elegiste al trazar",
+        origen_got = {"preset": (f", la que elegiste al trazar («{mat['nombre_separacion_goteros']}»)"
+                                 if mat.get("nombre_separacion_goteros") else ", la que elegiste al trazar"),
                       "medida": ", la que mediste en campo"}.get(mat.get("origen_separacion_goteros"), "")
         goteros = (f", con un gotero cada {_num((mat.get('separacion_goteros_m') or 0) * 100, 0, ' cm')}"
                    f"{origen_got} (unos {_num(mat.get('goteros'), 0)} goteros)" if mat.get("goteros") else "")
@@ -1758,13 +1849,23 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
                       f"sembrado{goteros}{caudal}"])
     tendido = prop.get("laterales") or {}
     if tendido.get("metros_necesarios"):
-        filas.append(["Laterales de aspersión", _num(tendido["metros_necesarios"], 0, " m"),
-                      f"Una manguera por fila de aspersores ({int(tendido.get('filas') or 0)} "
-                      "filas) hasta su cabezal y la tubería principal"
+        # Dentro de los mecates el agua va por manguera: los laterales de
+        # aspersión y el tramo de la red entre mecates del mismo bloque
+        # (`trazado.partir_red`). La tubería solo llega a la orilla.
+        asp_m = tendido.get("metros_laterales_aspersion",
+                            tendido["metros_necesarios"] if tendido.get("filas") else 0) or 0
+        red_m = tendido.get("metros_manguera_red") or 0
+        desglose = "; ".join(x for x in (
+            (f"{_num(asp_m, 0, ' m')} de laterales, una por fila de aspersores "
+             f"({int(tendido.get('filas') or 0)} filas) hasta la red") if asp_m else "",
+            f"{_num(red_m, 0, ' m')} entre mecates del mismo bloque, repartiendo el agua" if red_m else "",
+        ) if x)
+        filas.append(["Manguera dentro de los mecates", _num(tendido["metros_necesarios"], 0, " m"),
+                      (desglose or "Lo que reparte el agua dentro de la siembra")
                       + (f", de {_num(tendido.get('diametro_nominal_pulg'), 2)}\" por el agua "
                          "que lleva a la entrada (en campo se puede reducir hacia el final)"
                          if tendido.get("diametro_nominal_pulg") else "")
-                      + ". Es el tendido del plano de abajo"])
+                      + (". Los laterales son el tendido del plano de abajo" if asp_m else "")])
     if mat.get("turnos"):
         por_turno = (f", {int(mat['aspersores_por_turno'])} aspersores por turno"
                      if mat.get("aspersores_por_turno") else "")

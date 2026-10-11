@@ -42,17 +42,30 @@ import { apiFetch } from './apiCliente';
  * mismo hacerlo desde el mapa —donde la cámara debe volar al punto— que
  * desde el perfil, donde lo correcto es no moverse de sitio.
  */
-export async function ubicarYGuardarMunicipio() {
-    const permiso = await pedirPermiso();
+// Tope de cada parte. Mientras el navegador pregunta por el permiso su propio
+// `timeout` NO corre, y si la pregunta se cierra sin contestar (Firefox lo
+// hace) nunca vuelve: el botón se quedaba "trabajando" para siempre
+// (reportado: "se bloquea y ya no deja").
+const TOPE_PERMISO_MS = 30_000;
+const TOPE_POSICION_MS = 20_000;
+const conTope = (promesa, ms, valor) => Promise.race([promesa, new Promise((ok) => setTimeout(() => ok(valor), ms))]);
+
+// `alPaso(etapa)`: 'permiso' | 'buscando' | 'guardando', para decir en vivo
+// qué está pasando (pedido: "no da estados de buscando, localizado…").
+export async function ubicarYGuardarMunicipio({ alPaso = null } = {}) {
+    alPaso?.('permiso');
+    const permiso = await conTope(pedirPermiso(), TOPE_PERMISO_MS, ESTADO.SIN_RESPUESTA);
     if (permiso !== ESTADO.CONCEDIDO) {
         return { estado: permiso, punto: null, municipio: null, perfil: null };
     }
 
-    const punto = await ubicacionActual();
+    alPaso?.('buscando');
+    const punto = await conTope(ubicacionActual(), TOPE_POSICION_MS, null);
     if (!punto) {
         return { estado: ESTADO.SIN_SENAL, punto: null, municipio: null, perfil: null };
     }
 
+    alPaso?.('guardando');
     const perfil = await guardarUbicacion(punto);
     // `guardado` en falso = hubo posición pero el servidor no la guardó (sin
     // red, sesión caducada). Sin distinguirlo, el aviso decía "Ubicación
@@ -144,6 +157,13 @@ export function mensajeDeUbicacion({ estado, municipio, guardado }) {
             texto: 'Diste el permiso, pero tu aparato no dio ninguna posición. '
                 + 'En un teléfono suele ser el techo; en un ordenador, que no '
                 + 'tiene GPS. Puedes elegir tu municipio en Mi perfil.',
+        };
+    }
+    if (estado === ESTADO.SIN_RESPUESTA) {
+        return {
+            ok: false,
+            texto: 'No contestaste la pregunta del navegador sobre tu ubicación. '
+                + 'Vuelve a tocar «Empezar en mi ubicación» y elige «Permitir», o busca tu lugar.',
         };
     }
     return { ok: false, texto: 'Este dispositivo no da ubicación.' };

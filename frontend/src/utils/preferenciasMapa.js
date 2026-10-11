@@ -58,6 +58,8 @@ const POR_DEFECTO = {
     // Cielo, nubes y lluvia (utils/cieloCapa.js): una capa EXTRA de
     // ambiente, encendida por omisión y apagable en Ajustes avanzados.
     cielo: true,
+    // Nubes y lluvia, aparte (Ajustes avanzados): apagarlas deja el cielo.
+    nubes: true,
 };
 
 function leer() {
@@ -71,6 +73,8 @@ function leer() {
                 ? crudo.dosel : POR_DEFECTO.dosel,
             cielo: typeof crudo.cielo === 'boolean'
                 ? crudo.cielo : POR_DEFECTO.cielo,
+            nubes: typeof crudo.nubes === 'boolean'
+                ? crudo.nubes : POR_DEFECTO.nubes,
         };
     } catch {
         // Almacenamiento bloqueado o valor corrupto: se usan los de
@@ -114,7 +118,8 @@ export function guardarPreferenciaMapa(parcial) {
     const nuevo = { ...actual, ...parcial };
     if (nuevo.baseLayer === actual.baseLayer
         && nuevo.dosel === actual.dosel
-        && nuevo.cielo === actual.cielo) {
+        && nuevo.cielo === actual.cielo
+        && nuevo.nubes === actual.nubes) {
         return;
     }
     actual = nuevo;

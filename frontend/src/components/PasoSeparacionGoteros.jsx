@@ -51,7 +51,7 @@ const PasoSeparacionGoteros = ({ valor, onCambio }) => {
     if (opciones !== null && opciones.length === 0) return null;
 
     return (
-        <Seccion className="alta-parcela__lista">
+        <Seccion className="alta-parcela__lista paso-goteros">
             <SeccionTitulo>
                 <Rotulo>¿Cada cuánto trae goteros tu manguera?</Rotulo>
             </SeccionTitulo>

@@ -179,6 +179,15 @@ export function goterosAlineados(emisores, {
                         cultivo: props.cultivo ?? null,
                         // Cuántos goteros de verdad representa esta marca.
                         goteros: k,
+                        // Las medidas de SU cinta: el globo del gotero las
+                        // dice ("un gotero cada 50 cm, lo elegiste…"). Sin
+                        // ellas decía "Gotero · Riega Calabaza · Turno 2" y
+                        // nada de la separación (reportado).
+                        separacion_goteros_m: props.separacion_goteros_m ?? null,
+                        origen_separacion_goteros: props.origen_separacion_goteros ?? null,
+                        nombre_separacion_goteros: props.nombre_separacion_goteros ?? null,
+                        separacion_cintas_m: props.separacion_cintas_m ?? null,
+                        turnos_total: props.turnos_total ?? null,
                     },
                 });
                 siguiente += paso;

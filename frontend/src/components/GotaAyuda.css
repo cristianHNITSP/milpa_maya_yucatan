@@ -8,6 +8,23 @@
     height: var(--map-ctrl-size);
 }
 
+/* Con la tarjeta abierta la bombilla no está en la columna: su sitio se
+   CIERRA (deslizándose) en vez de quedar como un hueco entre los controles
+   (reportado). Al cerrarse la tarjeta vuelve a abrirse para recibirla. */
+.gota-ayuda__ranura:empty {
+    width: 0;
+    height: 0;
+    margin: 0 !important;
+    overflow: hidden;
+    /* Solo al CERRARSE se anima: al volver, el sitio tiene que estar ya
+       entero cuando la gota lo mide para aterrizar (motion `layoutId`). */
+    transition: height 280ms cubic-bezier(0.22, 0.61, 0.36, 1), width 280ms cubic-bezier(0.22, 0.61, 0.36, 1), margin 280ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .gota-ayuda__ranura:empty { transition: none; }
+}
+
 .gota-ayuda__bombilla {
     display: inline-flex;
     align-items: center;
@@ -61,7 +78,8 @@
 
 .gota-ayuda__cuerpo {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    /* cara · textos · altavoz · × */
+    grid-template-columns: auto 1fr auto auto;
     gap: 10px;
     align-items: start;
     padding: 12px 8px 12px 12px;
@@ -101,6 +119,8 @@
 .gota-ayuda__tarjeta--listo .gota-ayuda__texto { color: var(--tint-success-fg); }
 .gota-ayuda__tarjeta--trabado .gota-ayuda__texto { color: var(--tint-warning-fg); }
 
+/* El altavoz (voz de Hojita): como la ×, del color de marca si suena. */
+.gota-ayuda__voz,
 .gota-ayuda__cerrar {
     display: inline-flex;
     align-items: center;
@@ -116,6 +136,15 @@
     cursor: pointer;
 }
 
+.gota-ayuda__voz {
+    margin-right: -6px;
+}
+
+.gota-ayuda__voz[aria-pressed="true"] {
+    color: var(--ion-color-primary);
+}
+
+.gota-ayuda__voz:focus-visible,
 .gota-ayuda__cerrar:focus-visible {
     outline: 2px solid var(--id-foco, var(--ion-color-primary));
     outline-offset: 2px;
@@ -215,8 +244,44 @@ body.asistente-abierto .consejo-halo {
         font-size: 0.85rem;
     }
 
+    .gota-ayuda__voz,
     .gota-ayuda__cerrar {
         width: 1.75rem;
         height: 1.75rem;
     }
+}
+
+/* Durante el tutorial guiado (utils/tutorialGuiado.js) la bombilla no se
+   pinta, y su sitio en la columna tampoco: vacío dejaba un hueco entre los
+   controles (reportado). */
+body.tutorial-guiado .gota-ayuda__ranura {
+    display: none;
+}
+
+/* «Guíame paso a paso»: retoma el tutorial guiado (un enlace, no un botón). */
+.gota-ayuda__guia {
+    -webkit-appearance: none;
+    appearance: none;
+    margin: 6px 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ion-color-primary);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.gota-ayuda__guia:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+/* La mascota en lugar del icono redondo. */
+.gota-ayuda__mascota {
+    margin-top: -2px;
 }

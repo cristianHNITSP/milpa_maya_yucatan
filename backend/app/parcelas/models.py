@@ -5,6 +5,7 @@ from geoalchemy2 import Geometry
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app import db
+from app.data.riego import separacion_por_tierra
 
 
 def _num(valor):
@@ -285,6 +286,11 @@ class Parcela(db.Model):
     # (`separacion_cintas_m`, abajo). Mismo criterio que `textura_suelo_id`.
     separacion_preset_id = db.Column(
         db.Integer, db.ForeignKey("parcelas.separacion_cinta_preset.id"), nullable=True)
+    # CUÁNDO se siembra, como ventana (`TemporadaSiembra`). Nula = «no sé /
+    # todo el año»: el Kc medio los doce meses, el peor caso, que es lo que
+    # el cálculo hacía siempre. Una `fecha_siembra` exacta manda sobre esto.
+    temporada_siembra_id = db.Column(
+        db.Integer, db.ForeignKey("parcelas.temporada_siembra.id"), nullable=True)
 
     # ── El otro eje: de gotero a gotero, a lo largo de la manguera ──────
     #
@@ -400,6 +406,7 @@ class Parcela(db.Model):
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
     textura_suelo = db.relationship("TexturaSuelo")
+    temporada_siembra = db.relationship("TemporadaSiembra")
     separacion_preset = db.relationship(
         "SeparacionCintaPreset", foreign_keys=[separacion_preset_id])
     gotero_preset = db.relationship(
@@ -476,11 +483,18 @@ class Parcela(db.Model):
             "separacion_cintas_m": _num(self.separacion_cintas_m),
             "ancho_mojado_m": _num(self.ancho_mojado_m),
             "textura_suelo_id": self.textura_suelo_id,
+            "temporada_siembra_id": self.temporada_siembra_id,
+            "temporada_siembra": (self.temporada_siembra.nombre
+                                  if self.temporada_siembra else None),
             "separacion_preset_id": self.separacion_preset_id,
             "separacion_preset": self.separacion_preset.nombre if self.separacion_preset else None,
+            # La medida del preset, para decir "elegiste X, cada 50 cm".
+            "separacion_preset_m": (_num(self.separacion_preset.separacion_m)
+                                    if self.separacion_preset else None),
             "separacion_goteros_m": _num(self.separacion_goteros_m),
             "gotero_preset_id": self.gotero_preset_id,
             "gotero_preset": self.gotero_preset.nombre if self.gotero_preset else None,
+            "gotero_preset_m": _num(self.gotero_preset.separacion_m) if self.gotero_preset else None,
             "textura_suelo": self.textura_suelo.nombre if self.textura_suelo else None,
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
@@ -855,6 +869,62 @@ def _reparto_serializable(parcela) -> list[dict]:
     ]
 
 
+class TemporadaSiembra(db.Model):
+    """Cuándo se siembra: una VENTANA de fechas, no un día.
+
+    Sin ella el cálculo supone lo peor: el cultivo crecido y bebiendo al
+    máximo justo en el mes más seco (Kc medio los doce meses). Con ella, el
+    motor prueba cada fecha de la ventana con la curva de FAO-56 y se queda
+    con la PEOR (`brain.dimensionar_proyecto`): quien siembra solo con las
+    lluvias no paga una bomba para abril, y aun así su sistema aguanta la
+    siembra más exigente de su temporada.
+
+    La ventana puede cruzar el año (octubre a marzo): `fin` antes que
+    `inicio` en el calendario quiere decir «del año siguiente».
+    """
+    __tablename__ = "temporada_siembra"
+    __table_args__ = (
+        db.CheckConstraint("inicio_mes BETWEEN 1 AND 12 AND fin_mes BETWEEN 1 AND 12",
+                           name="ck_temporada_mes"),
+        db.CheckConstraint("inicio_dia BETWEEN 1 AND 31 AND fin_dia BETWEEN 1 AND 31",
+                           name="ck_temporada_dia"),
+        {"schema": "parcelas"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    clave = db.Column(db.String(30), unique=True, nullable=False)
+    nombre = db.Column(db.String(80), nullable=False)
+    # En los términos del agricultor ("con las primeras lluvias").
+    como_se_reconoce = db.Column(db.String(300), nullable=True)
+    inicio_mes = db.Column(db.SmallInteger, nullable=False)
+    inicio_dia = db.Column(db.SmallInteger, nullable=False)
+    fin_mes = db.Column(db.SmallInteger, nullable=False)
+    fin_dia = db.Column(db.SmallInteger, nullable=False)
+    fuente = db.Column(db.String(400), nullable=True)
+    orden = db.Column(db.SmallInteger, nullable=False, default=0)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+
+    def ventana(self) -> dict:
+        """Lo que el motor necesita (sin la base): ver `brain`."""
+        return {
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "inicio": (self.inicio_mes, self.inicio_dia),
+            "fin": (self.fin_mes, self.fin_dia),
+        }
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "clave": self.clave,
+            "nombre": self.nombre,
+            "como_se_reconoce": self.como_se_reconoce,
+            "inicio": f"{self.inicio_mes:02d}-{self.inicio_dia:02d}",
+            "fin": f"{self.fin_mes:02d}-{self.fin_dia:02d}",
+            "fuente": self.fuente,
+        }
+
+
 class TexturaSuelo(db.Model):
     """Cómo reparte el agua el suelo — para proponer el ancho de banda húmeda.
 
@@ -910,6 +980,9 @@ class TexturaSuelo(db.Model):
             "nombre": self.nombre,
             "como_se_reconoce": self.como_se_reconoce,
             "ancho_mojado_m": _num(self.ancho_mojado_m),
+            # Cada cuánto conviene una cinta en esta tierra (lo usa el
+            # cálculo cuando la separación no se mide ni se elige).
+            "separacion_cintas_m": separacion_por_tierra(self.ancho_mojado_m),
             "nombre_maya": self.nombre_maya,
             "equivalencia_wrb": self.equivalencia_wrb,
             "fuente": self.fuente,

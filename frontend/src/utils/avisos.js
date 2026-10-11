@@ -1,4 +1,4 @@
-import { ponerAviso, quitarAviso } from './avisosTienda';
+import { avisosActuales, ponerAviso, quitarAviso } from './avisosTienda';
 
 /**
  * Avisos de resultado, en un solo sitio.
@@ -336,10 +336,13 @@ export const accionIrA = (texto, ruta, antes = null) => (
     irARuta ? { texto, onClick: () => { antes?.(); irARuta(ruta); } } : null
 );
 
+// `fijo`: no se va solo (se cierra con su ×); p. ej. cuando la guía con la
+// mano lo está señalando.
 export async function avisoError(
     err,
     respaldo = 'No se pudo completar la acción.',
     accion = null,
+    { fijo = false } = {},
 ) {
     // No es un fallo: es una invitación. En rojo y con "Cerrar" se lee como
     // que algo se rompió, cuando lo que pasa es que falta un paso que se
@@ -347,7 +350,7 @@ export async function avisoError(
     if (pideCuenta(err)) {
         await encolarAviso({
             message: `${err.data.error}. ${err.data.detalle ?? ''}`.trim(),
-            duration: DURACION_ERROR * 2,
+            duration: fijo ? 0 : DURACION_ERROR * 2,
             position: 'top',
             color: 'warning',
             swipeGesture: 'vertical',
@@ -363,7 +366,9 @@ export async function avisoError(
 
     await encolarAviso({
         message: mensajeDeError(err, respaldo),
-        duration: accion ? DURACION_ERROR * 2 : DURACION_ERROR,
+        // `fijo` también aquí: solo lo respetaba el aviso de «crea una
+        // cuenta», y el error que la guía señalaba se iba a los 6 s.
+        duration: fijo ? 0 : accion ? DURACION_ERROR * 2 : DURACION_ERROR,
         position: 'top',
         color: 'danger',
         swipeGesture: 'vertical',
@@ -384,4 +389,14 @@ export async function avisoInfo(mensaje) {
         position: 'top',
         ...AVISO_DESCARTABLE,
     });
+}
+
+/**
+ * Cierra los avisos FIJOS (sin duración) por su camino normal (`alCerrar`):
+ * los que la guía dejó quietos para señalarlos. Quitarlos de la tienda a
+ * secas trabaría la fila (`colaAvisos` espera a que se cierren) y no
+ * saldría ningún aviso más; dejarlos, se quedaban para siempre (reportado).
+ */
+export function cerrarAvisosFijos() {
+    for (const a of avisosActuales()) if (!a.duracion) a.alCerrar?.();
 }

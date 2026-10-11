@@ -1,4 +1,4 @@
-/* El croquis 3D de una parcela (CroquisParcela.jsx). Todo sale de tokens de
+/* El croquis (plano, desde arriba) de una parcela (CroquisParcela.jsx). Todo sale de tokens de
    la app (superficies, marca), así que sigue al tema: claro, oscuro y los
    demás. Los únicos colores sueltos son los de cada cultivo (del catálogo). */
 .croquis {
@@ -102,7 +102,7 @@
 
 .croquis__tuberia-filo {
     fill: none;
-    stroke: var(--map-highlight);
+    stroke: color-mix(in srgb, var(--text-strong) 70%, transparent);
     stroke-width: 3.6;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -110,7 +110,7 @@
 
 .croquis__tuberia {
     fill: none;
-    stroke: var(--ion-color-primary);
+    stroke: color-mix(in srgb, var(--surface-raised) 85%, var(--text-muted));
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
@@ -127,20 +127,66 @@
     stroke-width: 0.6;
 }
 
-/* Las piezas del equipo: tres tonos por caja (luz arriba, frente, costado). */
-.croquis__cara { stroke: color-mix(in srgb, var(--text-strong) 40%, transparent); stroke-width: 0.5; }
-.croquis__pieza--bomba .croquis__cara--arriba { fill: color-mix(in srgb, var(--ion-color-primary) 70%, var(--surface-raised)); }
-.croquis__pieza--bomba .croquis__cara--frente { fill: var(--ion-color-primary); }
-.croquis__pieza--bomba .croquis__cara--costado { fill: color-mix(in srgb, var(--ion-color-primary) 70%, var(--text-strong)); }
-.croquis__pieza--controlador .croquis__cara--arriba { fill: var(--surface-raised); }
-.croquis__pieza--controlador .croquis__cara--frente { fill: var(--text-muted); }
-.croquis__pieza--controlador .croquis__cara--costado { fill: color-mix(in srgb, var(--text-muted) 60%, var(--text-strong)); }
-.croquis__cara--panel {
+/* Las piezas del equipo, en planta (CroquisParcela.jsx: pozo, controlador,
+   filaPaneles). */
+.croquis__sombra-pieza { fill: var(--map-shade); opacity: 0.22; }
+.croquis__brocal {
+    fill: color-mix(in srgb, var(--text-muted) 45%, var(--surface-raised));
+    stroke: var(--text-strong);
+    stroke-width: 0.6;
+}
+.croquis__agua { fill: color-mix(in srgb, var(--ion-color-primary) 75%, var(--text-strong)); }
+.croquis__bomba {
+    fill: var(--surface-raised);
+    stroke: var(--text-strong);
+    stroke-width: 0.5;
+}
+.croquis__eje { fill: var(--text-strong); }
+.croquis__gabinete {
+    fill: var(--surface-raised);
+    stroke: var(--text-strong);
+    stroke-width: 0.6;
+}
+.croquis__pantalla { fill: color-mix(in srgb, var(--ion-color-primary) 60%, var(--text-strong)); }
+.croquis__led { fill: var(--ion-color-success); }
+.croquis__panel {
     fill: color-mix(in srgb, var(--ion-color-primary) 55%, var(--text-strong));
     stroke: var(--surface-raised);
-    stroke-width: 0.7;
+    stroke-width: 0.6;
 }
-.croquis__pata { stroke: var(--text-strong); stroke-width: 0.8; }
+.croquis__celda {
+    fill: none;
+    stroke: var(--surface-raised);
+    stroke-opacity: 0.45;
+    stroke-width: 0.3;
+}
+
+/* Matas: el brote claro al centro de cada roseta. */
+.croquis__brote { fill: var(--surface-raised); opacity: 0.55; }
+
+/* Goteros sobre la cinta: puntos redondos (trazo de largo 0). */
+.croquis__gotero {
+    fill: none;
+    stroke: color-mix(in srgb, var(--ion-color-primary) 70%, var(--text-strong));
+    stroke-width: 1.3;
+    stroke-linecap: round;
+}
+
+/* La manguera entre los mecates: azul y más fina que la tubería. */
+.croquis__manguera {
+    fill: none;
+    stroke: var(--ion-color-primary);
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.croquis__aspersor circle {
+    fill: var(--ion-color-primary);
+    stroke: var(--surface-raised);
+    stroke-width: 0.6;
+}
+.croquis__aspersor-brazo { stroke: var(--surface-raised); stroke-width: 0.6; }
 
 /* ── Estilo Endfield (utils/estiloVisual.js) ────────────────────────────────
    Industrial: fondo de acero oscuro con retícula amarilla, losa clara de
@@ -189,9 +235,13 @@
     stroke: var(--endfield-amarillo);
 }
 
-.croquis--endfield .croquis__cara { stroke: var(--endfield-oscuro); }
-.croquis--endfield .croquis__pieza .croquis__cara--arriba { fill: var(--endfield-cuerpo); }
-.croquis--endfield .croquis__pieza .croquis__cara--frente { fill: color-mix(in srgb, var(--endfield-cuerpo) 70%, var(--endfield-acero)); }
-.croquis--endfield .croquis__pieza .croquis__cara--costado { fill: var(--endfield-amarillo); }
-.croquis--endfield .croquis__cara--panel { fill: var(--endfield-acero); stroke: var(--endfield-cian); }
-.croquis--endfield .croquis__pata { stroke: var(--endfield-amarillo); }
+.croquis--endfield .croquis__brocal,
+.croquis--endfield .croquis__gabinete,
+.croquis--endfield .croquis__bomba { fill: var(--endfield-cuerpo); stroke: var(--endfield-oscuro); }
+.croquis--endfield .croquis__led { fill: var(--endfield-amarillo); }
+.croquis--endfield .croquis__agua,
+.croquis--endfield .croquis__pantalla { fill: var(--endfield-cian); }
+.croquis--endfield .croquis__panel { fill: var(--endfield-acero); stroke: var(--endfield-cian); }
+
+/* La mata: una mancha llena (sin trazo: con él se leía como anillo). */
+.croquis__mata { fill-opacity: 0.95; }

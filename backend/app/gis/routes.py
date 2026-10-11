@@ -430,6 +430,10 @@ def municipio_de_wkt(punto_wkt: str):
     )
 
 
+# Parcelas que puede tener a la vez quien entra sin cuenta (ver `crear`).
+MAX_PARCELAS_INVITADO = 3
+
+
 @gis_bp.get("/municipio-en")
 def municipio_en():
     """Qué municipio corresponde a un punto. `?lat=&lng=`.
@@ -885,6 +889,23 @@ def validar_suelo_parcela():
     return jsonify({"ok": False, **mensaje_suelo(sobre_ciudad)})
 
 
+def _fijar_temporada(parcela, crudo):
+    """Pone la temporada de siembra (o la quita con None). Devuelve la
+    respuesta de error si el id no es de una temporada activa."""
+    if crudo is None:
+        parcela.temporada_siembra_id = None
+        return None
+    from app.parcelas.models import TemporadaSiembra
+    try:
+        fila = TemporadaSiembra.query.filter_by(id=int(crudo), activo=True).first()
+    except (TypeError, ValueError):
+        fila = None
+    if fila is None:
+        return jsonify({"error": f"temporada_siembra_id {crudo} no existe"}), 400
+    parcela.temporada_siembra_id = fila.id
+    return None
+
+
 @gis_bp.post("/parcelas")
 @jwt_required()
 def crear_parcela():
@@ -952,22 +973,28 @@ def crear_parcela():
             "error": "Esta parcela ya se está guardando. Espera un momento.",
         }), 409
 
-    # ── Un invitado, una parcela ────────────────────────────────────────
+    # ── Un invitado, pocas parcelas (`MAX_PARCELAS_INVITADO`) ───────────
     #
     # Quien dimensiona sin cuenta puede hacerlo con SU terreno, no con
-    # veinte. El límite no es técnico: sin él, una sesión sin registrar es
+    # veinte. Eran UNA, y la guía de la primera vez ya gasta una de
+    # práctica: no quedaba para la de verdad (reportado). Tres. El límite no es técnico: sin él, una sesión sin registrar es
     # un almacenamiento gratuito e ilimitado que además no se puede
     # reclamar a nadie, y las estadísticas de "dimensionó sin cuenta"
     # dejarían de contar personas para contar intentos.
     #
-    # Se cuentan las suyas y no las borradas: si borró la que hizo, puede
-    # empezar de nuevo — eso sigue siendo una parcela a la vez.
+    # Se cuentan las suyas y no las borradas: si borra una, hace sitio.
+    # `limite_parcelas` le dice al frontend que el remedio también es
+    # borrar (la guía lo explica y se suspende).
     if es_invitado():
         ya_tiene = Parcela.query.filter(
             Parcela.usuario_id == identity, Parcela.deleted_at.is_(None)
         ).count()
-        if ya_tiene:
-            return rechazo_de_invitado("trazar más de una parcela")
+        if ya_tiene >= MAX_PARCELAS_INVITADO:
+            return rechazo_de_invitado(
+                f"tener más de {MAX_PARCELAS_INVITADO} parcelas",
+                limite_parcelas=MAX_PARCELAS_INVITADO,
+                # Corto: el aviso lleva además su botón «Crear cuenta».
+                detalle="Borra una en Mis parcelas o crea tu cuenta.")
 
     err = validar_geometry(geojson_geom)
     if err:
@@ -1125,6 +1152,14 @@ def crear_parcela():
                          f"existe o no es del eje de goteros"}), 400
         parcela.gotero_preset_id = fila.id
 
+    # Cuándo se siembra, si el asistente lo preguntó. Sin él, «no sé /
+    # todo el año» (el peor caso).
+    if data.get("temporada_siembra_id") is not None:
+        error = _fijar_temporada(parcela, data["temporada_siembra_id"])
+        if error is not None:
+            db.session.rollback()
+            return error
+
     # El tendido de la tubería, AL FINAL y no junto a `punto_equipo`: se
     # valida contra los mecates sembrados (que no los cruce), y esos acaban
     # de insertarse arriba. Un `flush` para que PostGIS los vea dentro de
@@ -1135,7 +1170,8 @@ def crear_parcela():
         if error is not None:
             db.session.rollback()
             return error
-        parcela.red_conduccion = red
+        from app.calculos.trazado import marcar_manguera
+        parcela.red_conduccion = marcar_manguera(parcela, red)
 
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict(incluir_celdas=True)}), 201
@@ -1447,6 +1483,13 @@ def actualizar_parcela(parcela_id: int):
                 return jsonify({"error": f"textura_suelo_id {tid} no existe"}), 400
             parcela.textura_suelo_id = fila.id
 
+    if "temporada_siembra_id" in data:
+        # Cuándo se siembra. `null` vuelve a «no sé / todo el año», el
+        # peor caso (ver `TemporadaSiembra`).
+        error = _fijar_temporada(parcela, data.get("temporada_siembra_id"))
+        if error is not None:
+            return error
+
     if "separacion_preset_id" in data:
         # Respaldo de `separacion_cintas_m` cuando ni el cultivo sugiere
         # una ni hay medida — mismo criterio que `textura_suelo_id`
@@ -1572,7 +1615,8 @@ def actualizar_parcela(parcela_id: int):
         red, error = _validar_red_conduccion(parcela.id, data.get("red_conduccion"))
         if error is not None:
             return error
-        parcela.red_conduccion = red
+        from app.calculos.trazado import marcar_manguera
+        parcela.red_conduccion = marcar_manguera(parcela, red)
 
     # ── El override por cultivo ────────────────────────────────────────
     #
@@ -1808,7 +1852,8 @@ def actualizar_zona(parcela_id: int, numero: int):
             red_limpia, error_red = _validar_red_conduccion(parcela_id, data["red_conduccion"])
             if error_red:
                 return error_red
-            zona.red_conduccion = red_limpia
+            from app.calculos.trazado import marcar_manguera
+            zona.red_conduccion = marcar_manguera(parcela, red_limpia, numero)
             zona.red_borrada_en = None  # una red nueva de verdad reactiva el trazo automático
             db.session.flush()
             parcela.podar_sin_tuberia()

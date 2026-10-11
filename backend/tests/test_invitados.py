@@ -57,7 +57,9 @@ def _limpiar(ids):
 
 
 def test_un_invitado_dimensiona_pero_no_guarda(app):
-    """Puede trazar UNA parcela y calcular; guardar le pide cuenta."""
+    """Puede trazar hasta `MAX_PARCELAS_INVITADO` y calcular; una más, o
+    guardar, le pide cuenta."""
+    from app.gis.routes import MAX_PARCELAS_INVITADO
     cliente = app.test_client()
     creados = []
     try:
@@ -67,20 +69,30 @@ def test_un_invitado_dimensiona_pero_no_guarda(app):
         creados.append(usuario_id)
         assert respuesta.get_json()["user"]["rol"] == "invitado"
 
-        # Una parcela, sí.
-        primera = cliente.post("/api/gis/parcelas",
-                               json={"nombre": "Mi milpa", "geometry": GEOMETRIA},
-                               headers=_csrf(cliente))
-        assert primera.status_code == 201, primera.get_json()
-        parcela_id = primera.get_json()["parcela"]["id"]
+        # Cada una en su sitio (encimadas las rechazaría el traslape).
+        def geometria(i):
+            dx = i * 0.002
+            return {"type": "Polygon", "coordinates": [[
+                [x + dx, y] for x, y in GEOMETRIA["coordinates"][0]]]}
 
-        # Dos, no. Sin cuenta, una sesión sería almacenamiento ilimitado
-        # que además no se puede reclamar a nadie.
-        segunda = cliente.post("/api/gis/parcelas",
-                               json={"nombre": "Otra", "geometry": GEOMETRIA},
-                               headers=_csrf(cliente))
-        assert segunda.status_code == 409
-        assert segunda.get_json()["necesita_cuenta"] is True
+        # Hasta el tope, sí.
+        parcela_id = None
+        for i in range(MAX_PARCELAS_INVITADO):
+            r = cliente.post("/api/gis/parcelas",
+                             json={"nombre": f"Mi milpa {i}", "geometry": geometria(i)},
+                             headers=_csrf(cliente))
+            assert r.status_code == 201, r.get_json()
+            parcela_id = parcela_id or r.get_json()["parcela"]["id"]
+
+        # Una más, no. Sin cuenta, una sesión sería almacenamiento ilimitado
+        # que además no se puede reclamar a nadie. Dice el tope (la guía lo
+        # usa para explicar que borre una o cree su cuenta).
+        otra = cliente.post("/api/gis/parcelas",
+                            json={"nombre": "Otra", "geometry": geometria(MAX_PARCELAS_INVITADO)},
+                            headers=_csrf(cliente))
+        assert otra.status_code == 409
+        assert otra.get_json()["necesita_cuenta"] is True
+        assert otra.get_json()["limite_parcelas"] == MAX_PARCELAS_INVITADO
 
         # Guardar el proyecto tampoco. 409 y no 403: le falta un paso que
         # puede dar ahora mismo, no es una puerta cerrada.

@@ -7,6 +7,8 @@ import LatticeLoader from './bits/LatticeLoader';
 import { Seccion, Renglon, Rotulo, Nota } from './bits/Seccion';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
+import Mascota from './Mascota';
+import './MapaBuscadorModal.css';
 
 // Cuánto se espera tras la última tecla antes de disparar la búsqueda. Un
 // municipio se resuelve local e instantáneo (utils/buscarLugar.js), pero la
@@ -26,7 +28,11 @@ const DEBOUNCE_MS = 350;
  * decide qué hacer con eso (volar la cámara ahí); este componente no toca
  * el mapa directamente.
  */
-const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar, centro }) => {
+// `guiado`: con la guía del trazo corriendo, la mascota dice DENTRO del
+// buscador qué hacer en cada momento (pedido: "el asistente no enseña a usar
+// el buscador, cómo usarlo y qué hacer"). La capa de la guía no se pone
+// encima: en el teléfono el buscador es la pantalla entera y taparía la lista.
+const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar, centro, guiado = false }) => {
     const [texto, setTexto] = useState('');
     const [resultados, setResultados] = useState([]);
     const [buscando, setBuscando] = useState(false);
@@ -130,7 +136,7 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar, centro }) => {
     const limpiarRecientes = () => setRecientes(borrarRecientes());
 
     return (
-        <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss}>
+        <IonModal isOpen={isOpen} onDidDismiss={onDidDismiss} className="mapa-buscador">
             <Cabecera
                 variante="hoja"
                 titulo="Buscar lugar"
@@ -153,6 +159,18 @@ const MapaBuscadorModal = ({ isOpen, onDidDismiss, onSeleccionar, centro }) => {
             />
 
             <IonContent>
+                {guiado && (
+                    <div className="mapa-buscador__guia" role="status">
+                        <Mascota animo={sinResultados ? 'pensativo' : resultados.length ? 'feliz' : 'contento'} tam={34} />
+                        <p>
+                            {buscando && !resultados.length ? 'Buscando…'
+                                : resultados.length ? 'Toca el lugar que buscas en la lista y te llevo ahí.'
+                                    : sinResultados === 'sin-respuesta' ? 'El buscador no respondió: revisa tu conexión y vuelve a intentarlo.'
+                                        : sinResultados ? 'No encontré ese nombre. Prueba con el de tu municipio o el pueblo más cercano.'
+                                        : `Escribe arriba tu pueblo, tu comisaría o un negocio cercano (por ejemplo «Tixkokob»). Mientras escribes salen los lugares.${recientes.length ? ' También puedes tocar uno de tus recientes.' : ''}`}
+                        </p>
+                    </div>
+                )}
                 {/* Recientes: solo con el campo vacío — en cuanto hay texto,
                     manda la búsqueda en curso (spinner/resultados/"sin
                     resultados"), nunca los dos a la vez. */}

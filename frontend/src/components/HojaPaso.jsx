@@ -58,12 +58,19 @@ export function AltoSuave({ children, className = 'hoja-paso__alto', ancho }) {
             }}
             transition={animar && medida.n > 1 ? { type: 'spring', stiffness: 380, damping: 38 } : { duration: 0 }}
         >
-            <div ref={dentroRef}>{children}</div>
+            {/* `flow-root`: contiene los márgenes de lo de dentro. Sin él,
+                el margen de arriba del primer hijo (y el de abajo del último)
+                se salían de la caja medida y el final quedaba recortado
+                (las frases del diagrama del sistema; medido). */}
+            <div ref={dentroRef} style={{ display: 'flow-root' }}>{children}</div>
         </motion.div>
     );
 }
 
-export function HojaPaso({ abierta, onCerrar, titulo, children }) {
+// `bloqueaFondo`: con velo (lo de detrás no se toca y tocarlo cierra la
+// hoja). Para las que NO se trabajan junto al mapa: con «Tamaño» abierto se
+// seguían marcando esquinas detrás (reportado).
+export function HojaPaso({ abierta, onCerrar, titulo, children, bloqueaFondo = false }) {
     // Altura AUTOMÁTICA (el patrón de "auto height sheet" de Ionic: un solo
     // punto de parada en 1 y `--height: auto`): mide lo que mide su contenido,
     // con tope en HojaPaso.css. Con puntos fijos (0.55) unas se quedaban
@@ -75,8 +82,9 @@ export function HojaPaso({ abierta, onCerrar, titulo, children }) {
             className="hoja-paso"
             breakpoints={[0, 1]}
             initialBreakpoint={1}
-            // Sin velo: el mapa de detrás se sigue viendo y tocando.
-            backdropBreakpoint={1}
+            // Sin velo: el mapa de detrás se sigue viendo y tocando (salvo
+            // `bloqueaFondo`).
+            backdropBreakpoint={bloqueaFondo ? 0 : 1}
             expandToScroll={false}
             handle
         >
