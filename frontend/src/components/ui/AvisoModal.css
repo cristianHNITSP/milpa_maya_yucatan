@@ -40,9 +40,13 @@
    encoge a su contenido en vez de ocupar el ancho. Se estira con el propio
    flex — NO con width: 100%, que además pelearía con los márgenes que Ionic
    da a los botones block. */
-.aviso-hoja__cta {
+.aviso-hoja__acciones {
     align-self: stretch;
     margin-top: 1rem;
+}
+
+.aviso-hoja__cta {
+    margin: 0;
 }
 
 /* Diálogo MD3: headline más grande y de peso normal, supporting text de 14sp.
@@ -55,4 +59,48 @@ html.md .aviso-hoja .empty__title {
 
 html.md .aviso-hoja .empty__sub {
     font-size: 0.875rem;
+}
+
+/* ── En el teléfono: una hoja que mide lo que su contenido ────────────────
+   (AvisoModal.jsx: un solo detent, el 100 % de su alto.) Ionic le da a la
+   hoja casi toda la pantalla de alto; aquí se queda en lo que mide el aviso,
+   con tope para la letra enorme: si aun así no cabe, el aviso se desplaza
+   por dentro y el «Entendido» sigue a la vista. El patrón de "modal de alto
+   automático" de la documentación de Ionic. */
+ion-modal.aviso-modal--auto.modal-sheet {
+    --height: auto;
+}
+
+ion-modal.aviso-modal--auto .ion-page {
+    position: relative;
+    display: block;
+    contain: content;
+}
+
+ion-modal.aviso-modal--auto .aviso-hoja {
+    max-height: calc(92vh - var(--ion-safe-area-top, 0px));
+    /* El alto que de VERDAD se ve: en el iPhone `vh` incluye lo que tapan
+       las barras del navegador. */
+    max-height: calc(92dvh - var(--ion-safe-area-top, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* Si con letra enorme el aviso es más alto que la pantalla y se desplaza,
+   sus ACCIONES (lo último de la hoja: «Entendido», o «Compartir mi
+   ubicación» / «No, gracias») se quedan pegadas al pie, a la vista, y el
+   texto pasa por detrás. Antes había que desplazar hasta el fondo para
+   encontrar cómo responder (reportado). El aire de abajo (y el del gesto del
+   teléfono) pasa de la hoja a ese pie, para que el pie lo cubra. */
+ion-modal.aviso-modal--auto .aviso-hoja {
+    padding-bottom: 0;
+}
+
+ion-modal.aviso-modal--auto :is(.aviso-hoja__acciones, .pregunta-ubicacion__acciones) {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-bottom: 0;
+    padding-block: 0.75rem calc(1.5rem + var(--ion-safe-area-bottom, 0px));
+    background: var(--ion-background-color);
 }

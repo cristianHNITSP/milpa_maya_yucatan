@@ -110,6 +110,35 @@ menuController.registerAnimation(TIPO_EMPUJE, (menu) => {
     return createAnimation().duration(380).addAnimation([panel, pantalla]);
 });
 
+// Girar el teléfono con el panel abriéndose o cerrándose cortaba la animación
+// de Ionic a medias: la pantalla quedaba EMPUJADA (corrida a la derecha, sin
+// panel a la vista) o el cierre se perdía (reportado con captura;
+// reproducido). Al asentarse el giro, el panel se cierra SIN animación: Ionic
+// limpia su estado y la pantalla vuelve a su sitio. Fuera de React a
+// propósito: girar cambia el armazón y el componente se vuelve a montar, lo
+// que cancelaba un temporizador del efecto (medido).
+if (typeof window !== 'undefined') {
+    let reloj = 0;
+    let ancho = window.innerWidth;
+    const alGirar = () => {
+        if (Math.abs(window.innerWidth - ancho) < 2) return; // la barra del navegador no cuenta
+        ancho = window.innerWidth;
+        clearTimeout(reloj);
+        let intentos = 0;
+        const cerrar = async () => {
+            const m = document.querySelector('ion-menu[menu-id="preferencias"]');
+            if (!m) return;
+            await m.close(false);
+            // Ionic ignora el cierre mientras su animación corre, y a media
+            // apertura aún no cuenta como «abierto»: se insiste (máx. ~2 s).
+            if ((m.isAnimating || await m.isOpen()) && ++intentos < 10) reloj = setTimeout(cerrar, 200);
+        };
+        reloj = setTimeout(cerrar, 450);
+    };
+    window.addEventListener('resize', alGirar);
+    window.addEventListener('orientationchange', alGirar);
+}
+
 // English y Maya se enseñan (para que se sepa que están planeados) pero
 // deshabilitados: la app entera solo está traducida al español, elegirlos
 // no cambiaría nada de verdad y sería un selector que miente.
@@ -347,6 +376,13 @@ const PreferenciasMenu = () => {
             // manda el gesto de "atrás" de iOS). Quién puede y quién no lo
             // decide el veto de arriba.
             maxEdgeStart={MAX_EDGE_START_PX}
+            // Mientras el panel EMPUJA la pantalla, lo que lleva vidrio
+            // (leyendas, créditos, controles del mapa) deja el desenfoque:
+            // WebKit (iPhone) deja de pintar lo que tiene `backdrop-filter`
+            // dentro de algo que se anima con `transform`, y desaparecían a
+            // media animación (reportado). Ver PreferenciasMenu.css.
+            onIonWillOpen={() => document.documentElement.classList.add('cajon-empuja')}
+            onIonDidClose={() => document.documentElement.classList.remove('cajon-empuja')}
         >
             <Cabecera
                 variante="hoja"

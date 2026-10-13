@@ -1522,6 +1522,23 @@ const MapPage = () => {
     // estado, antes de este cambio). Los dos se escriben juntos en
     // `handleReady`, nunca por separado.
     const [mapaListo, setMapaListo] = useState(null);
+    // El mapa en cuanto EXISTE (antes de 'load'): la bombilla de consejos se
+    // cuelga de su columna ya, no segundos después junto con las teselas
+    // (reportado: "tarda mucho en aparecer").
+    const [mapaCreado, setMapaCreado] = useState(null);
+    // Cuánto mide la columna (o fila, tumbado) de controles de la derecha,
+    // en `--hub-ancho` de la página: las leyendas, tumbado, comparten esa fila
+    // de abajo y se metían bajo los botones (reportado). Medido, no
+    // calculado: cambia con los controles que haya.
+    useEffect(() => {
+        const mapa = mapaListo || mapaCreado;
+        const esquina = mapa?.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+        const pagina = mapa?.getContainer().closest('.ion-page');
+        if (!esquina || !pagina) return undefined;
+        const ro = new ResizeObserver(() => pagina.style.setProperty('--hub-ancho', `${esquina.offsetWidth}px`));
+        ro.observe(esquina);
+        return () => { ro.disconnect(); pagina.style.removeProperty('--hub-ancho'); };
+    }, [mapaListo, mapaCreado]);
     // Cámara al ras con colisión y arrastre acotado (utils/camaraSuelo.js).
     // TAMBIÉN al trazar: con la cámara inclinada, marcar esquinas con el
     // arrastre nativo volvía a los saltos de kilómetros. Convive con los
@@ -1633,7 +1650,7 @@ const MapPage = () => {
     useEffect(() => {
         if (!mapaSoltado) return;
         mapaRef.current = null;
-        Promise.resolve().then(() => setMapaListo(null));
+        Promise.resolve().then(() => { setMapaListo(null); setMapaCreado(null); });
     }, [mapaSoltado]);
 
     const handleReady = (map) => {
@@ -2932,6 +2949,7 @@ const MapPage = () => {
                 dibujoCerrable={vertices.length >= 3 && !trazadoInvalido && !trazadoEnorme && !trazadoEncimado && !trazadoSobreCiudad}
                 zonasConflicto={trazadoSobreCiudad?.zonas ?? null}
                 onReady={handleReady}
+                onCreado={setMapaCreado}
                 onClick={handleClick}
                 style={{ position: 'absolute', inset: 0 }}
                 portalDestino={destinoPintor}
@@ -3090,9 +3108,9 @@ const MapPage = () => {
             {/* Nunca a la vez que la del trazo ni con el asistente abierto:
                 comparten la animación de gota y dos montadas daban dos
                 tarjetas y un salto raro (reportado). */}
-            {!modoDibujo && !formAbierto && mapaListo && (
+            {!modoDibujo && !formAbierto && (mapaListo || mapaCreado) && (
                 <GotaAyuda
-                    mapa={mapaListo}
+                    mapa={mapaListo || mapaCreado}
                     // Estilo de consejo (bombilla, neutro), no de alerta.
                     modo={consejoMapa.activo ? 'consejo' : null}
                     clave={`mapa-${consejoMapa.n}`}

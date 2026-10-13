@@ -173,7 +173,11 @@ const MainTabs = () => {
                 // "se abre pero al presionarlo otra vez no lo cierra").
                 onClick: () => menuController.toggle('preferencias'),
             },
-            ...(perfil ? [itemDe(perfil)] : []),
+            // Tumbado no cabe todo en el alto que deja el navegador (siete
+            // botones de 32 px no entran en ~285 px; reportado con captura:
+            // se cortaba abajo). Mi perfil se queda fuera: se llega igual
+            // desde Preferencias, cuya tarjeta de cuenta lo abre.
+            ...(perfil && !bajo ? [itemDe(perfil)] : []),
         ];
     } else {
         // Teléfono en vertical: los destinos Y el «+» tras Mis Parcelas. El

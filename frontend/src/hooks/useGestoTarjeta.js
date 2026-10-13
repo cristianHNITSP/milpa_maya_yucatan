@@ -23,7 +23,11 @@
  * Por eso aquí no hay ningún desplazamiento: solo escalas desde `origen`.
  *
  * `borde`: el borde de la pantalla donde vive ('arriba' la lectura, 'abajo'
- * las leyendas). `origen`: la esquina donde queda su botón minimizado.
+ * las leyendas). `origen`: la esquina donde queda su botón minimizado — o
+ * una función `(el) => esquina` que se pregunta en el momento: una leyenda
+ * vive abajo a la DERECHA en vertical y abajo a la IZQUIERDA tumbado, y con
+ * una esquina fija se recogía hacia el lado equivocado (reportado: "la
+ * animación no es dinámica a su contexto").
  * `tamMini(el)`: el tamaño de ese botón, `{ w, h }`.
  *
  * Con `onPan` y no `drag` de motion: `drag` mueve la caja. Los dos ejes son
@@ -103,6 +107,13 @@ function hayHueco(el, lado) {
 // cualquier gesto; acabada, su último cuadro es la identidad: no se nota.
 const soltarEntradaCss = (el) => { el.style.animation = 'none'; };
 
+/** La esquina de ABAJO del lado donde está `el` ahora (para `origen` de las
+ *  leyendas: abajo a la derecha en vertical, abajo a la izquierda tumbado). */
+export const esquinaAbajoCercana = (el) => {
+    const r = el?.getBoundingClientRect();
+    return r && r.width && r.left + r.width / 2 < window.innerWidth / 2 ? 'bottom left' : 'bottom right';
+};
+
 /** El alto de un control del mapa: el tamaño de los botones minimizados. */
 export const altoControlMapa = () => document.querySelector('.maplibregl-ctrl-group button')?.offsetHeight || 36;
 
@@ -112,28 +123,38 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
     const op = useMotionValue(1);
     // El punto fijo de la deformación: la esquina de `origen`, salvo de lado,
     // que se ancla al lado contrario al que se jala.
-    const [ox0, oy0] = [origen.includes('right') ? 1 : 0, origen.includes('bottom') ? 1 : 0];
+    const esquinaDe = (o) => [o.includes('right') ? 1 : 0, o.includes('bottom') ? 1 : 0];
+    const [ox0, oy0] = esquinaDe(typeof origen === 'function' ? 'top left' : origen);
     const ox = useMotionValue(ox0);
     const oy = useMotionValue(oy0);
+    // La esquina VIGENTE (se vuelve a preguntar al empezar cada gesto, al
+    // minimizar y al abrir).
+    const esquina = useRef([ox0, oy0]);
     // Cuánto está recogida hacia su botón (ver `recorteEn`).
     const recogida = useMotionValue(0);
     // Lo vivo del gesto: la tarjeta montada, si se está abriendo desde su
     // botón y lo último que pasó el componente. (Quien use el hook pasa
     // `montar` a `ref` por separado: dentro del objeto devuelto, el
     // compilador de React lo tomaba todo por un ref.)
-    const vivo = useRef({ el: null, abriendo: false, tamMini, onMinimizar });
-    useLayoutEffect(() => { vivo.current.tamMini = tamMini; vivo.current.onMinimizar = onMinimizar; });
+    const vivo = useRef({ el: null, abriendo: false, tamMini, onMinimizar, origen });
+    useLayoutEffect(() => { vivo.current.tamMini = tamMini; vivo.current.onMinimizar = onMinimizar; vivo.current.origen = origen; });
+    const fijarEsquina = (el) => {
+        const o = vivo.current.origen;
+        esquina.current = esquinaDe(typeof o === 'function' ? o(el) : o);
+        ox.jump(esquina.current[0]);
+        oy.jump(esquina.current[1]);
+    };
     // El recorte se escribe directo en el DOM (con la caja medida al empezar:
     // nada de leer la página por cuadro).
     useLayoutEffect(() => recogida.on('change', (k) => {
         const { el, caja } = vivo.current;
         if (!el || !caja) return;
-        el.style.clipPath = k <= 0 ? '' : recorteEn(caja, k, ox0, oy0);
+        el.style.clipPath = k <= 0 ? '' : recorteEn(caja, k, esquina.current[0], esquina.current[1]);
         // Para el CSS de la tarjeta: lo de dentro se desvanece y aparece lo
         // que dirá su botón (ver `.hud-lectura__fantasma`).
         if (k <= 0) el.style.removeProperty('--recogida');
         else el.style.setProperty('--recogida', k.toFixed(3));
-    }), [recogida, ox0, oy0]);
+    }), [recogida]);
 
     const signo = borde === 'arriba' ? -1 : 1;
 
@@ -150,10 +171,19 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         // enganchar el ref al montar, y ese segundo aviso la dejaba en su
         // tamaño de golpe, sin la animación de abrir (medido).
         if (!desdeMini) {
-            if (!sx.isAnimating() && !recogida.isAnimating()) { sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0); recogida.jump(0); }
+            if (!sx.isAnimating() && !recogida.isAnimating()) { sx.jump(1); sy.jump(1); op.jump(1); fijarEsquina(el); recogida.jump(0); }
             return;
         }
-        sx.jump(1); sy.jump(1); op.jump(1); ox.jump(ox0);
+        sx.jump(1); sy.jump(1); op.jump(1);
+        // La esquina, del BOTÓN desde el que se abre (medida al tocarlo): la
+        // tarjeta recién montada aún no está en su sitio y, medida ella, la
+        // primera vez se desplegaba hacia el lado contrario (reportado).
+        if (vivo.current.esquinaAbrir) {
+            esquina.current = vivo.current.esquinaAbrir;
+            ox.jump(esquina.current[0]);
+            oy.jump(esquina.current[1]);
+        } else fijarEsquina(el);
+        vivo.current.esquinaAbrir = null;
         // Opaca desde el primer cuadro y recortada al tamaño exacto del
         // botón: el relevo botón → tarjeta no pasa por "nada" (con un fundido
         // desde 0 se veía desaparecer y aparecer; medido cuadro a cuadro).
@@ -162,16 +192,18 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         soltarEntradaCss(el);
         medirCaja(vivo.current, el);
         recogida.jump(1);
-        el.style.clipPath = recorteEn(vivo.current.caja, 1, ox0, oy0);
+        el.style.clipPath = recorteEn(vivo.current.caja, 1, esquina.current[0], esquina.current[1]);
         el.style.setProperty('--recogida', '1');
         resorte(recogida, 0, DESPLIEGA);
-    }, [sx, sy, op, ox, ox0, oy0, recogida]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sx, sy, op, recogida]);
 
     // Hacia dónde puede estirarse, medido al empezar el gesto.
     const onPanStart = () => {
         const el = vivo.current.el;
         if (!el) return;
         soltarEntradaCss(el);
+        fijarEsquina(el);
         vivo.current.hueco = {
             izq: hayHueco(el, 'izq'),
             der: hayHueco(el, 'der'),
@@ -200,9 +232,12 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         if (!el || !animacionesActivas()) { vivo.current.onMinimizar?.(); return; }
         soltarEntradaCss(el);
         medirCaja(vivo.current, el);
-        // De vuelta a su esquina y a su forma (lo que el dedo deformó): el
-        // recogerse lo hace el recorte.
-        animate(ox, ox0, { duration: 0.12 });
+        // De vuelta a su esquina (la de AHORA) y a su forma (lo que el dedo
+        // deformó): el recogerse lo hace el recorte.
+        const [ex, ey] = esquinaDe((() => { const o = vivo.current.origen; return typeof o === 'function' ? o(el) : o; })());
+        esquina.current = [ex, ey];
+        oy.jump(ey);
+        animate(ox, ex, { duration: 0.12 });
         resorte(sx, 1, APACHURRA);
         resorte(sy, 1, APACHURRA);
         // Se recoge hasta el tamaño EXACTO de su botón, opaca, y entonces se
@@ -242,7 +277,12 @@ export function useGestoTarjeta({ borde = 'arriba', origen = 'top left', tamMini
         minimizar: () => minimizar(),
         salir,
         // Llamar ANTES de volver a mostrar la tarjeta desde su botón.
-        abrir: () => { vivo.current.abriendo = true; },
+        // `desde`: el botón que la abre (su esquina manda al desplegarse).
+        abrir: (desde) => {
+            vivo.current.abriendo = true;
+            const o = vivo.current.origen;
+            vivo.current.esquinaAbrir = desde ? esquinaDe(typeof o === 'function' ? o(desde) : o) : null;
+        },
         // Sin seleccionar texto al jalarla (se pintaba de azul a medio gesto;
         // copiar va por su botón).
         style: { scaleX: sx, scaleY: sy, opacity: op, originX: ox, originY: oy, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' },

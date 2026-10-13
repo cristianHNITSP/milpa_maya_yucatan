@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { IonModal, IonContent, IonIcon } from '@ionic/react';
+import { IonModal, IonIcon } from '@ionic/react';
 import { locateOutline, navigateOutline, partlySunnyOutline, createOutline, shieldCheckmarkOutline } from 'ionicons/icons';
 import Boton from './bits/Boton';
 import { useAuth } from '../context/AuthContext';
@@ -131,21 +131,23 @@ export default function PreguntaUbicacion({ mapaListo, onPunto }) {
         <IonModal
             isOpen={abierta}
             onDidDismiss={() => setAbierta(false)}
-            className="aviso-modal pregunta-ubicacion"
+            className={`aviso-modal pregunta-ubicacion${isMobile ? ' aviso-modal--auto' : ''}`}
             aria-labelledby={idTitulo}
             // Ver AvisoModal.jsx: sin esto el arrastre de la hoja pelea con el
             // desplazamiento de su contenido.
             expandToScroll={false}
-            breakpoints={isMobile ? [0, 0.72] : undefined}
-            initialBreakpoint={isMobile ? 0.72 : undefined}
+            // Mide lo que su contenido (ver ui/AvisoModal.jsx): con un 0.72
+            // fijo, a letra grande había que desplazar para ver los botones.
+            breakpoints={isMobile ? [0, 1] : undefined}
+            initialBreakpoint={isMobile ? 1 : undefined}
             style={!isMobile ? { '--width': '24rem', '--height': 'auto' } : undefined}
         >
-            {/* En escritorio NO va en IonContent: con `--height: auto` el
-                diálogo necesita un hijo con alto propio, y IonContent no lo
-                tiene; el diálogo medía 0 px y solo se veía el fondo oscuro
-                (reportado: "se pone oscura pero no se abre"). Igual que
-                ui/AvisoModal.jsx. */}
-            {isMobile ? <IonContent>{cuerpo}</IonContent> : cuerpo}
+            {/* NO va en IonContent: con `--height: auto` (escritorio y
+                teléfono) el diálogo necesita un hijo con alto propio, y
+                IonContent no lo tiene; medía 0 px y solo se veía el fondo
+                oscuro (reportado: "se pone oscura pero no se abre"). Igual
+                que ui/AvisoModal.jsx. */}
+            {cuerpo}
         </IonModal>
     );
 }

@@ -49,3 +49,21 @@ ion-tab-button ion-icon {
         -webkit-text-zoom: reset;
     }
 }
+
+/* Campos de una línea (buscadores incluidos): si el texto de ayuda o lo
+   escrito no cabe —letra grande, teléfono chico—, termina en «…» en vez de
+   cortarse a media letra (reportado: "Pueblo, colonia, ne|"). */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.searchbar-input,
+.native-input {
+    /* `hidden` y no el `clip` de Ionic: con `clip` el navegador no pinta
+       los puntos suspensivos. */
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+input::placeholder {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}

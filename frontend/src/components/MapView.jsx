@@ -92,6 +92,7 @@ import { remuestreoPermitidoAPie } from '../utils/modoSuelo';
 import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import { acomodarCapas } from '../utils/ordenCapas';
 import { animarHub } from '../utils/hubAnimado';
+import { vigilarDesborde } from '../utils/hubDesborde';
 import { consultarPermiso, ESTADO as ESTADO_UBICACION } from '../utils/permisoUbicacion';
 import { seguirCargaDelMapa, marcarCarga, PRIORIDAD } from '../utils/cargaMapa';
 import { estadoDelPool, resumenMemoriaWorkers } from '../utils/arbolesWorkerPool';
@@ -2931,6 +2932,10 @@ const MapView = ({
     puntoActual = null,
     onElegirPunto,
     onReady,
+    // En cuanto EXISTE el mapa (sus esquinas de controles ya están), sin
+    // esperar a 'load' — que espera estilo y teselas, segundos en un
+    // teléfono. Para lo que solo necesita colgarse de la columna.
+    onCreado,
     onClick,
     style,
 }) => {
@@ -3113,6 +3118,8 @@ const MapView = ({
     onVegetacionListaRef.current = onVegetacionLista;
     const onReadyRef = useRef(onReady);
     onReadyRef.current = onReady;
+    const onCreadoRef = useRef(onCreado);
+    onCreadoRef.current = onCreado;
     const onBaseLayerChangeRef = useRef(onBaseLayerChange);
     onBaseLayerChangeRef.current = onBaseLayerChange;
     const onAbrirCapasRef = useRef(onAbrirCapas);
@@ -3563,6 +3570,7 @@ const MapView = ({
         }
 
         mapRef.current = map;
+        onCreadoRef.current?.(map);
         // Hasta ~60-72 cuadros por segundo al moverse, no uno por refresco de
         // una pantalla de 120-144 Hz. Ver utils/topeCuadros.js.
         toparCuadros(map);
@@ -4229,8 +4237,12 @@ const MapView = ({
 
         // La columna de controles se acomoda con animación (utils/hubAnimado.js).
         const soltarHub = animarHub(map.getContainer());
+        // Y nunca se sale de su sitio: lo que no cabe, al botón de tres
+        // rayas (utils/hubDesborde.js).
+        const soltarDesborde = vigilarDesborde(map);
 
         return () => {
+            soltarDesborde();
             soltarHub();
             cancelAnimationFrame(volAnim);
             pararPulso?.();

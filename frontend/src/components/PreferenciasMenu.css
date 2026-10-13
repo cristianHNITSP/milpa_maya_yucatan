@@ -340,3 +340,12 @@ ion-menu.cajon::part(container) {
     font-size: 1.1rem;
     color: var(--text-muted);
 }
+
+/* Mientras el panel empuja la pantalla (PreferenciasMenu.jsx): sin vidrio en
+   lo que se empuja. WebKit deja de pintar lo que lleva `backdrop-filter`
+   dentro de un contenedor animado con `transform` (leyendas y créditos
+   desaparecían a media animación en el iPhone; reportado). */
+html.cajon-empuja #main-content * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}

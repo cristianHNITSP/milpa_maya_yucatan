@@ -28,7 +28,18 @@
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    max-width: min(18rem, calc(100% - var(--map-ctrl-size) - 2.5rem));
+    /* Cabe ENTRE las dos columnas: la de la izquierda (su `left`) y la de
+       controles de la derecha, más el cuadrito de una leyenda minimizada,
+       que vive en este mismo renglón (`--carga-reserva`, abajo). Solo
+       descontaba la izquierda y se metía bajo los controles y la leyenda
+       (reportado con captura: "Trayendo las zonas arq▣gi…"). */
+    max-width: min(18rem, calc(100% - var(--map-ctrl-size) - 1.25rem
+        - env(safe-area-inset-left, 0px)
+        /* Lo que ocupan de verdad los controles de la derecha (`--hub-ancho`,
+           medido en MapPage.jsx: una columna, dos, o la fila entera tumbado). */
+        - max(var(--leyenda-derecha, calc(var(--map-ctrl-size) + 1.25rem)),
+              calc(var(--hub-ancho, 0px) + var(--map-gutter, 10px) + 0.5rem))
+        - var(--carga-reserva, 0px) - 0.5rem));
     padding: 0.35rem 0.7rem 0.35rem 0.5rem;
     border-radius: var(--radius-pill, 999px);
     background: var(--surface-solid);
@@ -38,7 +49,14 @@
     pointer-events: none;
 }
 
+/* Una leyenda minimizada (un botón del tamaño de un control) junto a la
+   columna de la derecha: su hueco también es suyo. */
+body:has(.leyenda-veg--plegada, .leyenda-raster--plegada) .carga-mapa {
+    --carga-reserva: calc(var(--map-ctrl-size) + 0.5rem);
+}
+
 .carga-mapa__texto {
+    min-width: 0;
     font-size: 0.72rem;
     line-height: 1.15;
     color: var(--text-muted);
@@ -49,7 +67,9 @@
 
 /* "+2": los demás trabajos en curso se cuentan, no se apilan. */
 .carga-mapa__mas {
-    margin-inline-start: 0.35rem;
+    flex: none;
+    font-size: 0.72rem;
+    line-height: 1.15;
     padding: 0.05rem 0.3rem;
     border-radius: var(--radius-pill, 999px);
     background: var(--tint-primary);

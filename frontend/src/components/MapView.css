@@ -39,6 +39,10 @@ html {
     --map-ctrl-size: max(36px, 2.25rem);
     /* Aire desde el borde inferior del mapa hasta el primer control. */
     --map-ctrl-bottom: 1rem;
+    /* Lo que ocupa ARRIBA la franja del mapa grande (lectura y «Marcar»:
+       8 px + 38 px + aire, MapPage.css): la columna de la derecha no sube
+       más allá. */
+    --hub-reserva-arriba: calc(var(--ion-safe-area-top, 0px) + 54px);
     /* Aire LATERAL, desde el borde del lienzo hasta lo que flote encima. Un
        solo número para las cuatro esquinas: es 10px porque es lo que `IonFab`
        se aparta por su cuenta y no se le puede quitar sin pelearse con Ionic en
@@ -403,17 +407,38 @@ html .maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon
     align-items: flex-start;
 }
 
-.maplibregl-ctrl.parcelas-ctrl { order: 1; }
-.maplibregl-ctrl.gota-ayuda__ranura { order: 2; }
-.maplibregl-ctrl.tutorial-ctrl { order: 3; }
-.maplibregl-ctrl.buscador-ctrl { order: 4; }
-.maplibregl-ctrl.filtro-capas-ctrl { order: 5; }
-.maplibregl-ctrl.banderas-ctrl { order: 6; }
-.maplibregl-ctrl.raster-ctrl { order: 7; }
-.maplibregl-ctrl:has(> .maplibregl-ctrl-geolocate) { order: 8; }
-.maplibregl-ctrl.dosel-ctrl { order: 9; }
-.maplibregl-ctrl:has(> .maplibregl-ctrl-zoom-in) { order: 10; }
-.maplibregl-ctrl.base-layer-ctrl { order: 11; }
+.maplibregl-ctrl.parcelas-ctrl { --orden: 1; }
+/* Consejos SIEMPRE arriba del todo de la columna, incluso sobre el botón de
+   tres rayas (pedido: "los consejos siempre en el top del hub, nunca abajo
+   o en medio"). */
+.maplibregl-ctrl.gota-ayuda__ranura { --orden: -1; }
+.maplibregl-ctrl.tutorial-ctrl { --orden: 3; }
+.maplibregl-ctrl.buscador-ctrl { --orden: 4; }
+.maplibregl-ctrl.filtro-capas-ctrl { --orden: 5; }
+.maplibregl-ctrl.banderas-ctrl { --orden: 6; }
+.maplibregl-ctrl.raster-ctrl { --orden: 7; }
+.maplibregl-ctrl:has(> .maplibregl-ctrl-geolocate) { --orden: 8; }
+.maplibregl-ctrl.dosel-ctrl { --orden: 9; }
+.maplibregl-ctrl:has(> .maplibregl-ctrl-zoom-in) { --orden: 10; }
+.maplibregl-ctrl.base-layer-ctrl { --orden: 11; }
+
+.maplibregl-ctrl {
+    order: var(--orden, 0);
+}
+
+/* ── La columna de la derecha CABE bajo la franja de arriba ─────────────
+   Se llena de ABAJO hacia arriba (`column-reverse`, con el orden en
+   negativo para que se vea igual que siempre). Lo que no quepa bajo la
+   franja de arriba (`--hub-reserva-arriba`) lo recoge el botón de tres
+   rayas: utils/hubDesborde.js (abajo, `.hub-mas`). Una segunda columna la
+   tapaba la leyenda y con letra grande se rompía todo (reportado). */
+.maplibregl-ctrl-bottom-right {
+    flex-direction: column-reverse;
+}
+
+.maplibregl-ctrl-bottom-right > .maplibregl-ctrl {
+    order: calc(-1 * var(--orden, 0));
+}
 
 /* ── Control de capas de datos (MapView.jsx: RasterCapaControl) ──────────────
    Solo el BOTÓN. El menú es un IonActionSheet que abre MapPage (§1.5:
@@ -789,40 +814,15 @@ html.ios .arista-rotulo {
    32rem es el mismo corte que usa desktop-nav.css para lo que gasta altura. Si
    cambias uno, cambia el otro. */
 @media (max-height: 32rem) {
-    /* El contenedor de esquina de MapLibre apila sus grupos con `float`. En
-       fila, `float` estorba: se pasa a flex. `row-reverse` mantiene el orden de
-       registro leyéndolo desde la esquina hacia adentro, que es como estaban
-       de arriba abajo.
-
-       Excepto TRAZANDO (`.mapa-en-dibujo`): ahí quedan cuatro botones contados
-       —el resto se oculta— y el panel de trazado manda en la composición, así
-       que no hay pila que deshacer y acostarlos solo los movía de donde ya
-       estaban bien. Reportado: "al dimensionar un mecate moviste los botones,
-       ahí sí deben quedarse como ya estaba previsto". */
-    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-bottom-right {
-        display: flex;
-        flex-direction: row-reverse;
-        align-items: flex-end;
-        gap: 0.5rem;
-        /* El hueco vertical que dejaba libre el dosel ya no hace falta: ahora
-           el dosel está AL LADO, no debajo. Se reserva su ancho en su lugar. */
-        margin-bottom: var(--map-ctrl-bottom);
-        /* A ras del borde (con el mismo aire que las esquinas). Antes reservaba
-           el ancho del dosel a la derecha; hoy el dosel está DENTRO de la fila
-           (es un control de MapLibre), y ese hueco se veía vacío (reportado:
-           "los botones no están 100 % pegados al end"). */
-        margin-inline-end: var(--map-gutter);
-    }
-
-    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
-        float: none;
-        margin: 0;
-    }
+    /* La columna de controles ya NO se acuesta en fila: tumbado, a letra
+       grande, la fila tampoco cabía a lo ancho y se montaba sobre las
+       leyendas (reportado: "ponerlo horizontal rompe por completo todo").
+       Sigue siendo columna y lo que no cabe va al botón de tres rayas
+       (utils/hubDesborde.js), igual que en vertical. */
 
     /* Los `.map-fab-stack` viven FUERA del contenedor del mapa, así que no
        pueden acotarse con su clase. Da igual: cada uno tiene un solo botón, y
        poner en fila un solo botón no cambia nada. */
-    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-group,
     .map-fab-stack {
         display: flex;
         flex-direction: row;
@@ -830,7 +830,6 @@ html.ios .arista-rotulo {
 
     /* El hairline que separa celdas cambia de lado con ellas: entre celdas en
        fila, un borde superior no separa nada. */
-    .maplibregl-map:not(.mapa-en-dibujo) .maplibregl-ctrl-group button + button,
     .map-fab-stack ion-fab-button + ion-fab-button {
         border-top: 0;
         border-inline-start: 1px solid var(--border-light);
@@ -922,6 +921,8 @@ html.ios .arista-rotulo {
  * cuadrando solo. */
 .mapa--prestado {
     --map-ctrl-bottom: 0.6rem;
+    /* Sin franja arriba en el recuadro prestado. */
+    --hub-reserva-arriba: 0.6rem;
 }
 
 .mapa--prestado .maplibregl-ctrl-bottom-right {
@@ -1170,4 +1171,77 @@ html.ios .arista-rotulo {
     font-size: 0.6rem;
     line-height: 0.95rem;
     text-align: center;
+}
+
+
+/* ── El botón de tres rayas y su panel (utils/hubDesborde.js) ────────────
+   Arriba de la columna, bajo los consejos (`--orden: 0`, en esta esquina va al final de la
+   pila, o sea arriba). El panel se abre a su IZQUIERDA con los controles
+   que no cupieron, en fila, cada uno como es. */
+.maplibregl-ctrl.hub-mas {
+    --orden: 0;
+    position: relative;
+}
+
+.hub-mas__boton {
+    display: grid;
+    place-items: center;
+    color: var(--text-strong);
+}
+
+.hub-mas--abierto .hub-mas__boton {
+    background: var(--tint-primary);
+    color: var(--tint-primary-fg);
+}
+
+.hub-mas__panel {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 8px);
+    z-index: 5;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-md);
+    transform-origin: top right;
+}
+
+.hub-mas__panel[hidden] {
+    display: none;
+}
+
+.hub-mas__panel > .maplibregl-ctrl {
+    float: none;
+    margin: 0;
+}
+
+/* Con el botón en la mitad de abajo del mapa, el panel se abre hacia arriba. */
+.hub-mas--sube .hub-mas__panel {
+    top: auto;
+    bottom: 0;
+    align-items: flex-end;
+    transform-origin: bottom right;
+}
+
+/* Con el panel abierto, la columna va por ENCIMA de las leyendas (900,
+   MapPage.css): el cuadrito de una leyenda minimizada quedaba encima del
+   panel (reportado con captura). */
+.maplibregl-ctrl-bottom-right:has(> .hub-mas--abierto) {
+    z-index: 950;
+}
+
+/* Mientras el mapa se arma, la columna se arma invisible y aparece ya en su
+   sitio (utils/hubDesborde.js). */
+.maplibregl-ctrl-bottom-right {
+    transition: opacity 0.25s ease;
+}
+
+.maplibregl-ctrl-bottom-right.hub-preparando {
+    opacity: 0;
+    pointer-events: none;
 }

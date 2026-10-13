@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { IonModal, IonAlert, IonIcon, IonText, IonContent } from '@ionic/react';
+import { IonModal, IonAlert, IonIcon, IonText } from '@ionic/react';
 import LqBtn from './LqBtn';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { esModoIOS } from '../../utils/platform';
@@ -63,12 +63,18 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
                     <p className="empty__sub" id={idSub}>{subtitle}</p>
                 </IonText>
             )}
-            <LqBtn
-                expand="block"
-                className="aviso-hoja__cta"
-                onClick={onDidDismiss}
-                label="Entendido"
-            />
+            {/* Las acciones en su contenedor: es lo que se queda fijo al pie
+                si el aviso no cabe (AvisoModal.css). La regla iba sobre el
+                botón mismo y le pintaba encima el fondo de la hoja: quedaba
+                blanco sobre blanco (reportado). */}
+            <div className="aviso-hoja__acciones">
+                <LqBtn
+                    expand="block"
+                    className="aviso-hoja__cta"
+                    onClick={onDidDismiss}
+                    label="Entendido"
+                />
+            </div>
         </div>
     );
 
@@ -76,16 +82,12 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
         <IonModal
             isOpen={isOpen}
             onDidDismiss={onDidDismiss}
-            className="aviso-modal"
+            className={`aviso-modal${isMobile ? ' aviso-modal--auto' : ''}`}
             // TalkBack lo anuncia como diálogo de alerta y lee título + mensaje
             // al presentarse. (En iOS de esto se encarga el propio IonAlert.)
             role="alertdialog"
             aria-labelledby={idTitulo}
             aria-describedby={subtitle ? idSub : undefined}
-            // El detent se ajusta al contenido real: icono + título + subtítulo
-            // de 2 líneas + CTA suman ~290px. Ionic no sabe auto-ajustar una
-            // hoja, así que se fija a ojo y el IonContent de abajo cubre el caso
-            // extremo (texto a escala grande de Accesibilidad).
             /* `expandToScroll={false}` — sin esto la hoja se arrastra DESDE EL
                 CONTENIDO y baja de golpe a media lectura. No es un ajuste de
                 gusto, es una condición del código de Ionic: en
@@ -102,8 +104,13 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
                 asa y desde el contenido ya arrastrado hasta arriba, que es donde
                 se espera. */
             expandToScroll={false}
-            breakpoints={isMobile ? [0, 0.45] : undefined}
-            initialBreakpoint={isMobile ? 0.45 : undefined}
+            // Su ÚNICO detent es el 100 % de SU alto, y su alto es el del
+            // contenido (`--height: auto`, AvisoModal.css): mide lo que mide
+            // el aviso, con la letra que sea. Con un 0.45 fijo, a 140 % el
+            // «Entendido» quedaba fuera de la pantalla (reportado: "como si
+            // fuera estático en vez de dinámico").
+            breakpoints={isMobile ? [0, 1] : undefined}
+            initialBreakpoint={isMobile ? 1 : undefined}
             // Sin breakpoints, IonModal en escritorio cae a su tamaño de
             // "card modal" por defecto (bastante alto) — el contenido, que es
             // corto, queda pegado arriba con hueco vacío debajo. Se fija un
@@ -114,13 +121,11 @@ const AvisoModal = ({ isOpen, onDidDismiss, icon, tone = 'danger', title, subtit
             // radio lo decida esa piel según la plataforma.
             style={!isMobile ? { '--width': '22rem', '--height': 'auto' } : undefined}
         >
-            {/* En móvil el cuerpo va en IonContent: la hoja tiene alto fijo, así
-                que necesita scroll propio — con la escala de texto grande de
-                Accesibilidad el contenido desborda y sin esto el CTA queda
-                inalcanzable. En escritorio NO puede ir en IonContent:
-                --height: auto exige un hijo con tamaño intrínseco, y IonContent
-                no lo tiene (colapsaría el diálogo). */}
-            {isMobile ? <IonContent>{cuerpo}</IonContent> : cuerpo}
+            {/* Sin IonContent: el alto automático (móvil y escritorio) exige
+                un hijo con tamaño propio, e IonContent no lo tiene. Si con
+                letra enorme no cabe, `.aviso-hoja` se desplaza sola
+                (AvisoModal.css). */}
+            {cuerpo}
         </IonModal>
     );
 };

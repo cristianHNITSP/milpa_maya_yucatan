@@ -81,6 +81,7 @@ import { vigilarAnclaScroll } from './utils/anclaScroll';
 import { vigilarRevelado } from './utils/revelar';
 import { cerrarTecladoConEnter } from './utils/tecladoEnter'
 import { vigilarArmazon } from './utils/armazon.js'
+import { vigilarTextosDeAyuda } from './utils/textoAyudaAjustado';
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
@@ -133,6 +134,7 @@ setupIonicReact({
 // El armazón (raíl o barra inferior) se decide aquí, no con una media query:
 // ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
 vigilarArmazon()
+vigilarTextosDeAyuda()
 
 // El scroll no se mueve solo en ningún contenedor: si el contenido encoge
 // por debajo de donde estás mirando, se compensa antes de pintar. Ver

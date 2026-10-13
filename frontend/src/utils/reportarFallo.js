@@ -10,9 +10,9 @@ import { ENTORNO } from './entorno';
 const TOPE = 10;
 const vistos = new Set();
 
-export function reportarFallo(donde, error, componentes = '') {
+export function reportarFallo(donde, error, componentes = '', { tambienEnDesarrollo = false } = {}) {
     try {
-        if (import.meta.env.DEV) return;
+        if (import.meta.env.DEV && !tambienEnDesarrollo) return;
         const mensaje = String(error?.message ?? error ?? '').slice(0, 500);
         const clave = `${donde}|${mensaje}`;
         if (!mensaje || vistos.has(clave) || vistos.size >= TOPE) return;

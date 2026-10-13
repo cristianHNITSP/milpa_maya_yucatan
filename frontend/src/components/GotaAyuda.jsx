@@ -36,21 +36,6 @@ const RETRASO_ENTRADA_MS = 380;
 // Lo que el anillo de resaltado se abre por fuera del botón.
 const HOLGURA_HALO = 12;
 
-// Mueve `el` en el DOM (`mover`) y anima el salto desde donde estaba (FLIP):
-// se ve viajar, no aparecer de golpe en el otro lado.
-function viajar(el, mover) {
-    const antes = el.getBoundingClientRect();
-    // Sin su animación de entrada (MapView.css): reinsertarlo la repetiría.
-    el.style.animation = 'none';
-    mover();
-    if (!animacionesActivas()) return;
-    const despues = el.getBoundingClientRect();
-    el.animate(
-        [{ transform: `translate(${antes.left - despues.left}px, ${antes.top - despues.top}px)` }, { transform: 'translate(0, 0)' }],
-        { duration: 420, easing: 'cubic-bezier(0.34, 1.3, 0.64, 1)' },
-    );
-}
-
 export default function GotaAyuda({
     mapa, modo, clave, titulo, texto, consejo,
     // Lo que dice al abrirla a mano, y su nombre para el lector.
@@ -169,11 +154,13 @@ export default function GotaAyuda({
     // las esquinas de arriba del mapa (el buscador) bajan lo que ella mide, y
     // vuelven al cerrarse. Antes quedaban tapados (reportado).
     //
-    // Y la columna de controles de la derecha: en un teléfono empieza justo
-    // bajo la franja y la tarjeta tapaba sus grupos de arriba ("ubicar mis
-    // parcelas", capas…). Los que quedan bajo la tarjeta VIAJAN al otro hub
-    // (la esquina de abajo a la izquierda) y vuelven a su sitio exacto al
-    // cerrarse; si hay espacio, no se mueve nada (pedido tal cual).
+    // Y la columna de controles de la derecha: la tarjeta tapaba sus grupos
+    // de arriba. Ahora la columna toma el FONDO de la tarjeta como su techo
+    // (`data-gota-hasta`) y lo que no quepa bajo ella se recoge en el botón
+    // de tres rayas (utils/hubDesborde.js); al cerrarse, vuelve. Antes los
+    // tapados VIAJABAN a la esquina de abajo a la izquierda, y con la letra
+    // grande viajaba casi toda la columna —zoom y brújula incluidos— encima
+    // de la leyenda (reportado con captura).
     const tarjetaRef = useRef(null);
     // Hojita lo dice en voz alta (si su voz está prendida) al abrirse y al
     // pasar de consejo; al cerrarse, se calla (solo si era ella la que hablaba).
@@ -188,8 +175,6 @@ export default function GotaAyuda({
         const el = tarjetaRef.current;
         if (!bajoHud || !abierta || !cont || !el) return undefined;
         const derecha = cont.querySelector('.maplibregl-ctrl-bottom-right');
-        const izquierda = cont.querySelector('.maplibregl-ctrl-bottom-left');
-        const movidos = [];
         const arriba = [...cont.querySelectorAll('.maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right')];
         const reacomodar = () => {
             // Solo baja la esquina de arriba que la tarjeta TAPA de verdad (en
@@ -204,33 +189,13 @@ export default function GotaAyuda({
                 const tapa = r.width > 0 && r.right > izq && r.left < der;
                 esquina.style.marginTop = tapa ? `${Math.ceil(el.offsetHeight) + 8}px` : '';
             }
-            if (!derecha || !izquierda) return;
-            // Dónde TERMINA la tarjeta, por maquetación (no por su caja en
-            // pantalla: mientras la gota vuela, su caja está a medio camino).
-            const fin = el.parentElement.getBoundingClientRect().top + el.offsetHeight + 8;
-            const tapados = [...derecha.children].filter((g) => !g.classList.contains('gota-ayuda__ranura')
-                && g.getBoundingClientRect().height > 0 && g.getBoundingClientRect().top < fin);
-            if (tapados.length && !movidos.length) {
-                // En esa esquina ya hay cosas que no son de MapLibre (el botón
-                // de créditos): los que llegan se apilan ENCIMA de ellas, no
-                // detrás (medido: quedaba tapado por la «i»).
-                const esquina = izquierda.getBoundingClientRect();
-                const encima = [...document.querySelectorAll('.map-creditos, .map-fab-stack')]
-                    .map((o) => o.getBoundingClientRect())
-                    .filter((r) => r.height && r.left < esquina.left + 120 && r.bottom > esquina.bottom - 140)
-                    // Sin hueco extra: el que llega ya trae el suyo (el
-                    // margen de 10 de cada control), igual que en la columna
-                    // de la derecha. Con un +8 encima quedaba el doble.
-                    .reduce((m, r) => Math.max(m, esquina.bottom - r.top), 0);
-                // SUMADO al margen que ya tiene (el hueco del Dock): sustituirlo
-                // la bajaba detrás del Dock (medido).
-                const base = parseFloat(getComputedStyle(izquierda).marginBottom) || 0;
-                if (encima) izquierda.style.marginBottom = `${Math.ceil(base + encima)}px`;
-            }
-            for (const g of tapados) {
-                movidos.push({ g, siguiente: g.nextSibling });
-                viajar(g, () => izquierda.appendChild(g));
-            }
+            // Dónde TERMINA la tarjeta, por maquetación: el techo de la
+            // columna mientras esté abierta (si de verdad la cruza).
+            if (!derecha) return;
+            const fin = caja.top + el.offsetHeight + 8;
+            const r = derecha.getBoundingClientRect();
+            if (r.right > izq && r.left < der) derecha.setAttribute('data-gota-hasta', String(Math.ceil(fin)));
+            else derecha.removeAttribute('data-gota-hasta');
         };
         reacomodar();
         const ro = new ResizeObserver(reacomodar);
@@ -238,23 +203,21 @@ export default function GotaAyuda({
         return () => {
             ro.disconnect();
             arriba.forEach((esquina) => { esquina.style.marginTop = ''; });
-            // De vuelta, en su sitio exacto (si MapLibre no los movió ya).
-            for (const { g, siguiente } of movidos.reverse()) {
-                if (g.parentElement !== izquierda) continue;
-                viajar(g, () => derecha.insertBefore(g, siguiente?.parentElement === derecha ? siguiente : null));
-            }
-            izquierda?.style.removeProperty('margin-bottom');
+            derecha?.removeAttribute('data-gota-hasta');
         };
     }, [bajoHud, abierta, mapa]);
     // Si pisa la tarjeta del punto, gana la más reciente (utils/tarjetasHud).
     useLayoutEffect(() => {
         const el = tarjetaRef.current;
         if (!abierta || !el) return undefined;
-        abrirTarjetaHud(el);
+        // Abierta con la bombilla = la abrió la persona; si salió sola (un
+        // consejo, un aviso), no le quita el sitio a nada de lo que se abrió
+        // a mano.
+        abrirTarjetaHud(el, { automatica: !aMano });
         const ceder = () => { setCerradaPara(clave); setAMano(false); };
         el.addEventListener('ceder', ceder);
         return () => el.removeEventListener('ceder', ceder);
-    }, [abierta, clave]);
+    }, [abierta, clave, aMano]);
     const animar = animacionesActivas();
     // El desplazamiento mientras se desliza para minimizarla.
     const arrastreY = useMotionValue(0);

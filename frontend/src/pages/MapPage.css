@@ -328,6 +328,16 @@
         inset-inline-end: auto;
         bottom: var(--map-ctrl-bottom);
         z-index: 900;
+        /* Hasta donde empieza la fila de controles (`--hub-ancho`, medido en
+           MapPage.jsx), nunca debajo de ella: se le metía bajo los botones
+           (reportado). Lo que no quepa se reparte entre las dos leyendas. */
+        max-width: calc(100% - var(--map-gutter) - var(--map-ctrl-size) - 0.5rem
+            - var(--hub-ancho, 0px) - var(--map-gutter) - 0.5rem);
+    }
+
+    .leyendas-mapa > * {
+        flex: 0 1 auto;
+        min-width: 0;
     }
 
     /* Dentro del contenedor fluyen: el posicionamiento propio de cada una
@@ -336,9 +346,25 @@
     .leyendas-mapa .leyenda-raster,
     .leyendas-mapa .leyenda-veg {
         position: static;
-        max-height: 40vh;
-        overflow-y: auto;
-        overscroll-behavior: contain;
+    }
+
+    /* Tumbado falta ALTO, sobra ancho: los dos grupos de la leyenda de
+       vegetación (alturas y tipos de suelo) van LADO A LADO, con la mitad
+       de alto. Antes se apilaban con un tope del 40 % y había que
+       desplazarlos por dentro —con la letra grande se cortaban— (reportado:
+       "no es dinámico, y no debería poder hacer scroll"). Mide lo que su
+       contenido, a cualquier tamaño de letra. */
+    .leyendas-mapa .leyenda-veg:not(.leyenda-veg--plegada) {
+        display: grid;
+        grid-auto-flow: column;
+        grid-template-rows: repeat(4, auto);
+        column-gap: 1rem;
+        row-gap: 0.35rem;
+        max-width: none;
+    }
+
+    .leyendas-mapa .leyenda-veg__separador {
+        display: none;
     }
 }
 

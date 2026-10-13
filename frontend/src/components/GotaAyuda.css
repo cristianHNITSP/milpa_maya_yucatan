@@ -285,3 +285,19 @@ body.tutorial-guiado .gota-ayuda__ranura {
 .gota-ayuda__mascota {
     margin-top: -2px;
 }
+
+/* Tumbado (poco alto): la tarjeta va ENTRE las dos columnas de controles
+   —la de arriba a la izquierda (lugar, buscador) y la de la derecha—, sin
+   taparlas. A 30rem cubría casi todo el mapa, bajaba el buscador encima del
+   botón de información y escondía la columna (reportado con captura). Como
+   ya no las cruza, no las empuja ni les pone techo (GotaAyuda.jsx). */
+@media (max-height: 32rem) {
+    .gota-ayuda {
+        left: calc(var(--map-gutter, 10px) + var(--map-ctrl-size) + 1rem);
+        right: calc(var(--map-gutter, 10px) + var(--map-ctrl-size) + 1rem);
+    }
+
+    .gota-ayuda__tarjeta {
+        width: min(100%, 24rem);
+    }
+}

@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
+import { altoControlMapa, esquinaAbajoCercana, useGestoTarjeta } from '../hooks/useGestoTarjeta';
+import { abrirTarjetaHud } from '../utils/tarjetasHud';
 import { IonIcon } from '@ionic/react';
 import { removeOutline } from 'ionicons/icons';
 import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
@@ -45,11 +46,30 @@ const LeyendaVegetacion = () => {
     // apachurra hacia su esquina de abajo a la derecha, donde queda su botón.
     const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
         borde: 'abajo',
-        origen: 'bottom right',
+        // La esquina donde está AHORA (cambia al tumbar el teléfono).
+        origen: esquinaAbajoCercana,
         tamMini: () => ({ w: altoControlMapa(), h: altoControlMapa() }),
         onMinimizar: alternar,
     });
-    const abrir = () => { gesto.abrir(); alternar(); };
+    // Desplegada cuenta como recién abierta: si pisa a otra tarjeta del mapa,
+    // la más antigua cede; y si después la pisa otra más reciente (la del
+    // punto, consejos, el panel de tres rayas), se minimiza ella
+    // (utils/tarjetasHud.js; pedido: "si se enciman, se cierra la más
+    // antigua").
+    const tarjetaRef = useRef(null);
+    const refTarjeta = useCallback((el) => { tarjetaRef.current = el; montarTarjeta(el); }, [montarTarjeta]);
+    const minimizarRef = useRef(gesto.minimizar);
+    useEffect(() => { minimizarRef.current = gesto.minimizar; });
+    useEffect(() => {
+        const el = tarjetaRef.current;
+        if (plegada || !el) return undefined;
+        abrirTarjetaHud(el);
+        const ceder = () => minimizarRef.current();
+        el.addEventListener('ceder', ceder);
+        return () => el.removeEventListener('ceder', ceder);
+    }, [plegada]);
+
+    const abrir = (e) => { gesto.abrir(e?.currentTarget); alternar(); };
 
     if (plegada) {
         return (
@@ -87,7 +107,7 @@ const LeyendaVegetacion = () => {
     }
 
     return (
-        <motion.div ref={montarTarjeta} layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación"
+        <motion.div ref={refTarjeta} data-tarjeta-hud layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación"
                     style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
             {/* El botón va superpuesto en la esquina y NO en una cabecera
                 propia: añadir un título solo para colgar de él el botón haría

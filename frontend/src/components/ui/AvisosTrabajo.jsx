@@ -40,7 +40,10 @@ export default function AvisosTrabajo() {
     const avisos = useSyncExternalStore(suscribirAvisos, avisosActuales);
     return createPortal(
         <div className="avisos-flotantes" aria-live="polite">
-            <AnimatePresence initial={false}>
+            {/* `popLayout`: el que se va sale del flujo al instante y los de
+                abajo SUBEN a su sitio con su resorte (`layout` del marco), en
+                vez de saltar cuando termina de irse. */}
+            <AnimatePresence initial={false} mode="popLayout">
                 {avisos.map((a) => <Aviso key={a.id} aviso={a} />)}
             </AnimatePresence>
         </div>,
@@ -51,8 +54,19 @@ export default function AvisosTrabajo() {
 const ICONO = { warning: warningOutline, info: informationCircleOutline };
 // Cuánto hay que subirlo para que, al soltar, se vaya (px).
 const UMBRAL = 36;
-// Lo más que cede hacia abajo (px): una liga, no un arrastre.
-const LIGA = 30;
+// Goma: tiende a `tope` sin llegar nunca (la misma de las tarjetas del mapa,
+// hooks/useGestoTarjeta.js).
+const goma = (d, tope) => tope * (1 - 1 / (d / 110 + 1));
+// El rebote al soltar: vuelve a su tamaño, se pasa un poco HACIA AFUERA y
+// se asienta. Nunca por debajo de su tamaño: con un resorte de verdad la
+// vuelta cruzaba el 1 y la tarjeta encogía un instante —se veía más chica
+// de lo que es y parecía un fallo (reportado)—.
+const rebote = (v, desde) => animate(v, [desde, 1, 1 + (desde - 1) * 0.22, 1], {
+    duration: 0.5, times: [0, 0.38, 0.68, 1], ease: ['easeIn', 'easeOut', 'easeInOut'],
+});
+// Solo el dedo o el lápiz: con ratón, trackpad o teclado no hay gesto (para
+// eso está la ×; pedido).
+const esTacto = (e) => e.pointerType === 'touch' || e.pointerType === 'pen';
 
 function Aviso({ aviso }) {
     const { estado, titulo, texto, accion, duracion, alCerrar } = aviso;
@@ -110,11 +124,19 @@ function Aviso({ aviso }) {
     // `drag` de motion: con `drag` + `dragConstraints`, al soltar arrancaba su
     // rebote hacia el sitio ANTES que la salida, y la tarjeta bajaba para
     // luego irse (reportado: "regresa para en efecto irse para arriba").
+    // Hacia ABAJO no se mueve: se DEFORMA anclado a su borde de arriba, como
+    // las tarjetas y las leyendas del mapa (pedido: "si lo jalo para abajo
+    // debe deformarse como los popovers o paneles, con física"): se estira,
+    // es goma —cuanto más se jala, menos cede— y al soltar rebota. De lado
+    // se estira hacia donde se jala, anclado al lado contrario. Solo CRECE:
+    // nunca ocupa menos que su tamaño (adelgazar al estirarse se leía como
+    // que se encogía sola; reportado).
     const gesto = useRef(null);
     const armado = useRef(false);
+    const sx = useMotionValue(1);
+    const sy = useMotionValue(1);
+    const ox = useMotionValue(0.5);
     const opacidad = useTransform(y, [-110, 0], [0.1, 1]);
-    const escalaX = useTransform(y, [-110, 0, 32], [0.94, 1, 0.97]);
-    const escalaY = useTransform(y, [-110, 0, 32], [0.94, 1, 1.07]);
     const conGesto = Boolean(alCerrar);
     const armar = (si) => {
         if (si === armado.current) return;
@@ -123,15 +145,30 @@ function Aviso({ aviso }) {
         if (si) navigator.vibrate?.(8);
     };
     const alEmpezar = (e) => {
-        if (e.pointerType === 'mouse' || gesto.current?.saliendo) { gesto.current = null; return; }
+        if (!esTacto(e) || gesto.current?.saliendo) { gesto.current = null; return; }
         gesto.current = { base: Math.min(0, y.get()) };
-        y.stop();
+        y.stop(); sx.stop(); sy.stop();
+        // El ancla lateral vuelve al centro (si ya está en su forma: con la
+        // tarjeta aún deformada, cambiarla haría saltar la caja).
+        if (Math.abs(sx.get() - 1) < 0.01) ox.set(0.5);
         setPausado(true);
     };
     const alMover = (_, info) => {
         if (!gesto.current) return;
         const d = gesto.current.base + info.offset.y;
-        y.set(d <= 0 ? d : LIGA * (1 - Math.exp(-d / 70)));
+        // Lateral: estira hacia donde se jala y adelgaza.
+        const dx = info.offset.x;
+        const h = goma(Math.abs(dx), 0.08);
+        if (dx) ox.set(dx > 0 ? 0 : 1);
+        sx.set(1 + h);
+        if (d <= 0) {
+            // Arriba: sigue al dedo (y se va desvaneciendo).
+            y.set(d);
+            sy.set(1);
+        } else {
+            y.set(0);
+            sy.set(1 + goma(d, 0.2));
+        }
         armar(d < -UMBRAL);
     };
     const alSoltar = (_, info) => {
@@ -139,37 +176,48 @@ function Aviso({ aviso }) {
         const d = gesto.current.base + info.offset.y;
         armar(false);
         if (d < -UMBRAL || info.velocity.y < -350) {
-            // Sale por arriba con el impulso del dedo; al llegar, fuera. El
-            // destino se mide desde donde ya está: con la posición SIN contar
-            // lo subido, cuanto más se subía más abajo quedaba el destino, y
-            // la tarjeta volvía antes de irse (era el fallo reportado).
+            // Sale LANZADA por arriba con el impulso del dedo: se alarga en
+            // la dirección del viaje y vuelve a su forma mientras se va (una
+            // gota que se avienta, no una caja que se desliza). El destino se
+            // mide desde donde ya está: con la posición SIN contar lo subido,
+            // la tarjeta volvía antes de irse (fallo reportado antes).
             gesto.current = { saliendo: true };
             const fuera = y.get() - (tarjeta.current?.getBoundingClientRect().bottom ?? 120) - 24;
-            animate(y, fuera, { type: 'spring', bounce: 0, duration: 0.32, velocity: Math.min(info.velocity.y, -500) })
+            const vel = Math.min(info.velocity.y, -600);
+            animate(sx, 1, { duration: 0.15 });
+            animate(sy, [sy.get(), 1.08, 1], { duration: 0.3, ease: 'easeOut' });
+            animate(y, fuera, { type: 'spring', bounce: 0, duration: 0.34, velocity: vel })
                 .then(alCerrar);
             return;
         }
         gesto.current = null;
         setPausado(false);
-        animate(y, 0, { type: 'spring', bounce: anim ? 0.42 : 0, duration: anim ? 0.6 : 0.2, velocity: info.velocity.y });
+        if (!anim) { y.set(0); sx.set(1); sy.set(1); return; }
+        // A su sitio SIN pasarse hacia abajo (se veía rebotar de más), y la
+        // forma con su rebote hacia afuera.
+        animate(y, 0, { type: 'spring', bounce: 0, duration: 0.35 });
+        rebote(sy, sy.get());
+        rebote(sx, sx.get());
     };
 
     return (
         // El marco entra y sale; la tarjeta de dentro es la del gesto. Así
         // las dos animaciones no se pisan la opacidad ni la escala.
         <motion.div
-            layout={false}
+            layout={anim ? 'position' : false}
             className="aviso-flotante-marco"
             initial={quieto ?? { opacity: 0, scale: 0.94, filter: 'blur(6px)' }}
             animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-            exit={quieto ?? { opacity: 0, scale: 0.96, filter: 'blur(4px)', transition: { duration: 0.16 } }}
+            // Al irse (× o tiempo) sube un poco mientras se desvanece: se va
+            // por donde se va con el dedo.
+            exit={quieto ?? { opacity: 0, y: -14, scale: 0.96, filter: 'blur(4px)', transition: { duration: 0.18 } }}
             transition={{ type: 'spring', duration: 0.38, bounce: 0.12 }}
         >
         <motion.div
             ref={tarjeta}
             className={`aviso-flotante aviso-flotante--${estado}`}
             role={estado === 'error' ? 'alert' : 'status'}
-            style={{ y, opacity: opacidad, scaleX: escalaX, scaleY: escalaY }}
+            style={{ y, opacity: opacidad, scaleX: sx, scaleY: sy, originX: ox, originY: 0 }}
             onPanStart={conGesto ? alEmpezar : undefined}
             onPan={conGesto ? alMover : undefined}
             onPanEnd={conGesto ? alSoltar : undefined}

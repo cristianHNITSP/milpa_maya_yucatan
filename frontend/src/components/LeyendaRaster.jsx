@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { IonIcon } from '@ionic/react';
 import { removeOutline } from 'ionicons/icons';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
@@ -6,7 +6,8 @@ import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
 import { gradienteCss } from '../utils/rasterColorRampas';
 import { LEYENDA_RASTER, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import { motion } from 'motion/react';
-import { altoControlMapa, useGestoTarjeta } from '../hooks/useGestoTarjeta';
+import { altoControlMapa, esquinaAbajoCercana, useGestoTarjeta } from '../hooks/useGestoTarjeta';
+import { abrirTarjetaHud } from '../utils/tarjetasHud';
 import './LeyendaRaster.css';
 
 // Se muestra SOLO mientras la capa de datos está activa — igual criterio que
@@ -45,16 +46,35 @@ const LeyendaRaster = () => {
     // MapPage.css).
     const { montar: montarTarjeta, ...gesto } = useGestoTarjeta({
         borde: 'abajo',
-        origen: window.matchMedia?.('(max-width: 30rem)').matches ? 'bottom right' : 'bottom left',
+        // La esquina donde está AHORA (cambia al tumbar el teléfono).
+        origen: esquinaAbajoCercana,
         tamMini: () => ({ w: altoControlMapa(), h: altoControlMapa() }),
         onMinimizar: () => alternarPlegada(LEYENDA_RASTER),
     });
+    // Desplegada cuenta como recién abierta: si pisa a otra tarjeta del mapa,
+    // la más antigua cede; y si después la pisa otra más reciente (la del
+    // punto, consejos, el panel de tres rayas), se minimiza ella
+    // (utils/tarjetasHud.js; pedido: "si se enciman, se cierra la más
+    // antigua").
+    const tarjetaRef = useRef(null);
+    const refTarjeta = useCallback((el) => { tarjetaRef.current = el; montarTarjeta(el); }, [montarTarjeta]);
+    const minimizarRef = useRef(gesto.minimizar);
+    useEffect(() => { minimizarRef.current = gesto.minimizar; });
+    useEffect(() => {
+        const el = tarjetaRef.current;
+        if (plegada || !el) return undefined;
+        abrirTarjetaHud(el);
+        const ceder = () => minimizarRef.current();
+        el.addEventListener('ceder', ceder);
+        return () => el.removeEventListener('ceder', ceder);
+    }, [plegada]);
+
 
     if (!activo || !estado) return null;
     const { min, max, dimension } = estado;
     const dim = dimensionPorId(dimension.id);
     const fmt = (v) => (Number.isInteger(v) ? v : v.toFixed(1));
-    const abrir = () => { gesto.abrir(); alternarPlegada(LEYENDA_RASTER); };
+    const abrir = (e) => { gesto.abrir(e?.currentTarget); alternarPlegada(LEYENDA_RASTER); };
 
     // Plegada: un botón del tamaño de un control de mapa. Se recuerda entre
     // sesiones (utils/leyendasPlegadas.js) — plegarla es "ya me la sé", y
@@ -87,7 +107,7 @@ const LeyendaRaster = () => {
     }
 
     return (
-        <motion.div ref={montarTarjeta} layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-raster" role="note" aria-label={`Referencia de color: ${dim.label}`}
+        <motion.div ref={refTarjeta} data-tarjeta-hud layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-raster" role="note" aria-label={`Referencia de color: ${dim.label}`}
                     style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
             <button
                 type="button"

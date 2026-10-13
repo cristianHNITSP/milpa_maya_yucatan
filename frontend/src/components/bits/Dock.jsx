@@ -194,7 +194,9 @@ export default function Dock({ items, vertical = false, sinLupa = false, etiquet
         ro.observe(navRef.current);
         return () => ro.disconnect();
     }, [vertical]);
-    const HUECO = 10;
+    // Con muy poco alto (teléfono tumbado con las barras del navegador), los
+    // iconos más juntos.
+    const HUECO = vertical && alto < 400 ? 6 : 10;
     const PADDING_V = 24;
     // Cuánto CRECE la columna con la lupa en el peor caso: el icono bajo el
     // puntero pasa de `tam` a `aumento` y los vecinos a menos de `distancia`
@@ -203,7 +205,11 @@ export default function Dock({ items, vertical = false, sinLupa = false, etiquet
     // mantener el dedo) el último se salía por abajo del riel (reportado con
     // captura). En horizontal no hace falta: el panel flota y ensancha.
     const n = Math.max(1, items.length);
+    // Sin lupa (teléfono tumbado, o sin animaciones) no crece nada: reservar
+    // su crecimiento dejaba los iconos al mínimo y aun así no cabían.
+    const conLupa = animacionesActivas() && !sinLupa;
     const crecida = (t) => {
+        if (!conLupa) return 0;
         const extra = Math.round(t * (aumentoBase / tamBase)) - t;
         const paso = t + HUECO;
         let suma = 0;
@@ -241,7 +247,13 @@ export default function Dock({ items, vertical = false, sinLupa = false, etiquet
     const lupa = animando && !sinLupa;
 
     useEffect(() => {
-        const abierto = () => setTeclado(true);
+        // Solo si de verdad se está escribiendo: Ionic avisa "teclado" en la
+        // web cuando la ventana PIERDE alto de golpe (las barras del
+        // navegador, girar), y el Dock se quedaba escondido sin teclado
+        // ninguno (medido).
+        const abierto = () => {
+            if (document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], ion-input, ion-textarea, ion-searchbar')) setTeclado(true);
+        };
         const cerrado = () => setTeclado(false);
         window.addEventListener('ionKeyboardDidShow', abierto);
         window.addEventListener('ionKeyboardDidHide', cerrado);
@@ -346,6 +358,9 @@ export default function Dock({ items, vertical = false, sinLupa = false, etiquet
             className={`bits-dock ${vertical ? 'bits-dock--vertical' : 'bits-dock--horizontal'}${vertical && cabe < 32 ? ' bits-dock--desborda' : ''}${teclado ? ' bits-dock--oculto' : ''}`}
             aria-label={etiqueta}
             style={{ '--dock-tam': `${tam}px`, '--dock-aumento': `${aumento}px` }}
+            // Para el registro de giros (utils/armazon.js): con qué alto
+            // calculó sus iconos.
+            data-medida={vertical ? `alto=${Math.round(alto)} tam=${tam}` : undefined}
         >
             <div
                 ref={panelRef}
