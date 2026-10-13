@@ -141,56 +141,8 @@ function aplicar() {
     const ancho = decidir();
     document.documentElement.classList.toggle('armazon-ancho', ancho);
     if (ancho === ultimo) return;
-    anotar(`armazón → ${ancho ? 'raíl' : 'barra'}`);
     ultimo = ancho;
     oyentes.forEach((cb) => cb(ancho));
-}
-
-// ── Registro del giro (diagnóstico) ──────────────────────────────────────────
-// En el iPhone (Brave/Safari) girar a veces deja el raíl con el tamaño de
-// ANTES del giro (iconos grandes, cortado) o un hueco a la izquierda, y otras
-// veces no; solo se arregla recargando (reportado con capturas). No se
-// reproduce fuera de un iPhone, así que cada giro se GRABA: cada evento que
-// llega (resize, orientationchange, viewport visual) con las medidas que da
-// el navegador en ese instante, la decisión del armazón y con qué alto midió
-// el Dock sus iconos. A los 2.5 s se manda al registro del servidor
-// (`docker logs simdes-api | grep giro-registro`) para ver QUÉ hace iOS y
-// corregir la causa, no el síntoma.
-let registro = null;
-let nGiro = 0;
-function anotar(evento) {
-    if (!registro) return;
-    const d = document.documentElement;
-    const rail = document.querySelector('.bits-dock--vertical nav, .bits-dock--vertical');
-    const r = rail?.getBoundingClientRect();
-    const vv = window.visualViewport;
-    registro.l.push([
-        Math.round(performance.now() - registro.t0), evento,
-        `${window.innerWidth}x${window.innerHeight}`, `${d.clientWidth}x${d.clientHeight}`,
-        vv ? `${Math.round(vv.width)}x${Math.round(vv.height)}@${Math.round(vv.offsetLeft)},${Math.round(vv.offsetTop)}×${vv.scale.toFixed(3)}` : '-',
-        `contenido=${d.scrollWidth}`,
-        `app=${(() => { const a = document.querySelector('ion-app')?.getBoundingClientRect(); return a ? `${Math.round(a.left)}..${Math.round(a.right)}` : '-'; })()}`,
-        `scroll=${window.scrollX},${d.scrollLeft}`,
-        screen.orientation?.type ?? '-', d.classList.contains('armazon-ancho') ? 'raíl' : 'barra',
-        r ? `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}` : '-',
-        rail?.closest('.bits-dock')?.dataset.medida ?? '-',
-    ].join(' '));
-}
-function empezarRegistro() {
-    if (registro) return;
-    registro = { t0: performance.now(), l: [] };
-    anotar('inicio');
-    const n = ++nGiro;
-    setTimeout(() => {
-        anotar('fin');
-        const datos = registro.l.join('\n');
-        registro = null;
-        import('./reportarFallo').then(({ reportarFallo }) => {
-            const e = new Error(`giro ${n}`);
-            e.stack = datos;
-            reportarFallo('giro-registro', e, navigator.userAgent, { tambienEnDesarrollo: true });
-        });
-    }, 4000);
 }
 
 /** Arranca la vigilancia. Idempotente: llamarlo dos veces no duplica nada. */
@@ -199,27 +151,26 @@ export function vigilarArmazon() {
     if (puesto || typeof window === 'undefined') return;
     puesto = true;
     aplicar();
-    // ── Se decide cuando el tamaño se ASIENTA, no con cada aviso ──────────
-    // Grabado en un iPhone con Brave (utils/armazon.js, registro de giros):
-    // avisa el giro al EMPEZAR y las medidas reales llegan 0.9–1.8 s después,
-    // pasando por medidas de paso absurdas (844×176 durante ~70 ms). Decidir
-    // con cada aviso montaba el raíl con esas medidas —iconos de 50 px en
-    // 176 de alto, "todo achocado"— y lo rehacía al siguiente: el parpadeo
-    // reportado. Ahora se decide UNA vez, cuando el tamaño lleva un momento
-    // quieto.
-    let reloj = 0;
-    const aplicarAsentado = () => { clearTimeout(reloj); reloj = setTimeout(aplicar, 160); };
-    window.addEventListener('resize', () => { anotar('resize'); aplicarAsentado(); });
-    window.addEventListener('orientationchange', () => { empezarRegistro(); anotar('orientationchange'); aplicarAsentado(); });
-    // `orientationchange` está declarado obsoleto; `screen.orientation` es el
-    // sustituto y en algunos navegadores es el ÚNICO que llega. Se escuchan
-    // los dos: el que sobre no hace daño (aplicar() no repite trabajo).
-    screen.orientation?.addEventListener?.('change', () => { empezarRegistro(); anotar('screen.orientation'); aplicarAsentado(); });
+    window.addEventListener('resize', aplicar);
+
+    // El giro no termina cuando avisa: iOS (y Brave, medido) dispara el
+    // evento y sigue reacomodando el viewport durante varios cuadros. Se
+    // decide YA con lo que haya y se repasa mientras se asienta: `aplicar()`
+    // es idempotente. (Esperar a que se asentara dejaba ver el diseño viejo
+    // al tamaño nuevo: era el parpadeo reportado.)
+    const repasarTrasGiro = () => {
+        requestAnimationFrame(aplicar);
+        setTimeout(aplicar, 60);
+        setTimeout(aplicar, 250);
+        setTimeout(aplicar, 600);
+    };
+    window.addEventListener('orientationchange', () => { aplicar(); repasarTrasGiro(); });
+    screen.orientation?.addEventListener?.('change', () => { aplicar(); repasarTrasGiro(); });
 
     // Split View / Slide Over en iPad y la barra de Safari al hacer scroll
     // cambian el sitio disponible sin que siempre llegue un `resize` de
     // ventana. El viewport visual sí lo reporta. Un pinch-zoom también dispara
     // esto, pero ahí `clientWidth` no cambia y `aplicar()` no hace nada — que
     // es justo lo que se quiere.
-    window.visualViewport?.addEventListener?.('resize', () => { anotar('vv.resize'); aplicarAsentado(); });
+    window.visualViewport?.addEventListener?.('resize', aplicar);
 }

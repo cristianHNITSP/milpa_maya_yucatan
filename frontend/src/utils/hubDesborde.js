@@ -152,17 +152,6 @@ export function vigilarDesborde(map) {
     mas.append(grupo, panel);
     esquina.append(mas);
 
-    // Mientras el mapa se arma (sus controles llegan de a poco, algunos se
-    // vuelven a agregar, el tamaño aún no es el final) la columna se arma
-    // INVISIBLE y aparece con un fundido cuando ya está quieta en su sitio:
-    // antes se veía todo apachurrado en el panel y luego saliendo
-    // (reportado). Lo que cambie después sí se anima.
-    esquina.classList.add('hub-preparando');
-    let relojPreparando = 0;
-    const listo = () => { clearTimeout(relojPreparando); esquina.classList.remove('hub-preparando'); };
-    const tope = setTimeout(listo, 2500);
-    const quieto = () => { clearTimeout(relojPreparando); relojPreparando = setTimeout(listo, 400); };
-
     // Cuánto deja libre arriba la franja del mapa (`--hub-reserva-arriba`,
     // MapView.css): una sonda invisible con ese alto lo convierte a px.
     const sonda = document.createElement('div');
@@ -220,6 +209,17 @@ export function vigilarDesborde(map) {
     const buscar = (clase) => esquina.querySelector(`:scope > .${clase}`) || panel.querySelector(`:scope > .${clase}`);
 
     let moviendo = false;
+    // Tras un cambio de tamaño de la ventana (girar, barras del navegador) un
+    // rato sin animar: la columna también cambia de tamaño y su observador
+    // reacomodaba con vuelos sin que el usuario hiciera nada (reportado).
+    // Y al nacer y al VOLVER a verse (cambiar de pestaña del Dock y regresar:
+    // oculta, la página mide 0 y la columna no se reparte; al volver se
+    // reparte de golpe). La entrada la anima la página; un segundo
+    // reacomodo animado se veía como "si no tuvieran espacio" (reportado).
+    let quietoDesde = performance.now() + 1500;
+    const alVentana = () => { quietoDesde = performance.now() + 900; };
+    window.addEventListener('resize', alVentana);
+    window.addEventListener('orientationchange', alVentana);
     // La decisión viene de un cambio de tamaño de la VENTANA (ver abajo).
     let porVentana = false;
     const ajustar = () => {
@@ -243,9 +243,14 @@ export function vigilarDesborde(map) {
             // Lo que ocupa lo demás de la columna (la bombilla con su celda
             // SIEMPRE: con su tarjeta abierta se cierra y vuelve; sin contarla
             // así, los controles entraban y salían a cada consejo, medido).
+            // Con la tarjeta de consejos abierta, la bombilla está DENTRO de
+            // la tarjeta: su celda no se reserva (restaba un hueco que no
+            // existe y, a 140 %, mandaba controles al ≡ habiendo sitio;
+            // reportado).
+            const conTarjeta = esquina.hasAttribute('data-gota-hasta');
             const fijos = [...esquina.children]
                 .filter((el) => el !== mas && !repartibles.includes(el) && enColumna(el))
-                .reduce((t, el) => t + (el.classList.contains('gota-ayuda__ranura') ? Math.max(celda, altoFuera(el)) : altoFuera(el)), 0);
+                .reduce((t, el) => t + (el.classList.contains('gota-ayuda__ranura') && !conTarjeta ? Math.max(celda, altoFuera(el)) : altoFuera(el)), 0);
             // Con la tarjeta de consejos abierta encima, su fondo es el techo
             // (GotaAyuda.jsx, `data-gota-hasta`).
             const tope = Math.max(cont.getBoundingClientRect().top + sonda.offsetHeight,
@@ -271,7 +276,10 @@ export function vigilarDesborde(map) {
             // tamaño de la VENTANA (girar, las barras del navegador) se coloca
             // directo en su sitio final: animar desde medidas de paso se veía
             // como todo apachurrado que luego se acomoda (reportado).
-            const anim = animacionesActivas() && !porVentana && !esquina.classList.contains('hub-preparando');
+            const anim = animacionesActivas() && !porVentana && performance.now() > quietoDesde;
+            // Mientras no se anima, hubAnimado tampoco (el ≡ que aparece o se
+            // va en un reacomodo así se coloca directo).
+            esquina.toggleAttribute('data-hub-quieto', !anim);
             // Los que vuelven salen del botón (medido ANTES de que se vaya, si
             // ya no queda nadie en el panel).
             const desdeBoton = boton.getBoundingClientRect();
@@ -289,7 +297,6 @@ export function vigilarDesborde(map) {
                 } else panel.append(el);
             }
             mostrarMas();
-            if (esquina.classList.contains('hub-preparando')) quieto();
         } finally {
             moviendo = false;
         }
@@ -304,7 +311,13 @@ export function vigilarDesborde(map) {
         clearTimeout(espera);
         espera = setTimeout(() => { porVentana = true; try { ajustar(); } finally { porVentana = false; } }, 180);
     };
-    const roVentana = new ResizeObserver(pedirAsentado);
+    let altoAntes = cont.clientHeight;
+    const roVentana = new ResizeObserver(() => {
+        const alto = cont.clientHeight;
+        if (!altoAntes && alto) quietoDesde = performance.now() + 1200;
+        altoAntes = alto;
+        pedirAsentado();
+    });
     roVentana.observe(cont);
     // La columna cambia (aparece o se oculta un control): enseguida.
     const ro = new ResizeObserver(pedir);
@@ -312,7 +325,12 @@ export function vigilarDesborde(map) {
     // Los del panel que se ocultan o aparecen (p. ej. al trazar).
     const mo = new MutationObserver(() => { mostrarMas(); pedir(); });
     mo.observe(panel, { subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'], childList: true });
-    mo.observe(esquina, { attributes: true, attributeFilter: ['data-gota-hasta'] });
+    // La tarjeta de consejos se abre o se cierra (cambia el techo): los
+    // controles van DIRECTO a su sitio, sin vuelos. Al girar se reabre sola y
+    // se veía al ≡ y a los consejos "reacomodarse" sin que el usuario hiciera
+    // nada (reportado).
+    new MutationObserver(() => { porVentana = true; try { ajustar(); } finally { porVentana = false; } })
+        .observe(esquina, { attributes: true, attributeFilter: ['data-gota-hasta'] });
     // Un control nuevo en la columna: se decide YA, antes de pintarlo (si no
     // cabe, aparece directo en el panel).
     const moNuevos = new MutationObserver(ajustar);
@@ -322,9 +340,9 @@ export function vigilarDesborde(map) {
     return () => {
         cancelAnimationFrame(cuadro);
         clearTimeout(espera);
-        clearTimeout(tope);
-        clearTimeout(relojPreparando);
-        esquina.classList.remove('hub-preparando');
+        window.removeEventListener('resize', alVentana);
+        window.removeEventListener('orientationchange', alVentana);
+        esquina.removeAttribute('data-hub-quieto');
         roVentana.disconnect();
         ro.disconnect();
         mo.disconnect();

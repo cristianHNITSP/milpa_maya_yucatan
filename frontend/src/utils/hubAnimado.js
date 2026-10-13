@@ -89,11 +89,21 @@ export function animarHub(contenedor) {
     // es una mudanza. Un rato sin animar; solo se anota.
     let prestado = Boolean(contenedor.closest('.mapa--prestado'));
     let silencioHasta = 0;
+    // Y al cambiar el tamaño de la VENTANA (girar, las barras del navegador):
+    // MapLibre muda los controles de esquina y la columna se reparte de
+    // nuevo, pero nada "aparece": se coloca en su sitio sin animar (se veía
+    // el ≡ y los consejos reacomodarse sin motivo al girar; reportado).
+    const callar = () => { silencioHasta = performance.now() + 900; };
+    window.addEventListener('resize', callar);
+    window.addEventListener('orientationchange', callar);
     const revisar = (registros) => {
         const ahoraPrestado = Boolean(contenedor.closest('.mapa--prestado'));
         if (ahoraPrestado !== prestado) { prestado = ahoraPrestado; silencioHasta = performance.now() + 700; }
         const animar = animacionesActivas() && performance.now() > silencioHasta;
         for (const esquina of esquinas) {
+            // La columna se está repartiendo sin animación
+            // (utils/hubDesborde.js: al girar, al volver de otra pestaña).
+            const animarAqui = animar && !esquina.hasAttribute('data-hub-quieto');
             // Lo que se FUE del DOM (MapLibre lo quitó): su fantasma, en su sitio.
             for (const r of registros) {
                 if (r.type !== 'childList' || r.target !== esquina) continue;
@@ -105,7 +115,7 @@ export function animarHub(contenedor) {
                     // mapa). Ni fantasma ni entrada.
                     if (n.isConnected) continue;
                     const previo = antes.get(n);
-                    if (animar && previo?.visible) sale(n, esquina, previo, r.nextSibling);
+                    if (animarAqui && previo?.visible) sale(n, esquina, previo, r.nextSibling);
                     antes.delete(n);
                 }
             }
@@ -115,7 +125,7 @@ export function animarHub(contenedor) {
                 const previo = antes.get(el);
                 const ahora = hueco(el, fila);
                 antes.set(el, ahora);
-                if (!animar) continue;
+                if (!animarAqui) continue;
                 // Apareció (nuevo, o dejó de estar oculto).
                 if (ahora.visible && !previo?.visible) entra(el, esquina);
                 // Se ocultó (sigue en el DOM): su fantasma justo antes de él.
@@ -144,5 +154,7 @@ export function animarHub(contenedor) {
         obs.disconnect();
         obsNuevos.disconnect();
         obsMapa.disconnect();
+        window.removeEventListener('resize', callar);
+        window.removeEventListener('orientationchange', callar);
     };
 }

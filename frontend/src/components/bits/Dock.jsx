@@ -357,10 +357,14 @@ export default function Dock({ items, vertical = false, sinLupa = false, etiquet
             ref={navRef}
             className={`bits-dock ${vertical ? 'bits-dock--vertical' : 'bits-dock--horizontal'}${vertical && cabe < 32 ? ' bits-dock--desborda' : ''}${teclado ? ' bits-dock--oculto' : ''}`}
             aria-label={etiqueta}
-            style={{ '--dock-tam': `${tam}px`, '--dock-aumento': `${aumento}px` }}
-            // Para el registro de giros (utils/armazon.js): con qué alto
-            // calculó sus iconos.
-            data-medida={vertical ? `alto=${Math.round(alto)} tam=${tam}` : undefined}
+            style={{
+                '--dock-tam': `${tam}px`, '--dock-aumento': `${aumento}px`,
+                // El ANCHO del raíl, del tope (no del tamaño calculado): al
+                // girar, el navegador pasa por altos de paso, los iconos se
+                // recalculan y el raíl cambiaba de ancho un segundo después,
+                // empujando el mapa otra vez (medido).
+                ...(vertical ? { '--dock-ancho': `${Math.round(tope * (aumentoBase / tamBase)) + 20}px` } : {}),
+            }}
         >
             <div
                 ref={panelRef}

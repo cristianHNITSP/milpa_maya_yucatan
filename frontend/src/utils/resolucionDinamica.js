@@ -127,11 +127,29 @@ export function seguirResolucion(map, { gpu, tactil, perdidas = () => 0, fija = 
     };
     // `setPixelRatio` de MapLibre llama a `resize()`, que dispara 'resize':
     // solo se rehace si cambió de verdad el tamaño, o sería un bucle.
+    //
+    // Y NO se reinicia la resolución con cada cambio de tamaño: al girar el
+    // teléfono el navegador pasa por varias medidas de paso (Brave: 6 en un
+    // giro) y cada `setPixelRatio` borraba y redibujaba el mapa más nítido o
+    // más borroso — el mapa "parpadeaba y cambiaba" cuando solo debía cargar
+    // más o menos teselas (reportado). Ahora se espera a que el tamaño se
+    // quede quieto, y se CONSERVA la resolución que había si cabe en los
+    // límites del tamaño nuevo; solo se ajusta si se sale de ellos.
+    let espera = 0;
     const alRedimensionar = () => {
-        const lienzo = map.getContainer();
-        if (`${lienzo.clientWidth}x${lienzo.clientHeight}` === tamano) return;
-        holgados = 0;
-        arrancar();
+        clearTimeout(espera);
+        espera = setTimeout(() => {
+            const lienzo = map.getContainer?.();
+            const w = lienzo?.clientWidth; const h = lienzo?.clientHeight;
+            if (!w || !h || `${w}x${h}` === tamano) return;
+            tamano = `${w}x${h}`;
+            holgados = 0;
+            const ini = relacionInicial({ dpr, anchoCss: w, altoCss: h, gpu, tactil, perdidas: perdidas() });
+            limites = ini;
+            if (fija()) { aplicar(ini.max); return; }
+            if (actual == null) { arrancar(); return; }
+            aplicar(Math.min(ini.max, Math.max(ini.min, actual)));
+        }, 400);
     };
 
     arrancar();
@@ -147,6 +165,7 @@ export function seguirResolucion(map, { gpu, tactil, perdidas = () => 0, fija = 
             map.off('render', alDibujar);
             map.off('moveend', alTerminar);
             map.off('resize', alRedimensionar);
+            clearTimeout(espera);
         },
     };
 }

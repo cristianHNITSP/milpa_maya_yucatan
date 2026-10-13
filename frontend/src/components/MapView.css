@@ -1234,14 +1234,3 @@ html.ios .arista-rotulo {
 .maplibregl-ctrl-bottom-right:has(> .hub-mas--abierto) {
     z-index: 950;
 }
-
-/* Mientras el mapa se arma, la columna se arma invisible y aparece ya en su
-   sitio (utils/hubDesborde.js). */
-.maplibregl-ctrl-bottom-right {
-    transition: opacity 0.25s ease;
-}
-
-.maplibregl-ctrl-bottom-right.hub-preparando {
-    opacity: 0;
-    pointer-events: none;
-}
