@@ -629,6 +629,8 @@ const BORDE_FILO = (z) => (z < 14 ? 0.8 : z < 18 ? 2 : 3);
 //                      fuente se quitó del estilo entero; se deja la rama
 //                      solo por si algún día se vuelve a agregar.
 const FUENTE_EDIFICIOS = 'overture';
+// Desde aquí los edificios tienen volumen; por debajo, solo su huella.
+const ZOOM_VOLUMEN = 16;
 
 // Clases de la capa 'poi' (esquema OpenMapTiles, mismo vocabulario que
 // osm_calles.py normaliza al generar 'ciudad3d-poi-fuente') que sirven de
@@ -1490,17 +1492,23 @@ const buildStyle = (
                 type: 'fill-extrusion',
                 source: FUENTE_EDIFICIOS === 'overture' ? 'ciudad3d-edificios-overture' : 'ciudad3d',
                 'source-layer': FUENTE_EDIFICIOS === 'overture' ? 'edificios' : 'building',
-                // Desde 13 y no 12: entre 12 y 13 el volumen crecía desde
-                // altura CERO, así que se extruía la ciudad entera (cientos
-                // de miles de cajas por vista) para dibujar casi nada. La
-                // huella plana ya cubre ese tramo, y el volumen BROTA de ella
-                // de 13 a 14 (la animación de entrada al acercarse).
-                minzoom: 13,
+                // Volumen desde z 16 (pedido: "que solo se dibujen los que
+                // se ven"); antes, desde 13, se extruían pueblos enteros. Por
+                // debajo queda la huella plana. El worker arma la capa con el
+                // zoom DE LA TESELA: con la cámara inclinada, las teselas
+                // lejanas (de menor zoom) ni siquiera llevan volumen, y las
+                // que caen fuera de la vista MapLibre no las dibuja.
+                //
+                // Sin animación por tanda al aparecer: se probó con
+                // `feature-state` y costaba 50-150 ms por paso con ~10 000
+                // edificios (MapLibre rehace la pintura de cada uno). Lo que
+                // queda es que brotan al acercarse, de 16 a 16.5.
+                minzoom: ZOOM_VOLUMEN,
                 paint: {
                     'fill-extrusion-height': FUENTE_EDIFICIOS === 'overture'
                         ? ['interpolate', ['linear'], ['zoom'],
-                            13, 0,
-                            14, ['coalesce', ['get', 'height'], ['*', ['coalesce', ['get', 'num_floors'], 1], 3.2], 4]]
+                            ZOOM_VOLUMEN, 0,
+                            ZOOM_VOLUMEN + 0.5, ['coalesce', ['get', 'height'], ['*', ['coalesce', ['get', 'num_floors'], 1], 3.2], 4]]
                         : ['interpolate', ['linear'], ['zoom'],
                             13, 0,
                             14, ['coalesce', ['get', 'render_height'], 5]],

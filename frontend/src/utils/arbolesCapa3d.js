@@ -837,6 +837,12 @@ export class CapaArboles3D {
         this._uniformesVida.uAchatado.value = 1;
         const aplastar = this._uniformesVida.uAplastar.value;
         this._uniformesVida.uAplastar.value = 0;
+        // Y a COLOR: el monocromo industrial lo pone el shader del impostor al
+        // dibujar. Horneado con el tema puesto, el atlas se quedaba gris para
+        // siempre y, al quitar el tema, los árboles lejanos seguían grises
+        // en Topográfico y Ciudad 3D (reportado).
+        const industrial = this._uniformesVida.uIndustrial.value;
+        this._uniformesVida.uIndustrial.value = 0;
         const vidas = [];
         for (const m of modelos.flat()) {
             for (const g of [m.follaje, m.ramas]) {
@@ -849,6 +855,7 @@ export class CapaArboles3D {
         for (const [g, a] of vidas) g.setAttribute('aVida', a);
         this._uniformesVida.uAchatado.value = achatado;
         this._uniformesVida.uAplastar.value = aplastar;
+        this._uniformesVida.uIndustrial.value = industrial;
         this._impostorMat.uniforms.uAtlas.value = this._atlas.texture;
         this.renderer.resetState();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
