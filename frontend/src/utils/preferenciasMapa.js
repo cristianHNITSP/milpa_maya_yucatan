@@ -34,7 +34,7 @@ import { BASE_LAYERS } from '../components/mapBaseLayers';
 const CLAVE = 'simdes.mapa.preferencias';
 
 const POR_DEFECTO = {
-    baseLayer: BASE_LAYERS.CIUDAD3D,
+    baseLayer: BASE_LAYERS.SATELITE,
     // ── La VEGETACIÓN, que vivía suelta ─────────────────────────────────
     //
     // Estaba en un `useState` de MapPage, y de ahí salían cuatro fallos
