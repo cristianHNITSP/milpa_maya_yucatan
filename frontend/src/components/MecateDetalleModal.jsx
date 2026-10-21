@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo} from 'react';
+import Mascota from './Mascota';
 import { avisoOk, avisoError, accionVerAvisos } from '../utils/avisos';
 import { useEscenario } from '../context/EscenarioContext.jsx';
 import { pedirRegistro } from '../utils/accesoInicial';
@@ -33,7 +34,6 @@ import {
     callOutline,
     warningOutline,
     speedometerOutline,
-    handLeftOutline,
 } from 'ionicons/icons';
 import MapView from './MapView';
 import RiegoMedidoPanel from './RiegoMedidoPanel';
@@ -620,7 +620,36 @@ const troncoDeRed = (red) => {
         : null;
 };
 
-const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false }) => {
+const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcular = false, enfoque = null }) => {
+    // ── Abierto ENFOCADO (desde la tarjeta: una cifra o el chip de un
+    // cultivo). `soloCultivo`: la lista de cultivos muestra solo ese, con
+    // «Ver todos» para quitar el filtro. Estado derivado de la prop.
+    const [soloCultivo, setSoloCultivo] = useState(null);
+    const [enfoqueVisto, setEnfoqueVisto] = useState(null);
+    if (enfoque && enfoque !== enfoqueVisto) {
+        setEnfoqueVisto(enfoque);
+        setSoloCultivo(enfoque.cultivoId ?? null);
+    }
+    if (!isOpen && soloCultivo != null) setSoloCultivo(null);
+    // Ir a la sección y resaltarla un momento (espera a que el detalle esté
+    // pintado: la primera vez se monta al abrirse).
+    useEffect(() => {
+        if (!isOpen || !enfoque?.seccion) return undefined;
+        let intentos = 0;
+        let reloj = 0;
+        const buscar = () => {
+            const modal = [...document.querySelectorAll('ion-modal.modal-parcela.show-modal')].pop();
+            const h = [...(modal?.querySelectorAll('header.seccion__titulo') ?? [])]
+                .find((x) => x.textContent.trim().startsWith(enfoque.seccion) && x.getBoundingClientRect().width > 0);
+            const sec = h?.closest('section') ?? h?.parentElement;
+            if (!sec) { if (++intentos < 20) reloj = setTimeout(buscar, 150); return; }
+            sec.scrollIntoView({ block: 'start', behavior: animacionesActivas() ? 'smooth' : 'auto' });
+            sec.classList.add('detalle__enfocado');
+            reloj = setTimeout(() => sec.classList.remove('detalle__enfocado'), 2200);
+        };
+        reloj = setTimeout(buscar, 450);
+        return () => clearTimeout(reloj);
+    }, [isOpen, enfoque]);
     // ── La guía de esta pantalla (components/GuiaDetalle.jsx) ──────────
     // En qué paso va (null = sin guía). Al ABRIR se retoma la pendiente de
     // esta parcela (la pidió el asistente o se dejó a medias); al cerrar se
@@ -691,7 +720,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // Cuándo siembra (ver PreguntaTemporada.jsx): el catálogo, y si se está
     // guardando un cambio.
     const [temporadas, setTemporadas] = useState([]);
-    const [guardandoTemporada, setGuardandoTemporada] = useState(false);
     useEffect(() => {
         if (!isOpen) return undefined;
         let vivo = true;
@@ -1555,22 +1583,6 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
         preguntarEscenario('Generar mi documento', (escenario) => generarComoInvitadoCon(escenario));
     };
 
-    // Cambia la temporada de siembra. Entra en el cálculo: la propuesta que
-    // había deja de valer (`alGuardarEntrada`), igual que con la tubería.
-    const guardarTemporada = async (valor) => {
-        setGuardandoTemporada(true);
-        try {
-            const idNumerico = Number(parcela.id.split('-')[1]);
-            await actualizarParcelaTrazada(idNumerico, { temporada_siembra_id: valor === '' ? null : Number(valor) });
-            avisoOk('Temporada guardada. Calcula para ver la propuesta con esto.');
-            alGuardarEntrada();
-        } catch (err) {
-            avisoError(err, 'No se pudo guardar la temporada.');
-        } finally {
-            setGuardandoTemporada(false);
-        }
-    };
-
     // Guarda la distancia de tubería medida a mano — o, si se vacía el
     // campo, vuelve a estimarla de la geometría real (o al respaldo fijo
     // si tampoco hay pozo marcado). Mismo endpoint que ya usa
@@ -1798,11 +1810,14 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                         {idGuia && guiaDetalle == null && (
                             <Boton
                                 variante="claro"
-                                icono={handLeftOutline}
+                                className="boton--icono boton--guia"
                                 onClick={() => { pedirGuiaDetalle(idGuia, 0); setGuiaDetalle(0); }}
                                 aria-label="Guíame en esta pantalla"
                                 title="Guíame en esta pantalla"
-                            />
+                            >
+                                {/* La carita de Hojita: una mano no decía qué era (reportado). */}
+                                <Mascota animo="saludo" tam={24} />
+                            </Boton>
                         )}
                         {onEditar && (
                             <Boton variante="claro" icono={createOutline} onClick={onEditar} aria-label="Editar la parcela" />
@@ -2098,8 +2113,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                             </Rotulo>
                         </Renglon>
                     )}
+                    {soloCultivo != null && (parcela.reparto ?? []).some((c) => c.cultivo_id === soloCultivo) && (
+                        <Renglon lines="none" className="detalle__filtro-cultivo">
+                            <Rotulo>
+                                <Nota>Mostrando solo {(parcela.reparto ?? []).find((c) => c.cultivo_id === soloCultivo)?.nombre}</Nota>
+                            </Rotulo>
+                            <Boton slot="end" variante="claro" tam="sm" onClick={() => setSoloCultivo(null)}>Ver todos</Boton>
+                        </Renglon>
+                    )}
                     {(parcela.reparto?.length ?? 0) > 0 ? (
-                        parcela.reparto.map((c) => {
+                        parcela.reparto.filter((c) => soloCultivo == null || c.cultivo_id === soloCultivo
+                            || !(parcela.reparto ?? []).some((x) => x.cultivo_id === soloCultivo)).map((c) => {
                             // El método de riego NO va aquí — esto es
                             // sobre el CULTIVO (qué es, cuánto rinde, en
                             // cuántos mecates y cuánto mide cada uno), no
@@ -2342,24 +2366,17 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
                     {temporadas.length > 0 && (
                         <Renglon>
                             <Rotulo>Cuándo siembras</Rotulo>
-                            {/* «No sé / todo el año» = el peor caso, el de
-                                siempre. Una temporada: el cálculo prueba esa
-                                ventana y usa la peor fecha. */}
-                            <GlideSelect
-                                slot="end"
-                                aria-label="Cuándo siembras"
-                                disabled={guardandoTemporada}
-                                value={parcela.temporada_siembra_id == null ? '' : String(parcela.temporada_siembra_id)}
-                                onIonChange={(e) => {
-                                    const v = e.detail.value;
-                                    if (v === (parcela.temporada_siembra_id == null ? '' : String(parcela.temporada_siembra_id))) return;
-                                    guardarTemporada(v);
-                                }}
-                            >
-                                <Opcion value="">No sé / todo el año</Opcion>
-                                {temporadas.map((t) => <Opcion key={t.id} value={String(t.id)}>{t.nombre}</Opcion>)}
-                            </GlideSelect>
-                            {guardandoTemporada && <LatticeLoader soloGlifo slot="end" cellSize={4} label="Guardando la temporada" />}
+                            {/* Ya se eligió en el paso 5 del asistente: aquí se DICE,
+                                no se vuelve a preguntar (reportado: "redundante").
+                                Para cambiarla, a ese paso. */}
+                            <Nota slot="end">
+                                {parcela.temporada_siembra_id == null
+                                    ? 'No sé / todo el año'
+                                    : temporadas.find((t) => String(t.id) === String(parcela.temporada_siembra_id))?.nombre ?? 'Sin dato'}
+                            </Nota>
+                            {onEditar && (
+                                <Boton slot="end" variante="claro" tam="sm" onClick={() => onEditar(5)}>Cambiar</Boton>
+                            )}
                         </Renglon>
                     )}
                     <Renglon lines="none">

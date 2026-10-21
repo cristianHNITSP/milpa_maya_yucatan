@@ -9,9 +9,24 @@
     margin: 0;
     border-radius: 16px;
     background: var(--surface-raised);
-    border: 1px solid var(--id-filo, var(--border-light));
+    /* Más contraste contra el fondo de la lista (reportado: "falta
+       contraste en las cards de parcela"): filo un tono más marcado y
+       sombra corta. */
+    border: 1px solid var(--border-strong, var(--id-filo, var(--border-light)));
     overflow: hidden;
+    box-shadow: var(--shadow-sm, var(--shadow-xs, none));
+    cursor: pointer;
+    transition: scale 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+}
+
+/* Al presionarla responde (se hunde un poco): se abre su detalle. */
+.mc-tarjeta:active:not(:has(button:active, a:active, .mc-miniatura:active)) {
+    scale: 0.985;
     box-shadow: var(--shadow-xs, none);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mc-tarjeta { transition: none; }
 }
 
 /* ── La miniatura ─────────────────────────────────────────────────────── */
@@ -278,4 +293,21 @@
 .mc-miniatura__croquis {
     display: block;
     background: var(--surface-sunken);
+}
+
+/* Las cifras se tocan: abren el detalle en su sección. */
+.mc-cifra--boton {
+    appearance: none;
+    font: inherit;
+    text-align: start;
+    color: inherit;
+    cursor: pointer;
+    transition: scale 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.mc-cifra--boton:active { scale: 0.96; }
+
+.mc-cifra--boton:focus-visible {
+    outline: 2px solid var(--ion-color-primary);
+    outline-offset: 2px;
 }

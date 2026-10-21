@@ -264,6 +264,7 @@ function holograma(radio, altura) {
  * bridas, válvula de compuerta con volante y manómetro. ~1.2 × 1.2 m.
  */
 export function modeloBomba(tema = 'natural') {
+    if (tema === 'endfield') return bombaIndustrial();
     const g = new THREE.Group();
     const M = (k, o) => mat(tema, k, o);
     // Pozo, atrás.
@@ -345,6 +346,7 @@ export function modeloBomba(tema = 'natural') {
 
 // ── El controlador (inversor de bombeo solar), en su poste ─────────────
 export function modeloControlador(tema = 'natural') {
+    if (tema === 'endfield') return controladorIndustrial();
     const g = new THREE.Group();
     const M = (k, o) => mat(tema, k, o);
     const base = en(caja(0.26, 0.03, 0.26, M('zapata', { brillo: 5 })), 0, 0.015, 0);
@@ -401,6 +403,7 @@ export function modeloControlador(tema = 'natural') {
  * perfil cuadrado sobre zapatas, arriostrado diagonal y riel delantero.
  */
 export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural', caraModulo = null) {
+    if (tema === 'endfield') return estructuraIndustrial(dim, n, inclinacion);
     const [anchoFila, largo, alto] = dim;
     const g = new THREE.Group();
     const M = (k, o) => mat(tema, k, o);
@@ -470,6 +473,7 @@ export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural',
 export function modeloRecinto(anillo, tema = 'natural') {
     const g = new THREE.Group();
     if (!anillo || anillo.length < 3) return g;
+    if (tema === 'endfield') return recintoIndustrial(anillo);
     const forma = new THREE.Shape(anillo.map(([x, z]) => new THREE.Vector2(x, -z)));
     const losa = new THREE.Mesh(
         new THREE.ExtrudeGeometry(forma, { depth: 0.06, bevelEnabled: false }),
@@ -600,6 +604,7 @@ export function modeloCaminante(tema = 'natural') {
  * es hacia donde dispara la boquilla.
  */
 export function plantillaAspersor(tema = 'natural') {
+    if (tema === 'endfield') return plantillaAspersorIndustrial();
     const M = (k, o) => mat(tema, k, o);
     const galv = M('acero', { brillo: 80 });
     const laton = M('laton', { brillo: 95 });
@@ -659,5 +664,313 @@ export function plantillaAspersor(tema = 'natural') {
         altoM: ALTO_CABEZA + 0.19,
         // Del elevador: radio, material y hasta dónde llega (sin escalar).
         elevador: { radio: 0.03, material: galv, topeM: 0.17 },
+    };
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// ── Tema INDUSTRIAL: componentes al estilo de la fábrica de Endfield ─────
+// ════════════════════════════════════════════════════════════════════════
+//
+// Pedido con capturas del juego: «la infraestructura no se parece a
+// Arknights: Endfield, solo por la paleta». Ahí cada máquina es un MÓDULO:
+// cuerpo blanco-gris redondeado sobre un ZÓCALO oscuro de esquinas
+// chaflanadas, con una banda de acento verde-amarillo, ranuras/rejillas
+// emisivas naranja, anillos de luz amarilla en la base y acoples naranja
+// que brillan en las tuberías. No buscamos sus texturas ni su detalle:
+// la silueta, las proporciones y la iluminación de piezas.
+//
+//   · bomba       → «Fluid Supply Unit»: torre en reloj de arena.
+//   · controlador → «Thermal Bank»: gabinete con rejilla naranja.
+//   · paneles     → losas oscuras de esquinas redondeadas en un bastidor.
+//   · recinto     → plataforma oscura con escuadras naranja y borde de luz.
+//   · aspersor    → «Sprinkler»: cabezal sobre trípode con anillo amarillo.
+const IND = {
+    cuerpo: '#D8D9D5', cuerpo2: '#B9BBB8', zocalo: '#2B2D31', zocalo2: '#3A3D42',
+    banda: '#C9D41E', naranja: '#FF8A1F', amarillo: '#FFE600', vidrio: '#1D2A30',
+};
+const mI = (clave, o) => mat('endfield', IND[clave] ?? clave, o);
+
+/** Prisma de esquinas chaflanadas (el zócalo de todas las máquinas). */
+function zocalo(ancho, fondo, alto, chaflan, material) {
+    const w = ancho / 2; const d = fondo / 2; const c = Math.min(chaflan, w, d);
+    const forma = new THREE.Shape([
+        [-w + c, -d], [w - c, -d], [w, -d + c], [w, d - c], [w - c, d], [-w + c, d], [-w, d - c], [-w, -d + c],
+    ].map(([x, y]) => new THREE.Vector2(x, y)));
+    const geo = new THREE.ExtrudeGeometry(forma, { depth: alto, bevelEnabled: false });
+    geo.rotateX(-Math.PI / 2);
+    return new THREE.Mesh(geo, material);
+}
+
+/** Anillo de luz plano (emisivo, sin contorno). `animado` para latir. */
+function anilloLuz(r, grosor, color, y, animado = false) {
+    const m = new THREE.Mesh(
+        new THREE.RingGeometry(r - grosor, r, 48),
+        animado ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : mI(color, { emisivo: true }),
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = y;
+    m.userData.sinContorno = true;
+    if (animado) m.userData.animado = true;
+    return m;
+}
+
+/** Losa redondeada (panel solar, tapas): ExtrudeGeometry con bisel. */
+function losaRedonda(ancho, fondo, grueso, radio, material) {
+    const w = ancho / 2 - radio; const d = fondo / 2 - radio;
+    const forma = new THREE.Shape();
+    forma.moveTo(-w, -d - radio);
+    forma.lineTo(w, -d - radio); forma.absarc(w, -d, radio, -Math.PI / 2, 0, false);
+    forma.lineTo(w + radio, d); forma.absarc(w, d, radio, 0, Math.PI / 2, false);
+    forma.lineTo(-w, d + radio); forma.absarc(-w, d, radio, Math.PI / 2, Math.PI, false);
+    forma.lineTo(-w - radio, -d); forma.absarc(-w, -d, radio, Math.PI, Math.PI * 1.5, false);
+    const geo = new THREE.ExtrudeGeometry(forma, { depth: grueso, bevelEnabled: false, curveSegments: 6 });
+    geo.rotateX(-Math.PI / 2);
+    return new THREE.Mesh(geo, material);
+}
+
+/** La celda del panel: oscura, retícula tenue y un brillo en diagonal. */
+function texCeldaInd() {
+    return lienzoTex('celda-ind', 128, 128, (c, w, h) => {
+        c.fillStyle = '#25282D'; c.fillRect(0, 0, w, h);
+        c.strokeStyle = 'rgba(160,170,180,0.22)'; c.lineWidth = 1;
+        for (let i = 0; i <= w; i += 16) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i, h); c.stroke(); c.beginPath(); c.moveTo(0, i); c.lineTo(w, i); c.stroke(); }
+        const gr = c.createLinearGradient(0, 0, w, h);
+        gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,0.05)');
+        c.fillStyle = gr; c.fillRect(0, 0, w, h);
+    }, false);
+}
+
+/** Losa de la plataforma: oscura, con juntas y tornillería en las esquinas. */
+function texPlataformaInd() {
+    return lienzoTex('plataforma-ind', 256, 256, (c, w, h) => {
+        c.fillStyle = '#2A2C30'; c.fillRect(0, 0, w, h);
+        c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 3;
+        c.strokeRect(2, 2, w - 4, h - 4);
+        c.strokeStyle = 'rgba(255,255,255,0.06)'; c.lineWidth = 1;
+        c.strokeRect(10, 10, w - 20, h - 20);
+        c.fillStyle = 'rgba(255,255,255,0.18)';
+        for (const [x, y] of [[18, 18], [w - 18, 18], [18, h - 18], [w - 18, h - 18]]) { c.beginPath(); c.arc(x, y, 3, 0, Math.PI * 2); c.fill(); }
+    });
+}
+
+/** Material propio (no de la caché) para lo que late: cada pieza el suyo. */
+const luzPropia = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+
+// ── «Fluid Supply Unit»: la bomba ───────────────────────────────────────
+function bombaIndustrial() {
+    const g = new THREE.Group();
+    // Zócalo de dos escalones, chaflanado, con pilares en las esquinas.
+    g.add(en(zocalo(1.36, 1.36, 0.12, 0.26, mI('zocalo', { brillo: 10 })), 0, 0, 0));
+    g.add(en(zocalo(1.1, 1.1, 0.07, 0.2, mI('zocalo2', { brillo: 10 })), 0, 0.12, 0));
+    for (const [x, z] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) {
+        g.add(en(caja(0.09, 0.42, 0.09, mI('zocalo', { brillo: 10 })), x, 0.4, z));
+        g.add(en(caja(0.1, 0.03, 0.1, mI('naranja', { emisivo: true })), x, 0.62, z));
+    }
+    // El anillo de luz del zócalo: late con la bomba.
+    const anillo = anilloLuz(0.46, 0.035, IND.amarillo, 0.195, true);
+    g.add(anillo);
+    // Cuerpo en reloj de arena: estrecho al medio, tolva ancha arriba.
+    const perfil = [[0, 0.19], [0.24, 0.19], [0.27, 0.3], [0.21, 0.55], [0.2, 0.78], [0.3, 1.0], [0.36, 1.22], [0.35, 1.3], [0, 1.3]]
+        .map(([r, y]) => new THREE.Vector2(r, y));
+    g.add(new THREE.Mesh(new THREE.LatheGeometry(perfil, 32), mI('cuerpo', { brillo: 20 })));
+    // Banda de acento y tapa oscura.
+    g.add(en(cil(0.362, 0.07, mI('banda', { brillo: 20 }), 32), 0, 1.16, 0));
+    g.add(en(cil(0.31, 0.05, mI('zocalo', { brillo: 10 }), 32), 0, 1.32, 0));
+    // Panel frontal oscuro con su ranura de luz.
+    g.add(en(caja(0.2, 0.26, 0.06, mI('zocalo', { brillo: 10 })), 0, 0.5, 0.21));
+    g.add(en(caja(0.1, 0.03, 0.02, mI('amarillo', { emisivo: true })), 0, 0.56, 0.245));
+    // La descarga: tubo blanco con acoples naranja que brillan.
+    g.add(tubo([0.28, 0.95, 0], [0.82, 0.95, 0], 0.07, mI('cuerpo', { brillo: 20 })));
+    const acoples = [0.5, 0.7].map((x) => {
+        const a = en(cil(0.09, 0.05, luzPropia(IND.naranja), 20), x, 0.95, 0);
+        a.rotation.z = Math.PI / 2;
+        a.userData.animado = true;
+        a.userData.sinContorno = true;
+        return a;
+    });
+    g.add(...acoples);
+    g.add(en(cil(0.1, 0.04, mI('zocalo', { brillo: 10 }), 20), 0.82, 0.95, 0).rotateZ(Math.PI / 2));
+    conContorno(g, 'endfield');
+    g.add(sombra(1.6, 1.6, 0));
+    hornear(g);
+    g.userData.anchoM = 1.36;
+    const base = new THREE.Color(IND.amarillo);
+    const naranja = new THREE.Color(IND.naranja);
+    g.userData.animar = (t, encendido = 1) => {
+        // El anillo late; los acoples parpadean en secuencia (el agua pasa).
+        anillo.material.color.copy(base).multiplyScalar(0.55 + 0.45 * encendido * (0.6 + 0.4 * Math.sin(t * 3)));
+        acoples.forEach((a, i) => a.material.color.copy(naranja)
+            .multiplyScalar(0.35 + 0.65 * encendido * (0.5 + 0.5 * Math.sin(t * 6 - i * 1.4))));
+    };
+    return g;
+}
+
+// ── «Thermal Bank»: el controlador ──────────────────────────────────────
+function controladorIndustrial() {
+    const g = new THREE.Group();
+    g.add(en(zocalo(0.78, 0.66, 0.1, 0.12, mI('zocalo', { brillo: 10 })), 0, 0, 0));
+    g.add(en(zocalo(0.6, 0.5, 0.06, 0.08, mI('zocalo2', { brillo: 10 })), 0, 0.1, 0));
+    // Gabinete blanco con tapa oscura y laterales con cantos.
+    g.add(en(caja(0.52, 0.86, 0.44, mI('cuerpo', { brillo: 20 })), 0, 0.59, 0));
+    g.add(en(caja(0.56, 0.06, 0.48, mI('zocalo', { brillo: 10 })), 0, 1.05, 0));
+    g.add(en(caja(0.04, 0.86, 0.46, mI('cuerpo2', { brillo: 20 })), -0.27, 0.59, 0));
+    g.add(en(caja(0.04, 0.86, 0.46, mI('cuerpo2', { brillo: 20 })), 0.27, 0.59, 0));
+    // La rejilla naranja del frente: hueco oscuro con lamas que brillan.
+    // Por las DOS caras: la cámara da la vuelta y de espaldas era una caja lisa.
+    const lamas = new THREE.Group();
+    const luzLamas = luzPropia(IND.naranja);
+    for (const lado of [1, -1]) {
+        g.add(en(caja(0.38, 0.5, 0.03, mI('zocalo', { brillo: 10 })), 0, 0.6, 0.215 * lado));
+        for (let i = 0; i < 7; i += 1) lamas.add(en(caja(0.34, 0.025, 0.02, luzLamas), 0, 0.4 + i * 0.065, 0.235 * lado));
+    }
+    lamas.userData.animado = true;
+    lamas.traverse((o) => { o.userData.sinContorno = true; });
+    g.add(lamas);
+    // Placa con la marca y el piloto de arriba.
+    g.add(en(caja(0.2, 0.06, 0.01, mI('banda', { brillo: 20 })), 0, 0.93, 0.225));
+    const piloto = en(new THREE.Mesh(new THREE.SphereGeometry(0.025, 12, 8), luzPropia(IND.amarillo)), 0.17, 1.1, 0.12);
+    piloto.userData.animado = true; piloto.userData.sinContorno = true;
+    g.add(piloto);
+    conContorno(g, 'endfield');
+    g.add(sombra(0.9, 0.8, 0));
+    hornear(g);
+    g.userData.anchoM = 0.6;
+    const naranja = new THREE.Color(IND.naranja);
+    const amarillo = new THREE.Color(IND.amarillo);
+    g.userData.animar = (t, encendido = 1) => {
+        // La rejilla respira como un intercambiador de calor, el piloto late.
+        const k = 0.45 + 0.55 * encendido * (0.75 + 0.25 * Math.sin(t * 1.6));
+        luzLamas.color.copy(naranja).multiplyScalar(k);
+        piloto.material.color.copy(amarillo).multiplyScalar(0.3 + 0.7 * encendido * (0.5 + 0.5 * Math.sin(t * 5)));
+    };
+    return g;
+}
+
+// ── Paneles: losas oscuras redondeadas en un bastidor ───────────────────
+function estructuraIndustrial(dim, n, inclinacion) {
+    const [anchoFila, largo, alto] = dim;
+    const g = new THREE.Group();
+    const tilt = THREE.MathUtils.degToRad(inclinacion);
+    const alturaFrente = Math.max(0.45, alto * 0.5);
+    const subida = largo * Math.sin(tilt);
+    const fondo = (largo / 2) * Math.cos(tilt);
+    const placa = new THREE.Group();
+    placa.position.y = alturaFrente + subida / 2;
+    placa.rotation.x = -tilt;
+    const anchoModulo = anchoFila / n;
+    const celda = new THREE.MeshToonMaterial({ map: texCeldaInd(), gradientMap: rampa() });
+    // El bastidor: una losa gris claro bajo todas, y cada módulo encima,
+    // oscuro, con esquinas redondeadas y una junta entre ellos.
+    placa.add(en(losaRedonda(anchoFila + 0.06, largo + 0.06, 0.03, 0.06, mI('cuerpo2', { brillo: 30 })), 0, -0.035, 0));
+    for (let i = 0; i < n; i += 1) {
+        const x = -anchoFila / 2 + anchoModulo * (i + 0.5);
+        placa.add(en(losaRedonda(anchoModulo - 0.05, largo - 0.05, 0.035, 0.07, celda), x, 0, 0));
+    }
+    g.add(placa);
+    // Patas oscuras sobre zapatas chaflanadas; travesaño con franja de luz.
+    const xs = [-anchoFila / 2 + 0.12, anchoFila / 2 - 0.12];
+    if (n > 2) for (let i = 1; i < n; i += 1) xs.push(-anchoFila / 2 + (i * anchoFila) / n);
+    const hTras = alturaFrente + subida;
+    for (const x of xs) {
+        g.add(en(caja(0.07, hTras, 0.07, mI('zocalo', { brillo: 10 })), x, hTras / 2, -fondo * 0.85));
+        g.add(en(caja(0.07, alturaFrente, 0.07, mI('zocalo', { brillo: 10 })), x, alturaFrente / 2, fondo * 0.85));
+        g.add(en(zocalo(0.24, 0.24, 0.1, 0.06, mI('zocalo2', { brillo: 10 })), x, 0, -fondo * 0.85));
+        g.add(en(zocalo(0.24, 0.24, 0.1, 0.06, mI('zocalo2', { brillo: 10 })), x, 0, fondo * 0.85));
+    }
+    g.add(en(caja(anchoFila, 0.06, 0.06, mI('zocalo', { brillo: 10 })), 0, alturaFrente * 0.5, fondo * 0.85));
+    const franja = en(caja(anchoFila, 0.02, 0.012, mI('amarillo', { emisivo: true })), 0, alturaFrente * 0.5, fondo * 0.85 + 0.036);
+    franja.userData.sinContorno = true;
+    g.add(franja);
+    conContorno(g, 'endfield');
+    g.add(sombra(anchoFila + 0.4, fondo * 2 + 0.6, 0.1));
+    hornear(g);
+    g.userData.fijo = true;
+    g.userData.anchoM = anchoFila;
+    return g;
+}
+
+// ── La plataforma del equipo ────────────────────────────────────────────
+function recintoIndustrial(anillo) {
+    const g = new THREE.Group();
+    const forma = new THREE.Shape(anillo.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const losa = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(forma, { depth: 0.12, bevelEnabled: false }),
+        mI('plataforma', { mapa: texPlataformaInd() }),
+    );
+    const uv = losa.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) / 3, uv.getY(i) / 3);
+    losa.rotation.x = -Math.PI / 2;
+    losa.userData.sinContorno = true;
+    g.add(losa);
+    const cerrado = [...anillo, anillo[0]];
+    const n = anillo.length;
+    for (let i = 0; i < n; i += 1) {
+        const [ax, az] = cerrado[i]; const [bx, bz] = cerrado[i + 1];
+        const largo = Math.hypot(bx - ax, bz - az);
+        // Borde de luz amarilla a ras de la losa (la valla iluminada).
+        const filo = tubo([ax, 0.14, az], [bx, 0.14, bz], 0.022, mI('amarillo', { emisivo: true }));
+        filo.userData.sinContorno = true;
+        g.add(filo);
+        // Bolardos oscuros cada ~2.5 m.
+        const pasos = Math.max(1, Math.round(largo / 2.5));
+        for (let k = 1; k < pasos; k += 1) {
+            const f = k / pasos;
+            g.add(en(caja(0.12, 0.3, 0.12, mI('zocalo', { brillo: 10 })), ax + (bx - ax) * f, 0.27, az + (bz - az) * f));
+        }
+        // Escuadra naranja en cada esquina, hacia dentro por los dos lados.
+        const [px, pz] = cerrado[(i - 1 + n) % n];
+        const ux = (bx - ax) / largo; const uz = (bz - az) / largo;
+        const l0 = Math.hypot(ax - px, az - pz);
+        const vx = (px - ax) / l0; const vz = (pz - az) / l0;
+        const L = Math.min(1.2, largo * 0.25, l0 * 0.25);
+        const ent = 0.35;
+        const ox = ax + (ux + vx) * ent; const oz = az + (uz + vz) * ent;
+        for (const [dx, dz] of [[ux, uz], [vx, vz]]) {
+            const b = tubo([ox, 0.135, oz], [ox + dx * L, 0.135, oz + dz * L], 0.04, mI('naranja', { emisivo: true }));
+            b.userData.sinContorno = true;
+            g.add(b);
+        }
+    }
+    conContorno(g, 'endfield');
+    return hornear(g);
+}
+
+// ── «Sprinkler»: cabezal sobre trípode ──────────────────────────────────
+function plantillaAspersorIndustrial() {
+    const ALTO_CABEZA = 0.3;
+    const PIVOTE_BRAZO = 0.16;
+    const subida = Math.tan((25 * Math.PI) / 180);
+    const base = new THREE.Group();
+    // Trípode: collarín oscuro y tres patas blancas abiertas.
+    base.add(en(cil(0.055, 0.07, mI('zocalo', { brillo: 10 }), 16), 0, 0.24, 0));
+    for (let i = 0; i < 3; i += 1) {
+        const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+        base.add(tubo([0, 0.24, 0], [Math.cos(a) * 0.2, 0.02, Math.sin(a) * 0.2], 0.016, mI('cuerpo', { brillo: 20 })));
+        base.add(en(cil(0.028, 0.02, mI('zocalo', { brillo: 10 }), 10), Math.cos(a) * 0.2, 0.01, Math.sin(a) * 0.2));
+    }
+    // Cabezal: caja blanca con tapa oscura, cañón con anillo amarillo.
+    const cabeza = new THREE.Group();
+    cabeza.add(en(caja(0.13, 0.11, 0.2, mI('cuerpo', { brillo: 20 })), 0, 0.055, 0));
+    cabeza.add(en(caja(0.135, 0.03, 0.205, mI('zocalo', { brillo: 10 })), 0, 0.125, 0));
+    cabeza.add(en(caja(0.012, 0.06, 0.12, mI('banda', { brillo: 20 })), 0.07, 0.06, 0));
+    const canon = tubo([0, 0.07, 0.08], [0, 0.07 + 0.16 * subida, 0.24], 0.026, mI('zocalo', { brillo: 10 }));
+    const anillo = tubo([0, 0.07 + 0.11 * subida, 0.19], [0, 0.07 + 0.125 * subida, 0.205], 0.034, mI('amarillo', { emisivo: true }));
+    anillo.userData.sinContorno = true;
+    cabeza.add(canon, anillo);
+    // «Brazo»: la aleta del sensor, que oscila (era el brazo de impacto).
+    const brazo = new THREE.Group();
+    brazo.add(en(caja(0.016, 0.07, 0.16, mI('zocalo', { brillo: 10 })), 0, 0, -0.04));
+    const punta = en(caja(0.018, 0.02, 0.03, mI('naranja', { emisivo: true })), 0, 0.03, -0.11);
+    punta.userData.sinContorno = true;
+    brazo.add(punta);
+    for (const parte of [base, cabeza, brazo]) hornear(conContorno(parte, 'endfield'));
+    return {
+        base, cabeza, brazo,
+        altoCabeza: ALTO_CABEZA,
+        pivoteBrazo: PIVOTE_BRAZO,
+        anchoM: 0.42,
+        altoCabezalM: ALTO_CABEZA + 0.07 + 0.16 * subida,
+        altoM: ALTO_CABEZA + 0.16,
+        elevador: { radio: 0.028, material: mI('zocalo', { brillo: 10 }), topeM: 0.22 },
     };
 }

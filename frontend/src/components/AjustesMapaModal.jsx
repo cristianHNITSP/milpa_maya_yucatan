@@ -75,6 +75,9 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
     useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
 
     const [cielo, setCielo] = useState(() => preferenciasMapa().cielo);
+    // Con el tema industrial no hay cielo (MapView no lo dibuja): se enseña
+    // apagado y sin poder tocarse, diciendo por qué.
+    const cieloBloqueado = estiloVis === 'endfield';
     const [nubes, setNubes] = useState(() => preferenciasMapa().nubes);
     useEffect(() => onCambioPreferenciasMapa((p) => { setCielo(p.cielo); setNubes(p.nubes); }), []);
 
@@ -130,11 +133,11 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                 {/* ── Estilo del equipo y la parcela ─────────────────── */}
                 <Seccion>
                     <SeccionTitulo>
-                        <Rotulo>Estilo del equipo y la parcela</Rotulo>
+                        <Rotulo>Tema del mapa</Rotulo>
                     </SeccionTitulo>
                     <Renglon lines="none">
                         <GrupoRadio
-                            aria-label="Estilo del equipo y la parcela"
+                            aria-label="Tema del mapa"
                             value={estiloVis}
                             onIonChange={(e) => establecerEstiloVisual(e.detail.value)}
                         >
@@ -207,14 +210,16 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                     <Renglon lines="none">
                         <IonIcon slot="start" icon={partlySunnyOutline} color="medium" aria-hidden="true" />
                         <SquishSwitch
-                            checked={cielo}
+                            checked={cielo && !cieloBloqueado}
+                            disabled={cieloBloqueado}
                             onIonChange={(e) => guardarPreferenciaMapa({ cielo: e.detail.checked })}
                         >
                             <Rotulo className="ion-text-wrap">
                                 Cielo
                                 <Nota className="prefs-hint">
-                                    El cielo con su luz al inclinar la cámara. Apagado, el horizonte
-                                    queda liso.
+                                    {cieloBloqueado
+                                        ? 'Desactivado con el tema Industrial: el mapa usa su propio fondo.'
+                                        : 'El cielo con su luz al inclinar la cámara. Apagado, el horizonte queda liso.'}
                                 </Nota>
                             </Rotulo>
                         </SquishSwitch>
@@ -225,8 +230,8 @@ const AjustesMapaModal = ({ isOpen, onDidDismiss }) => {
                     <Renglon lines="none">
                         <IonIcon slot="start" icon={rainyOutline} color="medium" aria-hidden="true" />
                         <SquishSwitch
-                            checked={cielo && nubes}
-                            disabled={!cielo}
+                            checked={cielo && nubes && !cieloBloqueado}
+                            disabled={!cielo || cieloBloqueado}
                             onIonChange={(e) => guardarPreferenciaMapa({ nubes: e.detail.checked })}
                         >
                             <Rotulo className="ion-text-wrap">

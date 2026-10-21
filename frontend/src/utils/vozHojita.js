@@ -118,7 +118,8 @@ function hablar(p) {
         if (!ok || !activa || (p.burbuja && !p.burbuja.isConnected)) return;
         actual = p;
         ultimo = { texto: p.texto, en: performance.now() };
-        EasySpeech.speak({ text: p.texto, voice: voz, rate: RITMO, pitch: TONO, volume: 1, ...vigilar(p) }).catch(() => {});
+        EasySpeech.speak({ text: p.texto, voice: voz, rate: RITMO, pitch: TONO, volume: 1, ...vigilar(p) })
+            .then(() => terminoDe(p)).catch(() => {});
     });
 }
 
@@ -146,6 +147,7 @@ function hablarYa(p) {
             ultimo = { texto: p.texto, en: performance.now() };
             const { start, error } = vigilar(p);
             u.addEventListener('start', start);
+            u.addEventListener('end', () => terminoDe(p));
             u.addEventListener('error', error);
         } else u.volume = 0;
         s.speak(u);
@@ -198,6 +200,7 @@ function hablarNativo(p) {
         TextToSpeech.stop()
             .catch(() => {})
             .then(() => TextToSpeech.speak({ text: p.texto, lang: 'es-MX', voice, rate: RITMO, pitch: TONO, volume: 1 }))
+            .then(() => terminoDe(p))
             .catch(() => {});
     });
 }
@@ -241,6 +244,31 @@ export function callarSi(burbuja) {
 }
 
 export const vozActiva = () => activa;
+
+// ── Cuándo termina de hablar ─────────────────────────────────────────────
+// Para lo que espera a que Hojita acabe su frase (el tutorial del trazo
+// oculta la burbuja al terminar y enseña los gestos).
+const finales = new Set();
+function terminoDe(p) {
+    if (actual !== p) return;
+    actual = null;
+    finales.forEach((f) => f(p.texto));
+}
+
+/** Avisa `f(texto)` cuando Hojita termina una frase (no si la cortan). */
+export function alTerminarDeHablar(f) {
+    finales.add(f);
+    return () => finales.delete(f);
+}
+
+/** ¿Está diciendo algo ahora? */
+export const hablando = () => Boolean(actual);
+
+/** La frase que suena deja de depender de su burbuja: sigue aunque la
+ *  burbuja se oculte (el usuario tocó «Ocultar» a media frase). */
+export function soltarDeBurbuja() {
+    if (actual) actual.burbuja = null;
+}
 
 /** Prende o apaga la voz (y lo recuerda). Al prender, lee `texto` si viene. */
 export function fijarVoz(si, texto = null, burbuja = null) {

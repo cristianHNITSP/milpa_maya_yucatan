@@ -118,6 +118,17 @@ const MecateCard = ({
     // el detalle y el propio modal lo consume una vez (ver `autoCalcular`
     // en MecateDetalleModal.jsx) para disparar el cálculo apenas abre.
     const [autoCalcular, setAutoCalcular] = useState(false);
+    // Abrir el detalle ENFOCADO: en la sección de lo que se tocó (una cifra)
+    // o con solo ese cultivo (su chip). Pedido: "si se presiona el chip no
+    // abre el modal con la calabaza y su filtro… cards de potencia no lo
+    // enfoca en el modal".
+    const [enfoque, setEnfoque] = useState(null);
+    const abrirEn = (e, enfocar) => {
+        e?.stopPropagation?.();
+        if (seleccionActiva) return;
+        setEnfoque((previo) => ({ ...enfocar, n: (previo?.n ?? 0) + 1 }));
+        setDetalleAbierto(true);
+    };
     const calcularAhora = () => {
         setAutoCalcular(true);
         setDetalleAbierto(true);
@@ -440,7 +451,13 @@ const MecateCard = ({
         <SpotlightCard
             as="article"
             className={`mc-tarjeta${seleccionActiva ? ' mc-tarjeta--seleccion' : ''}${seleccionActiva && seleccionada ? ' mc-tarjeta--marcada' : ''}`}
-            onClick={seleccionActiva ? () => onAlternarSeleccion?.() : undefined}
+            // Fuera del modo selección, tocar la tarjeta (no un botón suyo)
+            // abre su detalle: tocarla no hacía nada (reportado: "que al
+            // presionar algo interactúe").
+            onClick={seleccionActiva ? () => onAlternarSeleccion?.() : (e) => {
+                if (e.target.closest('button, a, input, ion-button, [role="button"], [role="menu"], .mc-miniatura')) return;
+                setDetalleAbierto(true);
+            }}
             aria-pressed={seleccionActiva ? Boolean(seleccionada) : undefined}
         >
             <div
@@ -485,6 +502,8 @@ const MecateCard = ({
                     {cultivosDeLaParcela.map((c) => (
                         <Pastilla
                             key={c.cultivo_id}
+                            onClick={(e) => abrirEn(e, { cultivoId: c.cultivo_id, cultivo: c.nombre, seccion: 'Cultivos' })}
+                            aria-label={`${c.nombre}: ver solo este cultivo en el detalle`}
                             style={{
                                 flexShrink: 0,
                                 '--background': c.color,
@@ -591,14 +610,14 @@ const MecateCard = ({
                             </Nota>
                         )}
                         <div className="mc-cifras">
-                            <Cifra rotulo="Potencia FV" valor={pre.potenciaFvKwp} unidad="kWp" />
-                            <Cifra
+                            <Cifra onEnfocar={abrirEn} rotulo="Potencia FV" valor={pre.potenciaFvKwp} unidad="kWp" />
+                            <Cifra onEnfocar={abrirEn}
                                 rotulo="Agua al día"
                                 valor={pre.deficitM3Dia ? Math.round(pre.deficitM3Dia * 10) / 10 : null}
                                 unidad="m³"
                                 vacio={<span className="mc-cifra__falta">no sale</span>}
                             />
-                            <Cifra rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
                         </div>
                         <div className="mc-pie">
                             <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
@@ -637,18 +656,18 @@ const MecateCard = ({
                             </Nota>
                         )}
                         <div className="mc-cifras">
-                            <Cifra rotulo="Potencia FV" valor={vista?.potenciaFvKwp} unidad="kWp" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Potencia FV" valor={vista?.potenciaFvKwp} unidad="kWp" />
                             {/* El agua del mes más exigente: lo que el
                                 agricultor reconoce de un vistazo y de donde
                                 sale todo lo demás. (Aquí decía "Paneles" y
                                 repetía la potencia de al lado.) */}
-                            <Cifra
+                            <Cifra onEnfocar={abrirEn}
                                 rotulo="Agua al día"
                                 valor={vista?.deficitM3Dia ? Math.round(vista.deficitM3Dia * 10) / 10 : null}
                                 unidad="m³"
                                 vacio={<span className="mc-cifra__falta">no sale</span>}
                             />
-                            <Cifra rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Superficie" valor={redondearHa(parcela.areaM2)} unidad="ha" />
                         </div>
                         <div className="mc-pie">
                             <IonIcon icon={cashOutline} className="mc-pie__icono mc-pie__icono--ok" aria-hidden="true" />
@@ -678,9 +697,9 @@ const MecateCard = ({
                         <div className="mc-cifras">
                             {/* Una cifra por tarjetita (pedido: "divide las áreas
                                 en tarjetitas: ha, m² y las demás"). */}
-                            <Cifra rotulo="Superficie" valor={redondearMecates(parcela.areaM2)} unidad="mecates" />
-                            <Cifra rotulo="Hectáreas" valor={redondearHa(parcela.areaM2)} unidad="ha" />
-                            <Cifra rotulo="Metros²" valor={Math.round(parcela.areaM2 ?? 0) || null} unidad="m²" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Superficie" valor={redondearMecates(parcela.areaM2)} unidad="mecates" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Hectáreas" valor={redondearHa(parcela.areaM2)} unidad="ha" />
+                            <Cifra onEnfocar={abrirEn} rotulo="Metros²" valor={Math.round(parcela.areaM2 ?? 0) || null} unidad="m²" />
                         </div>
                         {/* "Falta" contra "Hay que volver a": una pide hacerlo
                             por primera vez y la otra rehacerlo. */}
@@ -705,7 +724,8 @@ const MecateCard = ({
                 parcela={parcela}
                 isOpen={detalleAbierto}
                 autoCalcular={autoCalcular}
-                onDidDismiss={() => { setDetalleAbierto(false); setAutoCalcular(false); }}
+                enfoque={enfoque}
+                onDidDismiss={() => { setDetalleAbierto(false); setAutoCalcular(false); setEnfoque(null); }}
                 // El MISMO editar del menú de tres puntos, confirmación
                 // incluida, sin tener que cerrar y buscar la tarjeta.
                 onEditar={(paso) => { setDetalleAbierto(false); editar(paso); }}
@@ -732,17 +752,28 @@ function Nota({ icono, color, titulo, children }) {
 
 // Una cifra de la tarjeta: cuenta hasta su valor (bits/CountUp) o enseña un
 // texto ya armado. Sin dato, "Sin dato" SIN unidad.
-function Cifra({ rotulo, valor, texto, unidad, vacio }) {
+// La sección del detalle de cada cifra (al tocarla se abre ahí).
+const seccionDeCifra = (rotulo) => (/Superficie|Hectáreas|Metros/.test(rotulo) ? 'Parcela' : 'Propuesta de dimensionamiento');
+
+function Cifra({ rotulo, valor, texto, unidad, vacio, onEnfocar }) {
     const hay = valor != null && Number.isFinite(Number(valor));
+    const Etiqueta = onEnfocar ? 'button' : 'div';
     return (
-        <div className="mc-cifra">
+        <Etiqueta
+            {...(onEnfocar ? {
+                type: 'button',
+                onClick: (e) => onEnfocar(e, { seccion: seccionDeCifra(rotulo) }),
+                'aria-label': `${rotulo}: ver en el detalle`,
+            } : {})}
+            className={`mc-cifra${onEnfocar ? ' mc-cifra--boton' : ''}`}
+        >
             <p className="mc-cifra__rotulo">{rotulo}</p>
             <p className="mc-cifra__valor">
                 {hay ? <CountUp to={Number(valor)} decimales={String(valor).split('.')[1]?.length ?? 0} />
                     : texto ?? vacio ?? <span className="mc-tenue">Sin dato</span>}
                 {hay && unidad && <span className="mc-cifra__unidad"> {unidad}</span>}
             </p>
-        </div>
+        </Etiqueta>
     );
 }
 

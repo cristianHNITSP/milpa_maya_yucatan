@@ -74,6 +74,10 @@ export function rangoCapa(id) {
     // suelo y los volúmenes, pero DEBAJO de los iconos — una nube no puede
     // esconder la parcela ni el negocio que se busca.
     if (id === 'cielo-nubes') return 3.8;
+    // La selección de una parcela (utils/seleccionMapa.js): marcas de
+    // interfaz sobre el suelo, encima de árboles, equipo y nubes, debajo
+    // de los iconos.
+    if (id.startsWith('seleccion-')) return 3.9;
     if (ICONOS.has(id)) return 4;
     return 0;
 }

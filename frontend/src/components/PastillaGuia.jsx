@@ -8,14 +8,29 @@
  * `ranura`: dónde montarla (la fila de botones del mapa del asistente); sin
  * ella, fija arriba a la derecha. `desde`: el centro de la burbuja al ocultarse.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Mascota from './Mascota';
 import { animacionesActivas } from '../utils/movimiento';
 
+// El globo «¡Aquí estoy!» se queda hasta que se toque la pantalla (tope 15 s).
+// Se iba solo a los 4.5 s y parecía que lo borraba la captura de pantalla
+// (reportado).
+const GLOBO_TOPE_MS = 15000;
+
 export default function PastillaGuia({ ranura = null, desde = null, onMostrar }) {
     const ref = useRef(null);
     const [globo, setGlobo] = useState(true);
+    const [saliendo, setSaliendo] = useState(false);
+    useEffect(() => {
+        if (!globo || saliendo) return undefined;
+        const irse = () => (animacionesActivas() ? setSaliendo(true) : setGlobo(false));
+        // El toque que trae de vuelta la guía también cuenta: después del
+        // primer cuadro, para no recoger el que la ocultó.
+        const r = setTimeout(() => window.addEventListener('pointerdown', irse, { capture: true, once: true }), 400);
+        const tope = setTimeout(irse, GLOBO_TOPE_MS);
+        return () => { clearTimeout(r); clearTimeout(tope); window.removeEventListener('pointerdown', irse, { capture: true }); };
+    }, [globo, saliendo]);
     // El vuelo: de la burbuja a su sitio, encogiéndose.
     useLayoutEffect(() => {
         const el = ref.current;
@@ -42,7 +57,8 @@ export default function PastillaGuia({ ranura = null, desde = null, onMostrar })
             <Mascota animo="saludo" tam={26} />
             Guía
             {globo && (
-                <span className="tutorial-ver-guia__globo" onAnimationEnd={() => setGlobo(false)}>
+                <span className={`tutorial-ver-guia__globo${saliendo ? ' tutorial-ver-guia__globo--sale' : ''}`}
+                      onAnimationEnd={() => { if (saliendo) setGlobo(false); }}>
                     ¡Aquí estoy! Tócame para volver
                 </span>
             )}

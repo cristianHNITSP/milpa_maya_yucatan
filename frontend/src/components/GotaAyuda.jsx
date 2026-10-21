@@ -16,6 +16,8 @@ import { animoDe } from '../utils/mascota';
 import { abrirTarjetaHud } from '../utils/tarjetasHud';
 import { alCambiarVoz, callarSi, fijarVoz, narrar, vozActiva } from '../utils/vozHojita';
 import { useTutorialActivo } from '../utils/tutorialGuiado';
+import ManoGuia from './ManoGuia';
+import { alCambiarConsejosSolos, consejosSolos } from '../utils/consejosSolos';
 import './GotaAyuda.css';
 
 // ── La gota: la bombilla del hub que se ESTIRA en la tarjeta ────────────────
@@ -88,7 +90,11 @@ export default function GotaAyuda({
         const t = setTimeout(() => setLista(true), RETRASO_ENTRADA_MS);
         return () => clearTimeout(t);
     }, [lista]);
-    const conAviso = lista && Boolean(modo) && cerradaPara !== clave;
+    // Con los consejos solos apagados (Preferencias), nada se abre por su
+    // cuenta: solo con la bombilla.
+    const [solos, setSolos] = useState(consejosSolos);
+    useEffect(() => alCambiarConsejosSolos(setSolos), []);
+    const conAviso = solos && lista && Boolean(modo) && cerradaPara !== clave;
     const abierta = !enTutorial && (conAviso || aMano);
     const cerrar = () => { setCerradaPara(clave); setAMano(false); };
     const ver = conAviso ? modo : 'consejo';
@@ -224,8 +230,17 @@ export default function GotaAyuda({
     useLayoutEffect(() => { if (abierta) arrastreY.jump(0); }, [abierta, arrastreY]);
     // Con algo de rebote: una gota, no una caja que se desliza.
     const resorte = animar ? { type: 'spring', stiffness: 320, damping: 26, mass: 0.9 } : { duration: 0 };
+    // Un consejo de GESTO a la vista (mover, acercar, tocar): la mano lo hace
+    // sobre el mapa, en la parte libre de abajo (la tarjeta va arriba).
+    const gestoAhora = abierta && carrusel ? carrusel[visto % carrusel.length]?.gesto ?? null : null;
+    const objetivoMano = () => {
+        const r = mapa?.getContainer().getBoundingClientRect();
+        return r?.width ? { punto: { x: r.left + r.width * 0.45, y: r.top + r.height * 0.66 }, gesto: gestoAhora } : null;
+    };
+
     return (
         <LayoutGroup id="gota-ayuda">
+            {gestoAhora && <ManoGuia objetivo={objetivoMano} />}
             {createPortal(
                 !abierta && !enTutorial && (
                     <motion.button

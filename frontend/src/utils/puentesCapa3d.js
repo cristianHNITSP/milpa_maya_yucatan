@@ -47,6 +47,20 @@ export class CapaPuentes3D {
         this._volumen = 1;
         this._volumenDestino = 1;
         this._mallas = new Map(); // "id|A|B" -> { mesh, mc }
+        this._fijarPaleta(colores);
+    }
+
+    /** Otros colores (tema industrial, utils/temaIndustrial.js): las mallas
+     *  llevan el color horneado, así que se tiran y se rehacen. */
+    recolorear(colores) {
+        this._fijarPaleta(colores);
+        for (const { mesh } of this._mallas.values()) mesh.geometry.dispose();
+        this._mallas.clear();
+        this._root?.clear();
+        this._repoblar?.();
+    }
+
+    _fijarPaleta(colores) {
         const concreto = hexARgb(colores.concreto);
         const peatonal = hexARgb(colores.peatonal);
         this._paleta = {

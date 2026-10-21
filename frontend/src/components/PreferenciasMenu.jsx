@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { IonMenu, IonContent, IonIcon, useIonAlert, createAnimation } from '@ionic/react';
 import SquishSwitch from './bits/SquishSwitch';
+import { alCambiarConsejosSolos, consejosSolos, fijarConsejosSolos } from '../utils/consejosSolos';
+import { alCambiarVoz, fijarVoz, vozActiva } from '../utils/vozHojita';
 import { menuController } from '@ionic/core/components';
 import { presentarAviso, AVISO_DESCARTABLE } from '../utils/avisos';
 import {
@@ -20,6 +22,7 @@ import {
     cloudDownloadOutline,
     cloudOfflineOutline,
     layersOutline,
+    bulbOutline, volumeHighOutline,
 } from 'ionicons/icons';
 
 import { useTheme } from '../context/ThemeContext';
@@ -211,6 +214,10 @@ const PreferenciasMenu = () => {
     // captura: Ionic arma su gesto en el `touchstart` del documento (fase de
     // burbuja), y el orden entre puntero y toque no es el mismo en todos los
     // navegadores.
+    const [consejosAuto, setConsejosAuto] = useState(consejosSolos);
+    useEffect(() => alCambiarConsejosSolos(setConsejosAuto), []);
+    const [vozHojita, setVozHojita] = useState(vozActiva);
+    useEffect(() => alCambiarVoz(setVozHojita), []);
     const menuRef = useRef(null);
     const baseRef = useRef(false);
     const base = !sinTacto() && !mapaAbierto;
@@ -548,6 +555,31 @@ const PreferenciasMenu = () => {
                                 <Rotulo className="ion-text-wrap">
                                     Usar solo lo descargado
                                     <Nota className="prefs-hint">Para probar el mapa sin internet, sin desconectarte de verdad.</Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
+                    </Seccion>
+
+                    {/* ── Ayuda (Hojita) ─────────────────────────────────── */}
+                    <Seccion>
+                        <SeccionTitulo>
+                            <Rotulo>Ayuda</Rotulo>
+                        </SeccionTitulo>
+                        <Renglon>
+                            <IonIcon slot="start" icon={bulbOutline} color="medium" aria-hidden="true" />
+                            <SquishSwitch checked={consejosAuto} onIonChange={(e) => { fijarConsejosSolos(e.detail.checked); setConsejosAuto(e.detail.checked); }}>
+                                <Rotulo className="ion-text-wrap">
+                                    Consejos automáticos
+                                    <Nota className="prefs-hint">Hojita abre consejos sola cuando te quedas quieto. Apagado, solo salen al tocar el foco.</Nota>
+                                </Rotulo>
+                            </SquishSwitch>
+                        </Renglon>
+                        <Renglon lines="none">
+                            <IonIcon slot="start" icon={volumeHighOutline} color="medium" aria-hidden="true" />
+                            <SquishSwitch checked={vozHojita} onIonChange={(e) => { fijarVoz(e.detail.checked); setVozHojita(e.detail.checked); }}>
+                                <Rotulo className="ion-text-wrap">
+                                    Voz de Hojita
+                                    <Nota className="prefs-hint">Lee en voz alta las guías y los consejos.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>

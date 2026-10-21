@@ -19,19 +19,19 @@
  * Mientras corre, los demás asistentes se callan (utils/tutorialGuiado.js).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Mascota from './Mascota';
 import { createPortal } from 'react-dom';
 import maplibregl from 'maplibre-gl';
 import { driver } from 'driver.js';
-import { IonIcon } from '@ionic/react';
-import { handLeftOutline } from 'ionicons/icons';
 import { fijarDeshacerTutorial, fijarToquesTutorial, fijarTutorialActivo } from '../utils/tutorialGuiado';
 import { distanciaM, MECATE_LADO_M, rectanguloDesdeCentro } from '../utils/mecates';
 import { animacionesActivas } from '../utils/movimiento';
 import ManoGuia from './ManoGuia';
 import PastillaGuia from './PastillaGuia';
 import {
-    BASE_DRIVER, centroDe, conAcciones, enfocarCuandoQuieto, esTactil, hayAvisoEncima, TEXTO_RETOMAR, TEXTO_SALIR,
+    BASE_DRIVER, centroDe, conAcciones, confirmarSalida, enfocarCuandoQuieto, esTactil, hayAvisoEncima, TEXTO_RETOMAR, TEXTO_SALIR,
 } from '../utils/manoGuia';
+import { alTerminarDeHablar, hablando, soltarDeBurbuja, vozActiva } from '../utils/vozHojita';
 import { avisoInfo, cerrarAvisosFijos } from '../utils/avisos';
 import './TutorialTrazo.css';
 
@@ -42,6 +42,11 @@ const CON_AVISO = 'con-aviso';
 // «Ocultar» se resalta y el texto lo sugiere (pedido).
 const SUGERIR_OCULTAR = new Set(['buscar', 'buscar-malo', 'tamano', 'colocar', 'mover-arrastrar', 'rotar-arrastrar', 'ilegal-arrastrar', 'fin']);
 const PISTA_OCULTAR = ' Si te estorbo, toca «Ocultar»: vuelvo con «Guía».';
+// Pasos en que hay que MOVER el mapa (buscar tu lugar): la burbuja tapaba
+// todo. Cuando Hojita termina de decirla se oculta SOLA y la mano enseña los
+// gestos para moverse; si se toca «Ocultar» a media frase, la voz sigue y
+// salen los gestos; al volver a abrirla, los gestos se van (pedido).
+const AUTO_OCULTAR = new Set(['buscar', 'buscar-malo']);
 // Cuánto tiene que sostenerse una fase antes de mostrarla (ver `fase`).
 const SOSTENER_FASE_MS = 120;
 // Desde aquí se distinguen las esquinas de una parcela.
@@ -348,7 +353,9 @@ export function BotonTutorial({ mapa, onIniciar }) {
     }, [mapa, ranura]);
     return createPortal(
         <button type="button" title="¿Cómo se marca? Ver el tutorial" aria-label="Ver el tutorial para marcar tu parcela" onClick={onIniciar}>
-            <IonIcon icon={handLeftOutline} aria-hidden="true" />
+            {/* La carita de Hojita, la misma de la pastilla «Guía»: una mano
+                no decía qué era (reportado). */}
+            <Mascota animo="saludo" tam={24} />
         </button>,
         ranura,
     );
@@ -426,6 +433,15 @@ export default function TutorialTrazo({
     // «Ya estoy aquí»: se revisa el lugar antes de practicar.
     const [revisandoLugar, setRevisandoLugar] = useState(false);
     const [lugarNoSirve, setLugarNoSirve] = useState(null);
+    // Al mover el mapa después de un «Aquí no se puede», ese aviso ya no es
+    // de donde estás: se quita (se quedaba diciendo lo de antes).
+    useEffect(() => {
+        if (!lugarNoSirve || !mapa) return undefined;
+        const quitar = () => setLugarNoSirve(null);
+        mapa.once('dragstart', quitar);
+        mapa.once('zoomstart', quitar);
+        return () => { mapa.off('dragstart', quitar); mapa.off('zoomstart', quitar); };
+    }, [lugarNoSirve, mapa]);
     const [ubicacionFallo, setUbicacionFallo] = useState(false);
     // Las esquinas de práctica, abiertas, sobre algo que no se puede.
     const esquinasIlegales = paso === 'unir' && !cerrado && n >= 3 && Boolean(fijo || encimaDe || ciudad);
@@ -514,13 +530,30 @@ export default function TutorialTrazo({
 
     // El cuadro de práctica en el centro de la vista, del tamaño que tendrá
     // ya acercado (ZOOM_CERCA): una fracción de la vista, en mecates enteros.
+    // El cuadro va en el centro de la parte del mapa que SE VE (entre la
+    // franja de arriba y el panel del trazo), no del mapa entero: en el
+    // teléfono el panel tapa la mitad de abajo, el centro caía en la calle
+    // de al lado y salía «Aquí no se puede» estando sobre un rancho
+    // (reportado).
+    const centroLibre = () => {
+        const caja = mapa.getContainer().getBoundingClientRect();
+        const arriba = Math.max(caja.top, document.querySelector('.map-hud-arriba')?.getBoundingClientRect().bottom ?? caja.top);
+        const panel = document.querySelector('.trazado-panel')?.getBoundingClientRect();
+        const abajo = panel?.height ? Math.min(caja.bottom, panel.top) : caja.bottom;
+        const libre = abajo > arriba + 40;
+        const y = libre ? (arriba + abajo) / 2 : (caja.top + caja.bottom) / 2;
+        const punto = mapa.unproject([caja.width / 2, y - caja.top]);
+        punto.alto = libre ? abajo - arriba : caja.height;
+        punto.pantalla = { x: caja.left + caja.width / 2, y };
+        return punto;
+    };
     const practicaAqui = () => {
-        const c = mapa.getCenter();
+        const c = centroLibre();
         const referencia = [c.lng, c.lat];
         const p = mapa.project(c);
         const mPorPx = (distanciaM(referencia, mapa.unproject([p.x + 100, p.y]).toArray()) / 100)
             / 2 ** (Math.max(mapa.getZoom(), ZOOM_CERCA) - mapa.getZoom());
-        const ladoPx = Math.min(mapa.getContainer().clientWidth, mapa.getContainer().clientHeight) * FRACCION_VISTA;
+        const ladoPx = Math.min(mapa.getContainer().clientWidth, c.alto) * FRACCION_VISTA;
         const lado = Math.max(MECATE_LADO_M, Math.round((ladoPx * mPorPx) / MECATE_LADO_M) * MECATE_LADO_M);
         return { referencia, esquinas: rectanguloDesdeCentro(referencia, lado, lado) };
     };
@@ -569,7 +602,42 @@ export default function TutorialTrazo({
 
     // «Ocultar» y volver: al volver se rehace el foco del paso (la hoja de
     // tamaños vuelve a su primera explicación).
-    const ocultarGuia = (desde) => { setDesdeOculta(desde ?? null); setOcultaEn(paso); };
+    const ocultarGuia = (desde) => {
+        // La frase sigue aunque la burbuja se vaya (en los pasos de buscar).
+        if (AUTO_OCULTAR.has(fase)) soltarDeBurbuja();
+        setDesdeOculta(desde ?? null);
+        setOcultaEn(paso);
+    };
+    // Ocultarse sola al terminar de decirla (una vez por mensaje: si se
+    // vuelve a abrir para consultarla, se queda). Sin voz, al tiempo de
+    // leerla.
+    useEffect(() => {
+        if (!AUTO_OCULTAR.has(fase) || oculta || pausa) return undefined;
+        const v = vivo.current;
+        const clave = `${fase}|${claveTexto ?? ''}`;
+        if (v.autoOculto === clave) return undefined;
+        let reloj = 0;
+        const ocultarYa = () => {
+            if (vivo.current.oculta || vivo.current.pasoActual !== paso) return;
+            v.autoOculto = clave;
+            const r = document.querySelector('.driver-popover.tutorial-pop')?.getBoundingClientRect();
+            ocultarGuia(r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null);
+        };
+        const quitar = alTerminarDeHablar((texto) => {
+            const titulo = document.querySelector('.driver-popover.tutorial-pop .driver-popover-title')?.textContent ?? '';
+            if (titulo && texto.startsWith(titulo.replace(/[«»"“”]/g, '').trim())) reloj = setTimeout(ocultarYa, 600);
+        });
+        // Sin voz (apagada, o el aparato no tiene voz en español y no llega
+        // a hablar): al tiempo de leerla.
+        const porLectura = () => {
+            const texto = document.querySelector('.driver-popover.tutorial-pop .driver-popover-description')?.textContent ?? '';
+            reloj = setTimeout(ocultarYa, Math.max(3500, texto.length * 65 - 2500));
+        };
+        const sinVoz = setTimeout(() => { if (!vozActiva() || !hablando()) porLectura(); }, 2500);
+        return () => { quitar(); clearTimeout(reloj); clearTimeout(sinVoz); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fase, oculta, pausa, claveTexto]);
+
     const mostrarGuia = () => {
         vivo.current.hoja = false;
         vivo.current.menu = false;
@@ -685,7 +753,7 @@ export default function TutorialTrazo({
                     // «Saltar» en todos los pasos (pedido): termina el tutorial.
                     showButtons: conSiguiente ? ['previous', 'next', 'close'] : ['previous', 'close'],
                     prevBtnText: TEXTO_SALIR,
-                    onPrevClick: () => salir(),
+                    onPrevClick: () => confirmarSalida(() => salir()),
                     nextBtnText: g.siguiente,
                     doneBtnText: g.siguiente,
                     onNextClick: () => {
@@ -699,7 +767,7 @@ export default function TutorialTrazo({
                         if (fase === 'buscar' || fase === 'buscar-malo') { comprobarLugar(); return; }
                         if (fase.startsWith('ubicar')) { setErrorUbicacion(null); cerrarAvisosFijos(); setPaso('buscar'); }
                     },
-                    onCloseClick: () => salir(),
+                    onCloseClick: () => confirmarSalida(() => salir()),
                     onPopoverRender: conAcciones({
                         // Celebra lo logrado; si no, contenta.
                         animo: fase === 'ilegal-revisa' ? 'pensativo' : fase.startsWith('ilegal') ? 'preocupado' : g.titulo.startsWith('¡') || bienPuesta ? 'feliz' : fase === 'limpiar' ? 'saludo' : 'contento',
@@ -806,7 +874,8 @@ export default function TutorialTrazo({
         if (faseAhora !== fase) return null;
         const enPausa = hayAvisoEncima({ menus: false });
         if (enPausa !== pausa) setPausa(enPausa);
-        if (enPausa || oculta) return null;
+        // Oculta en los pasos de buscar: la mano enseña los gestos.
+        if (enPausa || (oculta && !AUTO_OCULTAR.has(fase))) return null;
         // Un menú abierto que este paso no pide (p. ej. «Editar» en el paso
         // libre): la mano se va; señalaba lo de detrás (reportado).
         if (!/^editar-|^ilegal$/.test(fase) && document.querySelector('ion-action-sheet:not(.overlay-hidden)')) return null;
@@ -837,9 +906,11 @@ export default function TutorialTrazo({
             case 'ubicar-error': return { punto: centroDe(FOCO['ubicar-error']()) };
             case 'buscar-malo':
             case 'buscar':
-                // Alterna moverse y acercarse.
+                // Con la burbuja a la vista, sin gestos (se leen ahí).
+                if (!oculta) return null;
+                // Alterna moverse y acercarse, donde irá el cuadro.
                 return {
-                    punto: { x: c.r.left + c.r.width / 2, y: c.r.top + c.r.height / 2 },
+                    punto: centroLibre().pantalla,
                     gesto: Math.floor(t / 2600) % 2 ? 'acercar' : 'arrastrar',
                 };
             case 'esquina1': case 'esquina2': case 'esquina3': case 'esquina4':
@@ -865,8 +936,8 @@ export default function TutorialTrazo({
                         nextBtnText: siguiente,
                         onNextClick: () => { v.hoja = 'a-elegir'; },
                         prevBtnText: TEXTO_SALIR,
-                        onPrevClick: () => salir(),
-                        onCloseClick: () => salir(),
+                        onPrevClick: () => confirmarSalida(() => salir()),
+                        onCloseClick: () => confirmarSalida(() => salir()),
                         onPopoverRender: conAcciones({
                             saltarPaso: () => saltarParte(), repetir: () => repetirParte(), ocultar: ocultarGuia, sugerirOcultar: true,
                         }),
@@ -905,8 +976,8 @@ export default function TutorialTrazo({
                             description: 'En este menú están Mover, Rotar y Ajustar la rejilla de mecates.',
                             showButtons: ['previous', 'close'],
                             prevBtnText: TEXTO_SALIR,
-                            onPrevClick: () => salir(),
-                            onCloseClick: () => salir(),
+                            onPrevClick: () => confirmarSalida(() => salir()),
+                            onCloseClick: () => confirmarSalida(() => salir()),
                             onPopoverRender: conAcciones(fase === 'ilegal' ? { animo: 'preocupado' }
                                 : { saltarPaso: () => saltarParte(), repetir: () => repetirParte() }),
                         },

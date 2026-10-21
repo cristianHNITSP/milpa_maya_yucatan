@@ -133,6 +133,7 @@ function Detalle() {
       enDibujo={DIBUJO} arrastrandoTrazo={arrastrando} mostrarRejillaEnGesto
       rejilla={DIBUJO ? null : rejilla} celdasPintadas={DIBUJO ? null : celdasPintadas}
       trazadoRiego={DIBUJO ? null : trazadoRiego}
+      parcelaVistaId={q.get('sel') ? 1 : null} parcelaVistaNombre="Milpa de prueba"
       onReady={(m) => { window.__mapa = m; window.__cargaMapa = cargaMapa; }}
       style={{ position: 'absolute', inset: 0 }}
     />

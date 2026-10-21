@@ -22,6 +22,7 @@
 // Nunca por debajo de 0.75 píxeles por píxel CSS: más abajo los rótulos se
 // ven borrosos de más.
 export const RELACION_MIN = 0.75;
+export const RELACION_MIN_TACTIL = 1.5;
 const MS_LENTO = 36;   // < ~28 fps al mover: bajar
 const MS_HOLGADO = 19; // > ~52 fps: se puede subir
 const BAJA = 0.88;
@@ -40,7 +41,11 @@ export const topeTactil = (dpr, perdidas = 0) => Math.min(dpr, TOPE_TACTIL[Math.
 /** Relación de píxeles de arranque. `gpu` 0..1 (CAPACIDAD_GPU). Pura. */
 export function relacionInicial({ dpr, anchoCss, altoCss, gpu, tactil, perdidas = 0 }) {
     const max = tactil ? topeTactil(dpr, perdidas) : dpr;
-    const min = Math.min(max, RELACION_MIN);
+    // En un teléfono de pantalla densa (2× o 3×) el piso de 0.75 dejaba los
+    // rótulos del mapa pixelados (reportado en iPhone): ahí no se baja de
+    // 1.5. El piso viejo sigue para pantallas de escritorio, donde 0.75 de
+    // una pantalla 1× apenas se nota.
+    const min = Math.min(max, tactil && dpr >= 2 ? RELACION_MIN_TACTIL : RELACION_MIN);
     // Megapíxeles que una GPU de esa clase mueve con holgura en este mapa:
     // ~2 una integrada modesta (0.3), 3 la del usuario (0.5), 6.7 una buena
     // (0.8) y 12 una de gama alta, que así dibuja a la nativa siempre.

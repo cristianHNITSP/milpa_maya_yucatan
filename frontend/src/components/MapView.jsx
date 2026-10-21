@@ -33,6 +33,11 @@ import {
 import { rotulosEstado, rotulosEstadoActuales, ESTADOS } from '../utils/rotulosEstado';
 import { registrarProtocoloCoberturaGlobal, fuenteCoberturaGlobal } from '../utils/coberturaGlobal';
 import { registrarProtocoloSatelite, fuenteSatelite } from '../utils/sateliteTeselas';
+import { crearSeleccion } from '../utils/seleccionMapa';
+import '../utils/seleccionMapa.css';
+import {
+    registrarProtocoloCurvas, aplicarTemaIndustrial, quitarTemaIndustrial, renovarCurvas, paletaIndustrial,
+} from '../utils/temaIndustrial';
 import { obtenerEstiloDosel, onCambioEstiloDosel, esModoArboles3D, paletaDeEstilo } from '../utils/doselEstilo';
 // Las tres capas 3D no se construyen aquí a mano: las da `utils/motor3d.js`.
 // Desde aquí las tres se piden y se sueltan igual.
@@ -126,6 +131,7 @@ registrarProtocoloDoselColor();
 registrarProtocoloUsoSuelo();
 registrarProtocoloCoberturaGlobal();
 registrarProtocoloSatelite();
+registrarProtocoloCurvas();
 registrarProtocoloRasterColor();
 
 // El relieve 3D real (`map.setTerrain()`, el mesh que de verdad inclina el
@@ -2643,6 +2649,31 @@ function puntoMasCercanoEnBorde(lng, lat, vertices) {
     return mejor ? [mejor.lng, mejor.lat] : [lng, lat];
 }
 
+// Dos latidos del anillo de «Mis parcelas» (capa 'mis-parcelas-latido').
+let ultimoLatido = 0;
+function latirParcelas(map) {
+    if (!animacionesActivas() || !map.getLayer('mis-parcelas-latido')) return;
+    const ahora = performance.now();
+    if (ahora - ultimoLatido < 20000) return;
+    const visibles = map.queryRenderedFeatures({ layers: ['mis-parcelas-racimo', 'mis-parcelas-uno'].filter((l) => map.getLayer(l)) });
+    if (!visibles.length) return;
+    ultimoLatido = ahora;
+    const DURA = 1300;
+    const VECES = 2;
+    const t0 = ahora;
+    const cuadro = (t) => {
+        if (!map.getLayer('mis-parcelas-latido')) return;
+        const p = (t - t0) / DURA;
+        if (p >= VECES) { map.setPaintProperty('mis-parcelas-latido', 'circle-stroke-opacity', 0); return; }
+        const f = p % 1;
+        const suave = 1 - (1 - f) ** 3;
+        map.setPaintProperty('mis-parcelas-latido', 'circle-radius', 16 + suave * 16);
+        map.setPaintProperty('mis-parcelas-latido', 'circle-stroke-opacity', 0.7 * (1 - f));
+        requestAnimationFrame(cuadro);
+    };
+    requestAnimationFrame(cuadro);
+}
+
 const MapView = ({
     center,
     zoom = 8,
@@ -2842,6 +2873,9 @@ const MapView = ({
     // cambiar, su contorno se cubre con un esqueleto hasta que sus mecates y
     // su riego aparecen (ver `esqueleto` más abajo). Su trazo es `dibujo`.
     parcelaVistaId = null,
+    // Nombre de la parcela elegida, para la etiqueta de la selección
+    // (utils/seleccionMapa.js).
+    parcelaVistaNombre = '',
     // "Llévame a mis parcelas" (ver `ParcelasControl`): con un manejador se
     // monta el botón en la columna derecha; con null no hay botón.
     onIrAMisParcelas = null,
@@ -3184,6 +3218,7 @@ const MapView = ({
     // el color del lindero y de la retícula, y las casillas de mecate.
     const [estiloVis, setEstiloVis] = useState(estiloVisual);
     useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
+
     const estiloDoselRef = useRef(estiloDosel);
     estiloDoselRef.current = estiloDosel;
     // ¿Falló la fuente de negocios del DENUE? Solo entonces se encienden los
@@ -3213,6 +3248,63 @@ const MapView = ({
     // separadas en dos funciones independientes por el mismo motivo.
     const capaLluviaRef = useRef(null);
     const capaPuentesRef = useRef(null);
+
+    // ── Tema industrial: el MAPA entero (utils/temaIndustrial.js) ───────────
+    // Con el tema «Industrial» (antes «Endfield», solo el equipo) el mapa
+    // completo cambia: curvas de nivel, retícula de puntos, foto en gris,
+    // maqueta monocroma, rótulos en mayúsculas, parcelas como placas ámbar y
+    // árboles en monocromo. Se deshace entero al apagarlo.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return undefined;
+        const activo = estiloVis === 'endfield';
+        // En <html>: el cielo (cieloCapa) lee sus colores de tokens, y la
+        // clase los cambia (theme/variables.css, `html.mapa-industrial`).
+        document.documentElement.classList.toggle('mapa-industrial', activo);
+        const arboles = () => {
+            const p = paletaIndustrial();
+            map.getLayer?.('arboles-3d')?.implementation?.fijarIndustrial?.(activo, p.arbolBajo, p.arbolAlto);
+            // Los puentes 3D llevan el color horneado: se rehacen solo si
+            // cambió la paleta (esto se llama en cada `styledata`).
+            const c = mapColors();
+            const colores = activo
+                ? { concreto: p.edificioBajo, peatonal: p.edificioAlto, madera: p.edificioBajo, rodamiento: p.calle }
+                : { concreto: c.ciudadPuenteConcreto, peatonal: c.ciudadPuentePeatonal, madera: c.ciudadPuenteMadera, rodamiento: c.ciudadCalle };
+            const firma = JSON.stringify(colores);
+            const puentes = capaPuentesRef.current;
+            if (puentes && puentes._firmaColores !== firma && (activo || puentes._firmaColores)) {
+                puentes._firmaColores = firma;
+                puentes.recolorear?.(colores);
+            }
+        };
+        const aplicar = () => {
+            if (!mapaVivo(map)) return;
+            if (activo) aplicarTemaIndustrial(map); else quitarTemaIndustrial(map);
+            arboles();
+        };
+        cuandoEstiloUsable(map, aplicar);
+        if (!activo) return undefined;
+        // Capas que llegan DESPUÉS (las parcelas al cargarse, los árboles):
+        // se reaplica, sin efecto donde ya está (MapLibre ignora el mismo valor).
+        let espera = null;
+        const reaplicar = () => { clearTimeout(espera); espera = setTimeout(aplicar, 180); };
+        map.on('styledata', reaplicar);
+        // Claro ↔ oscuro: otra paleta, y las curvas se pintan de nuevo.
+        let oscuro = document.documentElement.classList.contains('ion-palette-dark');
+        const vigia = new MutationObserver(() => {
+            const ahora = document.documentElement.classList.contains('ion-palette-dark');
+            if (ahora === oscuro) return;
+            oscuro = ahora;
+            renovarCurvas(map);
+            aplicar();
+        });
+        vigia.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        return () => {
+            clearTimeout(espera);
+            vigia.disconnect();
+            if (mapaVivo(map)) map.off('styledata', reaplicar);
+        };
+    }, [estiloVis, mapaMontado]);
     // `precipitacionMm` puede cambiar (p. ej. si el padre todavía no tenía
     // el dato al montar) y el efecto de montaje solo corre una vez — ver el
     // mismo patrón de ref para mostrarDosel/estiloDosel más abajo.
@@ -3356,9 +3448,16 @@ const MapView = ({
             cielo.fijarPrecipitacion(muestraGrilla(grilla, c.lng, c.lat));
         };
         let vivo = true;
-        const quitarPref = onCambioPreferenciasMapa((p) => {
+        // Con el tema industrial el cielo NO se dibuja (ni sus lienzos WebGL
+        // trabajan): no casaba ni en claro ni en oscuro (reportado), y el
+        // suelo negro con curvas ya es el fondo. Ajustes avanzados lo dice.
+        const aplicarCielo = (p = preferenciasMapa()) => {
             cielo.fijarNubes(p.nubes);
-            cielo.fijarActivo(p.cielo);
+            cielo.fijarActivo(p.cielo && estiloVisual() !== 'endfield');
+        };
+        const quitarEstilo = onCambioEstiloVisual(() => aplicarCielo());
+        const quitarPref = onCambioPreferenciasMapa((p) => {
+            aplicarCielo(p);
             // El raster de precipitación SIEMPRE: el cielo lo usa como textura
             // (tormentas donde el mes es lluvioso, casi nada donde es seco).
             if (p.cielo && !grilla) {
@@ -3375,6 +3474,7 @@ const MapView = ({
         return () => {
             vivo = false;
             quitarPref();
+            quitarEstilo();
             map.off('moveend', medir);
             cielo.destruir();
             map.__cieloPropio = false;
@@ -7562,7 +7662,7 @@ const MapView = ({
         // también la de una sola parcela ("1"); desde aquí, la gota. Es el
         // zoom al que se suelta la parcela a la vista (ZOOM_SOLTAR_VISTA):
         // donde hay número no hay ninguna parcela cargada (pedido).
-        const Z_GOTA = ZOOM_SOLTAR_VISTA;
+const Z_GOTA = ZOOM_SOLTAR_VISTA;
 
         const quitar = () => {
             if (!mapaVivo(map)) return;
@@ -7598,6 +7698,27 @@ const MapView = ({
                 type: 'geojson', data: misParcelas,
                 cluster: true, clusterRadius: 44, clusterMaxZoom: 14,
             });
+            // El LATIDO: un anillo que se abre desde el círculo y se apaga —
+            // dice "tócame" (pedido: "el botón no tiene animación, darle
+            // vida"). Solo un par de latidos al aparecer y al volver a la
+            // vista tras mover el mapa (máx. cada 20 s): un latido continuo
+            // haría redibujar el mapa sin parar, y quieto no debe dibujar
+            // nada (utils/topeCuadros.js).
+            map.addLayer({
+                id: 'mis-parcelas-latido', type: 'circle', source: ID_FUENTE,
+                filter: conCercania(['any', ['has', 'point_count'], ['!', ['has', 'point_count']]], 1),
+                maxzoom: Z_GOTA,
+                paint: {
+                    'circle-color': 'rgba(0,0,0,0)',
+                    'circle-radius': 18,
+                    'circle-stroke-width': 2,
+                    'circle-stroke-color': c.parcelaCalculada,
+                    'circle-stroke-opacity': 0,
+                    'circle-pitch-alignment': 'viewport',
+                },
+            });
+            latirParcelas(map);
+            map.on('moveend', () => latirParcelas(map));
             map.addLayer({
                 id: 'mis-parcelas-racimo', type: 'circle', source: ID_FUENTE,
                 filter: conCercania(['has', 'point_count'], 1),
@@ -8040,6 +8161,27 @@ const MapView = ({
         cuandoEstiloUsable(map, pintar);
         return quitar;
     }, [parcelaVistaId, mapaMontado]);
+
+    // ── La selección: encuadre, trazo, escaneo y etiqueta ─────────────────
+    // utils/seleccionMapa.js. Encima del esqueleto y de lo que se carga: dice
+    // «esta es la que elegiste» con el lenguaje del tema (en el industrial,
+    // además, anillos polares en el suelo).
+    const seleccionRef = useRef(null);
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !mapaVivo(map)) return;
+        if (seleccionRef.current?.map !== map) {
+            seleccionRef.current?.sel.destruir();
+            seleccionRef.current = { map, sel: crearSeleccion(map) };
+        }
+        const anillo = dibujoVistaRef.current;
+        const { sel } = seleccionRef.current;
+        if (parcelaVistaId == null || !(anillo?.length >= 3)) { sel.ocultar(); return; }
+        cuandoEstiloUsable(map, () => {
+            if (mapaVivo(map)) sel.mostrar(anillo, { nombre: parcelaVistaNombre, industrial: estiloVis === 'endfield' });
+        });
+    }, [parcelaVistaId, mapaMontado, estiloVis, parcelaVistaNombre]);
+    useEffect(() => () => seleccionRef.current?.sel.destruir(), []);
 
     // ── El botón del filtro de capas, en la columna de capas ──────────────
     //

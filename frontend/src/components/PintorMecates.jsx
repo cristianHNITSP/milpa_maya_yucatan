@@ -605,7 +605,9 @@ const PintorMecates = ({
                 : []),
         ];
     };
-    const presetsDisponibles = presetsPara(celdaFijada);
+    // En el paso del riego (`soloLectura`) no se parte nada: repartir y
+    // partir mecates es del paso de los cultivos.
+    const presetsDisponibles = soloLectura ? [] : presetsPara(celdaFijada);
     const puedeExpandirse = presetsDisponibles.length > 0;
 
     // ── Medidas del mecate señalado ─────────────────────────────────────────
@@ -2679,7 +2681,7 @@ const PintorMecates = ({
                 {/* En táctil, lo de un mecate sale al mantenerlo presionado
                     (`menuDeCelda`): dos botones apareciendo sobre el mapa al
                     tocar eran justo "el recuadro que flota por ahí". */}
-                {!isTouch && <button
+                {!isTouch && !soloLectura && <button
                     type="button"
                     className={`pintor__control pintor__control--soltar pintor__control--${celdaFijada != null ? 'dentro' : 'fuera'}`}
                     aria-label="Quitar la selección del mecate"
@@ -2690,7 +2692,7 @@ const PintorMecates = ({
                     <span className="pintor__control-texto">Quitar</span>
                 </button>}
 
-                {!isTouch && <button
+                {!isTouch && !soloLectura && <button
                     type="button"
                     className={`pintor__control pintor__control--expandir pintor__control--${puedeExpandirse ? 'dentro' : 'fuera'}`}
                     aria-label="Partir este mecate en mecates más chicos"

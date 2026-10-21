@@ -246,11 +246,25 @@ bool fueraDeVista() {
 // (arbolesMuestreo.js). Por encima, la copa está inflada y el tronco no la sigue.
 const TRONCO_POR_ALTO = 0.45;
 
+// Monocromo del tema industrial, compartido con los impostores.
+export const GLSL_INDUSTRIAL = `uniform float uIndustrial;
+uniform vec3 uTonoBajo;
+uniform vec3 uTonoAlto;
+vec3 industrial(vec3 c) {
+    float l = clamp(dot(c, vec3(0.299, 0.587, 0.114)) * 1.7, 0.0, 1.0);
+    return mix(c, mix(uTonoBajo, uTonoAlto, l), uIndustrial);
+}`;
+
 function inyectarVida(material, uniformes, achatar) {
     material.onBeforeCompile = (sh) => {
-        for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco', 'uPlanos', 'uRecorte', 'uOjo', 'uFoco', 'uDesvanecer']) {
+        for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco', 'uPlanos', 'uRecorte', 'uOjo', 'uFoco', 'uDesvanecer', 'uIndustrial', 'uTonoBajo', 'uTonoAlto']) {
             sh.uniforms[nombre] = uniformes[nombre];
         }
+        // Tema industrial: el color final pasa a luminancia y se lleva a la
+        // rampa monocroma del tema (después del espacio de color, así los
+        // tonos de la rampa son los del token tal cual).
+        sh.fragmentShader = `${GLSL_INDUSTRIAL}\n${sh.fragmentShader.replace('#include <dithering_fragment>',
+            'gl_FragColor.rgb = industrial(gl_FragColor.rgb);\n#include <dithering_fragment>')}`;
         // Desvanecido por TRAMADO de lo que queda entre la cámara y el
         // caminante (modo a pie, utils/modoSuelo.js): la técnica de los juegos
         // en tercera persona para que un arbusto no tape al personaje. Se
@@ -503,6 +517,19 @@ export class CapaArboles3D {
         canvas.addEventListener('webglcontextrestored', this._onRestored, false);
     }
 
+    /** Tema industrial (utils/temaIndustrial.js): árboles en monocromo de
+     *  `bajo` a `alto` (colores CSS), o su color si `activo` es false. Se
+     *  guarda aunque la escena aún no exista y se aplica al construirla. */
+    fijarIndustrial(activo, bajo, alto) {
+        this._industrial = { activo: Boolean(activo), bajo, alto };
+        const u = this._uniformesVida;
+        if (!u) return;
+        u.uIndustrial.value = activo ? 1 : 0;
+        if (bajo) u.uTonoBajo.value.setStyle(bajo);
+        if (alto) u.uTonoAlto.value.setStyle(alto);
+        this.map?.triggerRepaint();
+    }
+
     onRemove() {
         cancelAnimationFrame(this._creciendoId);
         // El lerp del achatado por inclinación tiene su propio identificador
@@ -666,7 +693,13 @@ export class CapaArboles3D {
             uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
             uFoco: { value: new THREE.Vector3() },
             uDesvanecer: { value: 0 },
+            // Tema industrial (utils/temaIndustrial.js): los árboles en
+            // monocromo, de `uTonoBajo` (sombra) a `uTonoAlto` (luz). 0 = color.
+            uIndustrial: { value: 0 },
+            uTonoBajo: { value: new THREE.Color('#2a2c30') },
+            uTonoAlto: { value: new THREE.Color('#b9bbbf') },
         };
+        if (this._industrial) this.fijarIndustrial(this._industrial.activo, this._industrial.bajo, this._industrial.alto);
         this._firmaAnilloLocal = null; // escena nueva: reponer el anillo
         this._t0Reloj ??= performance.now();
         inyectarVida(material, this._uniformesVida, true);
@@ -770,6 +803,7 @@ export class CapaArboles3D {
         this._impostorGeo = geometriaImpostor(RESERVA_IMPOSTOR);
         this._impostorMat = materialImpostor(PERFILES.length * VARIANTES_ATLAS);
         this._impostorMat.uniforms.uReloj = this._uniformesVida.uReloj;
+        for (const u of ['uIndustrial', 'uTonoBajo', 'uTonoAlto']) this._impostorMat.uniforms[u] = this._uniformesVida[u];
         this._impostorMat.uniforms.uAchatado = this._uniformesVida.uAchatado;
         for (const nombre of ['uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco']) {
             this._impostorMat.uniforms[nombre] = this._uniformesVida[nombre];

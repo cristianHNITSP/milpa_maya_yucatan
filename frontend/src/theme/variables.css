@@ -28,6 +28,83 @@
   --endfield-acero: #2A2C30;
   --endfield-cian: #36E3FF;
 
+  /* ── Tema industrial del MAPA (utils/temaIndustrial.js) ──────────────────
+     Inspirado en Arknights: Endfield (referencias del usuario): suelo negro
+     con retícula de puntos, curvas de nivel amarillo oliva, zonas como placas
+     ámbar translúcidas, lo seleccionado como maqueta blanca con filo
+     amarillo, rótulos en mayúsculas con etiqueta recuadrada. Esta es la
+     versión OSCURA; la clara (maqueta blanca con naranja) va abajo. */
+  --ind-suelo: #0B0C0E;
+  --ind-tierra: #121417;
+  --ind-puntos: rgba(255, 255, 255, 0.10);
+  --ind-agua: #07090B;
+  --ind-agua-trama: rgba(140, 150, 160, 0.16);
+  --ind-curva: rgba(196, 190, 98, 0.30);
+  --ind-curva-maestra: rgba(214, 206, 104, 0.62);
+  --ind-calle: #3A3D42;
+  --ind-calle-filo: #17191C;
+  --ind-edificio-bajo: #8D9097;
+  --ind-edificio-alto: #E4E5E7;
+  --ind-texto: #F2F2EE;
+  --ind-texto-tenue: #A7A9AD;
+  --ind-halo: rgba(8, 9, 11, 0.85);
+  --ind-limite: rgba(196, 198, 204, 0.45);
+  --ind-acento: #FFE600;
+  --ind-placa: #D9821F;
+  --ind-alerta: #FF4B2B;
+  --ind-satelite-brillo: 0.24;
+  --ind-satelite-base: 0;
+  --ind-arbol-bajo: #2A2C30;
+  --ind-arbol-alto: #B9BBBF;
+}
+
+/* La versión clara: maqueta de yeso blanco con etiquetas naranja (la tercera
+   referencia del usuario). Mismo tema, para quien usa la app en claro. */
+html:not(.ion-palette-dark) {
+  --ind-suelo: #E6E6E2;
+  --ind-tierra: #EEEEEA;
+  --ind-puntos: rgba(40, 40, 36, 0.12);
+  --ind-agua: #CFD3D6;
+  --ind-agua-trama: rgba(60, 70, 80, 0.16);
+  --ind-curva: rgba(90, 88, 78, 0.22);
+  --ind-curva-maestra: rgba(70, 68, 60, 0.45);
+  --ind-calle: #FFFFFF;
+  --ind-calle-filo: #C6C6C0;
+  --ind-edificio-bajo: #F4F4F1;
+  --ind-edificio-alto: #FFFFFF;
+  --ind-texto: #2B2B28;
+  --ind-texto-tenue: #77776F;
+  --ind-halo: rgba(246, 246, 242, 0.9);
+  --ind-limite: rgba(70, 70, 64, 0.35);
+  --ind-acento: #F26B1D;
+  --ind-placa: #F26B1D;
+  --ind-alerta: #D9301A;
+  --ind-satelite-brillo: 1;
+  --ind-satelite-base: 0.62;
+  --ind-arbol-bajo: #B8B8B2;
+  --ind-arbol-alto: #FFFFFF;
+}
+
+/* El cielo del mapa con el tema activo (cieloCapa lee estos tokens). */
+html.mapa-industrial.ion-palette-dark {
+  --map-sky: #0B0C0E;
+  --map-horizon: #24262B;
+  --map-fog: #121417;
+  --map-nube: #3A3D43;
+  --map-tormenta: #1A1C20;
+  --map-lluvia: #6E7178;
+}
+html.mapa-industrial:not(.ion-palette-dark) {
+  --map-sky: #D9DADB;
+  --map-horizon: #F2F2EF;
+  --map-fog: #E9E9E5;
+  --map-nube: #FFFFFF;
+  --map-tormenta: #A9AAAD;
+  --map-lluvia: #8E9094;
+}
+
+:root {
+
   /* ── Geometría ──────────────────────────────────────────────────────────── */
   --radius-sm: 8px;
   --radius-md: 12px;

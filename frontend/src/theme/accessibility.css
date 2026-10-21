@@ -67,3 +67,37 @@ input::placeholder {
     white-space: nowrap;
     text-overflow: ellipsis;
 }
+
+/* ── Lo que se puede tocar, que se note (utils/invitarToque.js) ──────────
+   Al aparecer, un anillo suave en tono secundario, dos veces. Y todo lo
+   tocable del mapa se hunde un poco al presionarlo. */
+.invita-toque {
+    animation: invita-toque 1.8s cubic-bezier(0.22, 0.61, 0.36, 1) 2;
+}
+
+@keyframes invita-toque {
+    0% { outline: 2px solid color-mix(in srgb, var(--ion-color-primary) 55%, transparent); outline-offset: 0; }
+    70%, 100% { outline: 2px solid color-mix(in srgb, var(--ion-color-primary) 0%, transparent); outline-offset: 9px; }
+}
+
+.valor-capa__elegir,
+.leyenda-veg--plegada,
+.leyenda-raster--plegada,
+.hud-lectura-mini,
+.hub-mas__boton,
+.map-hud-arriba .pista {
+    transition: scale 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.valor-capa__elegir:active,
+.leyenda-veg--plegada:active,
+.leyenda-raster--plegada:active,
+.hud-lectura-mini:active,
+.hub-mas__boton:active,
+.map-hud-arriba .pista:active {
+    scale: 0.94;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .invita-toque { animation: none; }
+}

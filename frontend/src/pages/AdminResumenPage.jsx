@@ -367,6 +367,8 @@ const AdminResumenPage = () => {
     // alta" pueda cerrar pasando por el aviso de descartar cambios.
     const altaUsuarioPanelRef = useRef(null);
     const [segmento, setSegmento] = useState('operacion');
+    // La misma vía para tocar la pestaña y para deslizar el contenido.
+    const cambiarSegmento = (v) => startTransition(() => setSegmento(v));
     // ── "Llévame a Candidatos" desde el panel de avisos ─────────────────
     //
     // La campana vive en la cabecera, sobre cualquier pantalla, así que su
@@ -1335,7 +1337,7 @@ const AdminResumenPage = () => {
                     ancho
                     aria-label="Secciones del panel"
                     value={segmento}
-                    onChange={(v) => startTransition(() => setSegmento(v))}
+                    onChange={cambiarSegmento}
                     items={SEGMENTOS.map((s) => ({
                         value: s.value,
                         label: <EtiquetaSeccion texto={s.label} insignia={s.value === 'candidatos' ? totalCandidatosPendientes : 0} />,
@@ -1354,7 +1356,7 @@ const AdminResumenPage = () => {
             {/* Solo el contenido de la pestaña se mueve al cambiar: los
                 indicadores de arriba y la barra de pestañas se quedan.
                 Ver components/PanelDeSegmento.jsx. */}
-            <PanelDeSegmento valor={segmento} orden={ordenSegmentos}>
+            <PanelDeSegmento valor={segmento} orden={ordenSegmentos} onCambiar={cambiarSegmento}>
                 {/* Operación: proyectos, cultivos, municipios, catálogo (técnico + admin) */}
                 {/* Operación: el tablero (components/graficas/Operacion.jsx):
                     cabecera, tres losetas de cifra, la gráfica grande de altas

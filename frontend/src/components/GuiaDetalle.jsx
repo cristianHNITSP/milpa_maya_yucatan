@@ -21,7 +21,7 @@ import { driver } from 'driver.js';
 import ManoGuia from './ManoGuia';
 import QueEsEsto from './QueEsEsto';
 import {
-    BASE_DRIVER, centroDe, conAcciones, enfocarCuandoQuieto, hayAvisoEncima, TEXTO_SALIR,
+    BASE_DRIVER, centroDe, conAcciones, confirmarSalida, enfocarCuandoQuieto, hayAvisoEncima, TEXTO_SALIR,
 } from '../utils/manoGuia';
 import { fijarTutorialActivo, pedirGuiaDetalle, terminarGuiaDetalle } from '../utils/tutorialGuiado';
 import { animacionesActivas } from '../utils/movimiento';
@@ -69,7 +69,7 @@ const GLOSA = {
 // avanza solo cuando pasa. `centro`: sin pieza, la burbuja al centro.
 const PASOS = [
     ['hola', () => en('.cabecera'), '¡Esta es tu parcela!',
-        'Aquí está todo lo de tu parcela: arriba su dibujo con el riego; abajo, los datos con que se calcula y, ya calculada, la propuesta: cuánta agua, qué bomba y cuántos paneles. Te enseño cada parte.',
+        'Aquí está todo lo de tu parcela: arriba su dibujo con el riego; abajo, los datos con que se calcula y, ya calculada, la propuesta: cuánta agua, qué bomba y cuántos paneles. Te enseño cada parte. Si algo no lo entiendes, toca el «?» junto a ese dato: abre su explicación.',
         { siguiente: 'Empezar', animo: 'saludo' }],
     ['mapa', () => en('.modal-parcela__mapa'), 'El dibujo de tu riego',
         'Tu parcela con sus mecates de colores, uno por cultivo; los puntos que riegan, la tubería desde tu pozo y, ya calculada, la bomba y los paneles. Puedes girarlo y acercarlo.',
@@ -88,15 +88,26 @@ const PASOS = [
     ['clima', () => seccion('Con qué se va a calcular'), 'El clima de tu zona',
         'Esto no lo llenas tú: el sol que hay, cuánta agua se evapora y cuánto llueve en tu zona, mes por mes. Lo saco de los datos de tu municipio.',
         { glosario: ['hsp', 'et0'] }],
+    // Con goteo: la tierra decide cada cuánto va una cinta (no se explicaba;
+    // reportado).
+    ['tierra', () => seccion('Cuánto moja el goteo'), 'Cómo es tu tierra',
+        'Con goteo, el agua se abre a los lados de la manguera según tu tierra: en arenosa casi no se abre y las cintas van más juntas; en barrosa se abre más. Elige la que se parezca a la tuya; si no sabes, «Intermedio» es lo más común en la milpa.',
+        { libre: true }],
+    // La mano señala «Ir ahí» y se puede tocar lo que haga falta (antes la
+    // capa lo bloqueaba y no se podía seguir; reportado).
     ['faltan', () => en('#antes-de-calcular'), 'Antes de calcular falta algo',
-        'Cada renglón dice qué falta y dónde se arregla. Cuando lo resuelvas, sigo yo.',
-        { espera: () => !en('#antes-de-calcular'), animo: 'preocupado' }],
+        'Cada renglón dice qué falta. Toca «Ir ahí» para llegar a donde se arregla y resuélvelo; cuando no falte nada, sigo yo.',
+        { espera: () => !en('#antes-de-calcular'), animo: 'preocupado', libre: true,
+            mano: () => en('#antes-de-calcular .enlace-ir') }],
     ['guardar', guardarPendiente, 'Guarda tus cambios',
-        'Cambiaste algo arriba: toca «Guardar los ajustes» para que el cálculo use lo nuevo.',
+        'Cambiaste algo de la parcela: toca «Guardar los ajustes» para que el cálculo use lo nuevo. Cada vez que cambies un dato, guárdalo y vuelve a calcular.',
         { espera: () => !guardarPendiente(), mano: true }],
-    ['calcular', () => { const b = botonCalcular(); return b && !b.disabled && !hayResultado() && !calculando() ? b : null; },
+    // Se queda aunque «Calcular» esté apagado (falta algo): antes se daba por
+    // no aplicable y la guía se seguía de largo hasta «¡Felicidades!» sin
+    // haber calculado nada (reportado).
+    ['calcular', () => (!hayResultado() && !calculando() ? botonCalcular() : null),
         '¡Ahora sí, a calcular!',
-        'Toca «Calcular»: con todo lo anterior calculo cuánta agua necesita tu parcela, qué bomba la sube de tu pozo y cuántos paneles la mueven con el sol.',
+        'Toca «Calcular»: con todo lo anterior calculo cuánta agua necesita tu parcela, qué bomba la sube de tu pozo y cuántos paneles la mueven con el sol. Si el botón está apagado, falta algo: arriba, en «Antes de calcular», dice qué.',
         { espera: () => calculando() || hayResultado(), mano: true, animo: 'feliz' }],
     ['calculando', () => (calculando() ? botonCalcular() : null), 'Calculando…',
         'Unos segundos: reviso los doce meses del año y busco el equipo que alcanza en el más seco.',
@@ -118,13 +129,24 @@ const PASOS = [
     ['cuando', () => visible(todos('summary').find((s) => /Cuándo regar/.test(s.textContent))?.closest('details') ?? null),
         'Cuándo regar',
         'Ábrelo para ver a qué horas conviene regar cada mes, según el sol de tu zona.'],
+    // El final completo: lo que no entra en la cuenta, guardar, el PDF y
+    // una felicitación (se quedaba en «Tu documento» sin cerrar el proceso;
+    // reportado: "no explica qué no incluye y no felicita… se siente amargo").
+    ['no-incluye', () => en('.no-incluye'), 'Lo que no incluye',
+        'La propuesta cuenta la bomba, los paneles, la tubería y el riego. Aquí está lo que NO entra en esa cuenta y tendrías que conseguir o cotizar aparte.'],
+    ['guardar-propuesta', () => boton(/^(Guardar la propuesta|Generar mi documento)$/), 'Guarda tu propuesta',
+        'Cuando te guste el resultado, toca «Guardar la propuesta»: queda como la propuesta de esta parcela y ya puedes sacar su documento. Si después cambias algo y vuelves a calcular, guárdala otra vez.',
+        { espera: () => Boolean(boton(/^(Propuesta guardada|Documento listo)$/)), mano: true }],
     ['documento', () => visible(abierto()?.querySelector('.modal-parcela__documento-texto')?.parentElement ?? null),
         'Tu documento',
-        'Guarda la propuesta y aquí generas un PDF para llevarlo a cotizar o enseñárselo a un técnico.'],
-    ['fin', () => null, '¡Ya conoces tu parcela!',
-        'Puedes cambiar cualquier dato y volver a calcular. Si quieres repasar esta guía, toca la mano de arriba.',
+        'Toca el botón del documento y te genero un PDF con todo: para llevarlo a cotizar o enseñárselo a un técnico.',
+        { mano: true }],
+    ['fin', () => null, '¡Felicidades, terminaste!',
+        'Trazaste tu parcela, la calculaste y ya tienes tu propuesta con su documento. Puedes cambiar cualquier dato y volver a calcular cuando quieras. Si quieres repasar esta guía, toca la mano de arriba.',
         { centro: true, siguiente: 'Terminar', animo: 'feliz' }],
 ];
+
+const INDICE = Object.fromEntries(PASOS.map(([id], n) => [id, n]));
 
 export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) {
     const [i, setI] = useState(Math.min(pasoInicial, PASOS.length - 1));
@@ -163,6 +185,14 @@ export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) 
         terminarRef.current?.();
     };
 
+    // Pasos «libres»: se puede tocar todo el detalle con la guía encima (para
+    // arreglar lo que falta, elegir la tierra). TutorialTrazo.css.
+    useEffect(() => {
+        const libre = Boolean(PASOS[i]?.[4]?.libre) && !pausa;
+        document.body.classList.toggle('guia-libre', libre);
+        return () => document.body.classList.remove('guia-libre');
+    }, [i, pausa]);
+
     // Cada paso: espera su pieza (o la salta si no llega), y la enfoca quieta.
     useEffect(() => {
         const v = vivo.current;
@@ -184,7 +214,7 @@ export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) 
                     prevBtnText: TEXTO_SALIR,
                     nextBtnText: op.siguiente ?? 'Siguiente',
                     doneBtnText: op.siguiente ?? 'Siguiente',
-                    onPrevClick: salir,
+                    onPrevClick: () => confirmarSalida(salir),
                     onCloseClick: pausar,
                     onNextClick: () => ir(i + 1),
                     onPopoverRender: conAcciones({
@@ -192,7 +222,10 @@ export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) 
                         glosario: (op.glosario ?? []).map((k) => ({ texto: GLOSA[k], alPulsar: () => setGlosa(k) })),
                         anterior: i > 0 ? () => ir(i - 1) : null,
                         saltarPaso: i < PASOS.length - 1 ? () => ir(i + 1) : null,
-                        repetir: i > 0 ? () => { vivo.current.haciaAtras = true; setI(0); } : null,
+                        // ↺ en la cabecera: la guía desde el principio (con
+                        // confirmación). Antes era «Repetir esta parte» y
+                        // reiniciaba todo sin avisar (reportado).
+                        reiniciarTodo: i > 0 ? () => { vivo.current.haciaAtras = true; setI(0); } : null,
                     }),
                 },
             });
@@ -201,6 +234,13 @@ export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) 
         // Nada se decide con el detalle a medio abrir.
         const buscar = () => {
             if (!detalleListo()) { v.desde = performance.now(); raf = requestAnimationFrame(buscar); return; }
+            // Lo del resultado, solo con un cálculo hecho: si no, de vuelta a
+            // lo que falta (o a calcular). Antes se seguía de largo hasta la
+            // felicitación sin haber calculado nada (reportado).
+            if (i > INDICE.calculando && !hayResultado()) {
+                ir(en('#antes-de-calcular') ? INDICE.faltan : INDICE.calcular);
+                return;
+            }
             // Ya hecho (lo que pedía hacer ya pasó): siguiente.
             if (op.espera?.()) { ir(v.haciaAtras ? i - 1 : i + 1); return; }
             const el = op.centro ? document.body : pieza();
@@ -238,7 +278,8 @@ export default function GuiaDetalle({ parcelaId, pasoInicial = 0, onTerminar }) 
         const r = el?.getBoundingClientRect();
         const caja = r ? [r.left, r.top, r.width, r.height].map(Math.round).join(',') : '';
         if (caja !== v.caja) { v.caja = caja; v.d?.refresh(); }
-        return op.mano && el ? { punto: centroDe(el) } : null;
+        const manoEn = typeof op.mano === 'function' ? op.mano() : (op.mano ? el : null);
+        return manoEn ? { punto: centroDe(manoEn) } : null;
     };
 
     return (

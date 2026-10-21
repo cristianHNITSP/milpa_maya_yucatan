@@ -683,3 +683,19 @@ ion-toolbar:has(.modal-parcela__documento) {
     outline-offset: 2px;
     border-radius: 4px;
 }
+
+/* La sección a la que se llegó tocando algo en la tarjeta: se resalta un
+   momento (MecateDetalleModal.jsx, `enfoque`). */
+.detalle__enfocado {
+    animation: detalle-enfocado 2.1s ease-out;
+    border-radius: var(--radius-md);
+}
+
+@keyframes detalle-enfocado {
+    0%, 35% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ion-color-primary) 55%, transparent); }
+    100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ion-color-primary) 0%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .detalle__enfocado { animation: none; }
+}

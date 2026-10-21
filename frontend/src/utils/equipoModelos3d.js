@@ -534,7 +534,14 @@ export function goteros(puntosXZ, altura, separacionM = 0.3, tema = 'natural') {
 
     // El botón: un disco grueso, oscuro (amarillo en Endfield).
     const geoBoton = new THREE.CylinderGeometry(1, 1, 0.7, 12);
-    const matBoton = new THREE.MeshLambertMaterial({ color: tema === 'endfield' ? '#FFE600' : '#2B2D30' });
+    // Industrial: cuerpo oscuro con la cara de arriba en luz (los grupos del
+    // cilindro: 0 costado, 1 tapa, 2 fondo), como las celdas de la fábrica
+    // de Endfield. Natural: un disco oscuro.
+    const matBoton = tema === 'endfield'
+        ? [new THREE.MeshLambertMaterial({ color: '#2B2D31' }),
+            new THREE.MeshBasicMaterial({ color: '#E8F02A', toneMapped: false }),
+            new THREE.MeshLambertMaterial({ color: '#2B2D31' })]
+        : new THREE.MeshLambertMaterial({ color: '#2B2D30' });
     const botones = new THREE.InstancedMesh(geoBoton, matBoton, n);
 
     const pos = new Float32Array(n * 3);

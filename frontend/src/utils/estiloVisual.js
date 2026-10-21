@@ -10,7 +10,10 @@ const CLAVE = 'simdes.estilo-visual';
 
 export const ESTILOS_VISUALES = [
     { valor: 'natural', label: 'Natural', detalle: 'Equipo y cultivo con su aspecto real.' },
-    { valor: 'endfield', label: 'Endfield', detalle: 'Tema especial: estilo industrial inspirado en Arknights: Endfield.' },
+    // El valor sigue siendo 'endfield' (preferencias guardadas); el NOMBRE
+    // es «Tema industrial» (pedido). Con él se viste el mapa ENTERO, no
+    // solo el equipo: ver utils/temaIndustrial.js.
+    { valor: 'endfield', label: 'Industrial', detalle: 'Tema industrial, inspirado en Arknights: Endfield: el mapa entero en curvas de nivel, retícula y acentos amarillos; el equipo en módulos industriales.' },
 ];
 
 function leer() {

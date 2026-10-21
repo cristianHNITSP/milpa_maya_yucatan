@@ -129,7 +129,7 @@ if (typeof window !== 'undefined') {
 }
 
 // Las acciones SECUNDARIAS de la burbuja de driver.js (su `onPopoverRender`):
-// «Saltar este paso» (a la siguiente parte) y «Repetir esta parte» (de nuevo,
+// «Saltar este paso» (a la siguiente parte) y «Repetir la explicación» (de nuevo,
 // limpia). Van en su propio renglón, encima de «Salir de la guía» y del botón
 // de avanzar, para que no se confundan (pedido: "súper entendible").
 //
@@ -169,7 +169,7 @@ function pedirToque(pop) {
 // `anterior`: volver al paso anterior del asistente. `ocultar`: esconder la
 // guía para trabajar sin la burbuja encima (en los pasos libres estorbaba;
 // reportado) — quien la llama pone con qué volver a verla.
-export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], animo = 'contento', anterior = null, ocultar = null, sugerirOcultar = false } = {}) {
+export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], animo = 'contento', anterior = null, ocultar = null, sugerirOcultar = false, reiniciarTodo = null } = {}) {
     return (pop) => {
         // ── Las cuatro bandas de la burbuja ─────────────────────────────
         //   cabecera   la cara, el título, «Ocultar» y la ×, en UNA fila
@@ -212,6 +212,25 @@ export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], 
         pintarVoz();
         voz.addEventListener('click', () => { fijarVoz(!vozActiva(), decir, pop.wrapper); pintarVoz(); });
         botones.prepend(voz);
+        // ↺ Empezar la guía desde el principio (con confirmación). En la
+        // cabecera, aparte de «Repetir la explicación», que es solo del paso
+        // (pedido: "un botón en el header que reinicie todos los pasos").
+        botones.querySelector('.tutorial-reiniciar')?.remove();
+        if (reiniciarTodo) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'tutorial-reiniciar';
+            b.title = 'Empezar la guía desde el principio';
+            b.setAttribute('aria-label', b.title);
+            b.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>';
+            b.addEventListener('click', () => confirmarEnBurbuja({
+                pregunta: '¿Empezar la guía desde el principio? Lo que ya hiciste se queda.',
+                si: 'Empezar de nuevo',
+                animo: 'pensativo',
+                alConfirmar: reiniciarTodo,
+            }));
+            botones.prepend(b);
+        }
         botones.querySelector('.tutorial-ocultar')?.remove();
         if (ocultar) {
             const b = document.createElement('button');
@@ -269,13 +288,64 @@ export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], 
             };
             if (anterior) boton('‹ Paso anterior', anterior, ' tutorial-accion--atras');
             if (saltarPaso) boton('Saltar este paso', saltarPaso);
-            if (repetir) boton('Repetir esta parte', repetir);
+            if (repetir) boton('Repetir la explicación', repetir);
             pop.footer.before(fila);
         }
         // driver.js mide y coloca la burbuja justo después de este render.
         ajustarAlto(pop);
     };
 }
+
+// Una pregunta de sí/no DENTRO de la burbuja de la guía (sin abrir otra
+// ventana encima de la capa de la guía): «¿Salir de la guía?», «¿Empezar de
+// nuevo?». Mientras se pregunta, se esconden los botones de la burbuja.
+export function confirmarEnBurbuja({ pregunta, si, no = 'Cancelar', peligro = false, alConfirmar, animo = 'preocupado' }) {
+    const w = document.querySelector('.driver-popover.tutorial-pop');
+    if (!w) { alConfirmar(); return; }
+    // Hojita pone cara de preocupada mientras pregunta (y la de antes al
+    // cancelar); la pregunta entra con su animación (pedido: "no sale con
+    // animación, no hay algo llamativo, la cara no cambia").
+    const cara = w.querySelector('.tutorial-mascota');
+    const caraAntes = cara?.innerHTML;
+    if (cara && !cara.hidden) cara.innerHTML = mascotaSVG(animo);
+    w.querySelector('.tutorial-confirmar')?.remove();
+    const caja = document.createElement('div');
+    caja.className = 'tutorial-confirmar';
+    caja.setAttribute('role', 'alertdialog');
+    const p = document.createElement('p');
+    p.textContent = pregunta;
+    const fila = document.createElement('div');
+    fila.className = 'tutorial-confirmar__botones';
+    const bNo = document.createElement('button');
+    bNo.type = 'button';
+    bNo.className = 'tutorial-confirmar__no';
+    bNo.textContent = no;
+    const bSi = document.createElement('button');
+    bSi.type = 'button';
+    bSi.className = `tutorial-confirmar__si${peligro ? ' tutorial-confirmar__si--peligro' : ''}`;
+    bSi.textContent = si;
+    const cerrar = () => {
+        caja.remove();
+        w.classList.remove('tutorial-pop--confirmando');
+        if (cara && caraAntes != null) cara.innerHTML = caraAntes;
+    };
+    bNo.addEventListener('click', cerrar);
+    bSi.addEventListener('click', () => { cerrar(); alConfirmar(); });
+    fila.append(bNo, bSi);
+    caja.append(p, fila);
+    (w.querySelector('.driver-popover-footer') ?? w).before(caja);
+    w.classList.add('tutorial-pop--confirmando');
+    navigator.vibrate?.(12);
+    bNo.focus();
+}
+
+/** Salir de la guía, con confirmación y en rojo (pedido). */
+export const confirmarSalida = (alSalir) => confirmarEnBurbuja({
+    pregunta: '¿Salir de la guía? Puedes retomarla cuando quieras con «Guíame paso a paso».',
+    si: 'Salir de la guía',
+    peligro: true,
+    alConfirmar: alSalir,
+});
 
 // El texto del botón que termina TODO el tutorial.
 export const TEXTO_SALIR = 'Salir de la guía';

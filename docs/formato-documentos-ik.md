@@ -156,7 +156,7 @@ original mezclaba dos sin criterio; aquí no se repite).
 | Documento | Formato | Implementación |
 |---|---|---|
 | Propuesta de riego (la que descarga el agricultor) | PDF | `backend/app/reportes/generador.py` — constantes de página/paleta en las líneas ~85-118, estilos de párrafo ~159-186 |
-| Manual de usuario | DOCX | Motor propio sobre `python-docx` (clase `Manual`: portada, índice, capítulos, tablas, imágenes) — **hoy vive fuera del repositorio**, en el directorio de trabajo de la sesión que lo generó. Si hace falta regenerar el manual o crear un documento nuevo en este mismo formato, pide que se traiga ese motor al repositorio (p. ej. a `docs/plantilla-docx/`) antes de tocarlo a mano. |
+| Manual de usuario | DOCX | Motor propio sobre `python-docx` (clase `Manual`: portada, índice, capítulos, tablas, imágenes) — vive en `docs/plantilla-docx/`: `motor.py` (el formato), `contenido.py` (el texto del manual), `generar.py` (portada y versión). Regenerar: `cd docs/plantilla-docx && python3 generar.py ../manual-de-usuario-simdes.docx` (necesita LibreOffice y poppler para paginar en dos pasadas). Para cambiar el manual se edita `contenido.py`, nunca el .docx a mano. |
 | Requisitos e infraestructura | DOCX | Mismo motor que el manual, con contenido propio |
 
 Los dos generadores (PDF y DOCX) leen la paleta de colores como **literales

@@ -15,8 +15,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { driver } from 'driver.js';
 import ManoGuia from './ManoGuia';
 import {
-    BASE_DRIVER, centroDe, conAcciones, enfocarCuandoQuieto, esTactil, hayAvisoEncima, TEXTO_RETOMAR, TEXTO_SALIR,
+    BASE_DRIVER, centroDe, conAcciones, confirmarSalida, enfocarCuandoQuieto, esTactil, hayAvisoEncima, TEXTO_RETOMAR, TEXTO_SALIR,
 } from '../utils/manoGuia';
+import { alTerminarDeHablar, hablando, soltarDeBurbuja, vozActiva } from '../utils/vozHojita';
 import { avisoInfo } from '../utils/avisos';
 import QueEsEsto from './QueEsEsto';
 import PastillaGuia from './PastillaGuia';
@@ -161,7 +162,7 @@ function guion(t) {
     return {
         '1-resumen': {
             titulo: 'Lo que marcaste',
-            texto: 'SUPERFICIE: cuántos mecates mide (un mecate son 20 × 20 m). EQUIVALE A: lo mismo en metros cuadrados y hectáreas. ESQUINAS: cuántas marcaste. Comprueba que sea la tierra que querías.',
+            texto: 'SUPERFICIE: cuántos mecates mide (un mecate son 20 × 20 m). EQUIVALE A: lo mismo en metros cuadrados y hectáreas. ESQUINAS: cuántas marcaste. Comprueba que sea la tierra que querías. Si una palabra o un dato no lo entiendes, toca el «?» que lleva al lado, o las preguntas «¿Qué es…?» de esta burbuja: te lo explico.',
             siguiente: 'Entendido',
         },
         1: { titulo: 'Revisa lo que marcaste', texto: `Si el área y la forma están bien, ${toca.toLowerCase()} «Continuar»; si no, «Atrás» te regresa al mapa.` },
@@ -203,13 +204,21 @@ function guion(t) {
         },
         // El riego, explicado: primero aspersión, luego goteo (y sus cintas),
         // y al final se elige libre (pedido tal cual).
+        // Explicaciones, no órdenes: se avanza con «Siguiente» y se puede
+        // elegir lo que sea mientras tanto. Antes había que TOCAR aspersión y
+        // luego goteo en el primer cultivo para seguir: con goteo ya elegido
+        // obligaba a cambiarlo, y eligiendo en otro cultivo o con «Regar
+        // todos igual» no se enteraba y el paso se quedaba trabado
+        // (reportado).
         '3-aspersion': {
             titulo: 'Aspersión',
-            texto: `Unos aspersores giran y riegan como lluvia, mojando un círculo alrededor. Sirve para cultivos tupidos y no lleva manguera en cada surco. ${toca} «Aspersión» para verlo.`,
+            texto: 'Unos aspersores giran y riegan como lluvia, mojando un círculo alrededor. Sirve para cultivos tupidos y no lleva manguera en cada surco.',
+            siguiente: 'Siguiente',
         },
         '3-goteo': {
             titulo: 'Goteo',
-            texto: `Unas mangueras (cintas) con goteros sueltan el agua gota a gota junto a la planta: gasta menos agua y no moja las hojas. ${toca} «Goteo».`,
+            texto: 'Unas mangueras (cintas) con goteros sueltan el agua gota a gota junto a la planta: gasta menos agua y no moja las hojas.',
+            siguiente: 'Siguiente',
         },
         '3-cintas': {
             titulo: 'Cada cuánto van los goteros',
@@ -275,12 +284,19 @@ function guion(t) {
 // Los pasos LIBRES: tras explicarlos, la mano se retira (se quedaba latiendo
 // encima de lo que se trabajaba; reportado).
 const LIBRES = new Set(['2-libre', '3-libre', '4-orientar-libre']);
+// Pasos del pozo en que se TRABAJA sobre el mapa: la burbuja tapaba la bomba
+// y los paneles. Al terminar Hojita de hablar se oculta sola (como en el
+// trazo) y la mano sigue enseñando el gesto; con «Guía» vuelve (pedido).
+const AUTO_OCULTAR = new Set(['4-pozo', '4-ajustar', '4-orientar-libre']);
+// Las explicaciones del pozo y los paneles: burbuja ARRIBA y el equipo
+// encuadrado debajo (se encimaba con la regla y el equipo; reportado).
+const EQUIPO_ABAJO = /^(4-ver-|4-resultado-)/;
 // Respiro tras cambiar de paso del asistente y cuánto tiene que sostenerse
 // una fase antes de enfocarla (ver `objetivo`).
 const ASENTAR_PASO_MS = 350;
 const SOSTENER_FASE_MS = 120;
 
-export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecatesLibres = [], puedeSeguir, hojaRiego, onSaltar, onReiniciar, onAnterior = null }) {
+export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecatesLibres = [], puedeSeguir, hojaRiego, onSaltar, onReiniciar, onAnterior = null, onIrAlPaso = null }) {
     const [tactil] = useState(esTactil);
     const [fase, setFase] = useState(null);
     // «Pintar más»: el paso 2 se queda libre hasta «Listo».
@@ -309,10 +325,15 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         return () => { div.remove(); zonaRef.current = null; };
     }, []);
     useLayoutEffect(() => {
-        datos.current = { paso, mapa, vertices, nCultivos, mecatesLibres, puedeSeguir, hojaRiego, onSaltar, onReiniciar, onAnterior, oculta };
+        datos.current = { paso, mapa, vertices, nCultivos, mecatesLibres, puedeSeguir, hojaRiego, onSaltar, onReiniciar, onAnterior, onIrAlPaso, oculta };
     });
     // «Ocultar» y volver («Guía»).
-    const ocultar = (desde) => { setDesdeOculta(desde ?? null); setOcultaEn(datos.current.paso); };
+    const ocultar = (desde) => {
+        // En los pasos de trabajo del pozo la frase sigue aunque se oculte.
+        if (AUTO_OCULTAR.has(vivo.current.fase)) soltarDeBurbuja();
+        setDesdeOculta(desde ?? null);
+        setOcultaEn(datos.current.paso);
+    };
     const mostrar = () => { vivo.current.vuelve = true; setOcultaEn(null); };
 
     // La tarjeta de ayuda del paso se calla mientras tanto.
@@ -381,15 +402,15 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                 // La hoja aún entrando o el catálogo cargando: se espera (si
                 // no, daba por vistos aspersión y goteo sin enseñarlos).
                 if (!raiz || (!opcionRiego(raiz, /./) && raiz.querySelector('.esqueleto__textos'))) return 'pausa';
+                // Se explican los dos (con «Siguiente»); si no hay opciones a la
+                // vista (con «Regar todos igual»), se dan por vistos.
                 if (!v.vioAspersion) {
-                    if (opcionRiego(raiz, /aspers/i)?.getAttribute('aria-checked') === 'true') v.vioAspersion = true;
-                    else if (opcionRiego(raiz, /aspers/i)) return '3-aspersion';
-                    else v.vioAspersion = true;
+                    if (opcionRiego(raiz, /aspers/i)) return '3-aspersion';
+                    v.vioAspersion = true;
                 }
                 if (!v.vioGoteo) {
-                    if (opcionRiego(raiz, /goteo/i)?.getAttribute('aria-checked') === 'true') v.vioGoteo = true;
-                    else if (opcionRiego(raiz, /goteo/i)) return '3-goteo';
-                    else v.vioGoteo = true;
+                    if (opcionRiego(raiz, /goteo/i)) return '3-goteo';
+                    v.vioGoteo = true;
                 }
                 if (!v.vioCintas && raiz?.querySelector('.paso-goteros')) return '3-cintas';
                 return '3-libre';
@@ -453,8 +474,10 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                 : document.querySelector('.alta-parcela .cuadricula-pozo__brujula')?.closest('.cuadricula-pozo__seccion') ?? visible(CONTENIDO);
         }
         switch (f) {
-            case '3-aspersion': return opcionRiego(raizRiego(), /aspers/i) ?? null;
-            case '3-goteo': return opcionRiego(raizRiego(), /goteo/i) ?? null;
+            // El formulario entero, no la opción: se puede elegir en cualquier
+            // cultivo o en «Regar todos igual» mientras se explica.
+            case '3-aspersion':
+            case '3-goteo': return hojaAbierta()?.querySelector('.hoja-paso__pagina') ?? visible('.paso-riego');
             case '3-cintas': return raizRiego()?.querySelector('.paso-goteros') ?? null;
             case '3-libre': return hojaAbierta()?.querySelector('.hoja-paso__pagina') ?? visible('.paso-riego');
             case '3-form': return hojaAbierta()?.querySelector('.hoja-paso__pagina') ?? visible('.paso-riego');
@@ -493,6 +516,48 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         setRefoco((r) => r + 1);
     };
 
+    // Ocultarse sola al terminar de decirla (una vez por fase); sin voz o si
+    // no llega a hablar, al tiempo de leerla.
+    useEffect(() => {
+        if (!AUTO_OCULTAR.has(fase) || oculta) return undefined;
+        const v = vivo.current;
+        if (v.autoOculto === fase) return undefined;
+        let reloj = 0;
+        const ocultarYa = () => {
+            if (datos.current.oculta || vivo.current.fase !== fase) return;
+            v.autoOculto = fase;
+            const r = document.querySelector('.driver-popover.tutorial-pop')?.getBoundingClientRect();
+            soltarDeBurbuja();
+            ocultar(r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null);
+        };
+        const quitar = alTerminarDeHablar((texto) => {
+            const titulo = document.querySelector('.driver-popover.tutorial-pop .driver-popover-title')?.textContent ?? '';
+            if (titulo && texto.startsWith(titulo.trim())) reloj = setTimeout(ocultarYa, 600);
+        });
+        const sinVoz = setTimeout(() => {
+            if (vozActiva() && hablando()) return;
+            const texto = document.querySelector('.driver-popover.tutorial-pop .driver-popover-description')?.textContent ?? '';
+            reloj = setTimeout(ocultarYa, Math.max(3500, texto.length * 65 - 2500));
+        }, 2500);
+        return () => { quitar(); clearTimeout(reloj); clearTimeout(sinVoz); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fase, oculta]);
+
+    // Toda la guía de nuevo: cada explicación sin ver, y al paso 1. Lo que
+    // la persona ya hizo se queda.
+    const reiniciarGuia = () => {
+        const v = vivo.current;
+        for (const k of ['vioResumen', 'vioOtro', 'vioQuitar', 'cultivosListo', 'vioAspersion', 'vioGoteo', 'vioCintas',
+            'riegoListo', 'vistoPozo', 'vistoPaneles', 'pozoAcomodado', 'orientado', 'vioTemporada']) v[k] = false;
+        v.demo = 0;
+        v.demoHecha = null;
+        v.demoPara = null;
+        v.encuadreEquipo = false;
+        v.fase = null;
+        datos.current.onIrAlPaso?.(1);
+        setRefoco((r) => r + 1);
+    };
+
     // Cada fase: su foco y su burbuja.
     useEffect(() => {
         const d = vivo.current.d;
@@ -518,7 +583,13 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                 const lngs = todos.map((p) => p[0]);
                 const lats = todos.map((p) => p[1]);
                 m.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
-                    padding: 60, duration: animacionesActivas() ? 700 : 0,
+                    // Arriba, el sitio de la burbuja; a la izquierda, la regla.
+                    padding: {
+                        top: Math.round(m.getContainer().clientHeight * 0.42), bottom: 50,
+                        left: 72, right: 56,
+                    },
+                    maxZoom: 19,
+                    duration: animacionesActivas() ? 700 : 0,
                 });
             }
         }
@@ -527,7 +598,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         // Lo resaltado, a la vista (el riego en escritorio va bajo el mapa).
         pieza0?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
         const grande = fase === '2-pintar' || fase === '2-otro' || fase === '2-quitar' || fase === '2-libre' || fase === '2-falta'
-            || fase === '4-pozo' || fase === '4-ajustar'
+            || fase === '4-pozo' || fase === '4-ajustar' || EQUIPO_ABAJO.test(fase)
             || (/^4-orientar-/.test(fase) && tactil);
         // Cuando lo que se resalta ya está quieto (la hoja, el desplazamiento).
         const enfocar = () => {
@@ -552,8 +623,9 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                     prevBtnText: TEXTO_SALIR,
                     nextBtnText: g.siguiente,
                     doneBtnText: g.siguiente,
-                    onPrevClick: () => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); },
-                    onCloseClick: () => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); },
+                    // Salir pide confirmación (se salía de un toque; pedido).
+                    onPrevClick: () => confirmarSalida(() => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); }),
+                    onCloseClick: () => confirmarSalida(() => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); }),
                     onPopoverRender: conAcciones(fase === '1' || fase === '1-resumen' || fase === 'pausa' ? {
                         animo: animoDeFase(fase, g.titulo),
                         glosario: (GLOSARIO_DE[fase] ?? []).map((k) => ({ texto: GLOSA[k], alPulsar: () => setGlosa(k) })),
@@ -562,14 +634,20 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                         glosario: (GLOSARIO_DE[fase] ?? []).map((k) => ({ texto: GLOSA[k], alPulsar: () => setGlosa(k) })),
                         // Volver un paso del asistente, y esconder la guía
                         // para trabajar sin la burbuja encima.
-                        anterior: datos.current.paso > 1 && datos.current.onAnterior ? () => datos.current.onAnterior?.() : null,
+                        // En el paso 1, «Paso anterior» vuelve al trazo (no había por dónde;
+                        // reportado).
+                        anterior: datos.current.onAnterior ? () => datos.current.onAnterior?.() : null,
                         ocultar,
                         sugerirOcultar: LIBRES.has(fase),
                         // La explicación de este paso, dada por vista: queda
                         // su «Continuar» (o lo que falte para seguir).
                         saltarPaso: () => { marcarPaso(true); },
-                        // El paso de nuevo, limpio y desde su primera explicación.
-                        repetir: () => { marcarPaso(false); datos.current.onReiniciar?.(datos.current.paso); },
+                        // La explicación del paso, de nuevo, SIN borrar lo hecho
+                        // (antes vaciaba el paso entero: todo lo pintado;
+                        // reportado como "repite todo").
+                        repetir: () => { marcarPaso(false); },
+                        // ↺ en la cabecera: toda la guía desde el paso 1.
+                        reiniciarTodo: datos.current.onIrAlPaso ? () => reiniciarGuia() : null,
                     }),
                     onNextClick: () => {
                         // Deja de escribir: con nombre, pasa a guardar.
@@ -579,6 +657,8 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                         else if (fase === '4-ajustar') vivo.current.pozoAcomodado = true;
                         else if (fase === '4-ver-pozo') vivo.current.vistoPozo = true;
                         else if (fase === '3-cintas') vivo.current.vioCintas = true;
+                        else if (fase === '3-aspersion') vivo.current.vioAspersion = true;
+                        else if (fase === '3-goteo') vivo.current.vioGoteo = true;
                         else if (fase === '2-otro') vivo.current.vioOtro = true;
                         else if (fase === '2-quitar') vivo.current.vioQuitar = true;
                         else if (fase === '2-libre') vivo.current.cultivosListo = true;
@@ -647,7 +727,8 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         const ranuraAhora = document.querySelector('.alta-parcela .pintor__controles-capa')
             ?? document.querySelector('.alta-parcela .pintor');
         if (ranuraAhora !== v.ranura) { v.ranura = ranuraAhora; setRanura(ranuraAhora); }
-        if (datos.current.oculta) return null;
+        // Oculta en los pasos de trabajo del pozo: la mano sigue con su gesto.
+        if (datos.current.oculta && !AUTO_OCULTAR.has(v.fase)) return null;
         // Mientras la fase no se asienta, la mano espera.
         if (f !== v.fase) return null;
         if (LIBRES.has(f) && t - v.faseDesde > 6000) return null;
@@ -710,7 +791,8 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                 const p = m.project(libre);
                 return { punto: { x: r.left + p.x, y: r.top + p.y }, gesto: 'tocar' };
             }
-            case '3-aspersion': case '3-goteo': return { punto: centroDe(piezaDe(f)) };
+            case '3-aspersion': return explicar(t, { punto: centroDe(opcionRiego(raizRiego(), /aspers/i)), gesto: 'senalar' });
+            case '3-goteo': return explicar(t, { punto: centroDe(opcionRiego(raizRiego(), /goteo/i)), gesto: 'senalar' });
             case '3-cintas': return explicar(t, { punto: centroDe(piezaDe(f)?.querySelector('.jelly-fila, [role="radio"]') ?? piezaDe(f)), gesto: 'senalar' });
             case '3-libre': return explicar(t, { punto: centroDe(opcionRiego(raizRiego(), /./)), gesto: 'senalar' });
             case '3-form': {

@@ -1,11 +1,12 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import Mascota from './Mascota';
 import { Hueso } from './LoadingSkeletons';
 import { IonModal, IonToolbar, IonContent, IonFooter, IonIcon, useIonAlert } from '@ionic/react';
 import { useAuth } from '../context/AuthContext';
 import Boton from './bits/Boton';
 import Cabecera from './bits/Cabecera';
 import SpringCheck from './bits/SpringCheck';
-import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline, navigateOutline, sparklesOutline, handLeftOutline } from 'ionicons/icons';
+import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, chevronBack, chevronForward, informationCircleOutline, waterOutline, helpCircleOutline, checkmarkCircle, alertCircleOutline, navigateOutline, sparklesOutline } from 'ionicons/icons';
 import PintorMecates from './PintorMecates';
 import { HojaPaso, BarraHoja } from './HojaPaso';
 import AyudaPaso from './AyudaPaso';
@@ -1369,9 +1370,10 @@ const NuevaParcelaModal = ({
                 <IonIcon icon={addOutline} />
                 {isTouch ? 'Otra zona' : 'Anexar otra infraestructura'}
             </Pastilla>
-            {/* En táctil, quitar una zona es de su
-                menú (mantenerla presionada). */}
-            {zonaActiva !== 1 && !isTouch && (
+            {/* SIEMPRE a la vista (también en táctil, además de su menú
+                al mantenerla presionada): en una ventana angosta no había
+                forma de quitarla con el ratón (reportado). */}
+            {zonaActiva !== 1 && (
                 <Pastilla color="danger" onClick={quitarZonaActiva}>
                     <IonIcon icon={closeOutline} />
                     Quitar Zona {zonaActiva}
@@ -1802,8 +1804,8 @@ const NuevaParcelaModal = ({
                 // La mano: retomar la guía en cualquier paso (si se cerró sin
                 // querer no había por dónde volver; reportado).
                 fin={<>{!guiado && onGuiar && (
-                    <Boton variante="claro" icono={handLeftOutline} aria-label="Guíame paso a paso"
-                           title="Guíame paso a paso" onClick={onGuiar} />
+                    <Boton variante="claro" className="boton--icono boton--guia" aria-label="Guíame paso a paso"
+                           title="Guíame paso a paso" onClick={onGuiar}><Mascota animo="saludo" tam={24} /></Boton>
                 )}{esModoIOS() ? (
                     <Boton tam="sm" className="alta-parcela__seguir" cargando={esUltimo && guardando} disabled={!puedeSeguir || guardando} onClick={avanzar} data-chispa>
                         {esUltimo && guardando ? textoTrabajando : textoAccion}
@@ -2157,8 +2159,9 @@ const NuevaParcelaModal = ({
                     hojaRiego={hojaRiego}
                     onSaltar={onSaltarGuia}
                     onReiniciar={reiniciarPaso}
+                    onIrAlPaso={(n) => setPaso(n)}
                     // «Paso anterior» de la burbuja: lo mismo que «Atrás».
-                    onAnterior={() => { setSentido('atras'); setPaso((p) => Math.max(1, p - 1)); }}
+                    onAnterior={() => { if (paso === 1) { salir(); return; } setSentido('atras'); setPaso((p) => Math.max(1, p - 1)); }}
                 />
             )}
             {esModoIOS() && isOpen && ayudaPaso(true)}

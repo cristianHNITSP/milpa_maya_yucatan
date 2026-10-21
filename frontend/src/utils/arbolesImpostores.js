@@ -365,6 +365,9 @@ void main() {
 }`;
 
 const FRAGMENT = /* glsl */ `
+uniform float uIndustrial;
+uniform vec3 uTonoBajo;
+uniform vec3 uTonoAlto;
 uniform sampler2D uAtlas;
 uniform vec2 uTexeles;
 varying vec2 vUvLat;
@@ -386,6 +389,9 @@ void main() {
     if (alfa < 0.5) discard;
     gl_FragColor = vec4(t.rgb * vColor, 1.0);
     #include <colorspace_fragment>
+    // Tema industrial: monocromo (ver GLSL_INDUSTRIAL en arbolesCapa3d.js).
+    float l = clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.7, 0.0, 1.0);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uTonoBajo, uTonoAlto, l), uIndustrial);
 }`;
 
 /** Material de los impostores. `atlas` se asigna al hornear. */
@@ -402,6 +408,9 @@ export function materialImpostor(celdas) {
             uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
             uReloj: { value: 0 },
             uAchatado: { value: 1 },
+            uIndustrial: { value: 0 },
+            uTonoBajo: { value: new THREE.Color('#2a2c30') },
+            uTonoAlto: { value: new THREE.Color('#b9bbbf') },
         },
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,

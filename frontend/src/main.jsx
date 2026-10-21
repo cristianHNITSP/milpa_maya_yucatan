@@ -82,6 +82,7 @@ import { vigilarRevelado } from './utils/revelar';
 import { cerrarTecladoConEnter } from './utils/tecladoEnter'
 import { vigilarArmazon } from './utils/armazon.js'
 import { vigilarTextosDeAyuda } from './utils/textoAyudaAjustado';
+import { vigilarInvitaciones } from './utils/invitarToque';
 import App from './App.jsx'
 import AvisosTrabajo from './components/ui/AvisosTrabajo.jsx'
 import { PlatformProvider } from './context/PlatformContext.jsx'
@@ -135,6 +136,7 @@ setupIonicReact({
 // ver utils/armazon.js. Antes de montar, para que el primer pintado ya salga bien.
 vigilarArmazon()
 vigilarTextosDeAyuda()
+vigilarInvitaciones()
 
 // El scroll no se mueve solo en ningún contenedor: si el contenido encoge
 // por debajo de donde estás mirando, se compensa antes de pintar. Ver

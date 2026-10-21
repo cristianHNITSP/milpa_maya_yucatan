@@ -131,7 +131,7 @@ function tileDentroDeBounds(z, x, y, b) {
 // Traza (`teselas`): de dónde salió cada tesela — `relieve propio` (PMTiles
 // del estado, con los bytes de la tesela), `relieve terrarium` (convertida en
 // un worker) o `relieve terrarium memoria` (ya estaba en `cacheTerrarium`).
-async function teselaElevacion(z, x, y) {
+export async function teselaElevacion(z, x, y) {
     const t0 = performance.now();
     let origen = 'relieve sin tesela';
     let bytes = 0;

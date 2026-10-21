@@ -350,3 +350,8 @@
 .bits-gama-baja .boton[data-fase] .boton__cara > ion-icon:first-child {
     animation: none;
 }
+
+/* Botón de guía con la carita de Hojita en vez de un icono. */
+.boton.boton--guia {
+    padding-inline: 6px;
+}

@@ -27,6 +27,7 @@ import TrazadoPanel from '../components/TrazadoPanel';
 import GotaAyuda from '../components/GotaAyuda';
 import TutorialTrazo, { BotonTutorial } from '../components/TutorialTrazo';
 import Bienvenida from '../components/Bienvenida';
+import { esTactil } from '../utils/manoGuia';
 import { FelicitacionGuia, TopeGuia } from '../components/GuiaAsistente';
 import {
     bienvenidaVista, deshacerPermitido, marcarTutorialTrazoVisto, pedirGuiaDetalle, rehacerPermitido, toquesTutorial, tutorialTrazoVisto,
@@ -134,10 +135,15 @@ const MODO_A_PIE = false;
 // Todos van en un carrusel (GotaAyuda): sale abierto en el siguiente y se
 // recorren con flechas.
 const CONSEJO_INACTIVO_MS = 12000;
-const consejosDelMapa = (hayParcelas) => [
+// `gesto`: la mano lo hace sobre el mapa mientras ese consejo está a la vista
+// (GotaAyuda → ManoGuia). Pedido: "pistas animadas cuando de plano se queda
+// mucho tiempo sin ver qué hacer".
+const consejosDelMapa = (hayParcelas, tactil) => [
     { id: 'marcar', texto: 'Toca «Marcar parcela», arriba, y luego toca el mapa donde va cada esquina de tu terreno para dibujar tu parcela.', brilla: '.map-accion-crear' },
     { id: 'mas', texto: 'También puedes empezar una parcela nueva con el botón «+» del menú, desde cualquier pantalla.', brilla: '.bits-dock__item--destacado' },
-    { id: 'punto', texto: 'Toca cualquier punto del mapa para ver su elevación, la vegetación y sus coordenadas.', brilla: null },
+    { id: 'mover', texto: tactil ? 'Arrastra el mapa con un dedo para moverte por él.' : 'Arrastra el mapa con el ratón para moverte por él.', brilla: null, gesto: 'arrastrar' },
+    { id: 'acercar', texto: tactil ? 'Junta o separa dos dedos sobre el mapa para alejarte o acercarte; gíralos para girar el mapa.' : 'Usa la rueda del ratón para acercarte o alejarte, y el botón derecho para girar el mapa.', brilla: null, gesto: 'acercar' },
+    { id: 'punto', texto: 'Toca cualquier punto del mapa para ver su elevación, la vegetación y sus coordenadas.', brilla: null, gesto: 'tocar' },
     { id: 'capas', texto: 'Con el botón de capas puedes ver la lluvia, el sol o la aptitud del suelo pintados en el mapa. Toca el mapa para dejar una banderita con el valor de ese punto.', brilla: '.raster-ctrl' },
     ...(hayParcelas ? [{ id: 'parcelas', texto: 'Toca una de tus parcelas, o el número que las agrupa, para acercarte y ver su detalle.', brilla: '.parcelas-ctrl' }] : []),
 ];
@@ -760,7 +766,7 @@ const MapPage = () => {
     // aquí no hay tarjetas que voltear), porque hasta ahora solo la traía
     // Mis Parcelas y entrar directo al mapa la dejaba vacía.
     const [misParcelasLista, setMisParcelasLista] = useState([]);
-    const consejosMapa = consejosDelMapa(misParcelasLista.length > 0);
+    const consejosMapa = consejosDelMapa(misParcelasLista.length > 0, esTactil());
     // El primero que sale es el 0 (`n` empieza en 0 y sube al salir el siguiente).
     const consejoIndice = Math.max(0, consejoMapa.n - 1) % consejosMapa.length;
     useEffect(() => onCambioParcelasTrazadas((lista) => setMisParcelasLista(lista ?? [])), []);
@@ -2939,6 +2945,7 @@ const MapPage = () => {
                 misParcelas={misParcelasGeo}
                 contornosParcelas={contornosGeo}
                 parcelaVistaId={!modoDibujo ? idParcelaVista : null}
+                parcelaVistaNombre={parcelaVista?.nombre ?? ''}
                 // "Mis parcelas" va en la columna DERECHA del mapa (con
                 // ubicación, capas, vegetación), no en el hub de abajo a la
                 // izquierda, que es solo para créditos. Solo si hay alguna y

@@ -119,6 +119,8 @@ const prefiereMenosMovimiento = () =>
 const MiResumenPage = () => {
     const { esInvitado, perfil, puedeAdministrar } = useAuth();
     const [segmento, setSegmento] = useState('resumen');
+    // La misma vía para tocar la pestaña y para deslizar el contenido.
+    const cambiarSegmento = (v) => startTransition(() => setSegmento(v));
     // Con ratón, los botones del final de cada fila; en táctil, el gesto de
     // deslizar hace lo mismo y los botones sobraban (ver bits/Lista.jsx).
     const [conRaton] = useState(punteroFino);
@@ -1204,7 +1206,7 @@ const MiResumenPage = () => {
                     ancho
                     aria-label="Secciones de Mi Resumen"
                     value={segmento}
-                    onChange={(v) => startTransition(() => setSegmento(v))}
+                    onChange={cambiarSegmento}
                     items={SEGMENTOS.map((s) => ({
                         value: s.value,
                         label: <EtiquetaSeccion texto={s.label} insignia={s.insignia ?? 0} />,
@@ -1226,7 +1228,7 @@ const MiResumenPage = () => {
                 de pestañas se quedan. Estaba en una pantalla y no en la
                 otra, y dos pantallas con pestañas que se comportan distinto
                 se notan. Ver components/PanelDeSegmento.jsx. */}
-            <PanelDeSegmento valor={segmento} orden={ordenSegmentos}>
+            <PanelDeSegmento valor={segmento} orden={ordenSegmentos} onCambiar={cambiarSegmento}>
                 {segmento === 'resumen' && (
                     cargando ? (
                         // La MISMA silueta que llega: la hoja de cifras, y
