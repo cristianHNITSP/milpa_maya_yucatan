@@ -207,3 +207,25 @@ def test_el_invitado_descarga_su_documento_pero_no_guarda_el_proyecto(app):
             "progreso ni descargar lo que se le prometió")
     finally:
         _limpiar(creados)
+
+
+def test_el_invitado_borra_de_verdad_sin_papelera(app):
+    """Sin papelera ni pantalla para verla: borrar es borrar del todo."""
+    cliente = app.test_client()
+    creados = []
+    try:
+        r = cliente.post("/api/auth/invitado")
+        assert r.status_code == 201
+        creados.append(r.get_json()["user"]["id"])
+        r = cliente.post("/api/gis/parcelas",
+                         json={"nombre": "Para borrar", "geometry": GEOMETRIA},
+                         headers=_csrf(cliente))
+        assert r.status_code == 201, r.get_json()
+        parcela_id = r.get_json()["parcela"]["id"]
+
+        r = cliente.delete(f"/api/gis/parcelas/{parcela_id}?con_proyecto=1",
+                           headers=_csrf(cliente))
+        assert r.status_code == 200, r.get_json()
+        assert db.session.get(Parcela, parcela_id) is None
+    finally:
+        _limpiar(creados)

@@ -306,6 +306,12 @@ ${VIDA_GLSL}
 ${APLASTADO_GLSL}
 attribute float aCelda;   // columna del atlas
 attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
+// Detalle por banda (BAJA_* en arbolesCapa3d.js). 0: completo. 1: medio, una
+// sola foto lateral sin mezclar ángulos. 2: lejos, ACOSTADO en el suelo con
+// la foto cenital (pedido: "los últimos pegados al suelo"): de pie, en el
+// horizonte se apilaban cientos de rectángulos uno detrás de otro (sobredibujo);
+// en el suelo ocupan unos pocos píxeles y no se tapan entre sí.
+attribute float aBaja;
 uniform vec3 uDerecha;
 uniform vec3 uArriba;
 uniform vec3 uOjo;
@@ -330,12 +336,30 @@ void main() {
     // —la vista cenital no deja una mancha de copa en el suelo— y el que el
     // borde solo roza queda achatado pero reconocible.
     vec3 tam = vec3(aTam.x * vida * (1.0 - ap * ap), aTam.y * vida * uAchatado * (1.0 - ap), aTam.z);
+    vec2 q = position.xy + 0.5;
+    float ancho = 2.0 * ANCHO * tam.x;
+    float col = mod(aCelda, uCeldas.x);
+    float fila0 = floor(aCelda / uCeldas.x) * uFilasBloque;
+    vUvCen = vec2((col + q.x) / uCeldas.x, (fila0 + AZIMUTS + q.y) / uCeldas.y);
+    vColor = aColor;
+    if (aBaja > 1.5) {
+        // Acostado: la copa vista desde arriba, girada con su giro (si no,
+        // todas iguales), medio metro sobre el suelo como la sombra.
+        float c = cos(aTam.z);
+        float s = sin(aTam.z);
+        vec2 xy = position.xy * ancho;
+        vec3 pSuelo = aCentro + vec3(c * xy.x - s * xy.y, 0.5, s * xy.x + c * xy.y);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pSuelo, 1.0);
+        vUvLat = vUvCen;
+        vUvLat2 = vUvCen;
+        vGiroMezcla = 0.0;
+        vCenital = 1.0;
+        return;
+    }
     vec3 medio = aCentro + vec3(0.0, tam.y * 0.5, 0.0);
     // Qué tan desde arriba lo ve la cámara: seno de la elevación. La foto
     // lateral es de 30° (0.5); a partir de ~50° se va pasando a la cenital.
     float cenital = smoothstep(0.75, 0.97, normalize(uOjo - medio).y);
-    vec2 q = position.xy + 0.5;
-    float ancho = 2.0 * ANCHO * tam.x;
     // Lateral: pivote en el pie, la foto va de su base a su techo a lo largo
     // del "arriba" de pantalla (con el alto y el radio de ESTE árbol).
     float vLat = mix(BASE * COS_E * tam.y - ANCHO * SEN_E * tam.x,
@@ -354,14 +378,11 @@ void main() {
     float f = mod(atan(d.x, d.z) / 6.2831853 * AZIMUTS + AZIMUTS, AZIMUTS);
     float k0 = floor(f);
     float k1 = mod(k0 + 1.0, AZIMUTS);
-    vGiroMezcla = smoothstep(0.3, 0.7, f - k0);
-    float col = mod(aCelda, uCeldas.x);
-    float fila0 = floor(aCelda / uCeldas.x) * uFilasBloque;
+    // Medio: la foto más cercana sin mezclar (una lectura del atlas, no dos).
+    vGiroMezcla = aBaja > 0.5 ? step(0.5, f - k0) : smoothstep(0.3, 0.7, f - k0);
     vUvLat = vec2((col + q.x) / uCeldas.x, (fila0 + k0 + q.y) / uCeldas.y);
     vUvLat2 = vec2((col + q.x) / uCeldas.x, (fila0 + k1 + q.y) / uCeldas.y);
-    vUvCen = vec2((col + q.x) / uCeldas.x, (fila0 + AZIMUTS + q.y) / uCeldas.y);
     vCenital = cenital;
-    vColor = aColor;
 }`;
 
 const FRAGMENT = /* glsl */ `
@@ -383,8 +404,17 @@ float nivelMip(vec2 uv) {
     return max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
 }
 void main() {
-    vec4 lat = mix(texture2D(uAtlas, vUvLat), texture2D(uAtlas, vUvLat2), vGiroMezcla);
-    vec4 t = mix(lat, texture2D(uAtlas, vUvCen), vCenital);
+    // Solo las fotos que de verdad se mezclan: el medio y el acostado leen
+    // una. Los valores son constantes en cada rectángulo, así que la rama es
+    // la misma para todo el cuadro de píxeles (las derivadas siguen bien).
+    vec4 t;
+    if (vCenital > 0.999) t = texture2D(uAtlas, vUvCen);
+    else {
+        vec4 lat = vGiroMezcla < 0.001 ? texture2D(uAtlas, vUvLat)
+            : vGiroMezcla > 0.999 ? texture2D(uAtlas, vUvLat2)
+            : mix(texture2D(uAtlas, vUvLat), texture2D(uAtlas, vUvLat2), vGiroMezcla);
+        t = vCenital < 0.001 ? lat : mix(lat, texture2D(uAtlas, vUvCen), vCenital);
+    }
     float alfa = t.a * (1.0 + nivelMip(vCenital < 0.5 ? vUvLat : vUvCen) * 0.5);
     if (alfa < 0.5) discard;
     gl_FragColor = vec4(t.rgb * vColor, 1.0);
@@ -434,6 +464,7 @@ export function geometriaImpostor(reserva) {
     g.setAttribute('aVida', instanciado(2));
     g.setAttribute('aCelda', instanciado(1));
     g.setAttribute('aColor', instanciado(3));
+    g.setAttribute('aBaja', instanciado(1));
     g.instanceCount = 0;
     return g;
 }

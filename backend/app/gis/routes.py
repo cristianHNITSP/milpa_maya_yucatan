@@ -1988,6 +1988,14 @@ def _dar_de_baja_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
     if parcela.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
         raise ErrorFila("Sin permisos para eliminar esta parcela", 403)
 
+    if es_invitado():
+        # Un invitado no tiene papelera (ni pantalla para verla): lo que
+        # borra se borra del todo, con su cálculo: en la papelera quedaría
+        # sin forma de recuperarla ni de purgarla.
+        parcela.deleted_at = datetime.now(timezone.utc)
+        return _purgar_parcela(parcela_id, actor_id=actor_id,
+                               actor_nivel=actor_nivel, con_proyecto=True)
+
     parcela.deleted_at = datetime.now(timezone.utc)
     log_accion(
         accion="PARCELA_BAJA", tabla_afectada="parcelas.parcela",

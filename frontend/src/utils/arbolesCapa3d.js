@@ -126,6 +126,10 @@ const RESERVA_SOMBRA = Math.ceil(TOPE_ARBOLES * 1.25);
 // 10 666 de 10 800 árboles iban en M/L con 40-92 triángulos cada uno.
 const NIVELES_GEOMETRIA = ['D', 'C'];
 const esImpostor = (nivel) => !NIVELES_GEOMETRIA.includes(nivel);
+// Detalle del impostor por banda (`aBaja`, ver arbolesImpostores.js). Pedido:
+// "los últimos pegados al suelo, los medios gráficos bajos". Un árbol de
+// geometría que no cupo y cae a impostor va completo.
+const BAJA_POR_NIVEL = { M: 1, L: 2, P: 2 };
 // Variantes de la foto: las del modelo de detalle, que es el que se fotografía.
 const VARIANTES_ATLAS = VARIANTES_POR_NIVEL.D;
 const RESERVA_IMPOSTOR = Math.ceil(TOPE_ARBOLES * 1.25);
@@ -1372,6 +1376,7 @@ export class CapaArboles3D {
         const aCelda = this._impostorGeo.attributes.aCelda.array;
         const aColor = this._impostorGeo.attributes.aColor.array;
         const aVidaImp = this._impostorGeo.attributes.aVida.array;
+        const aBaja = this._impostorGeo.attributes.aBaja.array;
         const vidaSombra = this._sombra.geometry.attributes.aVida.array;
         const porNivel = { D: 0, C: 0, M: 0, L: 0, P: 0 };
         let desbordes = 0;
@@ -1476,8 +1481,10 @@ export class CapaArboles3D {
                 }
             }
 
-            // Sombra, solo en las bandas donde el árbol tiene volumen visible.
-            if (nivel !== 'L' && nivel !== 'P') {
+            // Sombra, solo en las bandas con volumen de verdad (detalle y
+            // cerca). El medio va con gráficos bajos y sin ella; el lejano
+            // está acostado en el suelo.
+            if (nivel === 'D' || nivel === 'C') {
                 // Lo herbáceo (zacate, sibal, henequén) proyecta una sombra de
                 // mata, no de copa: pegada al pie y más chica.
                 const herbacea = perfil.forma === 'zacate' || perfil.forma === 'mata' || perfil.forma === 'agave';
@@ -1544,6 +1551,7 @@ export class CapaArboles3D {
                     Math.min(VARIANTES_ATLAS - 1, Math.floor(forma * VARIANTES_ATLAS)), VARIANTES_ATLAS);
                 aColor[o3] = tr; aColor[o3 + 1] = tg; aColor[o3 + 2] = tb;
                 aVidaImp[nImpostor * 2] = vidaInicio; aVidaImp[nImpostor * 2 + 1] = vidaModo;
+                aBaja[nImpostor] = BAJA_POR_NIVEL[nivel] ?? 0;
                 nImpostor++;
                 porNivel[nivel]++;
                 continue;
@@ -1598,7 +1606,7 @@ export class CapaArboles3D {
         subir(this._sombra.instanceMatrix, nSombra);
         subir(this._sombra.geometry.attributes.aVida, nSombra);
         this._impostorGeo.instanceCount = nImpostor;
-        for (const nombre of ['aCentro', 'aTam', 'aCelda', 'aColor', 'aVida']) subir(this._impostorGeo.attributes[nombre], nImpostor);
+        for (const nombre of ['aCentro', 'aTam', 'aCelda', 'aColor', 'aVida', 'aBaja']) subir(this._impostorGeo.attributes[nombre], nImpostor);
 
         // Traza (perfLog). Al resumen va lo que de verdad se necesita leer
         // seguido: cuántas reconstrucciones hubo y cuántas de ellas NO

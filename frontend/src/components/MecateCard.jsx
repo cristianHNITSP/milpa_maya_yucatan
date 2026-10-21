@@ -327,6 +327,24 @@ const MecateCard = ({
     const eliminar = async () => {
         const idNumerico = Number(String(parcela.id).split('-').pop());
         const hayCalculo = Boolean(parcela.propuesta?.proyectoId);
+        // El invitado no tiene papelera: se borra del todo, con su cálculo.
+        if (esInvitado) {
+            const { ok } = await preguntarPorElPar(presentAlert, {
+                header: '¿Eliminar esta parcela?',
+                message: `«${parcela.nombre}»${hayCalculo ? ' y su cálculo' : ''} se borrarán para siempre. No se puede deshacer.`,
+                hayPar: false,
+                solo: 'Eliminar',
+            });
+            if (!ok) return;
+            try {
+                await borrarParcelaTrazada(idNumerico, { conProyecto: true });
+                avisoOk(`«${parcela.nombre}» eliminada.`);
+                await recargarParcelasTrazadas();
+            } catch (e) {
+                avisoError(e, 'No se pudo eliminar la parcela.');
+            }
+            return;
+        }
         const { ok, conPar } = await preguntarPorElPar(presentAlert, {
             header: '¿Mandar a la papelera?',
             message: `«${parcela.nombre}» dejará de aparecer en tus parcelas. `
