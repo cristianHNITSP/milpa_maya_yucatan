@@ -520,7 +520,13 @@ const MiParcelaPage = () => {
         // que ofrecer y el diálogo se queda con un solo botón.
         const marcadas = todas.filter((p) => selActivas.seleccion.has(p.id));
         const conCalculo = marcadas.filter((p) => p.propuesta?.proyectoId).length;
-        const { ok, conPar } = await preguntarPorElPar(presentAlert, {
+        const { ok, conPar } = await preguntarPorElPar(presentAlert, esInvitado ? {
+            // Sin papelera: se borran del todo, con sus cálculos.
+            header: `Eliminar ${n} parcela${n === 1 ? '' : 's'}`,
+            message: 'Se borrarán para siempre, con sus cálculos. No se puede deshacer.',
+            hayPar: false,
+            solo: 'Eliminar',
+        } : {
             header: `Eliminar ${n} parcela${n === 1 ? '' : 's'}`,
             message: 'Pasarán a «Parcelas eliminadas». Se pueden restaurar después.',
             nota: `${conCalculo} tiene${conCalculo === 1 ? '' : 'n'} cálculo guardado.`,
@@ -530,7 +536,7 @@ const MiParcelaPage = () => {
         });
         if (!ok) return;
         const idsNumericos = [...selActivas.seleccion].map((id) => Number(id.split('-')[1]));
-        const resultado = await borrarParcelasTrazadas(idsNumericos, { conProyecto: conPar });
+        const resultado = await borrarParcelasTrazadas(idsNumericos, { conProyecto: conPar || esInvitado });
         salirDeSeleccion();
         avisarResultadoMasivo(
             resultado,
@@ -580,17 +586,15 @@ const MiParcelaPage = () => {
             // Las herramientas son las de ESTA pantalla, y las que ya existían
             // sueltas por encima de la lista: se juntan con el buscador, que
             // es donde se busca y se filtra.
-            // Sin herramientas para el invitado: con UNA parcela no hay nada
-            // que buscar, ni varias que seleccionar, ni papelera que mirar.
-            // No es un muro, es que esas acciones no aplican todavía.
-            herramientas={esInvitado ? [] : [
-                {
+            herramientas={[
+                // El invitado no tiene papelera: solo selecciona y borra.
+                ...(esInvitado ? [] : [{
                     texto: verEliminadas ? 'Ver activas' : 'Eliminadas',
                     icono: verEliminadas ? eyeOutline : eyeOffOutline,
                     activo: verEliminadas,
                     ayuda: 'Parcelas que diste de baja',
                     onClick: () => setVerEliminadas((v) => !v),
-                },
+                }]),
                 {
                     texto: 'Seleccionar',
                     icono: checkmarkDoneOutline,
@@ -643,6 +647,7 @@ const MiParcelaPage = () => {
                         {modoSeleccion ? 'Cancelar' : 'Seleccionar'}
                     </Boton>
                 )}
+                {!esInvitado && (
                 <Boton
                     variante="claro"
                     tam="sm"
@@ -651,6 +656,7 @@ const MiParcelaPage = () => {
                 >
                     {verEliminadas ? 'Ver mis parcelas' : 'Parcelas eliminadas'}
                 </Boton>
+                )}
             </div>
 
             {verEliminadas ? (
