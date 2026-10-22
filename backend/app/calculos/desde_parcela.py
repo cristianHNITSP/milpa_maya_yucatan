@@ -192,13 +192,32 @@ def separacion_con_origen(parcela, eje: str = EJE_CINTAS) -> tuple[float | None,
         # que con el peor escenario no cambia el agua); el cultivo pone el
         # techo (no más separadas que sus hileras).
         from app.data.riego import separacion_por_tierra
-        textura = getattr(parcela, "textura_suelo", None)
+        textura, _ = _textura_de(parcela)
         por_tierra = separacion_por_tierra(textura.ancho_mojado_m if textura else None)
         sugerida = _separacion_sugerida(parcela)
         candidatas = [float(x) for x in (por_tierra, sugerida) if x]
         if candidatas:
             return min(candidatas), "estimada"
     return None, "sin_dato"
+
+
+def _textura_de(parcela):
+    """`(textura, origen)`: la efectiva (elegida o del mapa de suelos) si la
+    parcela la sabe dar; si no (un objeto suelto), solo la elegida."""
+    if hasattr(parcela, "textura_efectiva"):
+        return parcela.textura_efectiva()
+    t = getattr(parcela, "textura_suelo", None)
+    return t, ("elegida" if t else None)
+
+
+def _suelo_para_anexo(parcela):
+    """El suelo con su nombre maya y su unidad internacional, y de dónde salió:
+    elegido por quien trazó, o estimado por el mapa de suelos."""
+    textura, origen = _textura_de(parcela)
+    if not textura or not textura.nombre_maya:
+        return None
+    texto = f"{textura.nombre}, en maya {textura.nombre_maya} ({textura.equivalencia_wrb})"
+    return texto + (", estimado del mapa de suelos" if origen == "mapa" else "")
 
 
 def _fraccion_mojada_con_origen(parcela) -> tuple[float | None, str]:
@@ -208,7 +227,7 @@ def _fraccion_mojada_con_origen(parcela) -> tuple[float | None, str]:
     ancho = parcela.ancho_mojado_m
     origen_ancho = "medida"
     if not ancho:
-        textura = getattr(parcela, "textura_suelo", None)
+        textura, _ = _textura_de(parcela)
         ancho = textura.ancho_mojado_m if textura else None
         origen_ancho = "estimada"
 
@@ -617,12 +636,7 @@ def contexto(parcela: Parcela) -> dict:
             # El suelo con su nombre maya y su unidad internacional, para
             # que el anexo pueda decir de dónde sale la clasificación
             # (Palma-López y Bautista 2019, con mapa de todo el estado).
-            "suelo": (
-                f"{parcela.textura_suelo.nombre}, en maya "
-                f"{parcela.textura_suelo.nombre_maya} "
-                f"({parcela.textura_suelo.equivalencia_wrb})"
-                if getattr(parcela, "textura_suelo", None)
-                and parcela.textura_suelo.nombre_maya else None),
+            "suelo": _suelo_para_anexo(parcela),
             "conduccion": origen_longitud_tuberia or "valores por omisión",
         },
     }
@@ -772,12 +786,7 @@ def contexto_de_zona(parcela: Parcela, zona, reparto_zona: list) -> dict:
             "zona_numero": zona.numero,
             "cultivo_dominante": dominante_clave,
             "criterio_riego": parcela.criterio_riego,
-            "suelo": (
-                f"{parcela.textura_suelo.nombre}, en maya "
-                f"{parcela.textura_suelo.nombre_maya} "
-                f"({parcela.textura_suelo.equivalencia_wrb})"
-                if getattr(parcela, "textura_suelo", None)
-                and parcela.textura_suelo.nombre_maya else None),
+            "suelo": _suelo_para_anexo(parcela),
             "conduccion": origen_longitud_tuberia or "valores por omisión",
         },
     }

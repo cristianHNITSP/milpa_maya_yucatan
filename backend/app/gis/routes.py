@@ -882,11 +882,77 @@ def validar_suelo_parcela():
     if err:
         return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
     from shapely.geometry import shape
+    from app.gis.sitio import avisos_de_parcela, resumen_suelo
     from app.gis.suelo_urbano import conflicto_suelo, mensaje_suelo
-    sobre_ciudad = conflicto_suelo(shape(geojson_geom))
+    geom = shape(geojson_geom)
+    # Sugerencias del sitio (no impiden nada, no tocan el cálculo): viajan
+    # con la respuesta para que el trazado las enseñe sin otra consulta.
+    avisos = avisos_de_parcela(geom)
+    sobre_ciudad = conflicto_suelo(geom)
     if not sobre_ciudad:
-        return jsonify({"ok": True})
-    return jsonify({"ok": False, **mensaje_suelo(sobre_ciudad)})
+        return jsonify({"ok": True, "avisos": avisos, "suelo": resumen_suelo(geom)})
+    return jsonify({"ok": False, **mensaje_suelo(sobre_ciudad), "avisos": avisos})
+
+
+@gis_bp.get("/parcelas/<int:parcela_id>/sitio")
+@jwt_required()
+def sitio_de_parcela(parcela_id: int):
+    """
+    Lo que el sitio dice de esta parcela (gis/sitio.py): suelo estimado
+    (arcilla, arena, pH y la tierra del catálogo que más se le parece),
+    sugerencias del terreno y, si ya tiene pozo, las de su punto. SUGERENCIAS
+    aproximadas: no entran al cálculo, salvo la tierra automática.
+    ---
+    get:
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: "`{suelo, avisos, avisos_pozo}`"
+        '403':
+          description: No es tu parcela
+    """
+    parcela, error = _duena_o_403(parcela_id)
+    if error:
+        return error
+    from geoalchemy2.shape import to_shape
+    from app.gis.sitio import avisos_de_parcela, avisos_de_pozo, resumen_suelo
+    geom = to_shape(parcela.geom)
+    punto = to_shape(parcela.punto_equipo) if parcela.punto_equipo is not None else None
+    return jsonify({
+        "suelo": resumen_suelo(geom),
+        "avisos": avisos_de_parcela(geom),
+        "avisos_pozo": avisos_de_pozo(punto.x, punto.y) if punto else [],
+    })
+
+
+@gis_bp.post("/pozo/avisos-sitio")
+@jwt_required()
+def avisos_sitio_pozo():
+    """
+    Sugerencias del sitio para donde irá el pozo (gis/sitio.py).
+    ---
+    post:
+      summary: Qué dice el sitio de un punto para el pozo
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: "`{avisos: [{clave, prioridad, titulo, texto}]}`"
+        '400':
+          description: Punto inválido
+    """
+    data = request.get_json(silent=True) or {}
+    try:
+        lon, lat = float(data["lng"]), float(data["lat"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "Falta el punto (lng, lat)"}), 400
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        return jsonify({"error": "Punto fuera de rango"}), 400
+    from app.gis.sitio import avisos_de_pozo
+    return jsonify({"avisos": avisos_de_pozo(lon, lat)})
 
 
 def _fijar_temporada(parcela, crudo):
@@ -1071,6 +1137,9 @@ def crear_parcela():
     orientacion, error = _orientacion_o_none(data.get("orientacion_equipo_grados"))
     if error is not None:
         return error
+    pozo_existente, error = _pozo_existente_o_none(data.get("pozo_existente"))
+    if error is not None:
+        return error
 
     # Qué tan lejos está el pozo, si en "Marca tu pozo" no se marcó y se
     # eligió una distancia en su lugar. Mismo rango que el PATCH.
@@ -1100,6 +1169,7 @@ def crear_parcela():
         municipio_id=municipio_id,
         punto_equipo=punto_equipo_wkt,
         orientacion_equipo_grados=orientacion,
+        pozo_existente=pozo_existente,
         longitud_tuberia_m=longitud_tuberia,
         # Nace 'borrador': existe el terreno, pero nadie ha corrido aún el
         # cálculo del sistema de riego (ver ProyectoDimensionamiento).
@@ -1229,6 +1299,14 @@ def _orientacion_o_none(crudo):
                      "sentido horario)",
         }), 400)
     return grados, None
+
+
+def _pozo_existente_o_none(crudo):
+    """`true`/`false`/`null` -> `(valor, None)`, o `(None, (respuesta, 400))`.
+    Booleano estricto: un "false" en texto sería verdadero."""
+    if crudo is None or isinstance(crudo, bool):
+        return crudo, None
+    return None, (jsonify({"error": "pozo_existente tiene que ser true, false o null"}), 400)
 
 
 def _numero_o_none(crudo, minimo, maximo):
@@ -1595,6 +1673,11 @@ def actualizar_parcela(parcela_id: int):
         if error is not None:
             return error
         parcela.orientacion_equipo_grados = rumbo
+    if "pozo_existente" in data:
+        existente, error = _pozo_existente_o_none(data["pozo_existente"])
+        if error is not None:
+            return error
+        parcela.pozo_existente = existente
 
     # "Usar esta" / "Volver" en la tarjeta de aspersión a más presión de la
     # zona 1. Booleano estricto: un "false" en texto sería verdadero.
@@ -1835,6 +1918,11 @@ def actualizar_zona(parcela_id: int, numero: int):
         if error_or:
             return error_or
         zona.orientacion_equipo_grados = orientacion
+    if "pozo_existente" in data:
+        existente, error_pe = _pozo_existente_o_none(data["pozo_existente"])
+        if error_pe:
+            return error_pe
+        zona.pozo_existente = existente
     if "aspersion_alta" in data:
         if not isinstance(data["aspersion_alta"], bool):
             return jsonify({"error": "aspersion_alta tiene que ser true o false"}), 400
@@ -3148,6 +3236,59 @@ def raster_freatico():
         return safe_500("GIS endpoint")
 
     return jsonify(geojson), 200
+
+
+@gis_bp.get("/suelo/mapa")
+def suelo_mapa():
+    """
+    Arcilla y arena estimadas (~500 m) en bytes crudos, para pintar el suelo en
+    el mapa (gis/suelo.py::mapa_binario). Dato público, como las demás capas.
+    ---
+    get:
+      tags: [GIS - Raster]
+      responses:
+        '200':
+          description: "`<4d2H` + arcilla + arena (application/octet-stream)"
+        '404':
+          description: Sin el archivo de suelo
+    """
+    from flask import Response
+    from app.gis.suelo import mapa_binario
+    cuerpo = mapa_binario()
+    if cuerpo is None:
+        return jsonify({"error": "Sin datos de suelo"}), 404
+    # Con ETag y SIN caducidad fija: un max-age de un día dejaba al navegador con
+    # la versión de antes (sin la máscara de ciudad) hasta mañana. Así revalida en
+    # cada visita y, si no cambió, contesta 304 sin bajar el ~1 MB.
+    respuesta = Response(cuerpo, mimetype="application/octet-stream",
+                         headers={"Cache-Control": "public, no-cache"})
+    respuesta.add_etag()
+    return respuesta.make_conditional(request)
+
+
+@gis_bp.get("/raster/<any(arcilla,arena,ph,pendiente):capa>")
+@cache.cached(timeout=3600, query_string=True)
+def raster_suelo_view(capa):
+    """
+    Grilla de suelo (arcilla, arena, pH) o pendiente, estimada
+    ---
+    get:
+      summary: Raster de suelo o pendiente (~250 m, aproximado)
+      tags: [GIS - Raster]
+      parameters:
+        - in: query
+          name: res
+          schema: {type: number, default: 0.1}
+      responses:
+        '200':
+          description: GeoJSON con celdas y la grilla completa en metadata.grid
+    """
+    from app.gis.raster import raster_suelo
+    res = max(0.02, min(float(request.args.get("res", 0.1)), 0.5))
+    try:
+        return jsonify(raster_suelo(capa, res)), 200
+    except Exception:
+        return safe_500("GIS endpoint")
 
 
 @gis_bp.get("/raster/precipitacion")

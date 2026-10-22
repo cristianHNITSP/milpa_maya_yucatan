@@ -158,6 +158,12 @@ export const CREDITOS = [
                 url: 'https://www.chc.ucsb.edu/data/chirps',
             },
             {
+                // backend/scripts/suelo_openlandmap.py → 31_suelo.npz.
+                nombre: 'OpenLandMap (suelo y relieve)',
+                detalle: 'Arcilla, arena, acidez y pendiente estimadas a unos 250 m: aproximadas, orientan',
+                url: 'https://openlandmap.org/',
+            },
+            {
                 nombre: 'CONAGUA',
                 detalle: 'Nivel freático, interpolado de mediciones de pozos cercanos',
                 url: 'https://www.gob.mx/conagua',

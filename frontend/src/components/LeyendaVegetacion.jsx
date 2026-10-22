@@ -7,6 +7,8 @@ import { removeOutline } from 'ionicons/icons';
 import { obtenerEstiloDosel, onCambioEstiloDosel } from '../utils/doselEstilo';
 import { CATEGORIAS_DOSEL, colorDoselCss } from '../utils/dosel';
 import { CLASES_USO_SUELO } from '../utils/usoSuelo';
+import { PALETA_NATURAL, ETIQUETAS_SUELO, paletaSueloIndustrial } from '../utils/sueloColores';
+import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import { LEYENDA_VEGETACION, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import './LeyendaVegetacion.css';
 
@@ -34,7 +36,29 @@ const CLASES_PINTADAS = Object.values(CLASES_USO_SUELO)
     .filter((c) => c.color)
     .map((c) => ({ nombre: c.nombre, css: `rgb(${c.color.join(',')})` }));
 
-const LeyendaVegetacion = () => {
+// `conVegetacion`: las bandas de altura y las clases de suelo (si está encendida
+// la vegetación). `conSuelo`: el suelo pintado en el mapa (arcilla y arena,
+// utils/sueloFisico.js), que va debajo de la vegetación y por eso aquí va
+// DEBAJO de sus filas, separado por una regla. Una sola tarjeta para las dos:
+// responden a la misma pregunta («¿qué es esa mancha?») y no se apilan tres.
+const LeyendaVegetacion = ({ conVegetacion = true, conSuelo = false }) => {
+    // Con el mapa «Industrial» el suelo usa la paleta del tema.
+    const [paletaSuelo, setPaletaSuelo] = useState(PALETA_NATURAL);
+    useEffect(() => {
+        const leer = () => setPaletaSuelo(estiloVisual() === 'endfield' ? paletaSueloIndustrial() : PALETA_NATURAL);
+        const vigia = new MutationObserver(() => setTimeout(leer, 0));
+        vigia.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        const baja = onCambioEstiloVisual(() => setTimeout(leer, 0));
+        leer();
+        return () => { vigia.disconnect(); baja?.(); };
+    }, []);
+    // Las muestras del suelo son TEXTURAS, como en el mapa: rayas y puntos.
+    const [marcaArcilla, marcaArena] = paletaSuelo.map((c) => `rgb(${c.join(',')})`);
+    const fondoSuelo = [
+        { backgroundImage: `repeating-linear-gradient(45deg, ${marcaArcilla} 0 2px, transparent 2px 6px)` },
+        { backgroundImage: `radial-gradient(${marcaArena} 1.4px, transparent 1.6px)`, backgroundSize: '5px 5px' },
+    ];
+
     const [estilo, setEstilo] = useState(obtenerEstiloDosel);
     useEffect(() => onCambioEstiloDosel(setEstilo), []);
 
@@ -94,20 +118,24 @@ const LeyendaVegetacion = () => {
                     al desplegarla, esos mismos colores aparecen con su
                     etiqueta. */}
                 <span className="leyenda-veg__pila" aria-hidden="true">
-                    {CATEGORIAS_DOSEL.map((c) => (
-                        <span
-                            key={c.label}
-                            className="leyenda-veg__pila-color"
-                            style={{ background: colorDoselCss(estilo, c.alturaEjemplo) }}
-                        />
-                    ))}
+                    {conVegetacion
+                        ? CATEGORIAS_DOSEL.map((c) => (
+                            <span
+                                key={c.label}
+                                className="leyenda-veg__pila-color"
+                                style={{ background: colorDoselCss(estilo, c.alturaEjemplo) }}
+                            />
+                        ))
+                        : fondoSuelo.map((css, k) => (
+                            <span key={k} className="leyenda-veg__pila-color leyenda-veg__muestra--suelo" style={css} />
+                        ))}
                 </span>
             </motion.button>
         );
     }
 
     return (
-        <motion.div ref={refTarjeta} data-tarjeta-hud layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-veg" role="note" aria-label="Referencia de color de vegetación"
+        <motion.div ref={refTarjeta} data-tarjeta-hud layout="position" transition={{ layout: { type: 'spring', stiffness: 520, damping: 26 } }} className="leyenda-veg" role="note" aria-label={conVegetacion ? 'Referencia de color de vegetación' : 'Referencia de color del suelo'}
                     style={gesto.style} onPanStart={gesto.onPanStart} onPan={gesto.onPan} onPanEnd={gesto.onPanEnd}>
             {/* El botón va superpuesto en la esquina y NO en una cabecera
                 propia: añadir un título solo para colgar de él el botón haría
@@ -123,7 +151,7 @@ const LeyendaVegetacion = () => {
                 <IonIcon icon={removeOutline} aria-hidden="true" />
             </button>
 
-            {CATEGORIAS_DOSEL.map((c) => (
+            {conVegetacion && CATEGORIAS_DOSEL.map((c) => (
                 <div key={c.label} className="leyenda-veg__fila">
                     <span
                         className="leyenda-veg__muestra"
@@ -139,8 +167,8 @@ const LeyendaVegetacion = () => {
                 enciende con el mismo interruptor que la vegetación. Separado
                 por una regla para que no parezca que son más bandas de altura
                 — estas no son alturas, son clases. */}
-            <div className="leyenda-veg__separador" role="presentation" />
-            {CLASES_PINTADAS.map((c) => (
+            {conVegetacion && <div className="leyenda-veg__separador" role="presentation" />}
+            {conVegetacion && CLASES_PINTADAS.map((c) => (
                 <div key={c.nombre} className="leyenda-veg__fila">
                     <span
                         className="leyenda-veg__muestra"
@@ -150,6 +178,18 @@ const LeyendaVegetacion = () => {
                     <span className="leyenda-veg__texto">{c.nombre}</span>
                 </div>
             ))}
+            {/* El suelo, aproximado: rayas (arcilla) y puntos (arena). */}
+            {conSuelo && (
+                <>
+                    {conVegetacion && <div className="leyenda-veg__separador" role="presentation" />}
+                    {ETIQUETAS_SUELO.map((nombre, i) => (
+                        <div key={nombre} className="leyenda-veg__fila">
+                            <span className="leyenda-veg__muestra leyenda-veg__muestra--suelo" style={fondoSuelo[i]} aria-hidden="true" />
+                            <span className="leyenda-veg__texto">{nombre}</span>
+                        </div>
+                    ))}
+                </>
+            )}
         </motion.div>
     );
 };

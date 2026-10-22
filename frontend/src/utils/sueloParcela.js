@@ -11,11 +11,13 @@
 import { apiFetch } from './apiCliente';
 
 /**
- * `{ texto, motivo, zonas }` si el anillo (`[[lng, lat], …]`, abierto) cae
- * sobre la ciudad; `null` si no. Si la consulta falla (sin red, sin sesión)
- * también `null`: la pantalla no puede decidir, y el guardado lo valida igual.
+ * `{ bloqueo, avisos }` del trazo (`[[lng, lat], …]`, abierto). `bloqueo` es
+ * `{ texto, motivo, zonas }` si cae sobre la ciudad o es mayormente agua, y
+ * `null` si no. `avisos` son las sugerencias del sitio (gis/sitio.py): no
+ * impiden nada. Si la consulta falla (sin red, sin sesión) todo vacío: la
+ * pantalla no puede decidir, y el guardado lo valida igual.
  */
-export async function sueloDelTrazo(anillo, { signal } = {}) {
+export async function sitioDelTrazo(anillo, { signal } = {}) {
     const cerrado = [...anillo, anillo[0]];
     try {
         const r = await apiFetch('/api/gis/parcelas/validar-suelo', {
@@ -23,8 +25,28 @@ export async function sueloDelTrazo(anillo, { signal } = {}) {
             body: JSON.stringify({ geometry: { type: 'Polygon', coordinates: [cerrado] } }),
             signal,
         });
-        return r?.ok === false ? { texto: r.texto, motivo: r.motivo, zonas: r.zonas } : null;
+        return {
+            bloqueo: r?.ok === false ? { texto: r.texto, motivo: r.motivo, zonas: r.zonas } : null,
+            avisos: r?.avisos ?? [],
+        };
     } catch {
-        return null;
+        return { bloqueo: null, avisos: [] };
+    }
+}
+
+/** Solo lo que impide trazar ahí (ver `sitioDelTrazo`), o `null`. */
+export async function sueloDelTrazo(anillo, opciones) {
+    return (await sitioDelTrazo(anillo, opciones)).bloqueo;
+}
+
+/** Sugerencias del sitio para donde irá el pozo (`[]` si falla la consulta). */
+export async function avisosDelPozo([lng, lat], { signal } = {}) {
+    try {
+        const r = await apiFetch('/api/gis/pozo/avisos-sitio', {
+            method: 'POST', body: JSON.stringify({ lng, lat }), signal,
+        });
+        return r?.avisos ?? [];
+    } catch {
+        return [];
     }
 }

@@ -129,5 +129,5 @@ def test_validar_suelo_en_vivo(app, client):
     r = client.post("/api/gis/parcelas/validar-suelo", headers=h, json={"geometry": mapping(DZIBILCHALTUN)})
     assert r.status_code == 200 and r.get_json()["ok"] is False and r.get_json()["motivo"] == "historico"
     r = client.post("/api/gis/parcelas/validar-suelo", headers=h, json={"geometry": mapping(CAMPO)})
-    assert r.status_code == 200 and r.get_json() == {"ok": True}
+    assert r.status_code == 200 and r.get_json()["ok"] is True
     assert client.post("/api/gis/parcelas/validar-suelo", headers=h, json={"geometry": "x"}).status_code == 400

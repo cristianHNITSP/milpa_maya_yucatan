@@ -8,6 +8,7 @@ import {
 import { avisoOk, avisoError } from '../utils/avisos';
 import { actualizarParcelaTrazada } from '../utils/parcelasGuardadas';
 import { texturasSuelo } from '../utils/texturasSuelo';
+import { useSitioParcela } from '../utils/sitioParcela';
 import { separacionesPreset } from '../utils/separacionesPreset';
 import { cultivoPorId } from '../utils/cultivos';
 import AjusteAsentado from './AjusteAsentado';
@@ -116,6 +117,13 @@ const RiegoMedidoPanel = forwardRef(({
     const idSincronizadoRef = useRef(null);
 
     useEffect(() => { texturasSuelo().then(setTexturas).catch(() => setTexturas([])); }, []);
+    // Lo que el mapa de suelos estima bajo esta parcela (aproximado, ~250 m):
+    // se ofrece como sugerencia, nunca se aplica solo.
+    const estimado = useSitioParcela(parcela).suelo;
+    const texturaEstimada = estimado?.textura ? texturas.find((t) => t.clave === estimado.textura) : null;
+    // «Automático» = no elegir: se usa la tierra que estima el mapa de suelos.
+    // Sin dato del mapa, no hay automático y no elegir sigue siendo «sin elegir».
+    const AUTO = 'auto';
     // Este panel pregunta por la separación ENTRE CINTAS. El otro eje —de
     // gotero a gotero— se pide en el paso 3 del alta, y pedir la lista sin
     // filtrar mezclaría aquí valores diez veces más chicos.
@@ -186,7 +194,9 @@ const RiegoMedidoPanel = forwardRef(({
     const dominante = cultivoPorId(parcela?.reparto?.[0]?.cultivo_id
         ?? parcela?.cultivo_id);
     const sepSugerida = dominante?.separacion_cintas_sugerida_m ?? null;
-    const anchoSugerido = texturas.find((t) => t.id === textura)?.ancho_mojado_m ?? null;
+    // La tierra con la que se calcula: la elegida o, en automático, la del mapa.
+    const texturaActivaId = textura ?? texturaEstimada?.id ?? null;
+    const anchoSugerido = texturas.find((t) => t.id === texturaActivaId)?.ancho_mojado_m ?? null;
     // Sin cultivo que sugiera una separación, el preset elegido es lo que
     // hay — mismo respaldo que ya usa `textura` para el ancho mojado.
     const sepPresetM = separacionesDisponibles.find((s) => s.id === separacionPreset)?.separacion_m ?? null;
@@ -194,7 +204,7 @@ const RiegoMedidoPanel = forwardRef(({
     // elegido manda; si no, lo que pide la TIERRA (en arenosa, más juntas;
     // `separacion_cintas_m` de la textura), sin pasar de las hileras del
     // cultivo.
-    const sepTierra = texturas.find((t) => t.id === textura)?.separacion_cintas_m ?? null;
+    const sepTierra = texturas.find((t) => t.id === texturaActivaId)?.separacion_cintas_m ?? null;
     const porTierraYCultivo = [sepTierra, sepSugerida].filter((x) => x != null).map(Number);
     const sepEstimada = sepPresetM ?? (porTierraYCultivo.length ? Math.min(...porTierraYCultivo) : null);
     const laTierraManda = sepPresetM == null && sepTierra != null && (sepSugerida == null || Number(sepTierra) < Number(sepSugerida));
@@ -283,7 +293,9 @@ const RiegoMedidoPanel = forwardRef(({
     // Hacia arriba, en un efecto (avisar al padre durante el render dispara
     // el aviso de React por actualizar otro componente mientras este pinta).
     // Se manda el NOMBRE, no el id: quien lo enseña no tiene el catálogo.
-    const sueloElegido = texturas.find((x) => x.id === textura)?.nombre ?? null;
+    const sueloElegido = textura == null && texturaEstimada
+        ? `${texturaEstimada.nombre} (automático)`
+        : (texturas.find((x) => x.id === textura)?.nombre ?? null);
     useEffect(() => {
         onSeleccionSinGuardar?.({
             textura: hayCambio && !midiendo ? sueloElegido : null,
@@ -326,7 +338,9 @@ const RiegoMedidoPanel = forwardRef(({
             <h3>
                 Tu tierra es{' '}
                 <strong>
-                    {texturas.find((t) => t.id === textura)?.nombre ?? 'sin elegir'}
+                    {textura == null && texturaEstimada
+                        ? `${texturaEstimada.nombre} (automático)`
+                        : (texturas.find((t) => t.id === textura)?.nombre ?? 'sin elegir')}
                 </strong>
                 {/* Punto, no guion largo: §3.1. Son dos frases. */}
                 {fw != null && (
@@ -411,8 +425,8 @@ const RiegoMedidoPanel = forwardRef(({
                     ) : (
                         <GrupoRadio
                             key={`suelo-${texturas.length}-${parcela?.textura_suelo_id ?? 'sin'}`}
-                            value={textura}
-                            onIonChange={(e) => setTextura(e.detail.value)}
+                            value={textura ?? (texturaEstimada ? AUTO : null)}
+                            onIonChange={(e) => setTextura(e.detail.value === AUTO ? null : e.detail.value)}
                         >
                             {/* El texto va DENTRO de la `OpcionRadio`, no al
                                 lado: la fila ENTERA es el botón. Con la
@@ -421,6 +435,18 @@ const RiegoMedidoPanel = forwardRef(({
                                 presionar, debe presionar exactamente la
                                 casilla". Círculo a la izquierda, texto a su
                                 derecha. */}
+                            {texturaEstimada && (
+                                <Renglon>
+                                    <OpcionRadio value={AUTO}>
+                                        <Rotulo className="ion-text-wrap">
+                                            <h3>{`Automático: ${texturaEstimada.nombre}`}</h3>
+                                            <Nota>
+                                                {`Lo estima el mapa de suelos de tu zona (arcilla ${estimado.arcilla} %, arena ${estimado.arena} %). Es aproximado: si conoces tu tierra, elige la que se le parezca.`}
+                                            </Nota>
+                                        </Rotulo>
+                                    </OpcionRadio>
+                                </Renglon>
+                            )}
                             {texturas.map((t) => (
                                 <Renglon key={t.id}>
                                     <OpcionRadio value={t.id}>
@@ -497,7 +523,7 @@ const RiegoMedidoPanel = forwardRef(({
 
                     {/* Lo que se va a usar, dicho con todas sus letras: es una
                         estimación, y de dónde sale cada mitad. */}
-                    {textura != null && (
+                    {texturaActivaId != null && (
                         <Renglon lines="none">
                             <IonIcon slot="start" icon={checkmarkCircleOutline} color="success" />
                             <Rotulo className="ion-text-wrap">
@@ -595,7 +621,7 @@ const RiegoMedidoPanel = forwardRef(({
                     <Boton
                         slot="end" tam="sm" icono={saveOutline}
                         cargando={guardando}
-                        disabled={!midiendo && textura == null}
+                        disabled={!midiendo && textura == null && !texturaEstimada}
                         onClick={guardar}
                     >
                         Guardar

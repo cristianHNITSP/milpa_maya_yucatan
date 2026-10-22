@@ -1,6 +1,7 @@
 """Maquetador del manual: la retícula del PDF de propuesta de SIMDES
 (Carta, 15 mm a los lados, 29 arriba, 22 abajo; encabezado ligero con filete,
 folio y capítulo abajo) llevada a DOCX."""
+import io
 import re
 import uuid
 import zipfile
@@ -8,11 +9,11 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.section import WD_SECTION
-from docx.enum.table import WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
-from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT as VA
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from PIL import Image, ImageDraw, ImageFont
 from docx.shared import Mm, Pt, RGBColor
 
 AQUI = Path(__file__).parent
@@ -21,6 +22,9 @@ FUENTES = Path(__file__).resolve().parents[2] / "backend" / "app" / "reportes" /
 AZUL, TINTA, GRIS = "235C74", "121A1C", "6E7372"
 FILO, SUAVE, HUECO = "D2D4D0", "FAFBF6", "EEF3F5"
 ANCHO = Mm(185.9)
+CAPTURAS = AQUI / "capturas"
+# Alto del hueco de una captura, por tamaño.
+ALTO_HUECO = {"pantalla": Pt(330), "media": Pt(220), "recorte": Pt(130)}
 PRODUCTO = "SIMDES, manual de usuario"
 
 
@@ -79,11 +83,44 @@ def _fmt(run, fuente="Inter", size=None, color=None, bold=None):
         run.bold = bold
 
 
-def _interlineado(pf, exacto, antes=0, despues=0):
-    pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    pf.line_spacing = Pt(exacto)
+def _interlineado(pf, alto, antes=0, despues=0):
+    # MÍNIMO, nunca exacto: con interlineado exacto, Word y OnlyOffice
+    # recortan cualquier imagen pegada en el párrafo a la altura de la línea
+    # (reportado: "si pongo una imagen se bugea", y la única salida era
+    # dejarla flotante). Para el texto da lo mismo: Inter a 11 pt ya mide
+    # ~13.3 pt de línea.
+    pf.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+    pf.line_spacing = Pt(alto)
     pf.space_before = Pt(antes)
     pf.space_after = Pt(despues)
+
+
+def _hueco(que, ancho, alto):
+    """PNG del hueco de una captura: fondo claro, filo punteado y qué va ahí.
+    Es una IMAGEN (no una tabla) para poder reemplazarla en cualquier editor."""
+    k = 4  # px por pt
+    w, h = int(ancho / 12700 * k), int(alto / 12700 * k)
+    im = Image.new("RGB", (w, h), "#" + HUECO)
+    dib = ImageDraw.Draw(im)
+    for x in range(0, w, 28):
+        dib.line([(x, 1), (x + 14, 1)], fill="#9FB4BD", width=3)
+        dib.line([(x, h - 2), (x + 14, h - 2)], fill="#9FB4BD", width=3)
+    for y in range(0, h, 28):
+        dib.line([(1, y), (1, y + 14)], fill="#9FB4BD", width=3)
+        dib.line([(w - 2, y), (w - 2, y + 14)], fill="#9FB4BD", width=3)
+    texto = re.sub(r"^el ", "l ", que)  # "de el formulario" → "del formulario"
+    lineas = [(f"Anexa aquí imagen de{'' if texto != que else ' '}{texto}", 11, AZUL),
+              ("Selecciona este recuadro y usa «Reemplazar imagen»", 8, GRIS)]
+    fuentes = [ImageFont.truetype(str(FUENTES / "Inter-Regular.ttf"), t * k) for _, t, _ in lineas]
+    altos = [f.getbbox(t)[3] for (t, _, _), f in zip(lineas, fuentes)]
+    y = (h - sum(altos) - 10 * k) / 2
+    for (t, _, color), f, a in zip(lineas, fuentes, altos):
+        dib.text(((w - dib.textlength(t, font=f)) / 2, y), t, font=f, fill="#" + color)
+        y += a + 10 * k
+    buf = io.BytesIO()
+    im.save(buf, "PNG", optimize=True)
+    buf.seek(0)
+    return buf
 
 
 def _sin_tabs_de_plantilla(p):
@@ -155,6 +192,8 @@ class Manual:
         self._n_marca = 0
         self._cap = 0
         self._sec = 0
+        self._n_imagen = 0
+        self.huecos = 0  # capturas que faltan
         self._estilos()
         s = self.doc.sections[0]
         s.page_width, s.page_height = Mm(215.9), Mm(279.4)
@@ -198,8 +237,24 @@ class Manual:
                 c.attrib.pop(qn("w:themeColor"), None)
         estilo("Lista", despues=2.83)
         estilo("Nota", size=9, color=GRIS, linea=11.5, despues=6)
-        estilo("Indice 1", linea=14, antes=7, despues=1.5)
-        estilo("Indice 2", size=9, color=GRIS, linea=12, antes=1.5, despues=1.5)
+        # Los del índice con su nombre de Word ("toc 1", "toc 2"): así, al
+        # pedir «Actualizar tabla» en Word u OnlyOffice, las entradas nuevas
+        # salen con este mismo formato (filete abajo incluido).
+        for nombre, k in (("toc 1", dict(linea=14, antes=7, despues=1.5)),
+                          ("toc 2", dict(size=9, color=GRIS, linea=12, antes=1.5, despues=1.5))):
+            e = estilo(nombre, **k)
+            ppr = e.element.get_or_add_pPr()
+            ppr.append(parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="2" '
+                                 f'w:space="2" w:color="{FILO}"/></w:pBdr>'))
+            ppr.append(parse_xml(f'<w:tabs {nsdecls("w")}><w:tab w:val="right" '
+                                 f'w:pos="{int(ANCHO / 635) - (0 if nombre == "toc 1" else 283)}"/></w:tabs>'))
+            if nombre == "toc 2":
+                e.paragraph_format.left_indent = Mm(5)
+        # El título "Contenido": se ve como capítulo, pero NO es Heading 1
+        # (si lo fuera, el índice al actualizarse se listaría a sí mismo).
+        estilo("TOC Heading", size=18, bold=True, color=AZUL, linea=24, despues=29.8, junto=True)
+        e = estilo("Caption", size=9, color=AZUL, linea=12, antes=4, despues=0)
+        e.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     # ── Piezas de página ─────────────────────────────────────────────────
     def _encabezado_y_pie(self, seccion, etiqueta):
@@ -286,12 +341,29 @@ class Manual:
         folio va como campo PAGEREF con el valor medido ya puesto: Word lo
         refresca al imprimir, y abre mostrando el número correcto."""
         self._seccion_nueva("Contenido")
-        self.doc.add_paragraph("Contenido", style="Heading 1")
+        self.doc.add_paragraph("Contenido", style="TOC Heading")
+        # Un ÍNDICE de verdad (campo TOC dentro de su control de contenido),
+        # con las entradas ya escritas como resultado guardado: abre con los
+        # folios medidos, y «Actualizar tabla» lo rehace desde los títulos
+        # (añadir o renombrar uno ya no deja el índice viejo). Antes eran
+        # líneas sueltas que ningún editor reconocía como índice.
+        cuerpo = self.doc.element.body
+        sdt = parse_xml(f'<w:sdt {nsdecls("w")}><w:sdtPr><w:docPartObj>'
+                        '<w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/>'
+                        '</w:docPartObj></w:sdtPr><w:sdtContent/></w:sdt>')
+        contenido_sdt = sdt.find(qn("w:sdtContent"))
+        primera = None
         for nivel, texto, marca in entradas:
-            p = self.doc.add_paragraph(style=f"Indice {nivel}")
-            sangria = Mm(0 if nivel == 1 else 5)
-            p.paragraph_format.left_indent = sangria
-            p.paragraph_format.tab_stops.add_tab_stop(ANCHO - sangria, WD_TAB_ALIGNMENT.RIGHT)
+            p = self.doc.add_paragraph(style=f"toc {nivel}")
+            if primera is None:
+                primera = p
+                for tipo, instr in (("begin", None), (None, ' TOC \\o "1-2" \\h \\z \\u '), ("separate", None)):
+                    rr = OxmlElement("w:r")
+                    if tipo:
+                        fc = OxmlElement("w:fldChar"); fc.set(qn("w:fldCharType"), tipo); rr.append(fc)
+                    else:
+                        it = OxmlElement("w:instrText"); it.set(qn("xml:space"), "preserve"); it.text = instr; rr.append(it)
+                    p._p.append(rr)
             enlace = OxmlElement("w:hyperlink")
             enlace.set(qn("w:anchor"), marca)
             r = OxmlElement("w:r")
@@ -304,7 +376,12 @@ class Manual:
             p.add_run("\t")
             _campo(p, f"PAGEREF {marca} \\h", str(self.paginas.get(marca, 0)),
                    size=11 if nivel == 1 else 9, color=TINTA if nivel == 1 else GRIS)
-            _borde_inferior(p, FILO, 2, 2)
+            contenido_sdt.append(p._p)
+        if primera is not None:
+            fin = OxmlElement("w:r")
+            fc = OxmlElement("w:fldChar"); fc.set(qn("w:fldCharType"), "end"); fin.append(fc)
+            contenido_sdt[-1].append(fin)
+        cuerpo.insert(len(cuerpo) - 1, sdt)
 
     def contraportada(self, lineas):
         self._seccion_nueva(None)
@@ -367,44 +444,49 @@ class Manual:
     def pasos(self, items):
         self.lista(items, numerada=True)
 
-    def imagen(self, que, tam="pantalla"):
-        """Hueco para una captura. El aire de arriba (18.6 pt) es menor que el
-        de abajo (23.2 pt): la sombra de la captura come espacio visual."""
+    def imagen(self, que, tam="pantalla", captura=None, ancho_mm=None, pie=None):
+        """Una captura con su pie «Imagen N …» (campo SEQ, el mismo que pone
+        «Insertar leyenda» de Word/OnlyOffice: se renumera solo).
+
+        Si `capturas/<captura>` existe, va la captura real; si no, un HUECO que
+        también es una imagen, en línea, en su propio párrafo. Nada de tablas
+        ni de interlineado exacto: se selecciona y se usa «Reemplazar imagen»
+        (o se borra y se inserta otra en ese renglón) y la nueva queda en línea,
+        centrada y sin recortes. Reportado: "si pongo una imagen se bugea", con
+        el hueco de antes (una tabla de alto fijo) la única salida era dejarla
+        flotante. El aire de arriba es menor que el de abajo: la sombra de la
+        captura come espacio visual."""
         d = self.doc
         if d.paragraphs:
             d.paragraphs[-1].paragraph_format.keep_with_next = True
         arriba = d.add_paragraph()
         _interlineado(arriba.paragraph_format, 14.35, 0, 0)
         arriba.paragraph_format.keep_with_next = True
-        t = d.add_table(rows=1, cols=1)
-        t.alignment = WD_TABLE_ALIGNMENT.LEFT
-        fila = t.rows[0]
-        fila.height = Pt({"pantalla": 330, "media": 220, "recorte": 130}[tam])
-        fila.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
-        trpr = fila._tr.get_or_add_trPr()
-        trpr.append(OxmlElement("w:cantSplit"))
-        _anchos_fijos(t, [ANCHO])
-        celda = fila.cells[0]
-        celda.vertical_alignment = VA.CENTER
-        tcpr = celda._tc.get_or_add_tcPr()
-        som = OxmlElement("w:shd")
-        som.set(qn("w:val"), "clear")
-        som.set(qn("w:fill"), HUECO)
-        tcpr.append(som)
-        bordes = OxmlElement("w:tcBorders")
-        for lado in ("top", "left", "bottom", "right"):
-            b = OxmlElement(f"w:{lado}")
-            for k, v in (("w:val", "dashed"), ("w:sz", "8"), ("w:color", "9FB4BD")):
-                b.set(qn(k), v)
-            bordes.append(b)
-        tcpr.append(bordes)
-        p = celda.paragraphs[0]
+        p = d.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _interlineado(p.paragraph_format, 15, 0, 0)
-        texto = re.sub(r"^el ", "l ", que)  # "de el formulario" → "del formulario"
-        _fmt(p.add_run(f"Anexa aquí imagen de{'' if texto != que else ' '}{texto}"), size=11, color=AZUL)
+        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        p.paragraph_format.keep_with_next = True
+        alto = ALTO_HUECO[tam]
+        ruta = CAPTURAS / captura if captura else None
+        if ruta and ruta.exists():
+            w, h = Image.open(ruta).size
+            ancho = Mm(ancho_mm) if ancho_mm else min(ANCHO, int(alto * w / h))
+            p.add_run().add_picture(str(ruta), width=ancho)
+        else:
+            self.huecos += 1
+            p.add_run().add_picture(_hueco(que, ANCHO, alto), width=ANCHO, height=alto)
+        # Texto alternativo: dice qué captura va ahí aunque se reemplace.
+        p._p.findall(".//" + qn("wp:docPr"))[-1].set("descr", f"Captura de {que}")
+        self._n_imagen += 1
+        texto = pie or (que[0].upper() + que[1:] + ".")
+        texto = re.sub(r"^(El|La|Los|Las) ", lambda m: "", texto)
+        texto = texto[0].upper() + texto[1:]
+        leyenda = d.add_paragraph(style="Caption")
+        _fmt(leyenda.add_run("Imagen "), size=9, color=AZUL)
+        _campo(leyenda, "SEQ Imagen \\* ARABIC", str(self._n_imagen), size=9, color=AZUL)
+        _fmt(leyenda.add_run(" " + texto), size=9, color=AZUL)
         abajo = d.add_paragraph()
-        _interlineado(abajo.paragraph_format, 23.2, 0, 0)
+        _interlineado(abajo.paragraph_format, 18, 0, 0)
 
     def figura(self, ruta, ancho_mm=None, pie=None):
         """Una imagen REAL (gráfico, diagrama), a diferencia de `imagen()`

@@ -15,12 +15,51 @@ export const RAMPAS = {
     precipitacion: ['#cde2fb', '#86b6ef', '#3987e5', '#1c5cab', '#0d366b'], // azul — lluvia
     et0: ['#fde9c8', '#f8c67c', '#f0993c', '#d9701c', '#a84e0a'], // naranja — demanda hídrica
     nivel_freatico: ['#d3f3f0', '#8fe0da', '#3fc2b8', '#1f958c', '#0a6660'], // cian — acuífero
+    arcilla: ['#f3e3d3', '#e0b894', '#c98b5c', '#a1603a', '#6b3a1e'], // arcilla — tierra roja
+    arena: ['#fbf3d5', '#f3e0a0', '#e6c86a', '#c9a23a', '#8f6f14'], // arena — amarillo
+    ph: ['#f1e1f2', '#dfb4e3', '#c682cf', '#9c4fa8', '#6a2a74'], // violeta — acidez
+    pendiente: ['#efeee9', '#d3cfc2', '#aaa391', '#7b735f', '#4a4333'], // pardo — desnivel
     aptitud: ['#e2f3d0', '#b3e08a', '#7ac13f', '#4f9a1f', '#2e6b0a'], // verde — qué tan apto
 };
 
-/** Gradiente CSS con los mismos stops, para que la leyenda coincida exacto con el mapa. */
-export function gradienteCss(dimensionId) {
-    const stops = RAMPAS[dimensionId] || RAMPAS.aptitud;
+// ── Tema industrial ─────────────────────────────────────────────────────────
+// Con el mapa «Industrial» todas las capas de datos comparten UNA rampa de la
+// paleta del tema (theme/variables.css, `--ind-*`): gris tenue → ámbar de placa
+// → acento (amarillo en oscuro, rojo en claro, donde el acento y la placa son el
+// mismo naranja). La magnitud la dice la rampa; QUÉ variable es, la leyenda.
+// Se identifica con una clave de texto (`rampaIndustrial().join('_')`) que
+// viaja en la URL de las teselas: cambiar de claro a oscuro cambia la clave y
+// pide teselas nuevas.
+const token = (n, respaldo) =>
+    getComputedStyle(document.documentElement).getPropertyValue(n).trim() || respaldo;
+const hexComp = (h) => {
+    const x = h.replace('#', '');
+    const f = x.length === 3 ? x.split('').map((c) => c + c).join('') : x;
+    return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16));
+};
+const mezclar = (a, b, t) => {
+    const A = hexComp(a); const B = hexComp(b);
+    return `#${A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
+};
+
+/** Los 5 colores (`#rrggbb`) de la rampa industrial, con los tokens de ESTE momento. */
+export function rampaIndustrial() {
+    const tenue = token('--ind-texto-tenue', '#A7A9AD');
+    const placa = token('--ind-placa', '#D9821F');
+    const acento = token('--ind-acento', '#FFE600');
+    const alerta = token('--ind-alerta', '#FF4B2B');
+    const tope = acento.toLowerCase() === placa.toLowerCase() ? alerta : acento;
+    return [tenue, mezclar(tenue, placa, 0.5), placa, mezclar(placa, tope, 0.5), tope];
+}
+
+/** La clave de texto de una rampa (para la URL de las teselas) y su vuelta. */
+export const claveDeRampa = (stops) => stops.map((c) => c.replace('#', '')).join('_');
+export const rampaDeClave = (clave) => clave.split('_').map((h) => `#${h}`);
+
+/** Gradiente CSS con los mismos stops, para que la leyenda coincida exacto con el mapa.
+ *  `claveIndustrial`: la rampa del tema industrial, o nada para la de la variable. */
+export function gradienteCss(dimensionId, claveIndustrial = null) {
+    const stops = claveIndustrial ? rampaDeClave(claveIndustrial) : (RAMPAS[dimensionId] || RAMPAS.aptitud);
     return `linear-gradient(to right, ${stops.join(', ')})`;
 }
 
@@ -35,8 +74,12 @@ const hexARgb = (hex) => {
  * utils/rasterCapaColor.js para pintar el tile de color al vuelo. Mismos
  * stops que gradienteCss(), así que mapa y leyenda nunca se desalinean.
  */
-export function colorEnRampa(dimensionId, t) {
-    const stops = RAMPAS[dimensionId] || RAMPAS.aptitud;
+export function colorEnRampa(dimensionId, t, claveIndustrial = null) {
+    return colorEnStops(claveIndustrial ? rampaDeClave(claveIndustrial) : (RAMPAS[dimensionId] || RAMPAS.aptitud), t);
+}
+
+/** Lo mismo con los stops ya en mano: por píxel, sin volver a leer la clave. */
+export function colorEnStops(stops, t) {
     const tt = Math.min(1, Math.max(0, t));
     const escala = tt * (stops.length - 1);
     const i0 = Math.floor(escala);

@@ -156,7 +156,7 @@ original mezclaba dos sin criterio; aquí no se repite).
 | Documento | Formato | Implementación |
 |---|---|---|
 | Propuesta de riego (la que descarga el agricultor) | PDF | `backend/app/reportes/generador.py` — constantes de página/paleta en las líneas ~85-118, estilos de párrafo ~159-186 |
-| Manual de usuario | DOCX | Motor propio sobre `python-docx` (clase `Manual`: portada, índice, capítulos, tablas, imágenes) — vive en `docs/plantilla-docx/`: `motor.py` (el formato), `contenido.py` (el texto del manual), `generar.py` (portada y versión). Regenerar: `cd docs/plantilla-docx && python3 generar.py ../manual-de-usuario-simdes.docx` (necesita LibreOffice y poppler para paginar en dos pasadas). Para cambiar el manual se edita `contenido.py`, nunca el .docx a mano. |
+| Manual de usuario | DOCX | Motor propio sobre `python-docx` (clase `Manual`: portada, índice, capítulos, tablas, imágenes) — vive en `docs/plantilla-docx/`: `motor.py` (el formato), `contenido.py` (el texto del manual), `generar.py` (portada y versión). Regenerar: `cd docs/plantilla-docx && python3 generar.py ../manual-de-usuario-simdes.docx` (necesita LibreOffice y poppler para paginar en dos pasadas). Para cambiar el manual se edita `contenido.py`, nunca el .docx a mano. Las capturas van en `docs/plantilla-docx/capturas/` y se citan con `m.imagen(que, captura="archivo.png", ancho_mm=…, pie=…)`; sin captura sale un hueco que es una imagen en línea (se reemplaza con «Reemplazar imagen»). Interlineado siempre MÍNIMO (con exacto, Word/OnlyOffice recortan las imágenes) e índice como campo TOC real. |
 | Requisitos e infraestructura | DOCX | Mismo motor que el manual, con contenido propio |
 
 Los dos generadores (PDF y DOCX) leen la paleta de colores como **literales

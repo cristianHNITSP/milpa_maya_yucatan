@@ -27,7 +27,7 @@
 import maplibregl from 'maplibre-gl';
 import yucatanFrontera from '../pages/data/yucatan-frontera.json';
 import { obtenerCapaRaster } from './gisRasterDatos';
-import { colorEnRampa } from './rasterColorRampas';
+import { RAMPAS, colorEnStops, rampaDeClave } from './rasterColorRampas';
 import { perfEvento } from './perfLog';
 import { pointInFeature } from './geo';
 
@@ -63,7 +63,7 @@ const ANILLOS = (() => {
 })();
 
 const cacheMascara = new Map();
-function mascaraTile(z, x, y) {
+export function mascaraTile(z, x, y) {
     const clave = `${z}/${x}/${y}`;
     if (cacheMascara.has(clave)) return cacheMascara.get(clave);
 
@@ -97,7 +97,7 @@ function mascaraTile(z, x, y) {
     return mascara;
 }
 
-function pixelALngLat(z, x, y, px, py, ancho, alto) {
+export function pixelALngLat(z, x, y, px, py, ancho, alto) {
     const n = 2 ** z;
     const fx = x + (px + 0.5) / ancho;
     const fy = y + (py + 0.5) / alto;
@@ -142,6 +142,8 @@ export function registrarProtocoloRasterColor() {
 
     maplibregl.addProtocol('raster-capa-color', async (params) => {
         const m = params.url.match(/raster-capa-color:\/\/([a-z0-9_]+)\/(\d+)\/(\d+)\/(\d+)/);
+        // `?ind=<rampa>`: la rampa del tema industrial (rasterColorRampas.js).
+        const ind = params.url.match(/[?&]ind=([0-9a-fA-F_]+)/)?.[1] ?? null;
         if (!m) throw new Error(`URL de raster-capa-color inválida: ${params.url}`);
         const [, dimId, zs, xs, ys] = m;
         const z = Number(zs), x = Number(xs), y = Number(ys);
@@ -156,6 +158,7 @@ export function registrarProtocoloRasterColor() {
             traza[`${dimId} bytes`] = 256 * 256 * 4;
             const mascara = mascaraTile(z, x, y);
 
+            const stops = ind ? rampaDeClave(ind) : (RAMPAS[dimId] || RAMPAS.aptitud);
             const ancho = 256, alto = 256;
             const img = new ImageData(ancho, alto);
             const d = img.data;
@@ -169,7 +172,7 @@ export function registrarProtocoloRasterColor() {
                     const valor = muestraGrilla(capa.grid, lon, lat);
                     if (valor == null) { d[i + 3] = 0; continue; }
                     const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
-                    const [r, g, b] = colorEnRampa(dimId, t);
+                    const [r, g, b] = colorEnStops(stops, t);
                     // Alpha PLENO dentro de Yucatán: la mezcla con el
                     // satélite/etiquetas de abajo la decide la propiedad
                     // `raster-opacity` de la capa (el slider de opacidad de
@@ -188,4 +191,8 @@ export function registrarProtocoloRasterColor() {
     });
 }
 
-export const rasterColorTiles = (dimensionId) => [`raster-capa-color://${dimensionId}/{z}/{x}/{y}`];
+/** `claveIndustrial`: la rampa del tema industrial (o nada). Va en la URL para que
+ *  cambiar de tema pida teselas nuevas en vez de reusar las cacheadas. */
+export const rasterColorTiles = (dimensionId, claveIndustrial = null) => [
+    `raster-capa-color://${dimensionId}/{z}/{x}/{y}${claveIndustrial ? `?ind=${claveIndustrial}` : ''}`,
+];

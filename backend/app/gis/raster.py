@@ -431,3 +431,30 @@ def raster_nivel_freatico(res: float = 0.1) -> dict:
         extra_props={"descripcion": "Nivel freático estático interpolado (IDW)"},
     )
     return clip_raster_yucatan(geojson)
+
+
+# ── Suelo y pendiente (estimados, ~250 m: gis/suelo.py) ─────────────────────
+
+CAPAS_SUELO = {
+    "arcilla": ("arcilla_pct", "Arcilla del suelo estimada (0 a 30 cm)"),
+    "arena": ("arena_pct", "Arena del suelo estimada (0 a 30 cm)"),
+    "ph": ("ph", "pH del suelo estimado (0 a 30 cm)"),
+    "pendiente": ("pendiente_pct", "Pendiente del terreno estimada"),
+}
+
+
+def raster_suelo(capa: str, res: float = 0.1) -> dict:
+    """Grilla de arcilla, arena, pH o pendiente, promediada del raster de
+    `RELIEVE_DATA_DIR/31_suelo.npz` (backend/scripts/suelo_openlandmap.py)."""
+    from app.gis.suelo import en_rejilla
+
+    prop_key, descripcion = CAPAS_SUELO[capa]
+    grid_lon, grid_lat, ancho, alto = make_grid(res)
+    valores = en_rejilla(capa, grid_lon, grid_lat, res)
+    if np.isnan(valores).all():
+        return {"type": "FeatureCollection", "features": []}
+    geojson = _build_geojson(
+        grid_lon, grid_lat, valores, res, prop_key=prop_key, ancho=ancho, alto=alto,
+        extra_props={"descripcion": descripcion},
+    )
+    return clip_raster_yucatan(geojson)

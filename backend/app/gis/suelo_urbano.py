@@ -58,6 +58,10 @@ TOLERANCIA_EDIFICIO_M2 = 2.0
 TOLERANCIA_OTRO_M2 = 1.0
 CLASE_CONSTRUIDO = 50
 FRACCION_URBANA_MAX = 0.5
+# Agua permanente, humedal herbáceo y manglar (WorldCover): el trazo que es
+# mayormente eso se inunda y no es terreno de cultivo.
+CLASES_AGUA = (80, 90, 95)
+FRACCION_AGUA_MAX = 0.5
 # Alto de una infraestructura sin `height` en el dato (un silo, un tanque).
 ALTURA_INFRA_M = 6.0
 
@@ -198,14 +202,15 @@ def _clases_de(ruta, version, z, x, y):
     return -65792 + img[..., 0] * 65536 + img[..., 1] * 256 + img[..., 2]
 
 
-def _fraccion_construida(geom):
-    """Fracción de la parcela en suelo construido (WorldCover clase 50): de
-    los píxeles (~10 m) cuyo centro cae dentro, cuántos son construidos. Una
-    parcela más chica que un píxel toma el de su centro."""
+def clases_del_sitio(geom):
+    """Fracción de la parcela en cada clase WorldCover: `{clase: fracción}`.
+    De los píxeles (~10 m) cuyo centro cae dentro, cuántos son de cada clase.
+    Una parcela más chica que un píxel toma el de su centro. `{}` si no hay
+    dato (sin el archivo, no se sabe: nada que decir)."""
     import numpy as np
     lector = _lector("usosuelo")
     if lector is None:
-        return 0.0
+        return {}
     z = lector.zoom_max
     n = 2 ** z
     x0g, y0g, x1g, y1g = geom.bounds
@@ -216,7 +221,8 @@ def _fraccion_construida(geom):
         fy = ((1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * n - ty) * alto
         return fy, fx
 
-    dentro = construidos = 0
+    dentro = 0
+    cuenta = {}
     for _, tx, ty in _teselas(geom, z, 0.0):
         clases = _clases_de(lector.ruta, lector.version, z, tx, ty)
         if clases is None:
@@ -234,17 +240,24 @@ def _fraccion_construida(geom):
         lons, lats = np.meshgrid(lon, lat)
         mascara = contains_xy(geom, lons, lats)
         dentro += int(mascara.sum())
-        construidos += int((clases[f0:f1, c0:c1][mascara] == CLASE_CONSTRUIDO).sum())
+        valores, veces = np.unique(clases[f0:f1, c0:c1][mascara], return_counts=True)
+        for v, k in zip(valores.tolist(), veces.tolist()):
+            cuenta[v] = cuenta.get(v, 0) + k
     if dentro:
-        return construidos / dentro
+        return {c: k / dentro for c, k in cuenta.items()}
     c = geom.centroid
     tx, ty = _tesela_de(c.x, c.y, z)
     clases = _clases_de(lector.ruta, lector.version, z, tx, ty)
     if clases is None:
-        return 0.0
+        return {}
     alto, ancho = clases.shape
     f, col = fila_col(c.x, c.y, alto, ancho, tx, ty)
-    return 1.0 if clases[min(alto - 1, int(f)), min(ancho - 1, int(col))] == CLASE_CONSTRUIDO else 0.0
+    return {int(clases[min(alto - 1, int(f)), min(ancho - 1, int(col))]): 1.0}
+
+
+def _fraccion_construida(geom):
+    """Fracción de la parcela en suelo construido (WorldCover clase 50)."""
+    return clases_del_sitio(geom).get(CLASE_CONSTRUIDO, 0.0)
 
 
 def conflicto_suelo(geom):
@@ -335,11 +348,19 @@ def conflicto_suelo(geom):
             piezas.append(("historico", a_lonlat(encima), 0.0))
 
     # ── Suelo construido (mancha urbana) ────────────────────────────────
-    fraccion = _fraccion_construida(geom)
+    clases = clases_del_sitio(geom)
+    fraccion = clases.get(CLASE_CONSTRUIDO, 0.0)
     if fraccion >= FRACCION_URBANA_MAX:
         motivos.append("urbano")
         textos.append(f"el {fraccion:.0%} de su superficie es zona urbana construida")
         piezas.append(("urbano", geom, 0.0))
+
+    # ── Agua: un trazo mayormente agua o humedal no es terreno de cultivo ──
+    agua = sum(clases.get(c, 0.0) for c in CLASES_AGUA)
+    if agua >= FRACCION_AGUA_MAX:
+        motivos.append("agua")
+        textos.append(f"el {agua:.0%} de su superficie es agua o humedal")
+        piezas.append(("agua", geom, 0.0))
 
     if not motivos:
         return None
@@ -347,6 +368,8 @@ def conflicto_suelo(geom):
               "m2": round(float(m2_total), 1), "zonas": _coleccion(piezas)}
     if "urbano" in motivos:
         salida["fraccion"] = round(fraccion, 3)
+    if "agua" in motivos:
+        salida["fraccion_agua"] = round(agua, 3)
     return salida
 
 
@@ -405,8 +428,12 @@ def conflicto_de_parcela(parcela):
 
 def mensaje_suelo(c, accion="trazar"):
     """El cuerpo del 409."""
+    solo_agua = c["motivos"] == ["agua"]
     return {
-        "error": (f"No se puede {accion} aquí: {c['texto']}. Una parcela es terreno de cultivo; "
+        "error": (f"No se puede {accion} aquí: {c['texto']}. Una parcela es terreno firme de cultivo. "
+                  "Mueve las esquinas para dejar el agua fuera."
+                  if solo_agua else
+                  f"No se puede {accion} aquí: {c['texto']}. Una parcela es terreno de cultivo; "
                   "no puede ir sobre calles, edificios, infraestructura ni zona urbana. "
                   "Mueve las esquinas para dejarlo fuera."),
         "codigo": "suelo_urbano",

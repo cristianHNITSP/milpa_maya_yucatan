@@ -5,7 +5,7 @@
 def escribir(m):
     # ── 1 ────────────────────────────────────────────────────────────────
     m.capitulo("Introducción")
-    m.seccion("Qué es SIMDES")
+    m.seccion("¿Qué es SIMDES?")
     m.parrafo("SIMDES es una aplicación para dimensionar sistemas de riego solar fotovoltaico en "
               "milpas mayas de Yucatán. Marcas tu parcela en el mapa, dices qué siembras y cómo lo "
               "riegas, señalas dónde está tu pozo, y la aplicación calcula cuánta agua necesita cada "
@@ -14,7 +14,8 @@ def escribir(m):
     m.parrafo("SIMDES dimensiona y propone. No controla ni vigila equipos ya instalados: no recibe "
               "datos de bombas ni de paneles en operación.")
     m.parrafo("Después de entrar, la aplicación abre en el mapa:")
-    m.imagen("la pantalla del mapa al entrar a la aplicación")
+    m.imagen("la pantalla del mapa al entrar a la aplicación", captura="mapa-al-entrar.png", ancho_mm=185.9,
+             pie="Mapa al entrar a la aplicación.")
 
     m.seccion("Cómo leer este manual")
     m.parrafo("Los capítulos siguen el orden en que se usa la aplicación: entrar, moverse por ella, "
@@ -25,7 +26,7 @@ def escribir(m):
     m.parrafo("Los nombres de botones, pestañas y pantallas van en **negrita**, escritos tal como "
               "aparecen en la aplicación. Cada imagen va justo después del párrafo que la anuncia.")
 
-    m.seccion("Quién puede hacer qué")
+    m.seccion("Accesos y permisos de los roles")
     m.parrafo("Lo que ves depende del tipo de cuenta con la que entras:")
     m.tabla(["Tipo de cuenta", "Dónde abre", "Qué puede hacer"], [
         ["Sin cuenta (invitado)", "Mapa",
@@ -89,7 +90,7 @@ def escribir(m):
     m.parrafo("Sin una sesión abierta, la aplicación muestra la pantalla de acceso con el logotipo "
               "del CICY, la marca SIMDES y tres caminos: entrar con tu cuenta, entrar sin cuenta o "
               "crear una cuenta:")
-    m.imagen("la pantalla de acceso")
+    m.imagen("la pantalla de acceso", captura="pantalla-acceso.png", ancho_mm=182.7)
 
     m.seccion("Entrar con tu cuenta")
     m.pasos([
@@ -102,7 +103,7 @@ def escribir(m):
               "día y se borra al cerrar el navegador: es la opción para una computadora compartida.")
     m.parrafo("Si falta un dato, la pantalla lo dice debajo de los campos, y lo mismo si el correo o "
               "la contraseña no coinciden:")
-    m.imagen("el mensaje de error al entrar", "recorte")
+    m.imagen("el mensaje de error al entrar", captura="error-al-entrar.png", ancho_mm=185.9)
     m.parrafo("La pantalla a la que llegas depende de tu tipo de cuenta (sección 1.3).")
 
     m.seccion("Entrar sin cuenta")
@@ -114,13 +115,11 @@ def escribir(m):
         "Si pasas 5 horas sin usar la aplicación, la sesión se cierra; al volver en el mismo navegador se reabre con la misma parcela.",
         "Lo que hiciste se conserva 30 días, para que puedas pasarlo a una cuenta.",
     ])
-    m.parrafo("Si el servicio para calcular sin cuenta no está disponible, la pantalla de acceso lo "
-              "avisa: \"Por ahora solo puedes mirar\".")
-    m.imagen("la pantalla Necesitas una cuenta", "recorte")
 
     m.seccion("Crear una cuenta")
     m.parrafo("Toca **¿No tienes cuenta? Crear una**. Se abre el formulario de registro:")
-    m.imagen("el formulario Crear cuenta")
+    m.imagen("el formulario Crear cuenta", captura="crear-cuenta.png", ancho_mm=184.8,
+             pie="Formulario para crear cuenta.")
     m.pasos([
         "Escribe tu **Nombre**. Los apellidos son opcionales.",
         "Escribe tu **Correo**.",
@@ -141,7 +140,8 @@ def escribir(m):
     m.seccion("Pasar tu trabajo de invitado a una cuenta")
     m.parrafo("Cuando un invitado genera su documento aparece el aviso **Guarda lo que acabas de "
               "hacer**, con **Crear mi cuenta** y **Ahora no**:")
-    m.imagen("el aviso Guarda lo que acabas de hacer", "recorte")
+    m.imagen("el aviso Guarda lo que acabas de hacer", captura="aviso-guarda.png", ancho_mm=185.9,
+             pie="Aviso «Guarda lo que acabas de hacer».")
     m.parrafo("Al crear la cuenta desde ahí, la parcela y su cálculo pasan tal como están a tu "
               "cuenta nueva: no hay que volver a marcar ni a calcular. El mismo camino está en la "
               "campana de avisos, en el paso **Crea una cuenta y no pierdas tu parcela**.")
@@ -151,7 +151,8 @@ def escribir(m):
     m.seccion("Permiso de ubicación")
     m.parrafo("La primera vez la aplicación pregunta **¿En qué municipio estás?**. Con tu ubicación "
               "llena tu municipio, abre el mapa cerca de ti y enseña el clima de tu zona:")
-    m.imagen("el aviso ¿En qué municipio estás?", "recorte")
+    m.imagen("el aviso ¿En qué municipio estás?", captura="aviso-municipio.png", ancho_mm=185.9,
+             pie="Aviso «¿En qué municipio estás?».")
     m.lista([
         "**Usar mi ubicación** pide el permiso al aparato.",
         "**Elegir mi municipio** abre la lista de municipios de Yucatán.",
@@ -171,7 +172,7 @@ def escribir(m):
 
     # ── 3 ────────────────────────────────────────────────────────────────
     m.capitulo("Moverse por la aplicación")
-    m.seccion("Las pestañas")
+    m.seccion("Pestañas (Dock)")
     m.tabla(["Pestaña", "Para qué sirve"], [
         ["Mapa", "Explorar Yucatán, consultar datos del terreno y marcar parcelas nuevas."],
         ["Mis Parcelas", "Ver, calcular, editar y eliminar tus parcelas."],
@@ -180,17 +181,18 @@ def escribir(m):
         ["Mi perfil", "Tus datos, tu contraseña y tus sesiones abiertas."],
     ], [40, 145])
     m.parrafo("En el teléfono las pestañas van en la barra de abajo:")
-    m.imagen("la barra de pestañas en el teléfono", "recorte")
+    m.imagen("la barra de pestañas en el teléfono", captura="pestanas-telefono.png", ancho_mm=73.2)
     m.parrafo("En una pantalla ancha van en el raíl de la izquierda. Abajo del raíl están la campana "
               "de **Avisos**, el engranaje de **Preferencias** y **Mi perfil**:")
-    m.imagen("el raíl lateral en escritorio", "media")
+    m.imagen("el raíl lateral en escritorio", captura="rail-escritorio.png", ancho_mm=57.7)
 
     m.seccion("La barra superior")
     m.parrafo("En el teléfono, cada pantalla tiene arriba su título, la campana de avisos con el "
-              "número de avisos sin leer y el menú de tres puntos. En el Mapa hay además una lupa "
+              "número de avisos sin leer y un menú de avatar. En el Mapa hay además una lupa "
               "para buscar lugares:")
-    m.imagen("la barra superior con la campana y el menú", "recorte")
-    m.parrafo("El menú de tres puntos abre **Opciones**: **Preferencias** y **Salir**.")
+    m.imagen("la barra superior con la campana y el menú", captura="barra-superior.png", ancho_mm=90.9)
+    m.parrafo("El menú cumple la función de abrir un «Submenú de preferencias»:")
+    m.imagen("el submenú de preferencias", captura="submenu-preferencias.png", ancho_mm=90.3)
 
     m.seccion("Actualizar una lista")
     m.parrafo("En Mis Parcelas, Mi Resumen y Administración puedes jalar la lista hacia abajo para "

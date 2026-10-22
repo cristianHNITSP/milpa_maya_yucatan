@@ -62,7 +62,7 @@ const GLOSA = {
     mecate: '¿Qué es un mecate?', kc: '¿Qué es el Kc?', et0: '¿Qué es la ET₀?', hsp: '¿Horas de sol pleno?',
     tuberia: '¿Qué es la tubería?', manguera: '¿Y la manguera?', temporada: '¿Para qué la temporada?',
     separacion_goteros: '¿Separación entre goteros?', separacion_cintas: '¿Separación entre cintas?',
-    demanda: '¿Qué es el déficit?', cdt: '¿Qué es la CDT?', kwp: '¿Qué es un kWp?', paneles: '¿Los paneles?', bomba: '¿La bomba?',
+    tu_terreno: '¿Qué es «Tu terreno»?', tierra_automatica: '¿Tierra automática?', demanda: '¿Qué es el déficit?', cdt: '¿Qué es la CDT?', kwp: '¿Qué es un kWp?', paneles: '¿Los paneles?', bomba: '¿La bomba?',
 };
 
 // [id, pieza, título, texto, opciones]. `espera`: el paso pide HACER algo y
@@ -77,7 +77,11 @@ const PASOS = [
     ['cultivos', () => seccion('Cultivos'), 'Lo que siembras',
         'Cuántos mecates tiene cada cultivo y su Kc: cuánta agua gasta comparado con un pasto. De aquí sale cuánta agua pide tu parcela.',
         { glosario: ['kc', 'mecate'] }],
-    ['parcela', () => seccion('Parcela'), 'Tu terreno',
+    // Los mapas del sitio: tierra, pendiente, agua cerca, profundidad del agua.
+    ['terreno', () => seccion('Tu terreno'), 'Lo que dicen los mapas de tu zona',
+        'Aquí veo cómo es tu tierra, si hay pendiente, agua cerca, qué tan hondo está el agua en tu pozo y si hay construcciones junto a la parcela. Cada aviso tiene un color: el amarillo es lo importante; el azul, lo que conviene saber; el gris, un dato. Es aproximado y no cambia el cálculo, salvo la tierra automática.',
+        { glosario: ['tu_terreno'] }],
+    ['parcela', () => seccion('Parcela'), 'Tu parcela',
         'La superficie, qué tan lejos está tu pozo (de eso sale cuánta tubería hace falta) y cuándo siembras. Si siembras en una sola temporada, elígela: el sistema puede salir más chico.',
         { glosario: ['temporada'] }],
     ['riego', () => seccion('Riego por cultivo'), 'Cómo riegas',
@@ -91,8 +95,8 @@ const PASOS = [
     // Con goteo: la tierra decide cada cuánto va una cinta (no se explicaba;
     // reportado).
     ['tierra', () => seccion('Cuánto moja el goteo'), 'Cómo es tu tierra',
-        'Con goteo, el agua se abre a los lados de la manguera según tu tierra: en arenosa casi no se abre y las cintas van más juntas; en barrosa se abre más. Elige la que se parezca a la tuya; si no sabes, «Intermedio» es lo más común en la milpa.',
-        { libre: true }],
+        'Con goteo, el agua se abre a los lados de la manguera según tu tierra: en arenosa casi no se abre y las cintas van más juntas; en barrosa se abre más. Si no eliges, uso «Automático»: la que estima el mapa de suelos de tu zona. Si conoces tu tierra, elige la tuya; si es delgada sobre laja, «Arenoso o muy pedregoso».',
+        { libre: true, glosario: ['tierra_automatica'] }],
     // La mano señala «Ir ahí» y se puede tocar lo que haga falta (antes la
     // capa lo bloqueaba y no se podía seguir; reportado).
     ['faltan', () => en('#antes-de-calcular'), 'Antes de calcular falta algo',

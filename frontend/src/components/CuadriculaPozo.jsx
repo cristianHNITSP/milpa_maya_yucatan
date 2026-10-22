@@ -42,6 +42,8 @@ import { useMenuAcciones } from '../hooks/useMenuAcciones';
 import { tragarClicAlSoltar } from '../hooks/useMantenerPresionado';
 import { HojaPaso } from './HojaPaso';
 import PistaFlotante from './PistaFlotante';
+import AvisosSitio from './AvisosSitio';
+import { avisosDelPozo } from '../utils/sueloParcela';
 
 // Mantener presionado (táctil): lo mismo que en el resto de la app.
 const MANTENER_MS = 450;
@@ -254,6 +256,9 @@ const CuadriculaPozo = ({
     completa = false,
     onAlternarCompleta = null,
     puntoEquipo, onCambiarPuntoEquipo,
+    // ¿El pozo ya existe (true), hay que hacerlo (false) o no se sabe (null)?
+    // Solo se guarda (estadística, auditoría): no entra al cálculo.
+    pozoExistente = null, onCambiarPozoExistente = null,
     // Rumbo del bloque (bomba→controlador→arreglo): `null` es automático
     // (la salida más corta del trazo, `_direccion_hacia_fuera` en el
     // backend). Pedido explícito: "presets de la orientación [...] '|' o
@@ -2174,6 +2179,22 @@ const CuadriculaPozo = ({
                     // convence").
                     : { tono: 'medium', texto: '¿No te convence hacia dónde quedaron los paneles? Mantén presionado el recuadro rojo o el pozo para girarlos. En ⋯, la tubería que lleva y la guía.', icono: informationCircleOutline };
 
+    // Lo que dice el sitio del punto del pozo (agua, suelo desnudo,
+    // construcciones cerca): sugerencias, no impiden nada. Con respiro para
+    // no consultar a cada arrastre.
+    const clavePozo = puntoEquipo ? `${puntoEquipo[0]},${puntoEquipo[1]}` : null;
+    const [avisosPozo, setAvisosPozo] = useState({ clave: null, lista: [] });
+    useEffect(() => {
+        if (!clavePozo) return undefined;
+        const control = new AbortController();
+        const espera = setTimeout(async () => {
+            const lista = await avisosDelPozo(clavePozo.split(',').map(Number), { signal: control.signal });
+            if (!control.signal.aborted) setAvisosPozo({ clave: clavePozo, lista });
+        }, 500);
+        return () => { clearTimeout(espera); control.abort(); };
+    }, [clavePozo]);
+    const avisosDeEstePozo = clavePozo && avisosPozo.clave === clavePozo ? avisosPozo.lista : [];
+
     const lecturasYGuia = (
         <>
                 {/* ── Lecturas del mapa, FUERA del mapa ──────────────────
@@ -2223,6 +2244,25 @@ const CuadriculaPozo = ({
                         `puntoEquipo`, la misma prop que dice de qué zona es
                         este dibujo. Así cambia solo al cambiar de zona, sin
                         arrastrar el texto de la zona anterior. */}
+                    {puntoEquipo && <AvisosSitio avisos={avisosDeEstePozo} />}
+                    {puntoEquipo && onCambiarPozoExistente && (
+                        <div className="cuadricula-pozo__origen" role="group" aria-label="¿El pozo ya existe?">
+                            <p className="cuadricula-pozo__etiqueta">¿Este pozo ya existe?</p>
+                            <div className="cuadricula-pozo__origen-opciones">
+                                {[[true, 'Ya existe'], [false, 'Hay que hacerlo'], [null, 'No lo sé']].map(([valor, texto]) => (
+                                    <Boton
+                                        key={String(valor)}
+                                        tam="sm"
+                                        variante={pozoExistente === valor ? 'principal' : 'secundario'}
+                                        aria-pressed={pozoExistente === valor}
+                                        onClick={() => onCambiarPozoExistente(valor)}
+                                    >
+                                        {texto}
+                                    </Boton>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                     {pozoLejos && !aviso && (
                         <div className="cuadricula-pozo__aviso cuadricula-pozo__aviso--warning" role="status">
                             <IonIcon icon={warningOutline} aria-hidden="true" />

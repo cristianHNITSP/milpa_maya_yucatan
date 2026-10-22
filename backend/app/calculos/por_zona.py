@@ -66,6 +66,9 @@ def _sin_derivados(zona: dict) -> dict:
     """La zona sin lo que se DEDUCE de la red y no la cambia: la marca de
     qué ramal es manguera (`trazado.marcar_manguera`). Sin quitarla, marcar
     las redes ya guardadas daba por vencidas todas las propuestas."""
+    # `pozo_existente` es del sitio (estadística), no del cálculo: cambiarlo no
+    # puede dar por vencida una propuesta guardada.
+    zona = {k: v for k, v in zona.items() if k != "pozo_existente"}
     red = zona.get("red_conduccion")
     if not isinstance(red, dict) or not red.get("ramales"):
         return zona
@@ -131,6 +134,11 @@ def firma_de_instalacion(parcela) -> str:
         # coma flotante al ir y volver de la base, no un trazo movido.
         "trazo": [[round(c, 7) for c in v] for v in (parcela._vertices_lnglat() or [])],
         "zonas": [_sin_derivados(z.to_dict()) for z in parcela.todas_las_zonas()],
+        # La tierra AUTOMÁTICA (la del mapa de suelos, cuando nadie eligió): si
+        # cambia, el cálculo guardado ya no vale. La elegida ya va en
+        # `parcela.textura_suelo_id`, y sin esta clave las huellas de antes
+        # (con tierra elegida) no cambian.
+        **({"textura_auto": t[0].id} if (t := parcela.textura_efectiva())[1] == "mapa" else {}),
         "celdas": sorted(
             (c, cult, zona, num(area))
             for c, cult, zona, area in db.session.query(

@@ -338,8 +338,8 @@ export default function GotaAyuda({
                                 type="button"
                                 className="gota-ayuda__voz"
                                 aria-pressed={conVoz}
-                                aria-label={conVoz ? 'Silenciar la voz de Hojita' : 'Escuchar a Hojita'}
-                                title={conVoz ? 'Silenciar la voz de Hojita' : 'Escuchar a Hojita'}
+                                aria-label={conVoz ? 'Silenciar al asistente' : 'Escuchar al asistente'}
+                                title={conVoz ? 'Silenciar al asistente' : 'Escuchar al asistente'}
                                 onClick={() => fijarVoz(!conVoz, decirConsejo, tarjetaRef.current)}
                             >
                                 <IonIcon icon={conVoz ? volumeHighOutline : volumeMuteOutline} aria-hidden="true" />

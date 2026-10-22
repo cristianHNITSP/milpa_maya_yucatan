@@ -6,7 +6,8 @@
  * «¡Aquí estoy!» y cada tanto da un saltito.
  *
  * `ranura`: dónde montarla (la fila de botones del mapa del asistente); sin
- * ella, fija arriba a la derecha. `desde`: el centro de la burbuja al ocultarse.
+ * ella, fija arriba a la derecha. `arriba`: pegada al borde de arriba (el tutorial
+ * del trazo, donde no hay cabecera de modal debajo de la que librarse). `desde`: el centro de la burbuja al ocultarse.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,7 +19,7 @@ import { animacionesActivas } from '../utils/movimiento';
 // (reportado).
 const GLOBO_TOPE_MS = 15000;
 
-export default function PastillaGuia({ ranura = null, desde = null, onMostrar }) {
+export default function PastillaGuia({ ranura = null, desde = null, arriba = false, onMostrar }) {
     const ref = useRef(null);
     const [globo, setGlobo] = useState(true);
     const [saliendo, setSaliendo] = useState(false);
@@ -49,7 +50,7 @@ export default function PastillaGuia({ ranura = null, desde = null, onMostrar })
         <button
             ref={ref}
             type="button"
-            className={`tutorial-ver-guia${enFila ? '' : ranura ? ' tutorial-ver-guia--suelta' : ' tutorial-ver-guia--fija'}`}
+            className={`tutorial-ver-guia${enFila ? '' : ranura ? ' tutorial-ver-guia--suelta' : ' tutorial-ver-guia--fija'}${arriba && !ranura ? ' tutorial-ver-guia--arriba' : ''}`}
             aria-label="Ver la guía"
             title="Ver la guía"
             onClick={onMostrar}

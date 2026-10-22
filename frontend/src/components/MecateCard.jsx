@@ -9,10 +9,17 @@ import SpotlightCard from './bits/SpotlightCard';
 import BorderGlow from './bits/BorderGlow';
 import {
     waterOutline,
+    chevronForwardOutline,
+    sunnyOutline,
+    gridOutline,
+    expandOutline,
+    squareOutline,
     locationOutline,
     ellipsisVertical,
     cashOutline,
     alertCircleOutline,
+    informationCircleOutline,
+    layersOutline,
     createOutline,
     resizeOutline,
     trashOutline,
@@ -23,6 +30,7 @@ import {
     arrowForward,
 } from 'ionicons/icons';
 import useVisibleEnPantalla from '../hooks/useVisibleEnPantalla';
+import { useSitioParcela } from '../utils/sitioParcela';
 import CroquisParcela from './CroquisParcela';
 import { colorDeCultivoId } from '../utils/cultivos';
 import MecateDetalleModal from './MecateDetalleModal';
@@ -63,6 +71,8 @@ const chipsWrap = {
     left: 4,
     right: 4,
     bottom: 4,
+    // Encima del degradado de la miniatura (.mc-miniatura::after).
+    zIndex: 2,
     display: 'flex',
     flexWrap: 'nowrap',
     gap: 4,
@@ -380,6 +390,13 @@ const MecateCard = ({
         }
     };
 
+    // Lo más urgente del terreno, como chips en la vista previa: solo los de
+    // prioridad alta o media, y no los del suelo (la tierra ya tiene su chip).
+    const sitioTarjeta = useSitioParcela(parcela);
+    const avisosDeLaTarjeta = [...sitioTarjeta.avisos, ...sitioTarjeta.avisos_pozo]
+        .filter((a) => a.prioridad !== 'info' && !a.clave.startsWith('suelo'))
+        .slice(0, 2);
+
     // ── La vista previa ─────────────────────────────────────────────────
     //
     // Un croquis 3D en SVG (components/CroquisParcela.jsx), sin mapa: sale al
@@ -458,7 +475,7 @@ const MecateCard = ({
     // para que ningún toque abra otra cosa, y cualquier punto de la tarjeta
     // la marca o desmarca.
     const verMas = (
-        <Boton variante="claro" tam="sm" disabled={seleccionActiva} onClick={() => setDetalleAbierto(true)}>
+        <Boton variante="secundario" tam="sm" iconoFin={chevronForwardOutline} disabled={seleccionActiva} onClick={() => setDetalleAbierto(true)}>
             Ver más información
         </Boton>
     );
@@ -513,7 +530,7 @@ const MecateCard = ({
                 <span className="mc-miniatura__folio" title="Número de parcela">
                     Parcela {parcela.id.split('-')[1]}
                 </span>
-                <div style={chipsWrap}>
+                <div className="mc-chips" style={chipsWrap}>
                     {/* TODOS los cultivos, no solo el dominante, con el color
                         del catálogo — el mismo que pinta sus mecates en la
                         miniatura. */}
@@ -553,6 +570,31 @@ const MecateCard = ({
                                     : `${metodosDeLaParcela.length} riegos`}
                         </Pastilla>
                     )}
+                    {/* Lo que dicen los mapas del terreno (aproximado): la tierra
+                        con la que se calcula y, si hay, lo más urgente. Abre el
+                        detalle, donde está «Tu terreno» completo. */}
+                    {parcela.textura_efectiva && (
+                        <Pastilla
+                            onClick={(e) => abrirEn(e, { seccion: 'Tu terreno' })}
+                            aria-label="Tu tierra: ver más en el detalle"
+                            style={{ flexShrink: 0, '--background': 'color-mix(in srgb, black 55%, transparent)', '--color': '#fff' }}
+                        >
+                            <IonIcon icon={layersOutline} style={{ color: '#fff' }} aria-hidden="true" />
+                            {parcela.textura_efectiva.nombre}
+                            {parcela.textura_efectiva.origen === 'mapa' ? ' (auto)' : ''}
+                        </Pastilla>
+                    )}
+                    {avisosDeLaTarjeta.map((a) => (
+                        <Pastilla
+                            key={a.clave}
+                            onClick={(e) => abrirEn(e, { seccion: 'Tu terreno' })}
+                            aria-label={`${a.titulo}: ver más en el detalle`}
+                            style={{ flexShrink: 0, '--background': 'color-mix(in srgb, black 55%, transparent)', '--color': '#fff' }}
+                        >
+                            <IonIcon icon={a.prioridad === 'alta' ? alertCircleOutline : informationCircleOutline} style={{ color: '#fff' }} aria-hidden="true" />
+                            {a.titulo}
+                        </Pastilla>
+                    ))}
                     <Pastilla style={solidChip(estadoProyectoColor[parcela.estadoProyecto] ?? 'medium')}>
                         {parcela.estadoProyecto}
                     </Pastilla>
@@ -758,7 +800,15 @@ const MecateCard = ({
 // Un aviso dentro de la tarjeta: icono tintado + texto.
 function Nota({ icono, color, titulo, children }) {
     return (
-        <div className="mc-nota" style={{ '--mc-nota-c': `var(--ion-color-${color})` }}>
+        // Con su tinte de fondo (los chips tintados del sistema de diseño):
+        // suelta en la tarjeta se perdía entre el texto (reportado: "plana").
+        <div
+            className="mc-nota"
+            style={{
+                '--mc-nota-c': `var(--tint-${color}-fg, var(--ion-color-${color}))`,
+                '--mc-nota-fondo': `var(--tint-${color}, var(--surface-sunken))`,
+            }}
+        >
             <IonIcon icon={icono} className="mc-nota__icono" aria-hidden="true" />
             <p className="mc-nota__texto">
                 {titulo && <strong className="mc-nota__titulo">{titulo} </strong>}
@@ -773,7 +823,19 @@ function Nota({ icono, color, titulo, children }) {
 // La sección del detalle de cada cifra (al tocarla se abre ahí).
 const seccionDeCifra = (rotulo) => (/Superficie|Hectáreas|Metros/.test(rotulo) ? 'Parcela' : 'Propuesta de dimensionamiento');
 
+// Cada cifra con su tinte e icono: con el mismo azul las tres de superficie
+// se leían como una sola franja (reportado: "les hace falta vida y
+// diferenciarse"). El tinte dice QUÉ es, nunca si está bien o mal.
+const IDENTIDAD_CIFRA = {
+    Superficie: { tinte: 'success', icono: gridOutline },
+    Hectáreas: { tinte: 'secondary', icono: expandOutline },
+    'Metros²': { tinte: 'primary', icono: squareOutline },
+    'Potencia FV': { tinte: 'warning', icono: sunnyOutline },
+    'Agua al día': { tinte: 'tertiary', icono: waterOutline },
+};
+
 function Cifra({ rotulo, valor, texto, unidad, vacio, onEnfocar }) {
+    const { tinte = 'primary', icono = null } = IDENTIDAD_CIFRA[rotulo] ?? {};
     const hay = valor != null && Number.isFinite(Number(valor));
     const Etiqueta = onEnfocar ? 'button' : 'div';
     return (
@@ -784,8 +846,12 @@ function Cifra({ rotulo, valor, texto, unidad, vacio, onEnfocar }) {
                 'aria-label': `${rotulo}: ver en el detalle`,
             } : {})}
             className={`mc-cifra${onEnfocar ? ' mc-cifra--boton' : ''}`}
+            style={{ '--mc-cifra-fondo': `var(--tint-${tinte})`, '--mc-cifra-tinta': `var(--tint-${tinte}-fg)` }}
         >
-            <p className="mc-cifra__rotulo">{rotulo}</p>
+            <p className="mc-cifra__rotulo">
+                {icono && <IonIcon icon={icono} className="mc-cifra__icono" aria-hidden="true" />}
+                <span className="mc-cifra__rotulo-texto">{rotulo}</span>
+            </p>
             <p className="mc-cifra__valor">
                 {hay ? <CountUp to={Number(valor)} decimales={String(valor).split('.')[1]?.length ?? 0} />
                     : texto ?? vacio ?? <span className="mc-tenue">Sin dato</span>}

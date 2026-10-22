@@ -14,6 +14,7 @@ import {
 import JellyRadio from './bits/JellyRadio';
 import { HojaPaso } from './HojaPaso';
 import GotaAyuda from './GotaAyuda';
+import AvisosSitio from './AvisosSitio';
 import './TrazadoPanel.css';
 
 // Panel del modo "marcar parcela": la medida en vivo y los tres controles del
@@ -71,7 +72,7 @@ function consejoTrazado({ vertices, cerrado, presetElegido, moviendo, rotando, a
 }
 
 const TrazadoPanel = ({
-    vertices, cerrado, invalido, encimaDe = null, sobreCiudad = null, onDeshacer, onCerrar, onCancelar, onTopeCambia,
+    vertices, cerrado, invalido, encimaDe = null, sobreCiudad = null, avisosSitio = [], onDeshacer, onCerrar, onCancelar, onTopeCambia,
     // Deshacer/Rehacer del trazado — pila de verdad en MapPage.jsx, así que
     // la visibilidad depende de si hay algo en cada pila, no de
     // `vertices.length`: cubre también deshacer hasta vacío (Deshacer
@@ -275,7 +276,7 @@ const TrazadoPanel = ({
     let ayuda;
     if (invalido) ayuda = 'Los lados no pueden cruzarse';
     else if (encimaDe) ayuda = `Se encima con «${encimaDe}»: solo pueden tocarse por la orilla`;
-    else if (sobreCiudad) ayuda = `${sobreCiudad[0].toUpperCase()}${sobreCiudad.slice(1)}: una parcela no puede ir sobre calles, edificios ni zona urbana`;
+    else if (sobreCiudad) ayuda = `${sobreCiudad[0].toUpperCase()}${sobreCiudad.slice(1)}: una parcela no puede ir ahí`;
     else if (demasiadoGrande) ayuda = `Máximo ${MAX_MECATES_PARCELA.toLocaleString('es-MX')} mecates`;
     else if (vertices.length === 0 && presetElegido) {
         ayuda = `${presetElegido.mecates} mecate${presetElegido.mecates === 1 ? '' : 's'} (${presetElegido.cols}×${presetElegido.filas})`;
@@ -353,6 +354,8 @@ const TrazadoPanel = ({
                     </span>
                 </span>
             </div>
+            {/* Sugerencias del sitio: no impiden nada ni cambian el cálculo. */}
+            {!sobreCiudad && !invalido && <AvisosSitio avisos={avisosSitio} />}
 
             {/* ── Empezar sobre tu terreno ──────────────────────────────────
                 El momento en que la ubicación sirve de verdad: vas a marcar

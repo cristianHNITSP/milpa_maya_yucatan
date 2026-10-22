@@ -258,7 +258,7 @@ function guion(t, {
         'editar-mover': {
             titulo: 'Mueve tu parcela',
             // Si quedó bien desde el principio, solo se menciona de pasada.
-            texto: `${bienPuesta ? 'Quedó en un lugar libre (sin calles, casas ni otras parcelas encima), como debe ser. ' : ''}Si no quedó justo sobre tu terreno, se mueve. ${toca} el botón de editar (las flechas en cruz) y elige «Mover».`,
+            texto: `${bienPuesta ? 'Quedó en un lugar libre (sin calles, casas ni otras parcelas encima), como debe ser. ' : ''}Si no quedó justo sobre tu terreno, se mueve. En el panel de abajo te aviso de lo que dicen los mapas de ahí (la tierra, la pendiente, si hay agua cerca). ${toca} el botón de editar (las flechas en cruz) y elige «Mover».`,
         },
         'mover-arrastrar': {
             titulo: 'Arrástrala',
@@ -1006,7 +1006,7 @@ export default function TutorialTrazo({
     return (
         <>
             <ManoGuia objetivo={objetivo} />
-            {oculta && <PastillaGuia desde={desdeOculta} onMostrar={mostrarGuia} />}
+            {oculta && <PastillaGuia arriba desde={desdeOculta} onMostrar={mostrarGuia} />}
         </>
     );
 }

@@ -44,7 +44,7 @@ import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, co
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, PX_SOLTAR_VISTA, PX_CARGAR_VISTA, ladoEnPantalla, contornosDeParcelas } from '../utils/misParcelasEnMapa';
 import { parcelaEncimada } from '../utils/traslapeParcelas';
-import { sueloDelTrazo } from '../utils/sueloParcela';
+import { sueloDelTrazo, sitioDelTrazo } from '../utils/sueloParcela';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
 import { colorDeCultivoId } from '../utils/cultivos';
 import { crearZona, actualizarZona, eliminarZona, reasignarZonas } from '../utils/zonas';
@@ -1026,18 +1026,20 @@ const MapPage = () => {
         ? JSON.stringify(vertices) : null;
     // Con la clave del trazo al que responde: el tutorial necesita saber si
     // lo que dice es de ESTE trazo o del anterior (aún revisando).
-    const [suelo, setSuelo] = useState({ clave: null, valor: null });
+    const [suelo, setSuelo] = useState({ clave: null, valor: null, avisos: [] });
     useEffect(() => {
         if (!claveSuelo) return undefined;
         const control = new AbortController();
         const espera = setTimeout(async () => {
-            const valor = await sueloDelTrazo(JSON.parse(claveSuelo), { signal: control.signal });
-            if (!control.signal.aborted) setSuelo({ clave: claveSuelo, valor });
+            const { bloqueo, avisos } = await sitioDelTrazo(JSON.parse(claveSuelo), { signal: control.signal });
+            if (!control.signal.aborted) setSuelo({ clave: claveSuelo, valor: bloqueo, avisos });
         }, 450);
         return () => { clearTimeout(espera); control.abort(); };
     }, [claveSuelo]);
     const trazadoSobreCiudad = claveSuelo ? suelo.valor : null;
     const sueloRevisando = Boolean(claveSuelo) && suelo.clave !== claveSuelo;
+    // Sugerencias del sitio (no impiden nada): las de ESTE trazo, no las del anterior.
+    const avisosSitio = claveSuelo && suelo.clave === claveSuelo ? suelo.avisos : [];
 
     // "Nueva parcela" desde Mis Parcelas deja una bandera (ver
     // utils/parcelasGuardadas.js) y navega aquí.
@@ -1257,14 +1259,16 @@ const MapPage = () => {
                     puntoEquipo: z.puntoEquipo ?? null,
                     orientacion: z.orientacion ?? null,
                     redConduccion: z.redConduccion ?? null,
+                    pozoExistente: z.pozoExistente ?? null,
                 });
             }
             for (const z of crear) {
                 const creada = await crearZona(parcelaId, z.puntoEquipo);
                 const numeroReal = creada.zonas?.at(-1)?.numero;
-                if (numeroReal && (z.orientacion != null || z.redConduccion != null)) {
+                if (numeroReal && (z.orientacion != null || z.redConduccion != null || z.pozoExistente != null)) {
                     await actualizarZona(parcelaId, numeroReal, {
                         orientacion: z.orientacion, redConduccion: z.redConduccion,
+                        pozoExistente: z.pozoExistente ?? null,
                     });
                 }
             }
@@ -3207,6 +3211,7 @@ const MapPage = () => {
                     invalido={trazadoInvalido}
                     encimaDe={trazadoEncimado?.nombre ?? null}
                     sobreCiudad={trazadoSobreCiudad?.texto ?? null}
+                    avisosSitio={avisosSitio}
                     onDeshacer={deshacerTrazo}
                     onRehacer={rehacerTrazo}
                     puedeDeshacer={pilaDeshacerTrazo.length > 0}
@@ -3388,7 +3393,10 @@ const MapPage = () => {
                     su nuevo sitio en vez de saltar. */}
                 <LayoutGroup id="leyendas">
                     {!modoDibujo && <LeyendaRaster />}
-                    {mostrarDosel && !modoDibujo && <LeyendaVegetacion />}
+                    {/* Vegetación y suelo (rayas y puntos) a la vez: una tarjeta con las dos. */}
+                    {(mostrarDosel || baseLayer !== BASE_LAYERS.SATELITE) && !modoDibujo && (
+                        <LeyendaVegetacion conVegetacion={Boolean(mostrarDosel)} conSuelo={baseLayer !== BASE_LAYERS.SATELITE} />
+                    )}
                 </LayoutGroup>
             </div>
             <CreditosMapaModal

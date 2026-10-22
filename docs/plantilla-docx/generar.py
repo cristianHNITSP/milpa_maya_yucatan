@@ -64,5 +64,5 @@ final.guardar(SALIDA, TITULO)
 pdf = a_pdf(SALIDA)
 comprobado, total2 = medir(pdf, entradas)
 assert comprobado == paginas, "la paginación cambió entre pasadas"
-huecos = sum(1 for p in final.doc.tables if len(p.rows) == 1 and len(p.columns) == 1)
+huecos = final.huecos
 print(f"{SALIDA} · {total2} páginas · {len(entradas)} títulos · {huecos} huecos de imagen")

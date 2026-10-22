@@ -205,7 +205,7 @@ export function conAcciones({ saltarPaso = null, repetir = null, glosario = [], 
         const pintarVoz = () => {
             const si = vozActiva();
             voz.setAttribute('aria-pressed', String(si));
-            voz.title = si ? 'Silenciar la voz de Hojita' : 'Escuchar a Hojita';
+            voz.title = si ? 'Silenciar al asistente' : 'Escuchar al asistente';
             voz.setAttribute('aria-label', voz.title);
             voz.innerHTML = si ? VOZ_SI : VOZ_NO;
         };

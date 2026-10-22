@@ -47,6 +47,8 @@ import Cabecera from './bits/Cabecera';
 import LatticeLoader from './bits/LatticeLoader';
 import SlingButton from './bits/SlingButton';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota } from './bits/Seccion';
+import FichaSitio from './FichaSitio';
+import { useSitioParcela } from '../utils/sitioParcela';
 import { SkeletonList, SkeletonRow } from './LoadingSkeletons';
 import { colorDeCultivoId, colorZonaInactiva } from '../utils/cultivos';
 import { mecatesPintados, segmentosRejilla } from '../utils/rejillaMecates';
@@ -625,6 +627,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
     // cultivo). `soloCultivo`: la lista de cultivos muestra solo ese, con
     // «Ver todos» para quitar el filtro. Estado derivado de la prop.
     const [soloCultivo, setSoloCultivo] = useState(null);
+    // Lo que dicen los mapas del terreno y del pozo (aproximado; no cambia el cálculo).
+    const sitio = useSitioParcela(parcela, isOpen);
     const [enfoqueVisto, setEnfoqueVisto] = useState(null);
     if (enfoque && enfoque !== enfoqueVisto) {
         setEnfoqueVisto(enfoque);
@@ -2093,6 +2097,8 @@ const MecateDetalleModal = ({ parcela, isOpen, onDidDismiss, onEditar, autoCalcu
 
                     Sin reparto (parcela sin mecates pintados) se cae al
                     dominante, que es lo único que hay. */}
+                {/* Lo que dicen los mapas del terreno y del pozo, antes de calcular. */}
+                {soloCultivo == null && <FichaSitio avisos={sitio.avisos} avisosPozo={sitio.avisos_pozo} />}
                 <Seccion>
                     <SeccionTitulo>
                         <Rotulo>Cultivos</Rotulo>

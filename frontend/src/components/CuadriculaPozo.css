@@ -655,3 +655,17 @@
 body.tutorial-guiado .cuadricula-pozo__letrero {
     display: none;
 }
+
+/* ¿El pozo ya existe? Tres opciones en fila que envuelve. */
+.cuadricula-pozo__origen {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cuadricula-pozo__origen-opciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}

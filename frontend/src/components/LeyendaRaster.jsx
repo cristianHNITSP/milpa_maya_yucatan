@@ -3,7 +3,8 @@ import { IonIcon } from '@ionic/react';
 import { removeOutline } from 'ionicons/icons';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
-import { gradienteCss } from '../utils/rasterColorRampas';
+import { gradienteCss, rampaIndustrial, claveDeRampa } from '../utils/rasterColorRampas';
+import { estiloVisual, onCambioEstiloVisual } from '../utils/estiloVisual';
 import { LEYENDA_RASTER, estaPlegada, alternarPlegada, onCambioPlegadas } from '../utils/leyendasPlegadas';
 import { motion } from 'motion/react';
 import { altoControlMapa, esquinaAbajoCercana, useGestoTarjeta } from '../hooks/useGestoTarjeta';
@@ -24,6 +25,18 @@ const LeyendaRaster = () => {
     // el mapa que explicar (utils/rasterCapaEstilo.js).
     const [activo, setActivo] = useState(() => obtenerRasterCapa().pinta);
     const [estado, setEstado] = useState(null);
+    // Con el mapa «Industrial» la leyenda enseña la misma rampa que el mapa
+    // (rasterColorRampas.js); cambia con el tema y con claro/oscuro.
+    const [rampaInd, setRampaInd] = useState(null);
+    useEffect(() => {
+        const leer = () => setRampaInd(estiloVisual() === 'endfield' ? claveDeRampa(rampaIndustrial()) : null);
+        // Las variables CSS de la paleta se actualizan al cambiar la clase de <html>.
+        const vigia = new MutationObserver(() => setTimeout(leer, 0));
+        vigia.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        const baja = onCambioEstiloVisual(() => setTimeout(leer, 0));
+        leer();
+        return () => { vigia.disconnect(); baja?.(); };
+    }, []);
 
     // onCambioRasterCapa (pub-sub simple, ver rasterCapaEstilo.js) no admite
     // cancelar una suscripción a mitad de callback como sí lo hace un
@@ -99,7 +112,7 @@ const LeyendaRaster = () => {
                     gradiente dice qué escala se está viendo. */}
                 <span
                     className="leyenda-raster__gradiente"
-                    style={{ background: gradienteCss(dim.id) }}
+                    style={{ background: gradienteCss(dim.id, rampaInd) }}
                     aria-hidden="true"
                 />
             </motion.button>
@@ -122,7 +135,7 @@ const LeyendaRaster = () => {
                 le monte encima cuando la etiqueta es larga ("Irradiación
                 solar"). */}
             <span className="leyenda-raster__titulo">{dim.label}</span>
-            <div className="leyenda-raster__barra" style={{ background: gradienteCss(dim.id) }} aria-hidden="true" />
+            <div className="leyenda-raster__barra" style={{ background: gradienteCss(dim.id, rampaInd) }} aria-hidden="true" />
             <div className="leyenda-raster__extremos">
                 <span>{fmt(min)}</span>
                 <span className="leyenda-raster__unidad">{dim.unidad}</span>

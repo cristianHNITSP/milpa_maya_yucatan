@@ -28,6 +28,8 @@ import './TutorialTrazo.css';
 const SEGUIR = '.alta-parcela__seguir';
 // El resumen del paso 1 (superficie, equivale a, esquinas).
 const RESUMEN = '.alta-parcela .alta-parcela__paso .seccion';
+// «Tu terreno»: lo que dicen los mapas (components/FichaSitio.jsx).
+const TERRENO = '.alta-parcela .ficha-sitio';
 // Un cultivo de la paleta (no «Sin usar»).
 const CULTIVO = '.pintor__pincel:not(.pintor__pincel--sinusar):not(.pintor__pincel--cargando)';
 const BARRA_RIEGO = '.alta-parcela__abajo .barra-hoja';
@@ -98,14 +100,14 @@ const GLOSA = {
     mecate: '¿Qué es un mecate?', kc: '¿Qué es el Kc?', et0: '¿Qué es la ET₀?',
     separacion_goteros: '¿Separación entre goteros?', separacion_cintas: '¿Separación entre cintas?',
     tuberia: '¿Qué es la tubería?', manguera: '¿Y la manguera?', bomba: '¿La bomba?', paneles: '¿Los paneles?',
-    temporada: '¿Para qué la temporada?',
+    temporada: '¿Para qué la temporada?', tu_terreno: '¿Qué es «Tu terreno»?', tierra_automatica: '¿Tierra automática?',
 };
 const GLOSARIO_DE = {
-    '1-resumen': ['mecate'],
+    '1-resumen': ['mecate'], '1-terreno': ['tu_terreno', 'tierra_automatica'],
     '2-paleta': ['kc'], '2-pintar': ['kc'], '2-libre': ['kc', 'et0'],
     '3-aspersion': ['manguera'], '3-goteo': ['manguera', 'separacion_cintas'],
     '3-cintas': ['separacion_goteros', 'separacion_cintas'],
-    '4-ver-pozo': ['bomba', 'tuberia'], '4-ver-paneles': ['paneles'], '4-ajustar': ['tuberia', 'manguera'],
+    '4-pozo': ['tu_terreno'], '4-ver-pozo': ['bomba', 'tuberia'], '4-ver-paneles': ['paneles'], '4-ajustar': ['tuberia', 'manguera'],
     '5-temporada': ['temporada', 'kc'],
 };
 
@@ -165,7 +167,13 @@ function guion(t) {
             texto: 'SUPERFICIE: cuántos mecates mide (un mecate son 20 × 20 m). EQUIVALE A: lo mismo en metros cuadrados y hectáreas. ESQUINAS: cuántas marcaste. Comprueba que sea la tierra que querías. Si una palabra o un dato no lo entiendes, toca el «?» que lleva al lado, o las preguntas «¿Qué es…?» de esta burbuja: te lo explico.',
             siguiente: 'Entendido',
         },
-        1: { titulo: 'Revisa lo que marcaste', texto: `Si el área y la forma están bien, ${toca.toLowerCase()} «Continuar»; si no, «Atrás» te regresa al mapa.` },
+        // Lo que dicen los mapas de la zona: tierra, pendiente, agua cerca.
+        '1-terreno': {
+            titulo: 'Tu terreno',
+            texto: 'Aquí te digo lo que muestran los mapas de tu zona: cómo es la tierra (arcilla, arena y pH), si hay pendiente o agua cerca. El color dice qué tan importante es: amarillo es lo importante, azul conviene saberlo y gris es solo un dato. Es aproximado, de unos 250 m: no cambia el cálculo, salvo la tierra: si no eliges la tuya, calculo con la que estima el mapa.',
+            siguiente: 'Entendido',
+        },
+        1: { titulo: 'Revisa lo que marcaste', texto: `Si el área y la forma están bien, ${toca.toLowerCase()} «Continuar»; si no, «Atrás» te regresa al mapa. Si quieres oír de nuevo lo de «Tu terreno» (la tierra, la pendiente, el agua cerca), toca «Repetir la explicación».` },
         '2-paleta': { titulo: '¿Qué siembras?', texto: `${toca} un cultivo para elegirlo.` },
         '2-pintar': {
             titulo: 'Pinta tus mecates',
@@ -233,7 +241,7 @@ function guion(t) {
         '3-seguir': { titulo: 'El riego está listo', texto: 'Toca «Continuar» para marcar dónde está tu pozo.' },
         '4-pozo': {
             titulo: 'Marca tu pozo',
-            texto: `${toca} el mapa donde está tu pozo. Si no sabes dónde, usa «¿No sabes dónde marcarlo?».`,
+            texto: `${toca} el mapa donde está tu pozo. Si no sabes dónde, usa «¿No sabes dónde marcarlo?». Si el sitio tiene agua, poca vegetación o una construcción pegada, te lo aviso abajo: es una sugerencia, tú decides.`,
         },
         // Antes de pedir moverlo, se ENSEÑA qué es cada cosa, con la cámara
         // encima (pedido: "mira, esta zona es tu pozo, esta otra los paneles").
@@ -261,7 +269,7 @@ function guion(t) {
                 : 'Elige con las flechas hacia dónde quieres los paneles, o déjalos en automático. Cuando quede, toca «Listo».',
             siguiente: 'Listo',
         },
-        '4-seguir': { titulo: 'Pozo listo', texto: 'Ya va con su bomba, sus paneles y su tubería. Toca «Continuar».' },
+        '4-seguir': { titulo: 'Pozo listo', texto: 'Ya va con su bomba, sus paneles y su tubería. Dime en «¿Este pozo ya existe?» (abajo, o en los tres puntos de la pantalla completa) si ya lo tienes o hay que hacerlo: solo sirve para llevar la cuenta, no cambia el cálculo. Después toca «Continuar».' },
         // Qué hace la temporada en el cálculo (brain: la peor fecha de la
         // ventana; sin ella, todo el año).
         '5-temporada': {
@@ -367,7 +375,12 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         if (hayAvisoEncima()) return 'pausa';
         if (!mapaListo(d, v, t)) return 'pausa';
         switch (d.paso) {
-            case 1: return v.vioResumen || !visible(RESUMEN) ? '1' : '1-resumen';
+            case 1:
+                if (!v.vioResumen && visible(RESUMEN)) return '1-resumen';
+                // «Tu terreno» sale cuando el servidor contesta: si llega después,
+                // se explica entonces.
+                if (!v.vioTerreno && visible(TERRENO)) return '1-terreno';
+                return '1';
             case 2: {
                 // Como el riego (pedido): pintar uno → mezclar con otro →
                 // cómo quitar → reparto libre, y «Listo» para seguir.
@@ -461,6 +474,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
             case '4-menu-libre': return visible(MENU_POZO);
             case '3-barra': return visible(BARRA_RIEGO);
             case '1-resumen': return visible(RESUMEN);
+            case '1-terreno': return visible(TERRENO);
             default: break;
         }
         // La demo de la orientación (y su parte libre).
@@ -497,6 +511,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
     const marcarPaso = (valor) => {
         const v = vivo.current;
         const flags = {
+            1: ['vioResumen', 'vioTerreno'],
             2: ['vioOtro', 'vioQuitar', 'cultivosListo'],
             3: ['vioAspersion', 'vioGoteo', 'vioCintas', 'riegoListo'],
             4: ['vistoPozo', 'vistoPaneles', 'pozoAcomodado', 'orientado'],
@@ -547,7 +562,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
     // la persona ya hizo se queda.
     const reiniciarGuia = () => {
         const v = vivo.current;
-        for (const k of ['vioResumen', 'vioOtro', 'vioQuitar', 'cultivosListo', 'vioAspersion', 'vioGoteo', 'vioCintas',
+        for (const k of ['vioResumen', 'vioTerreno', 'vioOtro', 'vioQuitar', 'cultivosListo', 'vioAspersion', 'vioGoteo', 'vioCintas',
             'riegoListo', 'vistoPozo', 'vistoPaneles', 'pozoAcomodado', 'orientado', 'vioTemporada']) v[k] = false;
         v.demo = 0;
         v.demoHecha = null;
@@ -626,9 +641,13 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                     // Salir pide confirmación (se salía de un toque; pedido).
                     onPrevClick: () => confirmarSalida(() => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); }),
                     onCloseClick: () => confirmarSalida(() => { avisoInfo(TEXTO_RETOMAR); datos.current.onSaltar?.(); }),
-                    onPopoverRender: conAcciones(fase === '1' || fase === '1-resumen' || fase === 'pausa' ? {
+                    onPopoverRender: conAcciones(fase === '1' || fase === '1-resumen' || fase === '1-terreno' || fase === 'pausa' ? {
                         animo: animoDeFase(fase, g.titulo),
                         glosario: (GLOSARIO_DE[fase] ?? []).map((k) => ({ texto: GLOSA[k], alPulsar: () => setGlosa(k) })),
+                        // «Repetir la explicación» de lo que se marcó (resumen y
+                        // «Tu terreno»), sin tocar lo hecho.
+                        repetir: fase === '1' ? () => { marcarPaso(false); } : null,
+                        reiniciarTodo: fase === '1' && datos.current.onIrAlPaso ? () => reiniciarGuia() : null,
                     } : {
                         animo: animoDeFase(fase, g.titulo),
                         glosario: (GLOSARIO_DE[fase] ?? []).map((k) => ({ texto: GLOSA[k], alPulsar: () => setGlosa(k) })),
@@ -653,6 +672,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
                         // Deja de escribir: con nombre, pasa a guardar.
                         if (fase === '5-nombre') document.activeElement?.blur?.();
                         else if (fase === '1-resumen') vivo.current.vioResumen = true;
+                        else if (fase === '1-terreno') vivo.current.vioTerreno = true;
                         else if (fase === '5-temporada') vivo.current.vioTemporada = true;
                         else if (fase === '4-ajustar') vivo.current.pozoAcomodado = true;
                         else if (fase === '4-ver-pozo') vivo.current.vistoPozo = true;
@@ -763,6 +783,7 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
         switch (f) {
             case '2-paleta': return { punto: centroDe(CULTIVO) };
             case '1-resumen': return explicar(t - 1500, { punto: centroDe(`${RESUMEN} ion-item, ${RESUMEN} .renglon`), gesto: 'senalar' });
+            case '1-terreno': return explicar(t - 1500, { punto: centroDe(`${TERRENO} .avisos-sitio__item`), gesto: 'senalar' });
             case '2-quitar': return explicar(t, { punto: centroDe('.pintor__pincel--sinusar'), gesto: 'senalar' });
             case '2-libre': return explicar(t - 4000, { punto: centroDe('.pintor__paleta'), gesto: 'senalar' });
             case '2-falta': return { punto: centroDe(CULTIVO) };

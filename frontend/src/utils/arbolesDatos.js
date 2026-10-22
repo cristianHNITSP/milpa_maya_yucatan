@@ -1557,13 +1557,17 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // usar). Según la tabla de densidad_hectarea.check.mjs, eso empieza a
     // pasar alrededor del zoom de mapa 19.5 — donde caben dos docenas de
     // árboles en pantalla, así que las caras de más no cuestan nada.
-    const PX_BANDA_DETALLE = 110 * ajuste;
-    const PX_BANDA_CERCA = 40 * ajuste;
-    const PX_BANDA_MEDIO = 14 * ajuste;
+    // AGRESIVOS (2026-10-21, pedido: "dibujamos mucho y la diferencia ni se
+    // nota; con la densidad no se percibe si está cargado o no"). Eran
+    // 110/40/14/5 px: cada banda de menos detalle empieza ahora con árboles
+    // más grandes en pantalla. Si se nota el salto, subir de a poco.
+    const PX_BANDA_DETALLE = 180 * ajuste;
+    const PX_BANDA_CERCA = 65 * ajuste;
+    const PX_BANDA_MEDIO = 26 * ajuste;
     // Por debajo de ~5 px el árbol es una mancha: de la copa de 40 caras solo
     // se ve el tono. Pasa al plano de 8 caras, que cuesta cinco veces menos y
     // se ve igual — es la mayoría de los árboles del horizonte.
-    const PX_BANDA_LEJOS = 5 * ajuste;
+    const PX_BANDA_LEJOS = 10 * ajuste;
     // Sin histéresis ni memoria por chunk: la banda se decide por ÁRBOL al
     // emitir (ver `bandaDeArbol`), y el tamaño de un árbol en pantalla cambia
     // de forma continua con la cámara — cruza un umbral una vez por

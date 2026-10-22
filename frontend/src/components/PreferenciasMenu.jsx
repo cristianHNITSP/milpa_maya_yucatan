@@ -570,16 +570,17 @@ const PreferenciasMenu = () => {
                             <SquishSwitch checked={consejosAuto} onIonChange={(e) => { fijarConsejosSolos(e.detail.checked); setConsejosAuto(e.detail.checked); }}>
                                 <Rotulo className="ion-text-wrap">
                                     Consejos automáticos
-                                    <Nota className="prefs-hint">Hojita abre consejos sola cuando te quedas quieto. Apagado, solo salen al tocar el foco.</Nota>
+                                    <Nota className="prefs-hint">El asistente abre consejos solo cuando te quedas quieto. Apagado, solo salen al tocar el foco.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>
                         <Renglon lines="none">
                             <IonIcon slot="start" icon={volumeHighOutline} color="medium" aria-hidden="true" />
-                            <SquishSwitch checked={vozHojita} onIonChange={(e) => { fijarVoz(e.detail.checked); setVozHojita(e.detail.checked); }}>
+                            {/* Encendido = silenciado: el interruptor dice lo que se HACE. */}
+                            <SquishSwitch checked={!vozHojita} onIonChange={(e) => { fijarVoz(!e.detail.checked); setVozHojita(!e.detail.checked); }}>
                                 <Rotulo className="ion-text-wrap">
-                                    Voz de Hojita
-                                    <Nota className="prefs-hint">Lee en voz alta las guías y los consejos.</Nota>
+                                    Silenciar asistente
+                                    <Nota className="prefs-hint">Encendido, el asistente deja de leer en voz alta las guías y los consejos.</Nota>
                                 </Rotulo>
                             </SquishSwitch>
                         </Renglon>

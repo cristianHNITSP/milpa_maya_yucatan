@@ -951,6 +951,9 @@ def test_la_mojada_y_la_de_auxilio_van_por_caminos_distintos(app):
             # aplicación y esta prueba se puso roja sin que el código
             # cambiara: la premisa estaba incompleta, no el motor.
             parcela.textura_suelo_id = None
+            # Y sin elegir, la tierra la estima el mapa de suelos (automática):
+            # aquí se apaga para seguir midiendo "sin dato de tierra".
+            parcela.textura_efectiva = lambda: (None, None)
             c = contexto(parcela)
             return (c["fraccion_riego"], c["origen_fraccion_riego"],
                     c["fraccion_mojada"])

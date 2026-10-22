@@ -46,6 +46,13 @@ export default function EstadoCargaMapa() {
             for (const k of ['bottom', 'left', 'max-width', 'visibility']) el.style.removeProperty(k);
             const padre = el.offsetParent?.getBoundingClientRect();
             if (!padre) return;
+            // Nada en la esquina de abajo a la izquierda (la columna de créditos va
+            // oculta al trazar, o no hay): se pega al BORDE de inicio, no a un hueco
+            // que ya nadie ocupa. Si aparece, la siguiente pasada la vuelve a su sitio.
+            const columnaIzq = document.querySelector('.map-fab-stack');
+            if (!columnaIzq || columnaIzq.offsetWidth === 0) {
+                el.style.left = 'calc(var(--map-gutter, 10px) + env(safe-area-inset-left, 0px))';
+            }
             const r0 = el.getBoundingClientRect();
             const otros = [...document.querySelectorAll(OBSTACULOS)]
                 .filter((o) => o !== el && !el.contains(o) && o.offsetWidth && !o.hidden)

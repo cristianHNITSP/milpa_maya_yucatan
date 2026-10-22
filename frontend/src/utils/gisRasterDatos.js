@@ -21,6 +21,12 @@ export const DIMENSIONES_RASTER = [
     { id: 'et0', endpoint: 'et0', propKey: 'et0_mm', label: 'Evapotranspiración (ET0)', unidad: 'mm/mes', necesitaMes: true },
     { id: 'evaporacion', endpoint: 'evaporacion', propKey: 'evaporacion_mm', label: 'Evaporación', unidad: 'mm/mes', necesitaMes: true },
     { id: 'nivel_freatico', endpoint: 'nivel_freatico', propKey: 'nivel_freatico_m', label: 'Nivel freático', unidad: 'm de profundidad', necesitaMes: false },
+    // Suelo y pendiente, estimados a ~250 m (backend gis/suelo.py): orientan, no
+    // miden. Mismo contrato que las demás: una grilla estatal sin mes.
+    { id: 'arcilla', endpoint: 'arcilla', propKey: 'arcilla_pct', label: 'Arcilla del suelo', unidad: '%', necesitaMes: false },
+    { id: 'arena', endpoint: 'arena', propKey: 'arena_pct', label: 'Arena del suelo', unidad: '%', necesitaMes: false },
+    { id: 'ph', endpoint: 'ph', propKey: 'ph', label: 'Acidez del suelo (pH)', unidad: 'pH', necesitaMes: false },
+    { id: 'pendiente', endpoint: 'pendiente', propKey: 'pendiente_pct', label: 'Pendiente del terreno', unidad: '% de pendiente', necesitaMes: false },
 ];
 
 export const dimensionPorId = (id) => DIMENSIONES_RASTER.find((d) => d.id === id) || DIMENSIONES_RASTER[0];
@@ -28,7 +34,7 @@ export const dimensionPorId = (id) => DIMENSIONES_RASTER.find((d) => d.id === id
 const mesActual = () => new Date().getMonth() + 1; // mes calendario actual: la vista "de ahora"
 
 // ── Descarga sin conexión ────────────────────────────────────────────────
-// Estas 6 capas son ESTATALES (una sola grilla sobre todo Yucatán, no una
+// Estas capas son ESTATALES (una sola grilla sobre todo Yucatán, no una
 // por municipio — ver backend/app/gis/_helpers.py::make_grid), así que no
 // hay un recorte "por zona" real que hacer sin inventar uno arbitrario: se
 // guardan como UN solo paquete compartido (utils/rasterOffline.js lo expone

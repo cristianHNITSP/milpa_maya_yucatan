@@ -346,6 +346,10 @@ class Parcela(db.Model):
     # en el asistente), para que el bloque quede alineado con el mapa que
     # el agricultor está mirando.
     orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
+    # ¿El pozo ya existía (True) o hay que perforarlo (False)? NULL = no se
+    # dijo. Solo estadística y auditoría: NO entra al cálculo ni a la huella
+    # de las propuestas (`por_zona._sin_derivados` lo quita).
+    pozo_existente = db.Column(db.Boolean, nullable=True)
     # La zona eligió "Usar esta" en la tarjeta de aspersión a más presión:
     # se dimensiona con el punto ALTO de la ficha de cada aspersor (y los
     # `solo_alternativa`). Ver desde_parcela.py::calcular_escenario.
@@ -406,6 +410,29 @@ class Parcela(db.Model):
     usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
     cultivo = db.relationship("Cultivo", back_populates="parcelas")
     textura_suelo = db.relationship("TexturaSuelo")
+
+    def _textura_efectiva_dict(self):
+        t, origen = self.textura_efectiva()
+        return {"id": t.id, "clave": t.clave, "nombre": t.nombre, "origen": origen} if t else None
+
+    def textura_efectiva(self):
+        """`(TexturaSuelo | None, origen)`: la que ELIGIÓ quien la trazó
+        (`'elegida'`), o si no dijo nada la que estima el mapa de suelos bajo
+        el terreno (`'mapa'`, gis/suelo.py: automática, ~250 m). `(None, None)`
+        si tampoco hay dato."""
+        if self.textura_suelo is not None:
+            return self.textura_suelo, "elegida"
+        if self.geom is None:
+            return None, None
+        from geoalchemy2.shape import to_shape
+
+        from app.gis.sitio import resumen_suelo
+        resumen = resumen_suelo(to_shape(self.geom))
+        if resumen and resumen.get("textura"):
+            fila = TexturaSuelo.query.filter_by(clave=resumen["textura"], activo=True).first()
+            if fila:
+                return fila, "mapa"
+        return None, None
     temporada_siembra = db.relationship("TemporadaSiembra")
     separacion_preset = db.relationship(
         "SeparacionCintaPreset", foreign_keys=[separacion_preset_id])
@@ -496,6 +523,9 @@ class Parcela(db.Model):
             "gotero_preset": self.gotero_preset.nombre if self.gotero_preset else None,
             "gotero_preset_m": _num(self.gotero_preset.separacion_m) if self.gotero_preset else None,
             "textura_suelo": self.textura_suelo.nombre if self.textura_suelo else None,
+            # Lo que de verdad se usa al calcular: la elegida o, sin elegir,
+            # la del mapa de suelos (automática).
+            "textura_efectiva": self._textura_efectiva_dict(),
             "longitud_tuberia_m": _num(self.longitud_tuberia_m),
             "diametro_tuberia_pulg": _num(self.diametro_tuberia_pulg),
             "accesorios": self.accesorios,
@@ -512,6 +542,7 @@ class Parcela(db.Model):
                 if self.orientacion_equipo_grados is not None else None),
             "aspersion_alta": self.aspersion_alta,
             "aspersion_pesada": self.aspersion_pesada,
+            "pozo_existente": self.pozo_existente,
             "vertices": self._vertices_lnglat(),
             "area_m2": float(self.area_m2) if self.area_m2 else None,
             "perimetro_m": float(self.perimetro_m) if self.perimetro_m else None,
@@ -563,6 +594,7 @@ class Parcela(db.Model):
             parcela_id=self.id,
             aspersion_alta=self.aspersion_alta,
             aspersion_pesada=self.aspersion_pesada,
+            pozo_existente=self.pozo_existente,
         )]
         for z in sorted(self.zonas_extra, key=lambda z: z.numero):
             zonas.append(ZonaVista(
@@ -574,6 +606,7 @@ class Parcela(db.Model):
                 parcela_id=self.id,
                 aspersion_alta=z.aspersion_alta,
                 aspersion_pesada=z.aspersion_pesada,
+                pozo_existente=z.pozo_existente,
             ))
         return zonas
 
@@ -622,7 +655,7 @@ class ZonaVista:
 
     def __init__(self, *, numero, punto_equipo, orientacion_equipo_grados,
                 red_conduccion, red_borrada_en, fila_bd, parcela_id=None,
-                aspersion_alta=False, aspersion_pesada=False):
+                aspersion_alta=False, aspersion_pesada=False, pozo_existente=None):
         self.numero = numero
         self.punto_equipo = punto_equipo
         self.orientacion_equipo_grados = orientacion_equipo_grados
@@ -632,6 +665,7 @@ class ZonaVista:
         self.parcela_id = parcela_id
         self.aspersion_alta = bool(aspersion_alta)
         self.aspersion_pesada = bool(aspersion_pesada)
+        self.pozo_existente = pozo_existente
 
     def _claves_propias(self) -> set[str] | None:
         """Las `clave_celda` que hoy son de esta zona. `None` sin parcela
@@ -691,6 +725,9 @@ class ZonaVista:
             # nada hubiera cambiado.
             **({"aspersion_alta": True} if self.aspersion_alta else {}),
             **({"aspersion_pesada": True} if self.aspersion_pesada else {}),
+            # Solo cuando se dijo. Va al frontend, NO al cálculo
+            # (`por_zona._sin_derivados` lo quita de la huella).
+            **({"pozo_existente": self.pozo_existente} if self.pozo_existente is not None else {}),
         }
 
 
@@ -723,6 +760,10 @@ class ParcelaZona(db.Model):
     numero = db.Column(db.SmallInteger, nullable=False)
     punto_equipo = db.Column(Geometry(geometry_type="POINT", srid=4326), nullable=True)
     orientacion_equipo_grados = db.Column(db.Numeric(5, 1), nullable=True)
+    # ¿El pozo ya existía (True) o hay que perforarlo (False)? NULL = no se
+    # dijo. Solo estadística y auditoría: NO entra al cálculo ni a la huella
+    # de las propuestas (`por_zona._sin_derivados` lo quita).
+    pozo_existente = db.Column(db.Boolean, nullable=True)
     red_conduccion = db.Column(JSONB, nullable=True)
     # Puesta = el agricultor borró la tubería de ESTA zona a mano; el
     # recálculo no se la vuelve a trazar sola (pedido explícito). Se limpia

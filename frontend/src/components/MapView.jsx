@@ -71,9 +71,10 @@ import { registrarIconoMecate, quitarIconosMecate } from '../utils/iconosMecate'
 import { registrarIconoParcela, quitarIconosParcela } from '../utils/iconoParcela';
 import { obtenerRasterCapa, onCambioRasterCapa } from '../utils/rasterCapaEstilo';
 import { onCambioCalidadVisual, obtenerCalidadVisual, calidadEfectiva } from '../utils/calidadVisual';
+import { registrarProtocoloSueloFisico, ZOOM_MAX_SUELO, sueloFisicoTiles, paletaSueloIndustrial, claveDePaleta } from '../utils/sueloFisico';
 import { registrarProtocoloRasterColor, rasterColorTiles, muestraGrilla, dentroDeYucatan } from '../utils/rasterCapaColor';
 import { obtenerCapaRaster, dimensionPorId } from '../utils/gisRasterDatos';
-import { colorEnRampa } from '../utils/rasterColorRampas';
+import { colorEnRampa, rampaIndustrial, claveDeRampa } from '../utils/rasterColorRampas';
 import { elevarSobrePanel } from '../utils/elevarSobrePanel';
 import {
     CLASE_A_ICONO_POI, CLASES_CON_ICONO_POI, GRUPOS_CON_ICONO, GIROS_POI, GIRO_POR_CATEGORIA, FAMILIA_DE_GIRO,
@@ -133,6 +134,7 @@ registrarProtocoloCoberturaGlobal();
 registrarProtocoloSatelite();
 registrarProtocoloCurvas();
 registrarProtocoloRasterColor();
+registrarProtocoloSueloFisico();
 
 // El relieve 3D real (`map.setTerrain()`, el mesh que de verdad inclina el
 // terreno) está DESACTIVADO en todas partes — pedido explícito. La
@@ -630,7 +632,10 @@ const BORDE_FILO = (z) => (z < 14 ? 0.8 : z < 18 ? 2 : 3);
 //                      solo por si algún día se vuelve a agregar.
 const FUENTE_EDIFICIOS = 'overture';
 // Desde aquí los edificios tienen volumen; por debajo, solo su huella.
-const ZOOM_VOLUMEN = 16;
+const ZOOM_VOLUMEN = 17;
+// Opacidad de las marcas del suelo (rayas y puntos). Se ven a todo zoom: las teselas
+// llegan a z19 y las marcas conservan su tamaño (utils/sueloFisico.js).
+const OPACIDAD_SUELO = 0.95;
 
 // Clases de la capa 'poi' (esquema OpenMapTiles, mismo vocabulario que
 // osm_calles.py normaliza al generar 'ciudad3d-poi-fuente') que sirven de
@@ -852,6 +857,10 @@ const buildStyle = (
             // precipitación/ET0/evaporación/nivel freático/aptitud) — 2D
             // plana, no toca el terreno (ver utils/rasterCapaColor.js).
             'raster-capa-color': { type: 'raster', tiles: rasterColorTiles(rasterCapa.dimension), tileSize: 256 },
+            // El suelo (arcilla/arena) pintado en el propio mapa, en Ciudad 3D y
+            // topográfico (utils/sueloFisico.js). Una sola tesela de datos
+            // (~1 MB) y se tiñe por tesela.
+            'suelo-fisico': { type: 'raster', tiles: sueloFisicoTiles(), tileSize: 512, minzoom: 6, maxzoom: ZOOM_MAX_SUELO },
             // Tercera base ("Ciudad 3D"): calles/agua/rótulos/POI, PMTiles
             // PROPIO (OSM vía Overpass, ver backend/scripts/osm_calles.py) —
             // reemplaza al vector tile remoto de OpenFreeMap
@@ -1161,6 +1170,17 @@ const buildStyle = (
                 type: 'raster',
                 source: 'dosel',
                 layout: { visibility: mostrarDosel ? 'visible' : 'none' },
+            },
+            // El SUELO, como textura (rayas de arcilla, puntos de arena) ENCIMA
+            // de la vegetación pero como marcas finas: no le cambia el color y
+            // se ven las dos a la vez. Debajo de las calles y los rótulos. Sin
+            // satélite, que ya es la foto del suelo (utils/sueloFisico.js).
+            {
+                id: 'suelo-fisico',
+                type: 'raster',
+                source: 'suelo-fisico',
+                layout: { visibility: baseLayer === BASE_LAYERS.SATELITE ? 'none' : 'visible' },
+                paint: { 'raster-opacity': OPACIDAD_SUELO },
             },
             // En la base TOPOGRÁFICA las calles vienen dentro del ráster y no se
             // pueden reordenar: el tinte las taparía igual. Se redibujan encima
@@ -3225,6 +3245,13 @@ const MapView = ({
     // Estilo visual del equipo y la parcela (utils/estiloVisual.js): cambia
     // el color del lindero y de la retícula, y las casillas de mecate.
     const [estiloVis, setEstiloVis] = useState(estiloVisual);
+    // La rampa del tema industrial para las capas de datos (null = la de cada
+    // variable). Cambia con el tema y con claro/oscuro: pide teselas nuevas.
+    const [rampaInd, setRampaInd] = useState(null);
+    const rampaIndRef = useRef(null);
+    // La paleta del suelo pintado en el tema industrial (null = la natural).
+    const [paletaSuelo, setPaletaSuelo] = useState(null);
+    useEffect(() => { rampaIndRef.current = rampaInd; }, [rampaInd]);
     useEffect(() => onCambioEstiloVisual(setEstiloVis), []);
 
     const estiloDoselRef = useRef(estiloDosel);
@@ -3289,6 +3316,8 @@ const MapView = ({
             if (!mapaVivo(map)) return;
             if (activo) aplicarTemaIndustrial(map); else quitarTemaIndustrial(map);
             arboles();
+            setRampaInd(activo ? claveDeRampa(rampaIndustrial()) : null);
+            setPaletaSuelo(activo ? claveDePaleta(paletaSueloIndustrial()) : null);
         };
         cuandoEstiloUsable(map, aplicar);
         if (!activo) return undefined;
@@ -4495,7 +4524,7 @@ const MapView = ({
                 const valor = muestraGrilla(capa.grid, lngLat.lng, lngLat.lat);
                 if (valor == null) continue;
                 const t = capa.max > capa.min ? (valor - capa.min) / (capa.max - capa.min) : 0.5;
-                const [r, g, b] = colorEnRampa(dim, t);
+                const [r, g, b] = colorEnRampa(dim, t, rampaIndRef.current);
                 const d = dimensionPorId(dim);
                 valores.push({
                     id: dim,
@@ -4742,7 +4771,7 @@ const MapView = ({
             const visibilidad = rasterCapa.pinta ? 'visible' : 'none';
             map.removeLayer('raster-capa-color');
             map.removeSource('raster-capa-color');
-            map.addSource('raster-capa-color', { type: 'raster', tiles: rasterColorTiles(rasterCapa.dimension), tileSize: 256 });
+            map.addSource('raster-capa-color', { type: 'raster', tiles: rasterColorTiles(rasterCapa.dimension, rampaIndRef.current), tileSize: 256 });
             // beforeId: sin él, addLayer la pone al FINAL (encima de todo) y
             // las etiquetas de pueblos quedarían tapadas — igual criterio
             // que el swap de dosel.
@@ -4764,7 +4793,26 @@ const MapView = ({
         // nuevos). Solo un cambio de DIMENSIÓN justifica quitar y volver a
         // poner la fuente.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rasterCapa.dimension]);
+    }, [rasterCapa.dimension, rampaInd]);
+
+    // El suelo pintado: otra paleta (tema industrial, claro/oscuro) pide teselas
+    // nuevas: se cambian las URL de la fuente, sin rehacer la capa.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return;
+        cuandoEstiloUsable(map, () => map.getSource('suelo-fisico')?.setTiles?.(sueloFisicoTiles(paletaSuelo)));
+    }, [paletaSuelo]);
+    // Visible en toda base menos el satélite (la foto ya es el suelo); es
+    // independiente de la vegetación.
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map) return;
+        cuandoEstiloUsable(map, () => {
+            if (map.getLayer('suelo-fisico')) {
+                map.setLayoutProperty('suelo-fisico', 'visibility', baseLayer !== BASE_LAYERS.SATELITE ? 'visible' : 'none');
+            }
+        });
+    }, [baseLayer]);
 
     // Encender/apagar sin tocar la fuente: la dimensión no cambió, no hace
     // falta pedir tiles nuevos, solo mostrar/ocultar los ya pedidos.

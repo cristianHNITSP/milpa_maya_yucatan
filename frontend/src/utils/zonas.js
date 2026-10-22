@@ -23,13 +23,14 @@ export async function crearZona(parcelaId, puntoEquipo = null) {
  *  `redConduccion: null` con `redBorrada: true` es "el agricultor la
  *  borró a mano, no se vuelve a trazar sola". */
 export async function actualizarZona(parcelaId, numero, {
-    puntoEquipo, orientacion, redConduccion, redBorrada, aspersionAlta, aspersionPesada,
+    puntoEquipo, orientacion, redConduccion, redBorrada, aspersionAlta, aspersionPesada, pozoExistente,
 } = {}) {
     const body = {};
     if (aspersionAlta !== undefined) body.aspersion_alta = aspersionAlta;
     if (aspersionPesada !== undefined) body.aspersion_pesada = aspersionPesada;
     if (puntoEquipo !== undefined) body.punto_equipo = puntoEquipo;
     if (orientacion !== undefined) body.orientacion_equipo_grados = orientacion;
+    if (pozoExistente !== undefined) body.pozo_existente = pozoExistente;
     if (redConduccion !== undefined) {
         body.red_conduccion = redConduccion;
         if (redConduccion === null && redBorrada) body.red_borrada = true;

@@ -10,6 +10,8 @@ import { resizeOutline, locationOutline, leafOutline, addOutline, closeOutline, 
 import PintorMecates from './PintorMecates';
 import { HojaPaso, BarraHoja } from './HojaPaso';
 import AyudaPaso from './AyudaPaso';
+import FichaSitio from './FichaSitio';
+import { sitioDelTrazo, avisosDelPozo } from '../utils/sueloParcela';
 import GuiaAsistente from './GuiaAsistente';
 import CuadriculaPozo from './CuadriculaPozo';
 import { DISTANCIAS_POZO } from '../pages/data/tuberiaPozo.data';
@@ -323,6 +325,8 @@ const NuevaParcelaModal = ({
     // Rumbo del bloque, elegido en el mismo paso ("|"/"_"/diagonal, ocho
     // rumbos) — `null` es automático. Igual de opcional que `puntoEquipo`.
     const [orientacionEquipo, setOrientacionEquipo] = useState(null);
+    // ¿El pozo (zona 1) ya existe, hay que hacerlo, o no se dijo? Solo se guarda.
+    const [pozoExistente, setPozoExistente] = useState(null);
     // Qué tan lejos está el pozo cuando NO se marca en el mapa — el paso 4
     // es opcional, y saltarlo dejaba la parcela sin distancia: el detalle
     // decía "Sin dato" y el dibujo salía con un pozo de ejemplo en la
@@ -344,7 +348,7 @@ const NuevaParcelaModal = ({
     // existen en este estado local hasta que se guarda: `parcela_zona`
     // pide un `parcela_id` que una parcela nueva todavía no tiene, así que
     // se crean DESPUÉS del alta (ver `MapPage.jsx::handleGuardarParcela`).
-    const [zonasExtra, setZonasExtra] = useState([]); // [{numero, puntoEquipo, orientacion, redConduccion}]
+    const [zonasExtra, setZonasExtra] = useState([]); // [{numero, puntoEquipo, orientacion, redConduccion, pozoExistente}]
     // Qué zona edita el paso 4 ahora mismo — 1 por omisión, siempre visible
     // aunque no haya ninguna extra (pedido: "que se vea siempre como Zona
     // 1"). El resto de zonas se ven como pines quietos (CuadriculaPozo.jsx
@@ -391,10 +395,44 @@ const NuevaParcelaModal = ({
         });
     }, []);
 
+    // Lo que dicen los mapas del terreno y del pozo (aproximado; no cambia el
+    // cálculo): se enseña en «Tu terreno» en el primer paso, el del riego y el
+    // último. Con respiro para no consultar a cada arrastre.
+    const claveTrazo = Array.isArray(vertices) && vertices.length >= 3 ? JSON.stringify(vertices) : null;
+    const clavePozoSitio = puntoEquipo ? JSON.stringify(puntoEquipo) : null;
+    const [sitio, setSitio] = useState({ clave: null, avisos: [] });
+    const [sitioPozo, setSitioPozo] = useState({ clave: null, avisos: [] });
+    useEffect(() => {
+        if (!isOpen || !claveTrazo) return undefined;
+        const control = new AbortController();
+        const espera = setTimeout(async () => {
+            const { avisos } = await sitioDelTrazo(JSON.parse(claveTrazo), { signal: control.signal });
+            if (!control.signal.aborted) setSitio({ clave: claveTrazo, avisos });
+        }, 500);
+        return () => { clearTimeout(espera); control.abort(); };
+    }, [isOpen, claveTrazo]);
+    useEffect(() => {
+        if (!isOpen || !clavePozoSitio) return undefined;
+        const control = new AbortController();
+        const espera = setTimeout(async () => {
+            const avisos = await avisosDelPozo(JSON.parse(clavePozoSitio), { signal: control.signal });
+            if (!control.signal.aborted) setSitioPozo({ clave: clavePozoSitio, avisos });
+        }, 500);
+        return () => { clearTimeout(espera); control.abort(); };
+    }, [isOpen, clavePozoSitio]);
+    const fichaSitio = (
+        <FichaSitio
+            avisos={claveTrazo && sitio.clave === claveTrazo ? sitio.avisos : []}
+            avisosPozo={clavePozoSitio && sitioPozo.clave === clavePozoSitio ? sitioPozo.avisos : []}
+        />
+    );
+
     const puntoEquipoActivo = zonaActiva === 1
         ? puntoEquipo : (zonasExtra.find((z) => z.numero === zonaActiva)?.puntoEquipo ?? null);
     const orientacionActiva = zonaActiva === 1
         ? orientacionEquipo : (zonasExtra.find((z) => z.numero === zonaActiva)?.orientacion ?? null);
+    const pozoExistenteActivo = zonaActiva === 1
+        ? pozoExistente : (zonasExtra.find((z) => z.numero === zonaActiva)?.pozoExistente ?? null);
 
     // Los tres en `useCallback`, y `otrasZonas` (más abajo) en `useMemo`:
     // no es higiene de estilo, es lo que evita un bucle infinito de render.
@@ -438,6 +476,10 @@ const NuevaParcelaModal = ({
         if (zonaActiva === 1) { setOrientacionEquipo(o); return; }
         setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, orientacion: o } : z)));
     }, [zonaActiva]);
+    const cambiarPozoExistenteActivo = useCallback((v) => {
+        if (zonaActiva === 1) { setPozoExistente(v); return; }
+        setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, pozoExistente: v } : z)));
+    }, [zonaActiva]);
     const cambiarRedActiva = useCallback((r) => {
         if (zonaActiva === 1) { setRedConduccion(r); return; }
         setZonasExtra((zs) => zs.map((z) => (z.numero === zonaActiva ? { ...z, redConduccion: r } : z)));
@@ -451,7 +493,7 @@ const NuevaParcelaModal = ({
         // rechazándolo por `uq_parcela_zona_numero`.
         const siguiente = zonasExtra.reduce((m, z) => Math.max(m, z.numero), 1) + 1;
         setZonasExtra((zs) => [...zs, {
-            numero: siguiente, puntoEquipo: null, orientacion: null, redConduccion: null,
+            numero: siguiente, puntoEquipo: null, orientacion: null, redConduccion: null, pozoExistente: null,
         }]);
         setZonaActiva(siguiente);
     };
@@ -823,6 +865,7 @@ const NuevaParcelaModal = ({
             // paso 4 con el mapa vacío en vez de la instalación real.
             setPuntoEquipo(parcelaExistente.punto_equipo ?? null);
             setOrientacionEquipo(parcelaExistente.orientacion_equipo_grados ?? null);
+            setPozoExistente(parcelaExistente.pozo_existente ?? null);
             setDistanciaPozo(parcelaExistente.longitud_tuberia_m != null
                 ? String(Number(parcelaExistente.longitud_tuberia_m)) : null);
             setRedConduccion(parcelaExistente.red_conduccion ?? null);
@@ -833,6 +876,7 @@ const NuevaParcelaModal = ({
                         numero: z.numero,
                         puntoEquipo: z.punto_equipo ?? null,
                         orientacion: z.orientacion_equipo_grados ?? null,
+                        pozoExistente: z.pozo_existente ?? null,
                         redConduccion: z.red_conduccion ?? null,
                     })),
             );
@@ -889,6 +933,7 @@ const NuevaParcelaModal = ({
             setPuntoEquipo(null);
             setRedConduccion(null);
             setOrientacionEquipo(null);
+            setPozoExistente(null);
             setDistanciaPozo(null);
             setPozoPorDistancia({});
             // Y las zonas: sin esto, la segunda parcela que trazara el
@@ -909,6 +954,7 @@ const NuevaParcelaModal = ({
             setPuntoEquipo(null);
             setRedConduccion(null);
             setOrientacionEquipo(null);
+            setPozoExistente(null);
             setDistanciaPozo(null);
             setPozoPorDistancia({});
             setZonasExtra([]);
@@ -936,6 +982,7 @@ const NuevaParcelaModal = ({
         setPuntoEquipo(null);
         setRedConduccion(null);
         setOrientacionEquipo(null);
+            setPozoExistente(null);
         setDistanciaPozo(null);
         setPozoPorDistancia({});
     };
@@ -1016,6 +1063,8 @@ const NuevaParcelaModal = ({
             // Rumbo del bloque, si se eligió un preset — mismo criterio
             // que `punto_equipo`, opcional en el backend.
             orientacion_equipo_grados: orientacionEquipo,
+            // Solo estadística: no entra al cálculo.
+            pozo_existente: pozoExistente,
             // Sin pozo marcado, la distancia elegida en su lugar; con pozo,
             // `null`: la tubería se mide del dibujo y un preset al lado la
             // contradiría (ver `rotuloTuberia` en MecateDetalleModal.jsx).
@@ -1890,6 +1939,7 @@ const NuevaParcelaModal = ({
                         <InfoEnHoja texto="¿Qué se calcula con esto?" titulo="Tu sistema de riego">
                             <DiagramaSistema />
                         </InfoEnHoja>
+                        {fichaSitio}
                     </div>
                 )}
 
@@ -1983,6 +2033,8 @@ const NuevaParcelaModal = ({
                                     onRedConduccion={cambiarRedActiva}
                                     orientacionEquipo={orientacionActiva}
                                     onCambiarOrientacion={cambiarOrientacionActiva}
+                                    pozoExistente={pozoExistenteActivo}
+                                    onCambiarPozoExistente={cambiarPozoExistenteActivo}
                                     otrasZonas={otrasZonas}
                                     numeroZonaActiva={zonaActiva}
                                     zonasManuales={zonasManuales}
@@ -2077,6 +2129,7 @@ const NuevaParcelaModal = ({
                                     <DiagramaRiego />
                                 </InfoEnHoja>
                                 {formRiego}
+                                {fichaSitio}
                             </div>
                             )
                         )}
@@ -2115,6 +2168,7 @@ const NuevaParcelaModal = ({
                                 {municipio === null && <LatticeLoader soloGlifo cellSize={4} slot="end" />}
                             </Renglon>
                         </Seccion>
+                        {fichaSitio}
 
                         <Seccion className="alta-parcela__temporada">
                             <SeccionTitulo>¿Cuándo siembras?</SeccionTitulo>

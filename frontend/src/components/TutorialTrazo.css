@@ -461,6 +461,14 @@ body.tutorial-libre .driver-overlay {
     z-index: 1000001;
 }
 
+/* En pantalla ancha (sin cabecera de página encima del mapa) y en el trazo, va
+   pegada al borde de arriba, en la misma línea que la franja y que «Marcar
+   parcela». En el teléfono la cabecera «Mapa» queda arriba y se queda como está. */
+html.armazon-ancho .tutorial-ver-guia--fija.tutorial-ver-guia--arriba {
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    right: var(--map-gutter, 12px);
+}
+
 .tutorial-ver-guia:hover,
 .tutorial-ver-guia:focus-visible {
     background: var(--tint-primary);

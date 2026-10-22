@@ -207,7 +207,8 @@ export function datosFaltantes(parcela) {
     // forma que ya lee `tipoRiegoDe` unas líneas más arriba.
     const hayGoteo = (parcela.reparto ?? []).some((c) => c.metodo_riego === 'goteo');
     const midioMojado = parcela.ancho_mojado_m != null;
-    if (hayGoteo && parcela.textura_suelo_id == null && !midioMojado) {
+    // Sin elegir, el cálculo usa la que estima el mapa de suelos (`textura_efectiva`).
+    if (hayGoteo && parcela.textura_suelo_id == null && !parcela.textura_efectiva && !midioMojado) {
         faltan.push({
             clave: 'textura_suelo',
             que: 'Falta decir cómo es tu tierra',

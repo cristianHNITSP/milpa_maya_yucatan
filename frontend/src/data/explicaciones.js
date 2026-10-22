@@ -150,6 +150,28 @@ export const EXPLICACIONES = {
             + 'sistema más grande y el más seguro. Si eliges una temporada y luego siembras fuera de '
             + 'ella, el sistema puede quedarse corto.',
     },
+    tu_terreno: {
+        titulo: 'Tu terreno',
+        quees: 'Lo que dicen los mapas de tu zona: cómo es la tierra, si hay pendiente, agua cerca, '
+            + 'qué tan hondo está el agua en el pozo y si hay construcciones junto a tu parcela.',
+        porque: 'Sirve para decidir con más información: dónde poner el pozo y el equipo, y cómo regar '
+            + 'según tu tierra. Son datos aproximados (a unos 250 m, con varios puntos de margen), '
+            + 'así que orientan, no sustituyen lo que ves en tu propio terreno. Salvo la tierra '
+            + 'automática, no cambian el cálculo.',
+        ejemplo: 'Con mucha arcilla el agua entra despacio y se encharca: conviene regar más despacio '
+            + 'y con pausas. Con mucha arena se va rápido: conviene regar más seguido y con menos '
+            + 'agua cada vez.',
+    },
+    tierra_automatica: {
+        titulo: 'Tierra automática',
+        quees: 'Si no eliges la tierra de tu parcela, uso la que estima el mapa de suelos de tu zona '
+            + '(cuánta arcilla y arena hay), la del catálogo que más se le parece.',
+        porque: 'Con goteo, el ancho que moja cada manguera depende de la tierra, y de eso sale cuánta '
+            + 'agua y cuánta cinta hace falta. Con la automática no tienes que adivinar; y si conoces '
+            + 'tu tierra, elige la tuya y manda esa.',
+        ejemplo: 'El mapa no ve piedra ni laja: si tu tierra es delgada sobre laja, elige '
+            + '«Arenoso o muy pedregoso».',
+    },
     hsp: {
         titulo: 'Horas de sol pico (HSP)',
         quees: 'Cuántas horas al día el sol pega con fuerza suficiente.',

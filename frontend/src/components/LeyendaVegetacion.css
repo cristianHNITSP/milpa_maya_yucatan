@@ -199,3 +199,9 @@ html.ios .leyenda-veg--plegada {
 @media (prefers-reduced-motion: reduce) {
     .leyenda-veg { transition: none; }
 }
+
+/* Las muestras del suelo son texturas (rayas y puntos) sobre un fondo medio (gris),
+   para que se lean las dos marcas: la oscura de la arcilla y la clara de la arena. */
+.leyenda-veg__muestra--suelo {
+    background-color: var(--text-muted);
+}

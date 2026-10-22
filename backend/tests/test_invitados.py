@@ -229,3 +229,69 @@ def test_el_invitado_borra_de_verdad_sin_papelera(app):
         assert db.session.get(Parcela, parcela_id) is None
     finally:
         _limpiar(creados)
+
+
+def test_pozo_existente_se_guarda_y_no_acepta_texto(app):
+    """Es un dato del sitio: true/false/null, y vuelve en la parcela."""
+    cliente = app.test_client()
+    creados = []
+    try:
+        r = cliente.post("/api/auth/invitado")
+        creados.append(r.get_json()["user"]["id"])
+        r = cliente.post("/api/gis/parcelas",
+                         json={"nombre": "Con pozo", "geometry": GEOMETRIA, "pozo_existente": True},
+                         headers=_csrf(cliente))
+        assert r.status_code == 201, r.get_json()
+        assert r.get_json()["parcela"]["pozo_existente"] is True
+        parcela_id = r.get_json()["parcela"]["id"]
+
+        r = cliente.patch(f"/api/gis/parcelas/{parcela_id}",
+                          json={"pozo_existente": "false"}, headers=_csrf(cliente))
+        assert r.status_code == 400
+        r = cliente.patch(f"/api/gis/parcelas/{parcela_id}",
+                          json={"pozo_existente": False}, headers=_csrf(cliente))
+        assert r.status_code == 200, r.get_json()
+        assert r.get_json()["parcela"]["pozo_existente"] is False
+    finally:
+        _limpiar(creados)
+
+
+def test_el_aviso_del_sitio_viaja_con_la_validacion(app):
+    cliente = app.test_client()
+    creados = []
+    try:
+        r = cliente.post("/api/auth/invitado")
+        creados.append(r.get_json()["user"]["id"])
+        r = cliente.post("/api/gis/parcelas/validar-suelo",
+                         json={"geometry": GEOMETRIA}, headers=_csrf(cliente))
+        assert r.status_code == 200
+        assert isinstance(r.get_json()["avisos"], list)
+        r = cliente.post("/api/gis/pozo/avisos-sitio",
+                         json={"lng": -88.2155, "lat": 20.6685}, headers=_csrf(cliente))
+        assert r.status_code == 200
+        assert isinstance(r.get_json()["avisos"], list)
+        r = cliente.post("/api/gis/pozo/avisos-sitio", json={"lng": "x"}, headers=_csrf(cliente))
+        assert r.status_code == 400
+    finally:
+        _limpiar(creados)
+
+
+def test_sitio_de_la_parcela_propia(app):
+    """Sugerencia de tierra bajo la parcela: la clave es del catálogo y solo
+    la dueña la ve."""
+    cliente = app.test_client()
+    creados = []
+    try:
+        r = cliente.post("/api/auth/invitado")
+        creados.append(r.get_json()["user"]["id"])
+        r = cliente.post("/api/gis/parcelas", json={"nombre": "Suelo", "geometry": GEOMETRIA},
+                         headers=_csrf(cliente))
+        parcela_id = r.get_json()["parcela"]["id"]
+        r = cliente.get(f"/api/gis/parcelas/{parcela_id}/sitio", headers=_csrf(cliente))
+        assert r.status_code == 200, r.get_json()
+        assert isinstance(r.get_json()["avisos"], list) and r.get_json()["avisos_pozo"] == []
+        suelo = r.get_json()["suelo"]
+        assert suelo is not None and 0 <= suelo["arcilla"] <= 100
+        assert suelo["textura"] in {"arenoso", "franco_arenoso", "franco", "franco_arcilloso", "arcilloso"}
+    finally:
+        _limpiar(creados)
