@@ -14,7 +14,7 @@ GeoAlchemy2==0.15.1
 psycopg2-binary==2.9.9     # PostgreSQL driver
 
 # GIS / Spatial analysis
-geopandas==1.0.1
+geopandas==1.1.2
 # 2.1.x y no 2.0.4: numpy no está fijado (lo trae geopandas), y con cualquier
 # numpy 2.x la 2.0.4 revienta en `unary_union` y al construir colecciones
 # ("ufunc 'create_collection' not supported"). Probado: 2.0.4 falla con numpy
@@ -30,7 +30,7 @@ gunicorn==22.0.0
 
 # Utilities
 python-dotenv==1.2.2
-Werkzeug==3.1.6
+Werkzeug==3.1.9
 
 # Observabilidad — FCAPS-P Desempeño (SCA-1002 §3)
 prometheus-flask-exporter==0.23.1   # métricas HTTP: latencia, req/s, errores por endpoint
@@ -53,12 +53,12 @@ websockets==12.0
 # (~50 MB de paquetes apt en una imagen slim) y aquí no hace falta maquetar
 # HTML — es un documento tabular con una gráfica.
 reportlab==4.2.5
-requests==2.32.4
+requests==2.33.0
 Flask-Mail==0.10.0
 
 # Scraping de precios de catálogo (tarea verificar_precios_catalogo)
 beautifulsoup4==4.12.3
-lxml==5.3.0
+lxml==6.1.0
 
 # Panel admin interno de respaldo (/admin) — ver app/admin_panel.py
 # Flask-Admin 1.6.1 (la última "estable" durante mucho tiempo) NO es
@@ -77,7 +77,7 @@ WTForms==3.2.2
 # leía el PDF crudo como si fuera HTML y reportaba "el modelo ya no
 # aparece en su ficha" para modelos que sí estaban ahí (falso positivo
 # detectado en pruebas). Pura Python, sin dependencias del sistema.
-pypdf==5.1.0
+pypdf==6.21.1
 
 # Búsqueda abierta en la web (descubrir_productos_candidatos, app/tasks.py)
 # — consulta DuckDuckGo sin cuenta ni API de pago. Se prefirió sobre una
