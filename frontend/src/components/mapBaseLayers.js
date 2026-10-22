@@ -158,12 +158,6 @@ export const CREDITOS = [
                 url: 'https://www.chc.ucsb.edu/data/chirps',
             },
             {
-                // backend/scripts/suelo_openlandmap.py → 31_suelo.npz.
-                nombre: 'OpenLandMap (suelo y relieve)',
-                detalle: 'Arcilla, arena, acidez y pendiente estimadas a unos 250 m: aproximadas, orientan',
-                url: 'https://openlandmap.org/',
-            },
-            {
                 nombre: 'CONAGUA',
                 detalle: 'Nivel freático, interpolado de mediciones de pozos cercanos',
                 url: 'https://www.gob.mx/conagua',
@@ -173,6 +167,35 @@ export const CREDITOS = [
                 // valladolid.md), sin enlace público.
                 nombre: 'Prototipo de Suministro de Agua para la Milpa Maya',
                 detalle: 'Informe de Tercera Etapa, CICY',
+            },
+        ],
+    },
+    {
+        // Lo que alimenta «Tu terreno», las capas de suelo y las rayas y puntos del
+        // mapa (backend/scripts/suelo_openlandmap.py → 31_suelo.npz). Son
+        // ESTIMACIONES de unos 250 m: orientan, no sustituyen medir.
+        grupo: 'Suelo y pendiente',
+        items: [
+            {
+                nombre: 'OpenLandMap (OpenGeoHub)',
+                detalle: 'Arcilla, arena y acidez del suelo, estimadas a unos 250 m (0 a 30 cm de profundidad)',
+                url: 'https://openlandmap.org/',
+            },
+            {
+                nombre: 'MERIT DEM (Yamazaki y colaboradores)',
+                detalle: 'Pendiente del terreno a unos 250 m, vía OpenLandMap',
+            },
+        ],
+    },
+    {
+        // Inspiración, no datos ni código: el tema «Industrial» del mapa y varios
+        // gestos de la interfaz salen de cómo se ve y se usa este juego.
+        grupo: 'Inspiración',
+        items: [
+            {
+                nombre: 'Arknights: Endfield, de Hypergryph (Gryphline)',
+                detalle: 'Gracias por la inspiración visual y de interacción: curvas de nivel, retícula, placas ámbar y la lectura de planos industriales. Obra y marca de sus autores; SIMDES no está afiliado ni respaldado por ellos',
+                url: 'https://endfield.gryphline.com/',
             },
         ],
     },

@@ -7713,7 +7713,14 @@ const MapView = ({
         const map = mapRef.current;
         if (!map) return undefined;
         const ID_FUENTE = 'mis-parcelas';
-        const IDS = ['mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-rotulo', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n'];
+        // TODAS las capas de la fuente, el latido incluido: sin él, `quitar` no
+        // lograba soltar la fuente (MapLibre no deja quitar una fuente en uso), las
+        // chinchetas se iban al vaciarse la lista (trazar, dimensionar…) y al volver
+        // `pintar` veía la fuente viva, solo le ponía datos y NUNCA recreaba las
+        // capas: el mapa se quedaba sin indicadores de parcelas hasta recargar.
+        const IDS = ['mis-parcelas-latido', 'mis-parcelas-icono', 'mis-parcelas-uno', 'mis-parcelas-uno-n', 'mis-parcelas-rotulo', 'mis-parcelas-racimo', 'mis-parcelas-racimo-n'];
+        // El latido al terminar de mover el mapa: una sola suscripción, que se suelta.
+        let alMoverFin = null;
         // Por debajo de este zoom TODA chincheta es un círculo con número,
         // también la de una sola parcela ("1"); desde aquí, la gota. Es el
         // zoom al que se suelta la parcela a la vista (ZOOM_SOLTAR_VISTA):
@@ -7722,6 +7729,7 @@ const Z_GOTA = ZOOM_SOLTAR_VISTA;
 
         const quitar = () => {
             if (!mapaVivo(map)) return;
+            if (alMoverFin) { map.off('moveend', alMoverFin); alMoverFin = null; }
             IDS.forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
             if (map.getSource(ID_FUENTE)) map.removeSource(ID_FUENTE);
             // Las imágenes también: al cambiar de estilo MapLibre tira las
@@ -7744,7 +7752,14 @@ const Z_GOTA = ZOOM_SOLTAR_VISTA;
             for (const g of grupos) registrarIconoParcela(map, g, colorDe[g] ?? c.parcelaBorrador, () => map.triggerRepaint());
 
             const fuente = map.getSource(ID_FUENTE);
-            if (fuente) { fuente.setData(misParcelas); return; }
+            if (fuente && map.getLayer('mis-parcelas-racimo')) { fuente.setData(misParcelas); return; }
+            // La fuente sigue pero sus capas ya no (otro estilo, una limpieza a
+            // medias): se rehace todo, no solo los datos.
+            if (fuente) {
+                // Sin `quitar()`: ese también suelta los iconos, que acaban de registrarse arriba.
+                IDS.forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+                map.removeSource(ID_FUENTE);
+            }
             // EN RACIMOS: dos parcelas vecinas vistas desde lejos son un solo
             // punto con un "2" encima, no dos gotas encimadas de las que
             // MapLibre esconde una. Reportado: "si hay dos parcelas juntas se
@@ -7774,7 +7789,7 @@ const Z_GOTA = ZOOM_SOLTAR_VISTA;
                 },
             });
             latirParcelas(map);
-            map.on('moveend', () => latirParcelas(map));
+            if (!alMoverFin) { alMoverFin = () => latirParcelas(map); map.on('moveend', alMoverFin); }
             map.addLayer({
                 id: 'mis-parcelas-racimo', type: 'circle', source: ID_FUENTE,
                 filter: conCercania(['has', 'point_count'], 1),

@@ -61,6 +61,11 @@
 
 /** Cuánto tiene que tardar un trabajo para que valga la pena enseñarlo. */
 export const RETARDO_MS = 600;
+/** Un trabajo que lleva tanto sin terminar se da por terminado: es información
+ *  de fondo, y si el mapa se ocultó o se soltó una fuente mientras cargaba (un
+ *  modal encima, otra pantalla), nadie le avisa de que acabó y se quedaba
+ *  «Trayendo…» para siempre (reportado). */
+export const TOPE_MS = 20000;
 /** Y cuánto se queda como mínimo, para que no sea un parpadeo ilegible. */
 export const MINIMO_VISIBLE_MS = 700;
 
@@ -107,19 +112,28 @@ export function onCargaMapa(cb) {
  * @param {number} prioridad  menor manda cuando hay varios a la vez
  */
 export function marcarCarga(clave, texto, prioridad = 5) {
-    trabajos.set(clave, { texto, prioridad, desde: performance.now() });
+    clearTimeout(trabajos.get(clave)?.tope);
+    const t = { texto, prioridad, desde: performance.now(), tope: 0 };
+    trabajos.set(clave, t);
     programar();
     let terminado = false;
-    return () => {
+    const fin = () => {
         if (terminado) return;
         terminado = true;
+        // Como siempre, terminar una clave la termina (la misma clave no se apila):
+        // también se suelta el tope del trabajo vigente, no el de uno ya reemplazado.
+        clearTimeout(t.tope);
+        clearTimeout(trabajos.get(clave)?.tope);
         trabajos.delete(clave);
         programar();
     };
+    t.tope = setTimeout(fin, TOPE_MS);
+    return fin;
 }
 
 /** Sin trabajos: todo lo que hubiera en curso se da por terminado. */
 export function limpiarCargaMapa() {
+    trabajos.forEach((t) => clearTimeout(t.tope));
     trabajos.clear();
     programar();
 }
@@ -159,6 +173,7 @@ function programar() {
 export function _reiniciarCargaMapa() {
     clearTimeout(relojAlta); clearTimeout(relojBaja);
     relojAlta = null; relojBaja = null; enPantalla = null;
+    trabajos.forEach((t) => clearTimeout(t.tope));
     trabajos.clear(); oyentes.clear();
 }
 

@@ -92,3 +92,10 @@ await esperar(MINIMO_VISIBLE_MS + 150);
 soltar();
 
 console.log('carga_mapa: OK — lo corto no se ve, lo largo sí, una sola línea y sin estado colgado');
+
+// ── 8. Tope: un trabajo que nadie termina (el mapa se ocultó o se soltó una
+//      fuente a mitad de la carga) no puede quedarse «Trayendo…» para siempre.
+{
+    const { TOPE_MS } = await import('../cargaMapa.js');
+    assert.ok(TOPE_MS >= 10000 && TOPE_MS <= 60000, 'tope razonable');
+}
