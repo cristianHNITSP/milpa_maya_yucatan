@@ -1454,7 +1454,7 @@ const NuevaParcelaModal = ({
                 Qué tan lejos está
                 <Nota className="prefs-hint">
                     Lo ponemos a esa distancia de tu parcela, con su
-                    tubería. Si luego sabes dónde está, arrástralo.
+                    tubería. Si luego sabes dónde está, presiónalo y llévalo ahí.
                 </Nota>
             </Rotulo>
             <GlideSelect
@@ -1535,7 +1535,7 @@ const NuevaParcelaModal = ({
         : paso === 4 ? (zonaSinPozo && zonaActiva !== zonaSinPozo.numero && puntoEquipoActivo
             ? { texto: `A la Zona ${zonaSinPozo.numero} le falta su pozo: tócala arriba de «Otra zona» y márcalo, o quítala si no la necesitas.`, llama: null }
             : porDistancia
-            ? { texto: `Tu pozo quedó a ${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}, con su tubería dibujada. Si sabes dónde está de verdad, arrástralo hasta ahí. En ⋯ (arriba a la derecha) ves cuánta tubería lleva y si hay algún aviso. Si todo bien, toca Continuar.`, llama: 'seguir' }
+            ? { texto: `Tu pozo quedó a ${porDistancia.metros} m al ${nombreRumbo(porDistancia.elegido)}, con su tubería dibujada. Si sabes dónde está de verdad, presiónalo y llévalo hasta ahí. En ⋯ (arriba a la derecha) ves cuánta tubería lleva y si hay algún aviso. Si todo bien, toca Continuar.`, llama: 'seguir' }
             : puntoEquipoActivo
             ? { texto: 'Pozo marcado. Mantén presionado el pozo para orientar el equipo (si no, va en la mejor posición). En ⋯ (arriba a la derecha) ves cuánta tubería lleva y si hay algún aviso. Si todo bien, toca Continuar.', llama: 'seguir' }
             : { texto: 'Falta tu pozo (obligatorio): toca el mapa donde está. Si no sabes, abre «¿No sabes dónde marcarlo?», elige qué tan lejos y hacia qué lado, y lo ponemos ahí.', llama: 'barra' })

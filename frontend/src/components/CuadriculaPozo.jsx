@@ -2213,8 +2213,9 @@ const CuadriculaPozo = ({
                         Toca el mapa para saber qué hay ahí. Mantén presionado un
                         mecate o la tierra para poner ahí el pozo, quitar o
                         devolver la tubería, o pasarlo a otra zona. El pozo se
-                        mueve sosteniéndolo y arrastrándolo; sostenido sin
-                        moverlo, se orienta o se quita.
+                        coloca presionándolo hasta que se levante, llevándolo a su
+                        lugar y soltándolo; sostenido sin moverlo, se orienta o
+                        se quita.
                     </Nota>
                 )}
                 <div className="cuadricula-pozo__lecturas">
@@ -2277,7 +2278,7 @@ const CuadriculaPozo = ({
                     {puntoEquipo && !aviso && !pozoLejos && (
                         <div className="cuadricula-pozo__aviso cuadricula-pozo__aviso--success" role="status">
                             <IonIcon icon={checkmarkCircleOutline} aria-hidden="true" />
-                            <span>Pozo marcado. Se ajusta arrastrando el marcador.</span>
+                            <span>Pozo marcado. Para ajustarlo, presiónalo y llévalo a su lugar.</span>
                         </div>
                     )}
                     {!puntoEquipo && !aviso && modoToque === 'pozo' && (

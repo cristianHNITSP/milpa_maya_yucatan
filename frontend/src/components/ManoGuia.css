@@ -101,6 +101,29 @@
     78%, 100% { opacity: 0; }
 }
 
+/* Colocar (el pozo): aprieta y se queda un momento (la onda crece: «mantén
+   presionado»), lo lleva a su sitio sin soltar y lo suelta (la onda se abre).
+   No es «arrastrar»: el mapa no se mueve, se mueve la pieza. */
+.mano-guia[data-gesto='colocar'] .mano-guia__mueve { animation: mano-colocar 3.2s ease-in-out infinite; }
+.mano-guia[data-gesto='colocar'] .mano-guia__onda { animation: mano-onda-colocar 3.2s ease-out infinite; }
+
+@keyframes mano-colocar {
+    0% { transform: translate(14px, 18px); opacity: 1; }
+    14% { transform: translate(0, 0) scale(1); }
+    20%, 42% { transform: translate(0, 0) scale(0.86); }
+    72% { transform: translate(-64px, 38px) scale(0.86); }
+    80% { transform: translate(-64px, 38px) scale(1); opacity: 1; }
+    92%, 100% { transform: translate(-50px, 52px) scale(1); opacity: 0; }
+}
+
+@keyframes mano-onda-colocar {
+    0%, 18% { transform: translate(0, 0) scale(0.4); opacity: 0; }
+    22% { transform: translate(0, 0) scale(0.6); opacity: 0.9; }
+    42% { transform: translate(0, 0) scale(1.4); opacity: 0.9; }
+    72% { transform: translate(-64px, 38px) scale(0.9); opacity: 0.9; }
+    84%, 100% { transform: translate(-64px, 38px) scale(2); opacity: 0; }
+}
+
 /* Acercar con dos dedos: se abren desde el centro. */
 .mano-guia--mano[data-gesto='acercar'] .mano-guia__dibujo { opacity: 0; }
 .mano-guia--mano[data-gesto='acercar'] .mano-guia__dedo { opacity: 1; }

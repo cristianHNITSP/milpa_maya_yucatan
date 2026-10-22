@@ -258,8 +258,8 @@ function guion(t) {
         '4-ajustar': {
             titulo: 'Acomoda tu pozo',
             texto: t
-                ? 'Si no está justo ahí, mantén presionado el pozo y arrástralo a su lugar. Procura que la bomba y los paneles queden FUERA de tus mecates.'
-                : 'Si no está justo ahí, arrastra el pozo a su lugar. Procura que la bomba y los paneles queden FUERA de tus mecates.',
+                ? 'Si no está justo ahí, mantén presionado el pozo hasta que se levante, llévalo a su lugar y suéltalo. Procura que la bomba y los paneles queden FUERA de tus mecates.'
+                : 'Si no está justo ahí, presiona el pozo, llévalo a su lugar y suéltalo. Procura que la bomba y los paneles queden FUERA de tus mecates.',
             siguiente: 'Ya está',
         },
         '4-orientar-libre': {
@@ -833,7 +833,8 @@ export default function GuiaAsistente({ paso, mapa, vertices, nCultivos, mecates
             }
             case '4-pozo': return { punto: parcela()?.fuera };
             // El marcador del pozo (el de MapLibre, con su dibujo).
-            case '4-ajustar': return explicar(t - 2500, { punto: centroDe(POZO), gesto: 'arrastrar' });
+            // Presionar el pozo, llevarlo y soltarlo (no es arrastrar el mapa).
+            case '4-ajustar': return explicar(t - 2500, { punto: centroDe(POZO), gesto: 'colocar' });
             case '4-ver-pozo': case '4-ver-paneles': return explicar(t, { punto: centroDe(piezaDe(f)), gesto: 'senalar' });
             case '4-orientar-libre': return tactil
                 ? { punto: centroDe(POZO), gesto: 'mantener' }
