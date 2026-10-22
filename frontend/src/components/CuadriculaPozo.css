@@ -669,3 +669,39 @@ body.tutorial-guiado .cuadricula-pozo__letrero {
     flex-wrap: wrap;
     gap: 6px;
 }
+
+/* Quitar el pozo, a la vista en pantalla completa: un botón rojo a la izquierda de
+   los otros dos de la esquina (expandir y guía). */
+.cuadricula-pozo__quitar-boton {
+    position: absolute;
+    top: calc(22px + 0.5rem);
+    right: calc(1.3rem + 2 * var(--map-ctrl-size, 2rem));
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--map-ctrl-size, 2rem);
+    height: var(--map-ctrl-size, 2rem);
+    padding: 0;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    background: var(--tint-danger);
+    box-shadow: var(--shadow-sm);
+    color: var(--tint-danger-fg);
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+
+.cuadricula-pozo--completa .cuadricula-pozo__quitar-boton {
+    top: var(--fila-estado);
+    right: calc(12px + 2 * max(36px, var(--map-ctrl-size, 2rem)) + 0.8rem);
+    width: max(36px, var(--map-ctrl-size, 2rem));
+    height: max(36px, var(--map-ctrl-size, 2rem));
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-md);
+}
+
+/* Sin el botón de expandir, uno menos que librar. */
+.cuadricula-pozo--completa:not(:has(.cuadricula-pozo__completa)) .cuadricula-pozo__quitar-boton {
+    right: calc(12px + max(36px, var(--map-ctrl-size, 2rem)) + 0.4rem);
+}

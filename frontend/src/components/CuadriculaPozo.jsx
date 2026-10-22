@@ -1763,24 +1763,27 @@ const CuadriculaPozo = ({
     // "Quitar el pozo", en los DOS menús (el del pozo y el de su recuadro
     // rojo): solo estaba en el del pozo, y sosteniendo el equipo no había
     // forma de deshacerse de un pozo mal puesto (reportado).
-    const accionQuitarPozo = () => {
+    // UNA sola función para todos los sitios (menús, botón a la vista, ⋯): quita el
+    // pozo de ESTA zona —también la 1— y deja el paso como antes de marcarlo, con
+    // «¿No sabes dónde marcarlo?» y sus distancias otra vez a la mano. Con
+    // «Deshacer», por si se quitó sin querer.
+    const quitarElPozo = () => {
         const previo = puntoEquipo;
         const previaOrientacion = orientacionEquipo;
-        return {
-            texto: 'Quitar el pozo',
-            icono: closeCircleOutline,
-            peligro: true,
-            alElegir: () => {
-                onCambiarPuntoEquipo(null);
-                onCambiarOrientacion?.(null);
-                setAviso(null);
-                avisoOk('Pozo quitado.', {
-                    texto: 'Deshacer',
-                    onClick: () => { onCambiarPuntoEquipo(previo); onCambiarOrientacion?.(previaOrientacion); },
-                });
-            },
-        };
+        onCambiarPuntoEquipo(null);
+        onCambiarOrientacion?.(null);
+        setAviso(null);
+        avisoOk('Pozo quitado: toca el mapa donde está o elige una distancia.', {
+            texto: 'Deshacer',
+            onClick: () => { onCambiarPuntoEquipo(previo); onCambiarOrientacion?.(previaOrientacion); },
+        });
     };
+    const accionQuitarPozo = () => ({
+        texto: 'Quitar el pozo',
+        icono: closeCircleOutline,
+        peligro: true,
+        alElegir: quitarElPozo,
+    });
     const menuDelPunto = (lng, lat, x, y) => {
         // Sobre el recuadro rojo del equipo: hacia dónde va (pedido).
         if (enRecinto(lng, lat)) {
@@ -2177,7 +2180,7 @@ const CuadriculaPozo = ({
                     // Que se sepa que el equipo se GIRA (pedido: "que diga que
                     // puedes mover el ángulo de la infraestructura si no te
                     // convence").
-                    : { tono: 'medium', texto: '¿No te convence hacia dónde quedaron los paneles? Mantén presionado el recuadro rojo o el pozo para girarlos. En ⋯, la tubería que lleva y la guía.', icono: informationCircleOutline };
+                    : { tono: 'medium', texto: '¿No te convence hacia dónde quedaron los paneles? Mantén presionado el recuadro rojo o el pozo para girarlos. ¿Lo marcaste por error? Toca la X roja de arriba para quitarlo. En ⋯, la tubería que lleva y la guía.', icono: informationCircleOutline };
 
     // Lo que dice el sitio del punto del pozo (agua, suelo desnudo,
     // construcciones cerca): sugerencias, no impiden nada. Con respiro para
@@ -2230,6 +2233,15 @@ const CuadriculaPozo = ({
                         <Pastilla className="cuadricula-pozo__tuberia" color="medium">
                             <IonIcon icon={gitCommitOutline} />
                             {`Tubería al trazo ≈ ${tuberiaM} m`}
+                        </Pastilla>
+                    )}
+                    {/* A la vista, junto al estado del pozo: si se marcó por error (también
+                        el de la Zona 1) se quita aquí y vuelven la distancia y los preajustes
+                        de «¿No sabes dónde marcarlo?». */}
+                    {puntoEquipo && (
+                        <Pastilla color="danger" onClick={quitarElPozo} aria-label="Quitar el pozo marcado">
+                            <IonIcon icon={closeCircleOutline} aria-hidden="true" />
+                            Quitar el pozo
                         </Pastilla>
                     )}
                     {/* Los avisos son TARJETAS (párrafos), no píldoras: una
@@ -2293,11 +2305,7 @@ const CuadriculaPozo = ({
                         quita. Reportado: "el botón de quitar punto está mal
                         ubicado, hasta el final". */}
                     {puntoEquipo && (
-                        <Boton variante="claro" tam="sm" icono={closeCircleOutline} className="cuadricula-pozo__quitar" onClick={() => {
-                                onCambiarPuntoEquipo(null);
-                                onCambiarOrientacion?.(null);
-                                setAviso(null);
-                            }}>
+                        <Boton variante="claro" tam="sm" icono={closeCircleOutline} className="cuadricula-pozo__quitar" onClick={quitarElPozo}>
                             Quitar el pozo
                         </Boton>
                     )}
@@ -2522,6 +2530,20 @@ const CuadriculaPozo = ({
                         onClick={onAlternarCompleta}
                     >
                         <IonIcon icon={completa ? contractOutline : expandOutline} aria-hidden="true" />
+                    </button>
+                )}
+                {completa && puntoEquipo && (
+                    // Quitar el pozo SIEMPRE a la mano en pantalla completa (donde las
+                    // lecturas van dentro de la hoja): marcarlo por error no puede
+                    // dejar sin salida.
+                    <button
+                        type="button"
+                        className="cuadricula-pozo__quitar-boton"
+                        aria-label="Quitar el pozo marcado"
+                        title="Quitar el pozo"
+                        onClick={quitarElPozo}
+                    >
+                        <IonIcon icon={closeCircleOutline} aria-hidden="true" />
                     </button>
                 )}
                 {completa && (

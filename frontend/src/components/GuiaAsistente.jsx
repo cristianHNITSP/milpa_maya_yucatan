@@ -258,8 +258,8 @@ function guion(t) {
         '4-ajustar': {
             titulo: 'Acomoda tu pozo',
             texto: t
-                ? 'Si no está justo ahí, mantén presionado el pozo hasta que se levante, llévalo a su lugar y suéltalo. Procura que la bomba y los paneles queden FUERA de tus mecates.'
-                : 'Si no está justo ahí, presiona el pozo, llévalo a su lugar y suéltalo. Procura que la bomba y los paneles queden FUERA de tus mecates.',
+                ? 'Si no está justo ahí, mantén presionado el pozo hasta que se levante, llévalo a su lugar y suéltalo. ¿Lo marcaste por error? Quítalo con la X roja de arriba. Procura que la bomba y los paneles queden FUERA de tus mecates.'
+                : 'Si no está justo ahí, presiona el pozo, llévalo a su lugar y suéltalo. ¿Lo marcaste por error? Toca «Quitar el pozo» y vuelves a elegir una distancia. Procura que la bomba y los paneles queden FUERA de tus mecates.',
             siguiente: 'Ya está',
         },
         '4-orientar-libre': {
