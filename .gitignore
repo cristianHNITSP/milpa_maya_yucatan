@@ -222,3 +222,7 @@ id_ed25519.*
 *-config.local.md
 secrets.*
 *.secret
+
+# Anexos de residencia/seguridad: SOLO LOCAL, nunca al repo (contienen evidencia de pentest)
+docs/residencia-seguridad/
+.~lock.*#
