@@ -194,11 +194,8 @@ backend/scripts/data/
 # valores del servidor, se renombra a este nombre y deja de subirse.
 docs/deploy-config.local.md
 
-# Excepción a los patrones `.env.example*` de arriba: esta plantilla NO tiene
-# valores, solo los nombres de las variables y para qué sirve cada una, y es
-# la referencia que CLAUDE.md manda leer. Excluirla dejaba a quien clonara el
-# repositorio sin saber siquiera qué variables existen.
-!backend/.env.example
+# backend/.env.example: PURGADO del repo e historial (decisión del usuario,
+# 2026-10-23). Queda solo local e ignorado. Respaldo: ~/env.example.RESPALDO
 
 # Imágenes sueltas en sprites/ que nadie referencia desde el código (motor de
 # búsqueda: cero resultados en frontend/ y backend/). Quedaron ahí por error;
