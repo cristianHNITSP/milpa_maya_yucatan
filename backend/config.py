@@ -74,8 +74,10 @@ class BaseConfig:
     )
 
     # ── Rate Limiting — OWASP A07 (Fallos de Autenticación) ──────────────────
-    # Flask-Limiter almacena contadores en memoria (dev) o Redis (prod).
-    # Ver LIMITER_STORAGE_URI en ProductionConfig para Redis.
+    # Flask-Limiter: contadores en Redis cuando LIMITER_STORAGE_URI apunta a él
+    # (se fija en docker-compose.yml -> simdes-api: redis://simdes-redis:6379/1),
+    # para que los 4 workers de gunicorn COMPARTAN el contador. Sin eso (memory://)
+    # cada worker cuenta aparte y el límite por IP queda ~4x más flojo (H-05).
     RATELIMIT_DEFAULT = "200 per day;50 per hour"
     RATELIMIT_STORAGE_URI = os.getenv("LIMITER_STORAGE_URI", "memory://")
     RATELIMIT_HEADERS_ENABLED = True          # expone X-RateLimit-* en respuesta
@@ -148,8 +150,9 @@ class ProductionConfig(BaseConfig):
     # Panel admin (/admin) desactivado salvo opt-in explícito — si se
     # habilita en prod, restringir la ruta a nivel de Nginx/red interna.
     ENABLE_ADMIN_PANEL = os.getenv("ENABLE_ADMIN_PANEL", "false").lower() == "true"
-    # Rate limiting con Redis en producción (persistente entre reinicios del contenedor)
-    # LIMITER_STORAGE_URI = "redis://redis:6379/0"  # habilitar si se agrega Redis
+    # Rate limiting con Redis: ya ACTIVO vía la variable LIMITER_STORAGE_URI que
+    # fija docker-compose.yml para simdes-api (redis://simdes-redis:6379/1). El
+    # host es `simdes-redis` (el nombre del servicio), no `redis`.
     # CACHE_TYPE = "RedisCache"
     # CACHE_REDIS_URL = os.getenv("REDIS_URL")
 
