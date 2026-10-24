@@ -1,12 +1,23 @@
 # ─────────────────────────────────────────────
 # BASE — dependencias comunes
 # ─────────────────────────────────────────────
-FROM node:22-alpine AS base
+# Versión FIJADA a propósito (no `node:24-alpine` flotante): un tag inmutable
+# hace el build reproducible y deja la actualización como un acto deliberado y
+# auditado, en vez de que un `docker build --pull` arrastre solo una versión
+# nueva —que podría traer una regresión o, peor, un parche tardío—. 24.22.1 es
+# la LTS más nueva (soporte hasta 2028) y ya corrige CVE-2026-111497 (RCE por
+# Brotli, aviso de Node del 21-oct-2026). Para subir: cambiar esta línea y
+# reconstruir. Node aquí solo corre en BUILD y DEV; prod sirve con nginx.
+FROM node:24.22.1-alpine AS base
 
 WORKDIR /app
 
+# `npm ci` (no `npm install`): instala EXACTAMENTE el árbol de package-lock.json
+# y aborta si package.json y el lock no concuerdan. Así ninguna dependencia
+# "salta" sola a una versión más nueva sin revisar —la vía de los ataques
+# recientes a la cadena de suministro de npm— y el build es reproducible.
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 # ─────────────────────────────────────────────
 # DEV — Vite con recarga en caliente (HMR)

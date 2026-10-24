@@ -50,9 +50,41 @@ jobs:
       run: |
         docker build -t simdes-api-test ./backend
 
-  # GitFlow: solo en push a `main`, y solo si `test-and-security` pasó
-  # (`needs:` ya basta para eso — un job con `needs` no corre si el que
-  # necesita falló; el `if` de abajo es SOLO para no desplegar en
+  # Contraparte del frontend: misma forma que el backend —instalar reproducible,
+  # auditar dependencias y comprobar que compila—. Antes el frontend no se
+  # verificaba en CI; esto cierra ese hueco y, de paso, deja el "no rompe nada"
+  # como un control permanente en cada push.
+  frontend-security:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24.22.1'   # misma versión FIJADA que frontend/Dockerfile
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Install dependencies (reproducible)
+      working-directory: frontend
+      run: npm ci
+
+    - name: 🔍 npm audit (cadena de suministro)
+      working-directory: frontend
+      run: npm audit --audit-level=high || echo "Vulnerabilidades detectadas; no bloquea el pipeline (revisar)."
+      # No bloquea, igual que pip-audit del backend: avisa sin frenar un deploy.
+
+    - name: 🏗️ Frontend Build Check
+      working-directory: frontend
+      run: npm run build
+
+  # GitFlow: solo en push a `main`, y solo si `test-and-security` y
+  # `frontend-security` pasaron
+  # (`needs:` ya basta para eso — un job con `needs` no corre si alguno de los
+  # que necesita falló; el `if` de abajo es SOLO para no desplegar en
   # `development` ni en un pull_request, que también disparan este CI).
   #
   # `uses: ./...` con `secrets: inherit` es lo que hace que deploy.yml sea
@@ -60,7 +92,7 @@ jobs:
   # por `workflow_run` (ver el comentario en deploy.yml sobre por qué eso
   # se dejó: no reacciona a la corrida donde se agrega el trigger).
   deploy:
-    needs: test-and-security
+    needs: [test-and-security, frontend-security]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
