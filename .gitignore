@@ -82,7 +82,8 @@ dist/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
+# package-lock.json SÍ se versiona: es lo que hace reproducible `npm ci` y
+# evita saltar a una versión comprometida (cadena de suministro). NO ignorar.
 yarn.lock
 
 # Frontend build
