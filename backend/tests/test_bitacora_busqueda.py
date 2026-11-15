@@ -313,3 +313,48 @@ def test_los_anchos_salen_del_modelo_y_no_estan_escritos_a_mano(app):
     # del número.
     codigo = cuerpo[cuerpo.index('"""', cuerpo.index('"""') + 3):]
     assert "200" not in codigo and "300" not in codigo
+
+
+def test_un_descarte_de_pagina_se_dice_en_vivo_y_uno_por_lote_no():
+    vistos = []
+    b = Bitacora(avisar=lambda pct, texto: vistos.append((pct, texto)))
+    b.descarta("pdf_ilegible", "https://www.tienda.mx/ficha.pdf")
+    b.descarta("no_es_ficha", "https://otra.mx/buscar?q=x")
+    b.descarta("excluida", "https://amazon.com.mx/x")
+    b.descarta("no_abrio")  # sin url: solo cuenta
+    assert [t for _, t in vistos] == [
+        f"PDF descartado {_dominio('https://www.tienda.mx/ficha.pdf')}: sin texto legible",
+        f"Descartada {_dominio('https://otra.mx/buscar?q=x')}: es un listado, no una ficha",
+    ]
+    assert all(pct == -1 for pct, _ in vistos)
+    assert b.motivos == {"pdf_ilegible": 1, "no_es_ficha": 1, "excluida": 1, "no_abrio": 1}
+
+
+def test_la_pausa_se_mira_poco_y_una_vez_dicha_se_queda():
+    preguntas = []
+    b = Bitacora(avisar=lambda *_: None, pausa=lambda: preguntas.append(1) or True)
+    assert b.pidio_pausa() is True
+    assert b.pidio_pausa() is True  # ya no vuelve a preguntar a la base
+    assert len(preguntas) == 1
+
+
+def test_en_pausa_las_paginas_sin_abrir_vuelven_a_la_fila(monkeypatch):
+    """Reanudar repite la consulta: lo NO abierto debe poder abrirse entonces."""
+    import app.scraping.motores as motores
+    import app.scraping.busqueda_abierta as ba
+    urls = [f"https://t{i}.mx/p" for i in range(4)]
+    monkeypatch.setattr(motores, "buscar_multi_motor", lambda *a, **k: [{"href": u, "title": "x"} for u in urls])
+    abiertas = []
+    monkeypatch.setattr(ba, "_procesar_pagina", lambda url, *a, **k: abiertas.append(url))
+    b = Bitacora(avisar=lambda *_: None)
+    estado = {"n": 0}
+
+    def sin_tiempo():  # pausa después de abrir dos páginas
+        if len(abiertas) >= 2:
+            b.pausada = True
+        return b.pausada
+    vistos = set()
+    ba._buscar_y_procesar("x", vistos, bitacora=b, sin_tiempo=sin_tiempo)
+    assert abiertas == urls[:2]
+    assert vistos == set(urls[:2])
+    assert "sin_tiempo" not in b.motivos

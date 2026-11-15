@@ -301,7 +301,15 @@ def _dispersion():
     return puntos, regresion, total, True
 
 
-def _auditoria(ambito, pagina):
+def _por_pagina_auditoria():
+    """Renglones por página: 10 por omisión, hasta 200 (la bitácora del panel pide muchos de una vez)."""
+    try:
+        return min(200, max(10, int(request.args.get("por_pagina", TOPE_AUDITORIA))))
+    except (TypeError, ValueError):
+        return TOPE_AUDITORIA
+
+
+def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
     """Una página de auditoría, más las cuentas por ámbito.
 
     Vive aparte de la vista de estadísticas porque se pide por separado: pasar
@@ -331,19 +339,34 @@ def _auditoria(ambito, pagina):
 
     filas = _filas(
         SQL_AUDITORIA.format(filtro=filtro_sql),
-        tope=TOPE_AUDITORIA,
-        salto=(pagina - 1) * TOPE_AUDITORIA,
+        tope=por_pagina,
+        salto=(pagina - 1) * por_pagina,
         **filtro_params,
     )
     for f in filas:
         f["created_at"] = f["created_at"].isoformat() if f["created_at"] else None
 
+    # Los movimientos por día de los últimos 30, por ámbito: la gráfica de actividad
+    # de la bitácora. Solo con la primera página (pasar de página no la cambia).
+    por_dia = {}
+    if pagina == 1:
+        for clave in AMBITOS_AUDITORIA:
+            cond, params = _condicion_ambito(clave)
+            por_dia[clave] = [
+                {"dia": f["dia"].isoformat(), "n": f["n"]}
+                for f in _filas(
+                    "SELECT date(a.created_at) AS dia, count(*) AS n FROM audit.auditoria a"
+                    " WHERE a.created_at >= now() - interval '30 days'" + cond +
+                    " GROUP BY 1 ORDER BY 1", **params)  # nosec B608
+            ]
+
     return {
         "auditoria": filas,
         "auditoria_ambito": ambito,
         "auditoria_conteos": conteos,
+        "auditoria_por_dia": por_dia,
         "auditoria_pagina": pagina,
-        "auditoria_por_pagina": TOPE_AUDITORIA,
+        "auditoria_por_pagina": por_pagina,
     }
 
 
@@ -356,7 +379,7 @@ def auditoria():
     de ámbito solo necesita esta consulta, y colgarlo de la vista grande obliga
     a recalcular todos los agregados del panel en cada clic.
     """
-    return jsonify(_auditoria(request.args.get("ambito", "todo"), _pagina_pedida()))
+    return jsonify(_auditoria(request.args.get("ambito", "todo"), _pagina_pedida(), _por_pagina_auditoria()))
 
 
 def calcular_agregados(meses: int = MESES_TENDENCIA) -> dict:

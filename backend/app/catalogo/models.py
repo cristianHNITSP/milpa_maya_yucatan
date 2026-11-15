@@ -1573,3 +1573,71 @@ def registrar_evento_candidato(candidato_id: int, tipo: str, detalle: str | None
     — se agrega a la sesión igual que el resto del cambio que lo motivó,
     para que las dos cosas queden en la misma transacción."""
     db.session.add(CandidatoEvento(candidato_id=candidato_id, tipo=tipo, detalle=(detalle or "")[:300] or None))
+
+
+class BusquedaTiendas(db.Model):
+    """Cada búsqueda del bot de tiendas, de principio a fin: su estado real
+    (incluida la PAUSA), lo que encontró y si quien la lanzó ya vio el aviso.
+
+    Existe por dos reportes: los avisos de "el asistente terminó" se perdían
+    (vivían en el navegador y la búsqueda siguiente de la misma categoría
+    pisaba a la anterior), y la pausa tenía que ser real y a prueba de
+    reinicios: el estado y el castigo por pulsar Pausar/Reanudar sin parar
+    viven AQUÍ, en una fila con candado, no en el aparato ni en la memoria
+    de un proceso. Otro teléfono, otra pestaña o un reinicio del API o del
+    worker ven exactamente lo mismo.
+
+    Estados: cola → corriendo ⇄ pausando → pausada → reanudando → corriendo
+    … → terminada | error. Solo puede haber UNA viva por clave (índice
+    único parcial): es el mismo candado del bot, pero que sobrevive.
+    """
+    __tablename__ = "busqueda_tiendas"
+    VIVOS = ("cola", "corriendo", "pausando", "pausada", "reanudando")
+    __table_args__ = (
+        db.Index("ix_busqueda_tiendas_usuario", "usuario_id", "creada_en"),
+        db.Index("ux_busqueda_tiendas_viva", "clave", unique=True,
+                 postgresql_where=db.text("estado IN ('cola','corriendo','pausando','pausada','reanudando')")),
+        db.CheckConstraint(
+            "estado IN ('cola','corriendo','pausando','pausada','reanudando','terminada','error')",
+            name="ck_busqueda_tiendas_estado"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # La del bus de eventos: 'categoria:bomba', 'bombas:12', 'candidato:45'.
+    clave = db.Column(db.String(60), nullable=False)
+    usuario_id = db.Column(db.Integer, nullable=False)
+    estado = db.Column(db.String(12), nullable=False, default="cola")
+    titulo = db.Column(db.String(160), nullable=True)
+    nuevos = db.Column(db.Integer, nullable=True)
+    consulta = db.Column(db.Integer, nullable=True)
+    consultas = db.Column(db.Integer, nullable=True)
+    quedan = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(400), nullable=True)
+    creada_en = db.Column(db.DateTime(timezone=True), nullable=False,
+                          default=lambda: datetime.now(timezone.utc))
+    # Latido: lo mueve el worker mientras trabaja; una fila viva sin latido
+    # en minutos es un worker que murió (ver busquedas.rescatar_colgadas).
+    actualizada_en = db.Column(db.DateTime(timezone=True), nullable=False,
+                               default=lambda: datetime.now(timezone.utc))
+    terminada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    vista_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    oculta_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # La pausa: cuándo cambió por última vez, cuántas veces seguidas (en
+    # la ventana corta) y hasta cuándo no se acepta otro cambio.
+    pausada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    pausa_cambiada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    pausa_cambios = db.Column(db.SmallInteger, nullable=False, default=0)
+    pausa_bloqueada_hasta = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    def to_dict(self) -> dict:
+        iso = lambda d: d.isoformat() if d else None  # noqa: E731
+        return {
+            "id": self.id, "clave": self.clave, "estado": self.estado,
+            "titulo": self.titulo, "nuevos": self.nuevos,
+            "consulta": self.consulta, "consultas": self.consultas, "quedan": self.quedan,
+            "error": self.error, "creada_en": iso(self.creada_en),
+            "actualizada_en": iso(self.actualizada_en), "terminada_en": iso(self.terminada_en),
+            "vista": self.vista_en is not None, "pausada_en": iso(self.pausada_en),
+            "pausa_bloqueada_hasta": iso(self.pausa_bloqueada_hasta),
+        }

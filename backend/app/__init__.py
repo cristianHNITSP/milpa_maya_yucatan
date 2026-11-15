@@ -527,6 +527,17 @@ def create_app(env: str | None = None) -> Flask:
         app.view_functions["diagnostico.fallo_del_cliente"] = limiter.limit("30 per hour")(
             app.view_functions["diagnostico.fallo_del_cliente"])
 
+    # Sesión de invitado: pública y CREA un usuario en la base por cada llamada. Con solo el
+    # límite global (3000/h en producción) quien conociera la ruta podía llenar la tabla de
+    # usuarios con invitados falsos. Un tope por IP holgado para un aparato compartido en el
+    # ejido (varias personas probando), corto para un script. Reanudar no crea filas: más holgado.
+    if "auth.sesion_invitado" in app.view_functions:
+        app.view_functions["auth.sesion_invitado"] = limiter.limit("20 per hour;60 per day")(
+            app.view_functions["auth.sesion_invitado"])
+    if "auth.resumir_invitado" in app.view_functions:
+        app.view_functions["auth.resumir_invitado"] = limiter.limit("60 per hour")(
+            app.view_functions["auth.resumir_invitado"])
+
     # /api/relieve/ — exento del límite global (igual criterio que /api/health
     # abajo): son archivos estáticos de solo lectura (DEM/dosel), sin nada que
     # abusar, y un solo render de mapa con terreno pide cientos de tiles por
@@ -536,6 +547,14 @@ def create_app(env: str | None = None) -> Flask:
     # este Flask (ver backend/nginx/nginx.conf) — este exempt solo importa
     # para dev local sin Docker.
     limiter.exempt(relieve_bp)
+    # Pausar/reanudar el bot lleva su PROPIO límite, en la fila de la búsqueda
+    # (app/catalogo/busquedas.py: 5 s / 10 s por insistir, compartido entre
+    # aparatos y a prueba de reinicios) y nginx sigue delante con limit_req.
+    # El global de aquí pisaba el Retry-After con el fin de SU ventana (3600 s
+    # en vez de los 5 que de verdad hay que esperar).
+    if "catalogo.pausar_busqueda" in app.view_functions:
+        app.view_functions["catalogo.pausar_busqueda"] = limiter.exempt(
+            app.view_functions["catalogo.pausar_busqueda"])
 
     # Error handlers
     from app.common.error_handlers import register_error_handlers

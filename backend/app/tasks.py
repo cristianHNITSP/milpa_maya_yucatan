@@ -42,6 +42,42 @@ celery_app.conf.broker_connection_retry_on_startup = True
 celery_app.conf.timezone = "America/Merida"
 
 
+# ── Latido del worker ────────────────────────────────────────────────────
+#
+# El API necesita saber si hay un worker vivo para decirlo en pantalla (el
+# worker estuvo 10 días caído y las búsquedas se quedaban "en la cola" sin
+# aviso). El `control.ping` de Celery no sirve: con la cola cargada el
+# proceso principal no contesta a tiempo y da "muerto" estando vivo.
+#
+# Aquí, al arrancar, un hilo aparte escribe la hora cada 20 s en una llave
+# que caduca a los 60 s. No pasa por la cola, así que una fila larga no lo
+# atrasa; si el proceso muere (por memoria, por ejemplo), la llave caduca
+# sola y el API lo sabe en menos de un minuto.
+LLAVE_LATIDO = "simdes:asistente:latido"
+LATIDO_CADA_S = 20
+LATIDO_VIDA_S = 60
+
+
+def _latir():
+    import redis
+    cliente = redis.from_url(REDIS_URL, socket_timeout=2)
+    while True:
+        try:
+            cliente.set(LLAVE_LATIDO, int(time.time()), ex=LATIDO_VIDA_S)
+        except Exception:  # noqa: BLE001 — sin Redis, el latido falta y eso ES la señal
+            pass
+        time.sleep(LATIDO_CADA_S)
+
+
+from celery.signals import worker_ready  # noqa: E402
+
+
+@worker_ready.connect
+def _al_arrancar_el_worker(**_):
+    import threading
+    threading.Thread(target=_latir, name="latido", daemon=True).start()
+
+
 # Logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1836,7 +1872,7 @@ def _candidato_hermano_de(tipo_producto: str, candidato: dict):
     return None
 
 
-def _como_fuente_de(url_, tienda_, precio_, encontrado_en_):
+def _como_fuente_de(url_, tienda_, precio_, encontrado_en_, datos_=None):
     # `id` propio (no la URL): permite deshabilitar/eliminar una
     # fuente sin depender de que la URL sea única entre entradas, y
     # es lo que usan los endpoints de enlaces del candidato (ver
@@ -1851,6 +1887,11 @@ def _como_fuente_de(url_, tienda_, precio_, encontrado_en_):
         "encontrado_en": encontrado_en_.isoformat() if hasattr(encontrado_en_, "isoformat") else encontrado_en_,
         "agregado_a_mano": False,
         "activo": True,
+        # Lo que esa página dice del equipo (specs, marca, modelo): el panel
+        # compara las tiendas dato por dato y deja elegir el bueno. Antes se
+        # perdía y de cada tienda extra solo quedaban la URL y el precio.
+        **{k: v for k, v in (datos_ or {}).items()
+           if k in ("specs_detectadas", "marca", "modelo", "titulo_pagina") and v},
     }
 
 
@@ -2004,6 +2045,8 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                 if gana_el_nuevo:
                     fuentes.append(_como_fuente(
                         hermano.url, hermano.tienda, hermano.precio_mxn, hermano.encontrado_en,
+                        {"specs_detectadas": hermano.specs_detectadas, "marca": hermano.marca,
+                         "modelo": hermano.modelo, "titulo_pagina": hermano.titulo_pagina},
                     ))
                     for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
                                   "tienda", "url", "precio_mxn", "producto_relacionado_id",
@@ -2015,7 +2058,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                     # en una corrida anterior.
                     fuentes.append(_como_fuente(
                         url, candidato.get("tienda"), candidato.get("precio_mxn"),
-                        datetime.now(timezone.utc),
+                        datetime.now(timezone.utc), candidato,
                     ))
                 hermano.fuentes_adicionales = fuentes
                 fuentes_sumadas += 1
@@ -2389,7 +2432,8 @@ def _guardar_cursor_categoria(tipo_producto: str, cursor: dict | None) -> None:
 def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | None = None,
                           vistos: list | None = None,
                           relacionados: list | None = None,
-                          acumulado: dict | None = None):
+                          acumulado: dict | None = None,
+                          busqueda_id: int | None = None):
     """UNA consulta de la búsqueda de categoría — la que toque según el
     cursor en Redis— y termina. NO encola la siguiente: la pide el
     siguiente clic (ver el comentario grande de arriba).
@@ -2409,6 +2453,18 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
         from app.catalogo.routes import _CANDADO_BUSQUEDA_S
         from app.common.candado import renovar
         renovar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S)
+
+        # La fila en la base manda (app/catalogo/busquedas.py): si la
+        # pausaron mientras esperaba en la cola, se queda en pausa sin
+        # trabajar; si ya terminó (o la cerró el rescate), no se hace nada.
+        from app.catalogo import busquedas
+        from app.common.candado import soltar
+        decision = busquedas.arrancar(busqueda_id)
+        if decision != "sigue":
+            if decision == "pausar":
+                busquedas.confirmar_pausa(busqueda_id)
+            soltar(f"busqueda-tiendas:{clave}")
+            return {"clave": clave, "estado": decision}
 
         consultas = consultas_de(tipo_producto)
         cursor = (_cursor_categoria(tipo_producto) if indice is None
@@ -2431,7 +2487,9 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
                  "consulta": indice + 1, "consultas": len(consultas),
                  "quedan": max(len(consultas) - indice - 1, 0),
                  "iniciada_en": datetime.now(timezone.utc).isoformat()}
-        bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
+        extra["busqueda_id"] = busqueda_id
+        bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra),
+                            pausa=(lambda: busquedas.estado_de(busqueda_id) == "pausando") if busqueda_id else None)
         resultado: dict = {}
         try:
             resultado = _descubrir_candidatos_nuevos(
@@ -2456,6 +2514,21 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
                          + " Lo que alcanzó a encontrar YA quedó en Candidatos.",
             })
             raise
+
+        # ── En pausa: la consulta NO avanza ─────────────────────────────
+        # Lo guardado ya está en la base; las páginas sin abrir volvieron a
+        # la fila (`_buscar_y_procesar`), y el cursor se queda en ESTA
+        # consulta con lo ya visto. Reanudar = encolar este mismo trozo.
+        if bitacora.pausada:
+            _guardar_cursor_categoria(tipo_producto, {
+                "indice": indice, "vistos": sorted(vistos_set), "relacionados": pendientes})
+            if busquedas.confirmar_pausa(busqueda_id):
+                _avisador(clave, usuario_id, extra)(-1, "En pausa: lo encontrado ya quedó en Candidatos")
+                soltar(f"busqueda-tiendas:{clave}")
+            else:
+                # La reanudaron justo mientras se detenía: se sigue.
+                buscar_categoria_paso.delay(tipo_producto, usuario_id, busqueda_id=busqueda_id)
+            return {**extra, **resultado, "estado": "pausada"}
 
         # El cursor avanza SIEMPRE que la consulta se hizo (o se agotó su
         # tiempo): un clic = una consulta. Al cerrar la vuelta se borra.
@@ -3077,10 +3150,18 @@ def _avisador(clave: str, usuario_id: int, extra: dict):
     SOLO a quien pulsó el botón: el trabajo de un técnico no se le anuncia
     al panel entero.
     """
+    import time
+    ultimo = [0.0]
+
     def avisar(pct: int, paso: str) -> None:
         publicar("BUSQUEDA_TIENDAS_PROGRESO",
                  {"clave": clave, "progreso": pct, "paso": paso, **extra},
                  usuario_id=usuario_id)
+        # El latido de la fila: sin él, el rescate la daría por muerta.
+        if extra.get("busqueda_id") and time.monotonic() - ultimo[0] >= 10:
+            ultimo[0] = time.monotonic()
+            from app.catalogo.busquedas import latir
+            latir(extra["busqueda_id"])
     return avisar
 
 
@@ -3092,7 +3173,19 @@ def _terminar_busqueda(clave: str, usuario_id: int, extra: dict) -> None:
     """
     from app.common.candado import soltar
     soltar(f"busqueda-tiendas:{clave}")
-    publicar("BUSQUEDA_TIENDAS_LISTA", {"clave": clave, **extra},
+    # El aviso queda en la base (catalogo.busqueda_tiendas): la campana lo
+    # enseña después aunque se recargue, se cambie de aparato o la
+    # siguiente búsqueda de la misma clave arranque.
+    fila = None
+    try:
+        from app.catalogo.busquedas import terminar
+        fila = terminar(clave, usuario_id, extra)
+    except Exception:  # noqa: BLE001 — el aviso final sale aunque la base falle
+        from app import db
+        db.session.rollback()
+        logger.exception("No se pudo guardar el final de la búsqueda %s", clave)
+    publicar("BUSQUEDA_TIENDAS_LISTA", {"clave": clave, **extra,
+                                        **({"busqueda": fila.to_dict()} if fila else {})},
              usuario_id=usuario_id)
 
 
@@ -3288,6 +3381,9 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int):
                     "encontrado_en": ahora.isoformat(),
                     "agregado_a_mano": False,
                     "activo": True,
+                    # Sus datos, para compararla dato por dato con las demás.
+                    **{k: hallazgo.get(k) for k in ("specs_detectadas", "marca", "modelo", "titulo_pagina")
+                       if hallazgo.get(k)},
                 })
                 agregadas += 1
 

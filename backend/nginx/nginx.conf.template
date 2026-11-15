@@ -2,7 +2,7 @@
 #
 # `${SIMDES_DOMINIO}` lo sustituye el propio contenedor de Nginx al arrancar
 # (la imagen oficial pasa envsubst sobre /etc/nginx/templates). Antes el
-# dominio estaba escrito aquí a mano —`api-simdes.duckdns.org`—, o sea que
+# dominio estaba escrito aquí a mano —`simdes-mx-cicy.duckdns.org`—, o sea que
 # desplegar en otro sitio obligaba a EDITAR un archivo versionado, y olvidarlo
 # daba un 421/404 difícil de rastrear.
 #

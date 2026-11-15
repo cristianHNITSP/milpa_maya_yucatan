@@ -267,10 +267,33 @@ def listar():
             """), {"proyectos": list(proyectos)}).fetchall()
             versiones = {fila[0]: int(fila[1]) for fila in orden}
 
+    # ── Lugar en la FILA de lo que aún no empieza ───────────────────────
+    #
+    # El worker de documentos es uno y los toma en orden: con varios
+    # pedidos a la vez, el último esperaba sin que nada lo dijera (se veía
+    # "generando" quieto, como si se hubiera trabado). Un documento que el
+    # worker todavía no toma tiene `progreso` vacío o 0; su lugar es cuántos
+    # de esos —de cualquier usuario— se pidieron antes, más él.
+    #
+    # Solo cuenta lo de las últimas 2 h: algo más viejo sin empezar ya es
+    # trabajo de `rescatar_reportes_colgados`, no fila.
+    lugares = {}
+    esperando = [r for r in filas if r.estado == "generando" and not r.progreso]
+    if esperando:
+        antes = db.session.execute(text("""
+            SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, id) AS lugar
+              FROM reportes.reporte
+             WHERE estado = 'generando' AND COALESCE(progreso, 0) = 0
+               AND deleted_at IS NULL
+               AND created_at > now() - interval '2 hours'
+        """)).fetchall()
+        lugares = {fila[0]: int(fila[1]) for fila in antes}
+
     salida = []
     for r in filas:
         d = r.to_dict()
         d["version"] = versiones.get(r.id)
+        d["lugar_en_fila"] = lugares.get(r.id)
         # `archivo_url` es una ruta del sistema de archivos del contenedor:
         # se quita de la respuesta y se sustituye por el endpoint. Devolverla
         # tal cual filtraría la estructura interna del servidor sin darle

@@ -43,6 +43,9 @@ flasgger==0.9.7.1                   # Generación automática de Swagger UI a pa
 
 # Background tasks & External APIs
 celery==5.4.0
+# kombu fijo: celery 5.4 acepta cualquier kombu 5.x y al reconstruir entró la 5.7.0, que exige
+# redis-py >= 6.1 (aquí 5.0.4): el worker no arrancaba (VersionMismatch) y el API no podía encolar.
+kombu==5.4.2
 redis==5.0.4
 # Hub de WebSockets (backend/hub/servidor.py). Puro Python, sin binarios ni
 # dependencias del sistema: sirve el socket a los navegadores en un proceso

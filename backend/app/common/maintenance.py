@@ -13,6 +13,9 @@ REDIS_URL = os.getenv("CELERY_BROKER_URL", "redis://simdes-redis:6379/0")
 redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
 MAINTENANCE_KEY = "simdes:status:maintenance"
+# Quien abre el mantenimiento puede dejar su propio texto (scripts/deploy.sh lo pone con
+# redis-cli al cambiar de versión); sin él, el de la climatología de siempre.
+MENSAJE_KEY = "simdes:status:maintenance:mensaje"
 
 # El mensaje, UNA sola vez. Lo dicen dos sitios —el 503 del decorador y el
 # endpoint de estado que consulta el frontend al arrancar— y si se
@@ -27,6 +30,11 @@ MENSAJE_MANTENIMIENTO = (
 def set_maintenance_mode(active: bool):
     """Activa o desactiva el modo mantenimiento en Redis."""
     redis_client.set(MAINTENANCE_KEY, "true" if active else "false")
+    redis_client.delete(MENSAJE_KEY)
+
+
+def mensaje_mantenimiento() -> str:
+    return redis_client.get(MENSAJE_KEY) or MENSAJE_MANTENIMIENTO
 
 def is_maintenance_mode() -> bool:
     """Consulta si el sistema está en mantenimiento."""
@@ -43,7 +51,7 @@ def check_maintenance(f):
         if is_maintenance_mode():
             return jsonify({
                 "status": "maintenance",
-                "message": MENSAJE_MANTENIMIENTO,
+                "message": mensaje_mantenimiento(),
                 "code": 503
             }), 503
         return f(*args, **kwargs)
@@ -69,5 +77,5 @@ def estado_mantenimiento() -> dict:
     activo = is_maintenance_mode()
     return {
         "mantenimiento": activo,
-        "mensaje": MENSAJE_MANTENIMIENTO if activo else None,
+        "mensaje": mensaje_mantenimiento() if activo else None,
     }

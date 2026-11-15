@@ -13,6 +13,7 @@ reinicia cuando cambia un .py de `app/`.
 Uso (docker-compose.override.yml):
     python scripts/celery_dev.py worker --loglevel=info
 """
+import signal
 import subprocess
 import sys
 import time
@@ -31,6 +32,11 @@ def firma():
 
 
 def main():
+    # En el contenedor este script es el PID 1, y el PID 1 ignora SIGTERM si no
+    # tiene manejador: `docker stop` (y el apagado de la laptop) esperaba los
+    # 600 s de stop_grace_period completos. Así SIGTERM sigue el mismo camino
+    # que Ctrl+C: apagado en caliente del worker (termina lo que tenga).
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     orden = [sys.executable, "-m", "celery", "-A", "app.tasks.celery_app", *sys.argv[1:]]
     while True:
         vista = firma()

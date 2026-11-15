@@ -1931,6 +1931,8 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         # Ya hay una corriendo. Con varios workers, el "no vuelvas a pulsar"
         # del navegador no basta: el segundo clic puede caer en otro worker.
         return jsonify({"error": "Ya se está buscando para este candidato."}), 409
+    from app.catalogo import busquedas
+    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {(candidato.modelo or '')}"[:160])
 
     # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
     # sostiene la espera de una hora, y ponerla al final dejaría una ventana
@@ -1973,6 +1975,8 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
     clave = f"{recurso}:{producto.id}"
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para este producto."}), 409
+    from app.catalogo import busquedas
+    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
 
     from app.tasks import buscar_mas_tiendas_producto_tarea
     tarea = buscar_mas_tiendas_producto_tarea.delay(
@@ -1989,6 +1993,35 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
 # ruta valida ANTES de encolar (un tipo que no existe, o 'estructura', no
 # debe ni tomar el candado).
 _TIPOS_BUSCABLES = ("bomba", "panel_solar", "controlador", "tuberia")
+
+
+@catalogo_bp.get("/asistente/estado")
+@jwt_required()
+@investigador_required
+def estado_del_asistente():
+    """¿Está trabajando el asistente que busca en tiendas (el worker de Celery)?
+
+    Sin esto la pantalla no tenía forma de saberlo: la búsqueda se encolaba y
+    se quedaba "en la cola" sin que nada dijera que nadie la iba a tomar
+    (pasó: el worker llevaba 10 días caído). Contesta siempre 200; lo que
+    cambia es el contenido, para que la app distinga "apagado" de "atrasado".
+
+    `worker`: su latido está vigente (lo escribe cada 20 s y caduca a los 60;
+    ver LLAVE_LATIDO en app/tasks.py). `fila`: tareas esperando en la cola por
+    omisión; mucha fila = la búsqueda va a tardar.
+    """
+    import time
+    import redis
+    from app.tasks import LLAVE_LATIDO, REDIS_URL
+    latido = fila = None
+    try:
+        cliente = redis.from_url(REDIS_URL, socket_timeout=1)
+        latido = cliente.get(LLAVE_LATIDO)
+        fila = int(cliente.llen("celery"))
+    except Exception:  # noqa: BLE001 — sin Redis tampoco hay worker que lo atienda
+        return jsonify({"worker": False, "fila": None, "redis": False}), 200
+    hace = int(time.time()) - int(latido) if latido else None
+    return jsonify({"worker": latido is not None, "hace_s": hace, "fila": fila, "redis": True}), 200
 
 
 @catalogo_bp.post("/candidatos/buscar-categoria/<tipo_producto>")
@@ -2016,7 +2049,24 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
     # soltado un candado que nadie tomó y este habría quedado puesto hasta
     # que expirara solo, el botón sin volver a funcionar 10 minutos.
     clave = f"categoria:{tipo_producto}"
+    from app.catalogo import busquedas
+    busquedas.rescatar_colgadas()
+    # Una en pausa no se pisa con otra nueva: se reanuda.
+    previa = busquedas.viva(clave)
+    if previa is not None and previa.estado == "pausada":
+        return jsonify({"error": "Esta búsqueda está en pausa: reanúdala.", "busqueda": previa.to_dict()}), 409
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
+        return jsonify({"error": "Ya se está buscando para esta categoría.",
+                        **({"busqueda": previa.to_dict()} if previa else {})}), 409
+    if previa is not None:
+        # El candado estaba libre: nadie trabaja en ella (worker muerto antes
+        # de que el rescate la viera). Se cierra con su motivo y se abre otra.
+        busquedas.terminar(clave, previa.usuario_id, {
+            "error": "Se perdió: el asistente dejó de trabajar en ella."})
+    fila = busquedas.abrir(clave, int(get_jwt_identity()), f"Buscando {tipo_producto}")
+    if fila is None:
+        from app.common.candado import soltar
+        soltar(f"busqueda-tiendas:{clave}")
         return jsonify({"error": "Ya se está buscando para esta categoría."}), 409
 
     # ── Una consulta por clic ────────────────────────────────────────
@@ -2033,12 +2083,127 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
     # `_terminar_busqueda` al acabar.
     from app.tasks import buscar_categoria_paso
     tarea = buscar_categoria_paso.delay(
-        tipo_producto, int(get_jwt_identity()))
+        tipo_producto, int(get_jwt_identity()), busqueda_id=fila.id)
     return jsonify({
         "mensaje": "Buscando. Se avisará al terminar esta consulta.",
         "tarea_id": tarea.id,
         "clave": clave,
+        "busqueda": fila.to_dict(),
     }), 202
+
+
+# ── Las búsquedas del bot en la base: avisos y pausa ─────────────────────
+#
+# Ver app/catalogo/busquedas.py para las reglas (estados, idempotencia,
+# castigo por insistir). Todo vive en la fila, así que da igual desde qué
+# aparato se pida o si el API o el worker se reiniciaron entre tanto.
+
+@catalogo_bp.get("/busquedas")
+@jwt_required()
+@investigador_required
+def mis_busquedas():
+    """Las de quien pregunta: las vivas y las últimas terminadas (los avisos)."""
+    from datetime import datetime, timezone
+    from app.catalogo import busquedas
+    from app.catalogo.models import BusquedaTiendas
+    busquedas.rescatar_colgadas()
+    filas = (BusquedaTiendas.query
+             .filter(BusquedaTiendas.usuario_id == int(get_jwt_identity()),
+                     BusquedaTiendas.oculta_en.is_(None))
+             .order_by(BusquedaTiendas.creada_en.desc()).limit(20).all())
+    return jsonify({"busquedas": [f.to_dict() for f in filas],
+                    "ahora": datetime.now(timezone.utc).isoformat()}), 200
+
+
+def _mi_busqueda(busqueda_id: int, bloquear: bool = False):
+    from app.catalogo.models import BusquedaTiendas
+    q = BusquedaTiendas.query.filter_by(id=busqueda_id)
+    fila = (q.with_for_update() if bloquear else q).first()
+    if fila is None or fila.usuario_id != int(get_jwt_identity()):
+        return None
+    return fila
+
+
+@catalogo_bp.post("/busquedas/<int:busqueda_id>/pausa")
+@jwt_required()
+@investigador_required
+def pausar_busqueda(busqueda_id: int):
+    """`{"pausar": true|false}` → el estado REAL que quedó en la base.
+
+    Idempotente: pedir lo que ya está contesta 200 sin cambiar nada. 429
+    con `Retry-After` si se insiste dentro del castigo. Solo las de
+    categoría se pausan: las de "más tiendas" duran segundos.
+    """
+    from datetime import datetime, timezone
+    from app.catalogo import busquedas
+    datos = request.get_json(silent=True) or {}
+    if not isinstance(datos.get("pausar"), bool):
+        return jsonify({"error": "Falta decir si pausar (true) o reanudar (false)."}), 400
+    busquedas.rescatar_colgadas()
+    fila = _mi_busqueda(busqueda_id, bloquear=True)
+    if fila is None:
+        db.session.rollback()
+        return jsonify({"error": "Búsqueda no encontrada"}), 404
+    if not fila.clave.startswith("categoria:"):
+        db.session.rollback()
+        return jsonify({"error": "Esta búsqueda no se puede pausar.", "busqueda": fila.to_dict()}), 409
+    if fila.estado in busquedas.TERMINALES:
+        db.session.rollback()
+        return jsonify({"error": "Esta búsqueda ya terminó.", "busqueda": fila.to_dict()}), 409
+
+    def encolar_reanudar(f):
+        from app.common.candado import renovar
+        from app.tasks import buscar_categoria_paso
+        renovar(f"busqueda-tiendas:{f.clave}", _CANDADO_BUSQUEDA_S)
+        buscar_categoria_paso.delay(f.clave.split(":", 1)[1], f.usuario_id, busqueda_id=f.id)
+
+    try:
+        fila, cambio = busquedas.pedir_pausa(fila, datos["pausar"], encolar_reanudar=encolar_reanudar)
+    except busquedas.BloqueoPausa as b:
+        db.session.rollback()
+        r = jsonify({"error": f"Espera {b.segundos} s antes de volver a cambiarla.",
+                     "reintentar_en": b.segundos, "busqueda": b.fila.to_dict()})
+        r.headers["Retry-After"] = str(b.segundos)
+        return r, 429
+    if not cambio:
+        db.session.rollback()  # suelta el FOR UPDATE de la petición idempotente
+    return jsonify({"busqueda": fila.to_dict(), "cambio": cambio,
+                    "ahora": datetime.now(timezone.utc).isoformat()}), 200
+
+
+@catalogo_bp.post("/busquedas/vistas")
+@jwt_required()
+@investigador_required
+def ver_busquedas():
+    """Abrir la campana: lo terminado ya se vio (en todos los aparatos)."""
+    from datetime import datetime, timezone
+    from app.catalogo.models import BusquedaTiendas
+    n = (BusquedaTiendas.query
+         .filter(BusquedaTiendas.usuario_id == int(get_jwt_identity()),
+                 BusquedaTiendas.estado.in_(("terminada", "error")),
+                 BusquedaTiendas.vista_en.is_(None))
+         .update({"vista_en": datetime.now(timezone.utc)}, synchronize_session=False))
+    db.session.commit()
+    return jsonify({"vistas": n}), 200
+
+
+@catalogo_bp.delete("/busquedas/<int:busqueda_id>")
+@jwt_required()
+@investigador_required
+def ocultar_busqueda(busqueda_id: int):
+    """Quitar el aviso. Solo las terminadas: una viva no se esconde."""
+    from datetime import datetime, timezone
+    from app.catalogo import busquedas
+    fila = _mi_busqueda(busqueda_id, bloquear=True)
+    if fila is None:
+        db.session.rollback()
+        return jsonify({"error": "Búsqueda no encontrada"}), 404
+    if fila.estado not in busquedas.TERMINALES:
+        db.session.rollback()
+        return jsonify({"error": "Sigue trabajando: no se puede quitar todavía."}), 409
+    fila.oculta_en = fila.oculta_en or datetime.now(timezone.utc)
+    db.session.commit()
+    return jsonify({"busqueda": fila.to_dict()}), 200
 
 
 @catalogo_bp.get("/<recurso>/<int:producto_id>/candidatos-pendientes")

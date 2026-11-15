@@ -306,16 +306,25 @@ def avisos_de_parcela(geom):
     return sorted(avisos, key=lambda a: _PRIORIDAD_ORDEN[a["prioridad"]])
 
 
-def avisos_de_pozo(lon, lat):
-    """Sugerencias para un punto donde irá el pozo y la bomba."""
+def _clases_del_pozo(lon, lat):
     punto = Point(lon, lat)
     a_local, a_lonlat = su._local(punto)
     # Un píxel de 10 m no se puede leer con un punto sin área: se mira la
     # manzana de 10 m alrededor.
-    zona = a_lonlat(a_local(punto).buffer(5.0))
-    clases = su.clases_del_sitio(zona)
+    return su.clases_del_sitio(a_lonlat(a_local(punto).buffer(5.0)))
+
+
+def pozo_en_agua(lon, lat, clases=None):
+    """¿El pozo cae en agua o humedal? Bloquea (gis/recinto_equipo.py)."""
+    return _agua(clases if clases is not None else _clases_del_pozo(lon, lat)) >= 0.5
+
+
+def avisos_de_pozo(lon, lat):
+    """Sugerencias para un punto donde irá el pozo y la bomba."""
+    punto = Point(lon, lat)
+    clases = _clases_del_pozo(lon, lat)
     avisos = []
-    if _agua(clases) >= 0.5:
+    if pozo_en_agua(lon, lat, clases):
         avisos.append(_aviso(
             "agua", "alta", "Aquí hay agua o humedal",
             "El punto cae en terreno que se inunda. Mueve el pozo a suelo firme."))

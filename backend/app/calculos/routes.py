@@ -1123,6 +1123,18 @@ def dimensionar():
         return safe_500("calculos.dimensionar")
 
 
+@calculos_bp.get("/ocupacion")
+@jwt_required()
+def ocupacion():
+    """Cuántos cálculos de riego corren ahora (el que pregunta incluido).
+
+    Lo consulta la pantalla mientras espera un cálculo, cada par de
+    segundos: es un número de Redis, sin tocar la base.
+    """
+    from app.calculos.ocupacion import cuantos
+    return jsonify({"calculando": cuantos()}), 200
+
+
 # ─────────────────────────────────────────────────────────────
 # GET /api/calculos/parcelas/<id>/zonas/dimensionar — al vuelo, por zona
 # ─────────────────────────────────────────────────────────────
@@ -1160,7 +1172,11 @@ def dimensionar_por_zona(parcela_id: int):
             }), 503
 
         escenario = request.args.get("escenario")
-        salida = dimensionar_zonas(parcela, escenario)
+        # Anotado como «en curso» (ver calculos/ocupacion.py): quien espera
+        # ve cuántos cálculos corren a la vez.
+        from app.calculos.ocupacion import en_curso
+        with en_curso():
+            salida = dimensionar_zonas(parcela, escenario)
         # `resultado` crudo no viaja al cliente completo —es lo que ya
         # pesa `/dimensionar`, con la memoria de cálculo adentro— salvo
         # que se pida explícito con `?detalle=1` (lo usa "Ver detalles").
@@ -1519,6 +1535,18 @@ def clima_municipio():
         "precipitacion_mm": round(precipitacion_mm, 1),
         "nivel_freatico_m": round(nivel_freatico_m, 1) if nivel_freatico_m is not None else None,
         "origen_nivel_freatico": origen_nivel_freatico,
+        # Mes a mes (los mismos datos de los promedios de arriba): Mi resumen
+        # dibuja con esto en qué meses llueve y en cuáles hay más sol, que es
+        # lo que decide cuánto hay que regar. Campo nuevo; lo de arriba no cambia.
+        "meses": [
+            {
+                "mes": d.mes,
+                "hsp": round(d.hsp, 2),
+                "et0_mm_dia": round(d.et0_mm_dia, 2),
+                "precipitacion_mm": round(d.precipitacion_mm_dia * dias_del_mes(d.mes), 1),
+            }
+            for d in sorted(datos, key=lambda d: d.mes)
+        ],
     }), 200
 
 
@@ -1754,7 +1782,12 @@ def guardar_proyecto():
         # firma no casa, se recalcula aquí — lo guardado nunca sale de lo
         # que mande el cliente.
         from app.calculos import por_zona
-        calculo = por_zona.leer_precalculo(parcela) or por_zona.calcular_zonas(parcela)
+        # Si no hay precálculo, calcula aquí: cuenta como «en curso» (calculos/ocupacion.py).
+        calculo = por_zona.leer_precalculo(parcela)
+        if not calculo:
+            from app.calculos.ocupacion import en_curso
+            with en_curso():
+                calculo = por_zona.calcular_zonas(parcela)
         con_datos = por_zona.zonas_con_datos(calculo)
         if not con_datos:
             return jsonify({

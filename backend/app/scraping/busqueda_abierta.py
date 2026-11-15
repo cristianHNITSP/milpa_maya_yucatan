@@ -106,9 +106,15 @@ class Bitacora:
             "precio. Ese enlace hay que capturarlo a mano."),
     }
 
-    def __init__(self, avisar=None):
+    def __init__(self, avisar=None, pausa=None):
         # `avisar(pct, paso)` — lo engancha quien tenga a alguien mirando.
         self._avisar = avisar
+        # `pausa()` → ¿pidieron pausar? (la base, ver app/catalogo/busquedas.py).
+        # Se pregunta antes de abrir cada página, como mucho una vez por
+        # segundo, y una vez que dice que sí se queda en sí.
+        self._pausa = pausa
+        self.pausada = False
+        self._mirada = 0.0
         self.motivos: dict[str, int] = {}
         self.encontrados = 0
         self.revisadas = 0
@@ -161,10 +167,38 @@ class Bitacora:
         self.paso(pct, (f"Leyendo la ficha en PDF de {de}{cuenta}" if es_pdf
                         else f"Revisando {de}{cuenta}"))
 
+    def pidio_pausa(self) -> bool:
+        if self.pausada or self._pausa is None:
+            return self.pausada
+        import time
+        if time.monotonic() - self._mirada < 1.0:
+            return False
+        self._mirada = time.monotonic()
+        try:
+            self.pausada = bool(self._pausa())
+        except Exception:  # noqa: BLE001 — sin saberlo, se sigue trabajando
+            logger.debug("No se pudo mirar la pausa", exc_info=True)
+        if self.pausada:
+            self.paso(-1, "Pausando: termino esta página y me detengo")
+        return self.pausada
+
     # ── El recuento ──────────────────────────────────────────────────
 
-    def descarta(self, motivo: str) -> None:
+    # Lo que se dice EN VIVO cuando una página concreta se descarta (los
+    # descartes por lote —excluida, sin_resultados, sin_tiempo— solo cuentan).
+    EN_VIVO = {
+        "pdf_ilegible": "PDF descartado {de}: sin texto legible",
+        "no_abrio": "Descartada {de}: no abrió",
+        "no_es_ficha": "Descartada {de}: es un listado, no una ficha",
+        "sin_precio_perfil": "Descartada {de}: sin precio ni medida",
+        "url_larguisima": "Descartada {de}: dirección demasiado larga",
+    }
+
+    def descarta(self, motivo: str, url: str | None = None) -> None:
         self.motivos[motivo] = self.motivos.get(motivo, 0) + 1
+        if url and motivo in self.EN_VIVO:
+            # -1: no mueve la barra, solo el texto (igual que `hallado`).
+            self.paso(-1, self.EN_VIVO[motivo].format(de=_dominio(url)))
 
     def acepta(self) -> None:
         self.encontrados += 1
@@ -378,7 +412,7 @@ def _a_la_medida(candidato: dict, bitacora: "Bitacora | None" = None) -> dict | 
             logger.info("Candidato descartado (URL de %d caracteres, no cabe): %s",
                         len(valor), valor[:120])
             if bitacora is not None:
-                bitacora.descarta("url_larguisima")
+                bitacora.descarta("url_larguisima", valor)
             return None
         candidato[campo] = valor[:tope]
     return candidato
@@ -605,6 +639,9 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
     arranque = time.monotonic()
 
     def sin_tiempo() -> bool:
+        # La pausa corta por el mismo lugar que el presupuesto: antes de abrir lo siguiente.
+        if bitacora is not None and bitacora.pidio_pausa():
+            return True
         return segundos_max is not None and (time.monotonic() - arranque) >= segundos_max
 
     todas = consultas_de(tipo_producto)
@@ -647,7 +684,7 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
         if cuantos >= LIMITE_POR_TIPO:
             break
         if sin_tiempo():
-            if bitacora is not None:
+            if bitacora is not None and not bitacora.pausada:
                 bitacora.paso(97, f"Se acabó el tiempo: {cuantos} encontrados, "
                                   f"{len(todas) - (desplazamiento + i)} consultas sin hacer")
             return
@@ -809,7 +846,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         if not texto:
             logger.info("Candidato descartado (PDF sin texto legible, %s): %s", error, url)
             if bitacora is not None:
-                bitacora.descarta("pdf_ilegible")
+                bitacora.descarta("pdf_ilegible", url)
             return None
         precio = None
         en_peninsula, envia_rural, señas = False, False, None
@@ -825,7 +862,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         if not html:
             logger.info("Candidato descartado (%s): %s", error, url)
             if bitacora is not None:
-                bitacora.descarta("no_abrio")
+                bitacora.descarta("no_abrio", url)
             return None
 
         precio, _metodo = extraer_precio(html)
@@ -866,13 +903,13 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
             else:
                 logger.info("Candidato de estructura descartado (sin precio+perfil+largo): %s", url)
                 if bitacora is not None:
-                    bitacora.descarta("sin_precio_perfil")
+                    bitacora.descarta("sin_precio_perfil", url)
                 return None
         elif not pasa_filtro_normal:
             logger.info("Candidato descartado (puntaje %s, no parece ficha de un producto): %s",
                         puntaje, url)
             if bitacora is not None:
-                bitacora.descarta("no_es_ficha")
+                bitacora.descarta("no_es_ficha", url)
             return None
 
         if relacionados_out is not None:
@@ -1053,12 +1090,17 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
                                "Ninguna página que revisar"))
 
     candidatos = []
-    for url, titulo in por_abrir:
+    for k, (url, titulo) in enumerate(por_abrir):
         # El presupuesto se mira ANTES de abrir, no después: abrir es lo
         # que cuesta. Lo ya encontrado se devuelve igual — quien llama lo
         # guarda enseguida.
         if sin_tiempo is not None and sin_tiempo():
-            if bitacora is not None:
+            if bitacora is not None and bitacora.pausada:
+                # En pausa, lo que no se abrió vuelve a la fila: al reanudar
+                # se repite esta consulta y se abren justo esas.
+                for pendiente, _ in por_abrir[k:]:
+                    vistos.discard(pendiente)
+            elif bitacora is not None:
                 bitacora.descarta("sin_tiempo")
             break
         candidato = _procesar_pagina(

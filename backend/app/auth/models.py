@@ -292,6 +292,8 @@ class Usuario(db.Model):
             "activo": self.activo,
             "ultimo_login": self.ultimo_login.isoformat() if self.ultimo_login else None,
             "created_at": self.created_at.isoformat(),
+            # La papelera del panel enseña desde cuándo está ahí.
+            "deleted_at": self.deleted_at.isoformat() if self.deleted_at else None,
             # `None` significa "no consta", no "no aceptó" — ver las columnas.
             "consentimiento_en": self.consentimiento_en.isoformat() if self.consentimiento_en else None,
             "consentimiento_version": self.consentimiento_version,

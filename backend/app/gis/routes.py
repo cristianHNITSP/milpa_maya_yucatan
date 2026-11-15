@@ -578,6 +578,16 @@ def listar_parcelas():
             ))
         )
 
+    # ?con_propuesta=1|0 — las pestañas "Con propuesta" / "Sin propuesta" de
+    # Mis parcelas, en el servidor (antes se recortaba en el navegador). Con
+    # propuesta = tiene un proyecto de dimensionamiento vivo (no en papelera).
+    con_propuesta = request.args.get("con_propuesta")
+    if con_propuesta in ("0", "1"):
+        from app.calculos.models import ProyectoDimensionamiento as _PD
+        tiene = db.session.query(_PD.id).filter(
+            _PD.parcela_id == Parcela.id, _PD.deleted_at.is_(None)).exists()
+        query = query.filter(tiene if con_propuesta == "1" else ~tiene)
+
     # Carga ANTICIPADA de lo que `to_dict` recorre por parcela. Sin esto era
     # N+1: medido, 62 consultas para una página de 7 parcelas (cultivos,
     # celdas, zonas y el cultivo, cada uno por parcela). `selectinload` hace
@@ -894,6 +904,70 @@ def validar_suelo_parcela():
     return jsonify({"ok": False, **mensaje_suelo(sobre_ciudad), "avisos": avisos})
 
 
+@gis_bp.post("/parcelas/validar-equipo")
+@jwt_required()
+def validar_equipo_parcela():
+    """
+    ¿Puede ir ahí la zona del equipo de cada zona? (gis/recinto_equipo.py)
+    ---
+    post:
+      summary: Valida el recinto del equipo (bomba, controlador y paneles)
+      description: >
+        La pantalla lo pregunta en el paso del pozo. Cuerpo: `geometry` (el
+        trazo), `parcela_id` opcional (la que se edita, para no compararla
+        consigo misma) y `equipos: [{numero, punto_equipo, orientacion_equipo_grados}]`.
+        No sustituye a la validación de crear y editar: la aplican igual.
+      tags: [Parcelas]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: "`{ok, conflictos: [{numero, codigo, motivo, texto, error, recinto, zonas?}]}`"
+        '400':
+          description: Cuerpo inválido
+    """
+    data = request.get_json(silent=True) or {}
+    geojson_geom = data.get("geometry")
+    err = validar_geometry(geojson_geom)
+    if err:
+        return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
+    forma, _, error = _forma_del_trazo(geojson_geom)
+    if error is not None:
+        return error
+    equipos = data.get("equipos")
+    if not isinstance(equipos, list) or not 1 <= len(equipos) <= 10:
+        return jsonify({"error": "equipos va de 1 a 10 zonas"}), 400
+    usuario_id, excluir = int(get_jwt_identity()), None
+    if data.get("parcela_id") is not None:
+        try:
+            parcela, error = _duena_o_403(int(data["parcela_id"]))
+        except (TypeError, ValueError):
+            return jsonify({"error": "parcela_id inválido"}), 400
+        if error:
+            return error
+        usuario_id, excluir = parcela.usuario_id, parcela.id
+    from app.gis.recinto_equipo import conflicto_equipo, vertices_de
+    vertices, conflictos = vertices_de(forma), []
+    for e in equipos:
+        if not isinstance(e, dict):
+            return jsonify({"error": "Cada equipo es {numero, punto_equipo, orientacion_equipo_grados}"}), 400
+        _, error = _punto_equipo_wkt(e.get("punto_equipo"))
+        if error or e.get("punto_equipo") is None:
+            return error or (jsonify({"error": "Falta punto_equipo"}), 400)
+        rumbo, error = _orientacion_o_none(e.get("orientacion_equipo_grados"))
+        if error:
+            return error
+        try:
+            numero = int(e.get("numero") or 1)
+        except (TypeError, ValueError):
+            return jsonify({"error": "numero inválido"}), 400
+        punto = (float(e["punto_equipo"][0]), float(e["punto_equipo"][1]))
+        c = conflicto_equipo(usuario_id, vertices, punto, rumbo, excluir_id=excluir, numero=numero)
+        if c:
+            conflictos.append(c)
+    return jsonify({"ok": not conflictos, "conflictos": conflictos})
+
+
 @gis_bp.get("/parcelas/<int:parcela_id>/sitio")
 @jwt_required()
 def sitio_de_parcela(parcela_id: int):
@@ -1006,10 +1080,13 @@ def crear_parcela():
     data = request.get_json(silent=True) or {}
 
     geojson_geom = data.get("geometry")
-    nombre = data.get("nombre", "").strip()
+    nombre = data.get("nombre") if isinstance(data.get("nombre"), str) else ""
+    nombre = nombre.strip()
 
     if not geojson_geom or not nombre:
         return jsonify({"error": "nombre y geometry (GeoJSON) son requeridos"}), 400
+    if len(nombre) > 200:
+        return jsonify({"error": "El nombre es demasiado largo (máximo 200 letras)."}), 400
 
     # ── Candado corto contra el doble envío ──────────────────────────────
     #
@@ -1066,10 +1143,9 @@ def crear_parcela():
     if err:
         return jsonify({"error": "GeoJSON inválido", "detalle": err}), 400
 
-    area_ha = calcular_area_ha(geojson_geom)
-
-    from shapely.geometry import shape
-    geom_shapely = shape(geojson_geom)
+    geom_shapely, area_ha, error = _forma_del_trazo(geojson_geom)
+    if error is not None:
+        return error
     geom_wkt = geom_shapely.wkt
     centroide_wkt = geom_shapely.centroid.wkt
 
@@ -1140,6 +1216,11 @@ def crear_parcela():
     pozo_existente, error = _pozo_existente_o_none(data.get("pozo_existente"))
     if error is not None:
         return error
+    # La zona del equipo, como parte del área (ver gis/recinto_equipo.py).
+    if punto_equipo_wkt is not None:
+        error = _equipo_409(identity, geom_shapely, data.get("punto_equipo"), orientacion)
+        if error is not None:
+            return error
 
     # Qué tan lejos está el pozo, si en "Marca tu pozo" no se marcó y se
     # eligió una distancia en su lugar. Mismo rango que el PATCH.
@@ -1254,6 +1335,85 @@ def crear_parcela():
 # y con ella a la bomba que se propone, así que un número absurdo no se
 # queda en absurdo: se convierte en una compra.
 _MAX_ACCESORIOS = 50
+
+
+# El tope de la pantalla (client/src/mapa/mecates.js, MAX_MECATES_PARCELA):
+# 2500 mecates de 400 m². Con 1 % de holgura: la pantalla mide el área con
+# otra fórmula y en el borde podría dar 99.9 ha donde aquí sale 100.05.
+MAX_AREA_PARCELA_M2 = 2500 * 400 * 1.01
+
+
+def _forma_del_trazo(geojson_geom):
+    """`(forma, area_ha, None)` o `(None, None, respuesta_400)`.
+
+    Lo mismo que bloquea la pantalla al trazar (NuevaParcela.jsx,
+    `errorTrazo`): un polígono, sin orillas cruzadas y no más grande que el
+    tope. Aquí también, para que una petición a mano no se lo salte.
+    Va después de `validar_geometry` (estructura y rango de coordenadas).
+    """
+    from shapely.geometry import shape
+
+    def mal(texto, codigo="trazo_invalido"):
+        return None, None, (jsonify({"error": texto, "codigo": codigo}), 400)
+
+    if geojson_geom.get("type") != "Polygon":
+        return mal("El trazo tiene que ser un polígono (Polygon).")
+    try:
+        forma = shape(geojson_geom)
+        area_ha = calcular_area_ha(geojson_geom)
+    except (ValueError, TypeError):
+        return mal("El trazo necesita al menos tres esquinas.")
+    if not forma.is_valid:
+        return mal("Dos orillas del trazo se cruzan: mueve una esquina.", "trazo_cruzado")
+    if area_ha * 10_000 > MAX_AREA_PARCELA_M2:
+        return mal("Es demasiado grande: el máximo son 2,500 mecates (100 ha).", "trazo_enorme")
+    if area_ha <= 0:
+        return mal("El trazo no tiene superficie.")
+    return forma, area_ha, None
+
+
+def _equipo_409(usuario_id, forma, punto, orientacion, excluir_id=None, numero=None):
+    """El 409 si la zona del equipo cae donde no se puede (gis/recinto_equipo.py)."""
+    from app.gis.recinto_equipo import conflicto_equipo, vertices_de
+    c = conflicto_equipo(usuario_id, vertices_de(forma), (float(punto[0]), float(punto[1])),
+                         orientacion, excluir_id=excluir_id, numero=numero)
+    return (jsonify(c), 409) if c else None
+
+
+def _cambio_equipo(guardado, nuevo):
+    """¿Cambió el punto o el rumbo? Comparar con holgura de coma flotante."""
+    if guardado is None or nuevo is None:
+        return guardado is not nuevo
+    return any(abs(float(a) - float(b)) > 1e-9 for a, b in zip(guardado, nuevo))
+
+
+def _equipo_de_patch(parcela, fila, data, forma=None, excluir_id=None, numero=None):
+    """El 409 del equipo para un PATCH/POST de `fila` (la parcela o una
+    zona), con lo que cambie en `data` encima de lo guardado; o None.
+
+    `forma` es el trazo nuevo si viene; si no, el guardado de `parcela`.
+    """
+    from geoalchemy2.shape import to_shape
+    guardado = to_shape(fila.punto_equipo) if fila.punto_equipo is not None else None
+    guardado = (guardado.x, guardado.y) if guardado is not None else None
+    punto = data.get("punto_equipo", guardado)
+    rumbo_guardado = fila.orientacion_equipo_grados
+    rumbo = data.get("orientacion_equipo_grados", rumbo_guardado)
+    if punto is None:
+        return None
+    try:
+        punto = (float(punto[0]), float(punto[1]))
+        rumbo = None if rumbo in (None, "") else float(rumbo)
+    except (TypeError, ValueError, IndexError):
+        return None  # el validador de cada campo da su 400 después
+    cambio = (forma is not None or _cambio_equipo(guardado, punto)
+              or _cambio_equipo(None if rumbo_guardado is None else (rumbo_guardado,),
+                                None if rumbo is None else (rumbo,)))
+    if not cambio:
+        return None
+    if forma is None:
+        forma = to_shape(parcela.geom)
+    return _equipo_409(parcela.usuario_id, forma, punto, rumbo, excluir_id=excluir_id, numero=numero)
 
 
 def _punto_equipo_wkt(crudo):
@@ -1426,14 +1586,17 @@ def actualizar_parcela(parcela_id: int):
     # puede conservar por clave.
     mecates_perdidos = 0
     trazo_cambio = False
+    forma = None
     if "geometry" in data and data.get("geometry"):
         nueva_geom = data.get("geometry")
         err = validar_geometry(nueva_geom)
         if err:
             return jsonify({"error": err}), 400
+        forma, _, error = _forma_del_trazo(nueva_geom)
+        if error is not None:
+            return error
 
-        from shapely.geometry import shape as _shape
-        forma = _shape(nueva_geom)
+    if forma is not None:
         # El trazo nuevo tampoco puede encimarse con otra parcela (ver
         # gis/traslape.py) — contra las del DUEÑO, aunque edite un admin.
         from app.gis.traslape import mensaje_traslape, traslape_con_otras
@@ -1445,6 +1608,16 @@ def actualizar_parcela(parcela_id: int):
         sobre_ciudad = conflicto_suelo(forma)
         if sobre_ciudad:
             return jsonify(mensaje_suelo(sobre_ciudad)), 409
+
+    # La zona del equipo (gis/recinto_equipo.py), ANTES de tocar nada de la
+    # fila: si el trazo, el pozo o el rumbo cambian, el recinto con los
+    # valores finales tiene que poder ir ahí. Solo si algo de eso cambia:
+    # editar el nombre de una parcela de antes de la regla no se bloquea.
+    error = _equipo_de_patch(parcela, parcela, data, forma, excluir_id=parcela.id)
+    if error is not None:
+        return error
+
+    if forma is not None:
         parcela.geom = f"SRID=4326;{forma.wkt}"
         parcela.centroide = f"SRID=4326;{forma.centroid.wkt}"
         area_ha = calcular_area_ha(nueva_geom)
@@ -1864,11 +2037,23 @@ def crear_zona(parcela_id: int):
         punto_wkt, error_punto = _punto_equipo_wkt(data["punto_equipo"])
         if error_punto:
             return error_punto
+    # El rumbo viaja con el pozo: la zona del equipo se valida con los dos
+    # a la vez (un PATCH de después la validaría primero con el automático).
+    orientacion, error_or = _orientacion_o_none(data.get("orientacion_equipo_grados"))
+    if error_or:
+        return error_or
 
     from app.parcelas.models import ParcelaZona
     siguiente = (db.session.query(db.func.coalesce(db.func.max(ParcelaZona.numero), 1))
                 .filter_by(parcela_id=parcela_id).scalar() + 1)
-    zona = ParcelaZona(parcela_id=parcela_id, numero=siguiente, punto_equipo=punto_wkt)
+    if punto_wkt is not None:
+        from geoalchemy2.shape import to_shape
+        error = _equipo_409(parcela.usuario_id, to_shape(parcela.geom), data["punto_equipo"],
+                            orientacion, excluir_id=parcela.id, numero=siguiente)
+        if error is not None:
+            return error
+    zona = ParcelaZona(parcela_id=parcela_id, numero=siguiente, punto_equipo=punto_wkt,
+                       orientacion_equipo_grados=orientacion)
     db.session.add(zona)
     db.session.commit()
     return jsonify({"parcela": parcela.to_dict()}), 201
@@ -1900,6 +2085,11 @@ def actualizar_zona(parcela_id: int, numero: int):
 
     data = request.get_json(silent=True) or {}
     from datetime import datetime, timezone
+
+    # La zona del equipo, con el pozo y el rumbo finales (gis/recinto_equipo.py).
+    error = _equipo_de_patch(parcela, zona, data, excluir_id=parcela.id, numero=numero)
+    if error is not None:
+        return error
 
     if "punto_equipo" in data:
         punto_wkt, error_punto = _punto_equipo_wkt(data["punto_equipo"])
