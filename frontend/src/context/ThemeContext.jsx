@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { MODOS, esPaleta, esDarkNative } from './themeOptions';
 
 const ThemeContext = createContext(null);
@@ -50,7 +50,9 @@ export const ThemeProvider = ({ children }) => {
     // El atributo `data-theme` es el gancho de los bloques de tokens de la
     // paleta activa; deep además necesita `.ion-palette-dark` para que las
     // reglas de componente de Ionic vayan en oscuro (los tokens los pone deep).
-    useEffect(() => {
+    // useLayoutEffect y no useEffect: el cambio de tema líquido (simdes/tema.js)
+    // lo aplica con flushSync y la clase tiene que estar puesta al terminar.
+    useLayoutEffect(() => {
         document.documentElement.classList.toggle('ion-palette-dark', dark);
         document.documentElement.setAttribute('data-theme', paleta);
         document

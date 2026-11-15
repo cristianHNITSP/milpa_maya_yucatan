@@ -53,7 +53,7 @@ const AVISO_FIN_INVITADO = {
  *   null                            → sin sesión: se muestra la pantalla de acceso
  *   { tipo: 'invitado' }            → entró sin cuenta: navega y ve el mapa, pero
  *                                     las secciones con datos personales están
- *                                     bloqueadas (ver components/ui/RequiereCuenta)
+ *                                     bloqueadas (ver simdes/RequiereCuenta)
  *   { tipo: 'usuario', perfil }     → sesión real contra /api/auth (JWT en
  *                                     cookies HttpOnly, ver docs/CLAUDE.md)
  *

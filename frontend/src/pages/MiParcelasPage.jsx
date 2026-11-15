@@ -1,9 +1,10 @@
+import { useAlEntrar, useRouter } from '../utils/enrutador';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import ListaVacia from '../components/ListaVacia';
 import { avisoOk, avisoError } from '../utils/avisos';
 import { preguntarPorElPar, fraseDeResultado } from '../utils/confirmarBorradoPar';
 import { limiteProyectos } from '../utils/dimensionamiento';
-import { useIonAlert, useIonViewWillEnter } from '@ionic/react';
+import { useIonAlert } from '@ionic/react';
 import Boton from '../components/bits/Boton';
 import Lista, { Fila, CabeceraLista } from '../components/bits/Lista';
 import SpringCheck from '../components/bits/SpringCheck';
@@ -11,7 +12,7 @@ import {
     checkmarkDoneOutline, closeOutline, eyeOffOutline, eyeOutline,
     refreshOutline, trashOutline,
 } from 'ionicons/icons';
-import { useIonRouter } from '@ionic/react';
+
 import AppLayout from '../components/AppLayout';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
 import Mecates from '../components/Mecates';
@@ -26,7 +27,7 @@ import AvisoLimiteParcelas from '../components/AvisoLimiteParcelas';
 import '../components/Mecates.css';
 import { SkeletonCard, SkeletonList } from '../components/LoadingSkeletons';
 import Cargado from '../components/bits/Cargado';
-import RequiereCuenta from '../components/ui/RequiereCuenta';
+import RequiereCuenta from '../simdes/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import {
     obtenerParcelasTrazadas, parcelasTrazadasCargando, onCambioParcelasTrazadas,
@@ -41,7 +42,7 @@ const DEBOUNCE_BUSQUEDA_MS = 350;
 
 const MiParcelaPage = () => {
     const { esInvitado, invitadoPuedeDimensionar } = useAuth();
-    const router = useIonRouter();
+    const router = useRouter();
 
     // Para subir el scroll al tope al cambiar de página (ver
     // `irAPaginaParcelas` más abajo): quedarse a media pantalla en la página
@@ -79,13 +80,13 @@ const MiParcelaPage = () => {
     // el componente ya estaba montado de antes. Reportado tal cual: "lo
     // presioné y no redirigió, tuve que ir yo manualmente".
     //
-    // `useIonViewWillEnter` es el que corre en CADA entrada a la pestaña. Se
+    // `useAlEntrar` es el que corre en CADA entrada a la pestaña. Se
     // conserva además la lectura al montar para la primerísima visita, donde
     // el ciclo de vista puede llegar después del primer pintado; la petición
     // se gasta al leerla, así que la segunda lectura devuelve null y no
     // vuelve a abrir nada.
     const [idAAbrir, setIdAAbrir] = useState(consumirAbrirDetalle);
-    useIonViewWillEnter(() => {
+    useAlEntrar(() => {
         const pedido = consumirAbrirDetalle();
         if (!pedido) return;
         setIdAAbrir(pedido);
@@ -562,7 +563,7 @@ const MiParcelaPage = () => {
     // eso lo dice el backend cuando toca (409 con `necesita_cuenta`).
     if (esInvitado && !invitadoPuedeDimensionar) {
         return (
-            <AppLayout title="Mis Parcelas">
+            <AppLayout pageHead={false} title="Mis Parcelas">
                 <RequiereCuenta
                     titulo="Necesitas una cuenta"
                     mensaje="Aquí verás tus parcelas y el sistema de riego que le toca a cada una. Entra con tu cuenta para registrarlas."

@@ -10,6 +10,7 @@
  * callan (utils/tutorialGuiado.js).
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { esArmazonAncho } from '../utils/armazon';
 import { driver } from 'driver.js';
 import { BASE_DRIVER, conAcciones } from '../utils/manoGuia';
 import { fijarTutorialActivo, marcarBienvenidaVista as marcarVista } from '../utils/tutorialGuiado';
@@ -34,8 +35,8 @@ const PASOS = [
         'Una bomba chica deja la milpa sin agua justo en la seca; una grande cuesta de más. Para acertar hay que saber cuánto mide tu tierra, qué siembras, qué tan hondo está el agua y cuánto sol hay en tu zona. Lo del clima y el pozo lo pongo yo; tú me cuentas lo de tu parcela.'],
     ['.buscador-ctrl', 'contento', 'Busca tu lugar',
         'Escribe tu pueblo, tu comisaría o un negocio cercano y te llevo ahí. También puedes moverte por el mapa con el dedo o el ratón.'],
-    ['.map-accion-crear', 'feliz', 'Aquí empieza todo',
-        '«Marcar parcela»: dibujas tu terreno en el mapa, esquina por esquina o eligiendo un tamaño en mecates. Después repartes tus cultivos, eliges cómo riegas y dónde está tu pozo. Por el camino te aviso de lo que dicen los mapas de tu terreno: la tierra, la pendiente o si hay agua cerca.'],
+    [esArmazonAncho() ? '.nueva-parcela-boton' : '.bits-dock__item--destacado', 'feliz', 'Aquí empieza todo',
+        (esArmazonAncho() ? '«Nueva parcela»' : 'El botón «+»') + ': dibujas tu terreno en el mapa, esquina por esquina o eligiendo un tamaño en mecates. Después repartes tus cultivos, eliges cómo riegas y dónde está tu pozo. Por el camino te aviso de lo que dicen los mapas de tu terreno: la tierra, la pendiente o si hay agua cerca.'],
     ['.maplibregl-ctrl-bottom-right', 'pensativo', 'Las capas del mapa',
         'Aquí cambias la vista (foto, topográfico, 3D), ves la vegetación y las capas de datos: lluvia, sol, evaporación, nivel del agua, la tierra (arcilla, arena, acidez) y la pendiente. En la vista topográfica o 3D, el mapa marca con rayas la tierra arcillosa y con puntos la arenosa. Toca cualquier punto del mapa para ver lo que hay ahí.'],
     ['.parcelas-ctrl', 'contento', 'Tus parcelas',

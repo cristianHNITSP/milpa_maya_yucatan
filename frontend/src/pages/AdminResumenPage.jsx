@@ -1,3 +1,4 @@
+import { useAlEntrar } from '../utils/enrutador';
 import { Fragment, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ListaVacia from '../components/ListaVacia';
 import KpiCard, { RejillaKpi } from '../components/KpiCard';
@@ -5,7 +6,7 @@ import './AdminResumenPage.css';
 import { AMBITOS, leerAccion, TONO_CHIP } from './data/auditoria.data';
 import { obtenerAuditoria } from '../utils/panelDatos';
 import { avisoOk, avisoError } from '../utils/avisos';
-import { IonIcon, IonButtons, useIonActionSheet, IonToolbar, useIonAlert, useIonViewWillEnter } from '@ionic/react';
+import { IonIcon, IonButtons, useIonActionSheet, IonToolbar, useIonAlert } from '@ionic/react';
 import SpringCheck from '../components/bits/SpringCheck';
 import RubberSegment, { EtiquetaSeccion } from '../components/bits/RubberSegment';
 import HoldButton from '../components/bits/HoldButton';
@@ -43,7 +44,7 @@ import {
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
-import RequiereCuenta from '../components/ui/RequiereCuenta';
+import RequiereCuenta from '../simdes/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonKpis, SkeletonList } from '../components/LoadingSkeletons';
 import Cargado from '../components/bits/Cargado';
@@ -377,7 +378,7 @@ const AdminResumenPage = () => {
     // Se consume al ENTRAR (no al montar): con IonTabs esta página queda
     // montada, así que un `useEffect([])` solo funcionaría la primera vez.
     // Mismo mecanismo de bandera de un solo uso que `pedirAbrirDetalle`.
-    useIonViewWillEnter(() => {
+    useAlEntrar(() => {
         const pedida = consumirSeccionAdmin();
         if (pedida) setSegmento(pedida);
     });
@@ -1280,7 +1281,7 @@ const AdminResumenPage = () => {
     // manipulable y no puede ser la única barrera.
     if (!puedeAdministrar) {
         return (
-            <AppLayout title="Administración">
+            <AppLayout pageHead={false} title="Administración">
                 <RequiereCuenta
                     titulo="Solo para personal"
                     mensaje={esInvitado

@@ -1,5 +1,6 @@
+import { useAlEntrar, useAlSalir } from './enrutador';
 import { useState } from 'react';
-import { useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
+
 
 /**
  * Carga perezosa: nada se pide hasta que se abre la sección que lo enseña.
@@ -41,7 +42,7 @@ import { useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
  */
 export function usePantallaVisible() {
     const [visible, setVisible] = useState(false);
-    useIonViewWillEnter(() => setVisible(true));
-    useIonViewWillLeave(() => setVisible(false));
+    useAlEntrar(() => setVisible(true));
+    useAlSalir(() => setVisible(false));
     return visible;
 }

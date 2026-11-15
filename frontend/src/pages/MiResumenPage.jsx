@@ -1,3 +1,4 @@
+import { useRouter } from '../utils/enrutador';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import KpiCard, { RejillaKpi } from '../components/KpiCard';
 import { avisoOk, avisoError, accionVerAvisos } from '../utils/avisos';
@@ -20,7 +21,7 @@ import PanelDeSegmento from '../components/PanelDeSegmento';
 import Filtrado from '../components/Filtrado';
 import ListaVacia from '../components/ListaVacia';
 import BarraSeleccionMasiva from '../components/BarraSeleccionMasiva';
-import { IonIcon, IonToolbar, useIonRouter, useIonAlert } from '@ionic/react';
+import { IonIcon, IonToolbar, useIonAlert } from '@ionic/react';
 import SpringCheck from '../components/bits/SpringCheck';
 import RubberSegment, { EtiquetaSeccion } from '../components/bits/RubberSegment';
 import HoldButton from '../components/bits/HoldButton';
@@ -28,7 +29,7 @@ import {
     leafOutline, flashOutline, cashOutline, documentTextOutline, sunnyOutline, chevronForwardOutline, waterOutline, rainyOutline, layersOutline, hardwareChipOutline, gridOutline, alertCircleOutline, checkmarkDoneOutline, informationCircleOutline, trashOutline, downloadOutline, refreshOutline, eyeOutline, eyeOffOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
-import RequiereCuenta from '../components/ui/RequiereCuenta';
+import RequiereCuenta from '../simdes/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
 import { SkeletonKpis, SkeletonFilas, SkeletonReparto, Hueso } from '../components/LoadingSkeletons';
@@ -577,7 +578,7 @@ const MiResumenPage = () => {
     // llenaron el municipio en Mi Perfil).
     // Para llevar al usuario a donde puede RESOLVER lo que le falta: un estado
     // vacío que solo describe el hueco lo deja a él buscando la pantalla.
-    const router = useIonRouter();
+    const router = useRouter();
 
     // De dónde salen los datos climatológicos, y HAY QUE DECIRLO.
     //
@@ -1136,7 +1137,7 @@ const MiResumenPage = () => {
     // clima de TU municipio) cuelga de un usuario. Ver ui/RequiereCuenta.
     if (esInvitado) {
         return (
-            <AppLayout title="Mi Resumen">
+            <AppLayout pageHead={false} title="Mi Resumen">
                 <RequiereCuenta
                     titulo="Necesitas una cuenta"
                     mensaje="Aquí verás el resumen de tus parcelas, tus proyectos y el clima de tu municipio."

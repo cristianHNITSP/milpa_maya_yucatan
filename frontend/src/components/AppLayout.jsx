@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { IonContent, IonPage, IonRefresher, IonProgressBar } from '@ionic/react';
 import Actualizar from './bits/Actualizar';
 import PanelDeBusqueda from './PanelDeBusqueda';
 import AvisoUbicacion from './AvisoUbicacion';
-import AppHeader from './AppHeader';
+import { marcarCarga, registrarBusqueda } from '../utils/cargaPantalla';
 import AvisoMantenimientoProximo from './AvisoMantenimientoProximo';
 import LimiteDeError from './LimiteDeError';
 import RefreshButton from './ui/RefreshButton';
@@ -230,7 +230,6 @@ const AppLayout = ({
     // activo }]`. Son de la PANTALLA, así que los pone la pantalla.
     herramientas = [],
     pageHead = true,
-    largeTitle = pageHead,
     loading = false,
     onRefresh,
     onSearch,
@@ -248,6 +247,14 @@ const AppLayout = ({
     };
     const { estado: estadoRueda, progreso: progresoRueda } = useRuedaParaActualizar(internoRef, onRefresh);
     const tirar = useTirarParaActualizar(onRefresh);
+    // La barra de progreso y la lupa viven en la cabecera del armazón
+    // (simdes/Telefono.jsx), no en cada página: la pantalla solo avisa.
+    const idCarga = useId();
+    useEffect(() => {
+        marcarCarga(idCarga, Boolean(loading));
+        return () => marcarCarga(idCarga, false);
+    }, [idCarga, loading]);
+    useEffect(() => (onSearch ? registrarBusqueda(onSearch) : undefined), [onSearch]);
     // Un solo aviso para los dos gestos: el del dedo si está en curso, si no
     // el de la rueda.
     const aviso = tirar.aviso.estado !== 'inactivo'
@@ -256,10 +263,7 @@ const AppLayout = ({
 
     return (
     <IonPage>
-        {/* Header móvil (oculto en escritorio vía .app-header en CSS). Es el
-            título CHICO/fijo — el grande de abajo colapsa hacia este al
-            scrollear (nativo de Ionic, requiere los dos headers presentes). */}
-        <AppHeader title={title} loading={loading} onSearch={onSearch} />
+
 
         {/* Fondo por defecto (--ion-background-color): las cards (--surface-solid)
             quedan RAISED encima en ambos modos. Con color="light" el orden se
@@ -322,16 +326,6 @@ const AppLayout = ({
                 hoja de components/PreguntaUbicacion.jsx. */}
             <AvisoUbicacion />
 
-            {/* Título grande de la piel iOS (el "Large Title" de
-                UINavigationController): vive en el contenido y, al pasar por
-                debajo de la cabecera, el título chico de ésta aparece
-                (bits/Cabecera). Antes era el `IonHeader collapse="condense"`
-                de Ionic, que exige su `IonToolbar` + `IonTitle` en las dos
-                cabeceras; la cabecera ya no los usa. Oculto en Material y en
-                escritorio (Cabecera.css, desktop-nav.css): allí el título va
-                en la barra y en el encabezado de página. `aria-hidden`: el
-                título que se anuncia es el de la cabecera, no dos veces. */}
-            {largeTitle && <h1 className="titulo-grande" aria-hidden="true">{title}</h1>}
 
             {/* Encabezado de página para escritorio: título grande + búsqueda.
                 Oculto en móvil (.desktop-page-head en CSS). */}

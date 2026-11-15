@@ -2,6 +2,8 @@ import { Component } from 'react';
 import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
 import BannerAviso from './BannerAviso';
 import { reportarFallo } from '../utils/reportarFallo';
+import { Unplugged } from './devl/unplugged';
+import { Button } from './coss/button';
 import './LimiteDeError.css';
 
 /**
@@ -103,7 +105,29 @@ class LimiteDeError extends Component {
         // segura quedaba bajo la hora y la muesca del iPhone, pegada arriba
         // y con el resto de la pantalla vacía — reportado como "no
         // responsiva y toda mala".
-        return this.props.raiz ? <div className="limite-raiz">{banda}</div> : banda;
+        //
+        // La pantalla es el enchufe suelto de devl (devl/unplugged): al
+        // pulsar "Recargar" el enchufe vuelve a su sitio, se enciende la luz
+        // y entonces recarga. Se importa directo (no lazy): si el chunk fallara
+        // aquí no habría nada que mostrar.
+        if (!this.props.raiz) return banda;
+        return (
+            <div className="limite-raiz sd">
+                <div className="limite-raiz__col">
+                    <Unplugged hue="rose" title="No se pudo mostrar la aplicación"
+                        description={this.props.cuerpo ?? 'Recarga para volver a entrar.'}
+                        onlineTitle="Volviendo" onlineDescription="Recargando la aplicación…"
+                        labels={{ offline: 'Algo falló', connecting: 'Recargando', online: 'Listo' }}
+                        actionLabel="Recargar"
+                        onReconnect={() => setTimeout(() => window.location.reload(), 1500)} />
+                    <div className="limite-raiz__pie">
+                        <Button variant="ghost" size="sm" onClick={this.reintentar}>Reintentar sin recargar</Button>
+                        {/* El mensaje técnico, no escondido: quien reporta el fallo puede copiarlo. */}
+                        <p className="limite-raiz__detalle">{error?.message || 'Sin detalle.'}</p>
+                    </div>
+                </div>
+            </div>
+        );
     }
 }
 

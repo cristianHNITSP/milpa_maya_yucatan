@@ -1,9 +1,11 @@
+import { esArmazonAncho } from '../utils/armazon';
+import { useAlEntrar, useAlSalir, useRouter } from '../utils/enrutador';
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import maplibregl from 'maplibre-gl';
 import Boton from '../components/bits/Boton';
-import { IonFab, IonFabButton, IonIcon, useIonActionSheet, useIonViewWillEnter, useIonViewWillLeave } from '@ionic/react';
+import { IonFab, IonFabButton, IonIcon, useIonActionSheet } from '@ionic/react';
 import {
-    water, mapOutline, leafOutline, informationCircleOutline, createOutline, moveOutline, syncOutline, closeOutline, chevronForwardOutline,
+    water, mapOutline, leafOutline, informationCircleOutline, moveOutline, syncOutline, closeOutline, chevronForwardOutline,
 } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import MapView from '../components/MapView';
@@ -17,7 +19,7 @@ import CreditosMapaModal from '../components/CreditosMapaModal';
 import MapaBuscadorModal from '../components/MapaBuscadorModal';
 import { LayoutGroup } from 'motion/react';
 import CoordinateChips from '../components/CoordinateChips';
-import { FranjaMapa, PiezaFranja } from '../components/FranjaMapa';
+import { FranjaMapa } from '../components/FranjaMapa';
 import LeyendaVegetacion from '../components/LeyendaVegetacion';
 import EstadoCargaMapa from '../components/EstadoCargaMapa';
 import ControlesSuelo from '../components/ControlesSuelo';
@@ -39,7 +41,7 @@ import {
     seCruza, areaPoligonoM2, mecatesDe, MAX_MECATES_PARCELA, MECATE_LADO_M, rectanguloDesdeCentro,
     centroDe, rotarVertices, metrosPorGradoLat, metrosPorGradoLng, anguloDominante,
 } from '../utils/mecates';
-import { useIonRouter } from '@ionic/react';
+
 import { guardarParcelaTrazada, actualizarParcelaTrazada, consumirModoDibujo, consumirCentroDibujo, onPedidoDibujo, consumirModoEdicion, eraRedimensionar, pasoDeEdicion, consumirModoPozo, consumirVerEnMapa, pedirAbrirDetalle, onCambioParcelasTrazadas, recargarParcelasTrazadas } from '../utils/parcelasGuardadas';
 import { firmaDeParcela } from '../utils/miniaturasParcela';
 import { coleccionDeParcelas, parcelasPorCercania, distanciaLegible, encuadreDeParcelas, parcelaEnPunto, ZOOM_SOLTAR_VISTA, PX_SOLTAR_VISTA, PX_CARGAR_VISTA, ladoEnPantalla, contornosDeParcelas } from '../utils/misParcelasEnMapa';
@@ -139,8 +141,9 @@ const CONSEJO_INACTIVO_MS = 12000;
 // (GotaAyuda → ManoGuia). Pedido: "pistas animadas cuando de plano se queda
 // mucho tiempo sin ver qué hacer".
 const consejosDelMapa = (hayParcelas, tactil) => [
-    { id: 'marcar', texto: 'Toca «Marcar parcela», arriba, y luego toca el mapa donde va cada esquina de tu terreno para dibujar tu parcela.', brilla: '.map-accion-crear' },
-    { id: 'mas', texto: 'También puedes empezar una parcela nueva con el botón «+» del menú, desde cualquier pantalla.', brilla: '.bits-dock__item--destacado' },
+    esArmazonAncho()
+        ? { id: 'marcar', texto: 'Toca «Nueva parcela», arriba, y luego toca el mapa donde va cada esquina de tu terreno para dibujar tu parcela. Lo puedes hacer desde cualquier pantalla.', brilla: '.nueva-parcela-boton' }
+        : { id: 'marcar', texto: 'Toca el botón «+» del menú, abajo, y luego toca el mapa donde va cada esquina de tu terreno para dibujar tu parcela. Lo puedes hacer desde cualquier pantalla.', brilla: '.bits-dock__item--destacado' },
     { id: 'mover', texto: tactil ? 'Arrastra el mapa con un dedo para moverte por él.' : 'Arrastra el mapa con el ratón para moverte por él.', brilla: null, gesto: 'arrastrar' },
     { id: 'acercar', texto: tactil ? 'Junta o separa dos dedos sobre el mapa para alejarte o acercarte; gíralos para girar el mapa.' : 'Usa la rueda del ratón para acercarte o alejarte, y el botón derecho para girar el mapa.', brilla: null, gesto: 'acercar' },
     { id: 'punto', texto: 'Toca cualquier punto del mapa para ver su elevación, la vegetación y sus coordenadas.', brilla: null, gesto: 'tocar' },
@@ -289,7 +292,7 @@ const MapPage = () => {
         });
     }, [baseLayer]);
     // Para llevar a dimensionar desde el aviso de "parcela guardada".
-    const router = useIonRouter();
+    const router = useRouter();
 
     // Cada visita al mapa es una carga NUEVA: los avisos de capa caída de la
     // visita anterior no cuentan (ver utils/avisoCapaCaida.js).
@@ -299,7 +302,7 @@ const MapPage = () => {
     // saber si el mapa está montado — ver utils/mapaAbierto.js.
     //
     // NO con un `useEffect([])` de montaje/desmontaje: como ya explica el
-    // comentario de `useIonViewWillEnter` más abajo, con IonTabs esta
+    // comentario de `useAlEntrar` más abajo, con IonTabs esta
     // página se monta UNA VEZ y se queda montada (solo se oculta) al
     // cambiar de pestaña — el cleanup de un efecto `[]` nunca vuelve a
     // correr, así que "entrar al mapa y luego ir a otra sección" marcaba
@@ -314,14 +317,14 @@ const MapPage = () => {
     const refrescarVistaRef = useRef(null);
     // Si esta pestaña está a la vista (ver `mapaSoltado`, más abajo).
     const [enVista, setEnVista] = useState(true);
-    useIonViewWillEnter(() => {
+    useAlEntrar(() => {
         marcarMapaAbierto('map-page');
         setEnVista(true);
         // Volviendo de otra sección lejos de la parcela: se suelta (pedido:
         // "sigue cargando a la distancia donde debería haber chincheta").
         if (mapaRef.current) refrescarVistaRef.current?.(mapaRef.current);
     });
-    useIonViewWillLeave(() => { marcarMapaCerrado('map-page'); setEnVista(false); });
+    useAlSalir(() => { marcarMapaCerrado('map-page'); setEnVista(false); });
     // Y también al MONTAR, ANTES de pintar: `ionViewWillEnter` llega después
     // del primer render, y para entonces MapView ya arrancó y pudo emitir un
     // aviso — que nacía con el contexto de "fuera del mapa" y salía arriba.
@@ -652,8 +655,8 @@ const MapPage = () => {
     // vista: con IonTabs la página sigue montada al cambiar de pestaña, y el
     // Dock no puede quedarse escondido en otra.
     const [mapaALaVista, setMapaALaVista] = useState(true);
-    useIonViewWillEnter(() => setMapaALaVista(true));
-    useIonViewWillLeave(() => setMapaALaVista(false));
+    useAlEntrar(() => setMapaALaVista(true));
+    useAlSalir(() => setMapaALaVista(false));
     useEffect(() => {
         const trazando = mapaALaVista && (modoDibujo || formAbierto);
         document.body.classList.toggle('trazando', trazando);
@@ -1044,10 +1047,10 @@ const MapPage = () => {
     // "Nueva parcela" desde Mis Parcelas deja una bandera (ver
     // utils/parcelasGuardadas.js) y navega aquí.
     //
-    // Se consume en `useIonViewWillEnter` y NO al montar: con IonTabs, esta
+    // Se consume en `useAlEntrar` y NO al montar: con IonTabs, esta
     // página se queda montada tras la primera visita, así que un inicializador
     // de estado o un efecto con [] solo correrían la primera vez y de la
-    // segunda en adelante el botón no haría nada. `useIonViewWillEnter` es el
+    // segunda en adelante el botón no haría nada. `useAlEntrar` es el
     // gancho de Ionic que sí se dispara cada vez que la pestaña pasa a estar
     // activa, incluida la primera.
     const atenderPedidos = () => {
@@ -1177,7 +1180,7 @@ const MapPage = () => {
             mapaRef.current.jumpTo({ center: centro, zoom: 17 });
         }
     };
-    useIonViewWillEnter(atenderPedidos);
+    useAlEntrar(atenderPedidos);
     // Y también cuando el pedido llega estando YA en el mapa (el «+» del
     // Dock con el mapa abierto): ahí no hay "entrar a la vista" que lo
     // dispare. La ref lleva siempre la versión con el estado actual.
@@ -3015,40 +3018,10 @@ const MapPage = () => {
                     onCerrar={quitarPunto}
                 />
 
-            {/* Marcar parcela: acción principal del mapa, así que va ARRIBA y
-                con texto, no escondida como un icono más.
-
-                Antes vivía en la columna inferior derecha, junto al dosel, y
-                allí hacía dos daños: se perdía entre siete iconos iguales, y
-                al crecer esa columna empujaba y tapaba el control de capa base
-                de MapLibre — el usuario se quedaba sin poder cambiar a
-                topográfico. Fuera de esa columna, el problema desaparece por
-                construcción en vez de con un ajuste de márgenes.
-
-                Visible también para el invitado — a propósito, a diferencia
-                de otras acciones de la app: dibujar y dimensionar no
-                depende de tener cuenta, solo GUARDAR el resultado en Mis
-                Parcelas la sigue necesitando (ver NuevaParcelaModal.jsx). */}
-            {/* Solo se ve FUERA del modo dibujo: es la ENTRADA.
-                La salida es cosa del panel de trazado, que ya tiene su "Salir"
-                junto a Deshacer y Cerrar. Cuando este botón también cambiaba a
-                "Salir", había dos botones idénticos en pantalla a la vez —uno
-                arriba y otro abajo— haciendo lo mismo. */}
-            {/* "Marcar parcela" se queda aunque haya una parcela a la vista:
-                esconderlo dejaría sin poder trazar la parcela de al lado. La
-                barra de la que se mira va centrada arriba, no en este rincón. */}
-                <PiezaFranja className="map-accion-crear-caja">
-                    <Boton
-                        className="map-accion-crear"
-                        tam="sm"
-                        icono={createOutline}
-                        data-chispa
-                        onClick={entrarEnDibujo}
-                        aria-label="Marcar parcela"
-                    >
-                        Marcar<span className="map-accion-crear__resto"> parcela</span>
-                    </Boton>
-                </PiezaFranja>
+            {/* «Marcar parcela» ya no está aquí: lo mismo lo hacen «Nueva parcela» del
+                encabezado (escritorio) y el «+» del dock (teléfono), desde cualquier
+                pantalla, y dos botones iguales a la vez sobraban (reportado). Sigue
+                disponible para el invitado: dibujar y dimensionar no pide cuenta. */}
             </FranjaMapa>
             )}
 

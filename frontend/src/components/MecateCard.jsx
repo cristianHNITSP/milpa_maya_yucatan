@@ -1,5 +1,6 @@
+import { useRouter } from '../utils/enrutador';
 import { useRef, useState } from 'react';
-import { IonIcon, useIonActionSheet, useIonAlert, useIonRouter } from '@ionic/react';
+import { IonIcon, useIonActionSheet, useIonAlert } from '@ionic/react';
 import Boton from './bits/Boton';
 import CountUp from './bits/CountUp';
 import WarmTooltip from './bits/WarmTooltip';
@@ -153,7 +154,7 @@ const MecateCard = ({
     const [presentHojaZonas] = useIonActionSheet();
     const accionPendienteRef = useRef(null);
     const [presentAlert] = useIonAlert();
-    const router = useIonRouter();
+    const router = useRouter();
     // Puede no existir: las parcelas trazadas en el mapa nacen sin dimensionar.
     const { propuesta } = parcela;
     // ── Una propuesta que dejó de valer NO enseña sus cifras ────────────
@@ -203,7 +204,7 @@ const MecateCard = ({
         // 'forward' (no 'root'/'replace'): con esa tripleta el StackManager
         // de Ionic fuerza duration:0 y el outlet nunca cambia la página
         // visible (aunque la pestaña sí se enciende, porque MainTabs la
-        // calcula aparte con useLocation()) — así `useIonViewWillEnter` de
+        // calcula aparte con useLocation()) — así `useAlEntrar` de
         // MapPage nunca dispara y la bandera de edición se queda puesta
         // hasta que el usuario cambia de pestaña a mano. Reportado tal
         // cual: "se queda trabado en Mis Parcelas... debo refrescar".

@@ -1,5 +1,6 @@
+import { useRouter } from '../utils/enrutador';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useIonRouter } from '@ionic/react';
+
 import { notificationsOffOutline } from 'ionicons/icons';
 import AppLayout from '../components/AppLayout';
 import AvisoDocumento from '../components/AvisoDocumento';
@@ -42,7 +43,7 @@ const NotificacionesPage = () => {
     // son un puñado y son de AHORA. Reportado: "esa notificación no sale
     // en la ruta de notificaciones, solo sale en el panel".
     const busquedas = useAvisosBusquedas();
-    const router = useIonRouter();
+    const router = useRouter();
     const [datos, setDatos] = useState(null);
     const [pagina, setPagina] = useState(1);
     const cargando = datos === null;

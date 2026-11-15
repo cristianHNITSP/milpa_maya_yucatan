@@ -38,6 +38,7 @@ import './theme/liquid-glass.css'
 import './theme/segmentos.css'
 import './theme/info-patterns.css'
 
+import './tailwind.css'
 import './index.css'
 import './theme/accessibility.css'
 import './theme/desktop-nav.css'

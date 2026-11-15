@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
 
 // https://vite.dev/config/
 // Desde la red local (el teléfono, otra laptop), la app se abre por la entrada
@@ -30,7 +32,9 @@ const aLaEntradaHttps = {
 };
 
 export default defineConfig(() => ({
-  plugins: [react(), aLaEntradaHttps],
+  plugins: [react(), tailwindcss(), aLaEntradaHttps],
+  // `@/…` = src/…, el alias que usan las piezas devl/coss al copiarlas.
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // (Nada de config de build aquí para quitar console.log de producción:
   // se probaron `build.terserOptions` y `esbuild.drop`, y esta versión de
   // Vite minifica con `oxc` por defecto — ninguna de las dos opciones se

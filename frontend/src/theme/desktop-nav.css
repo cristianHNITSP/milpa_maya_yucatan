@@ -1,31 +1,20 @@
 /* Armazón responsive: navegación y encabezado de página.
 
-   La navegación es el Dock (components/bits/Dock.jsx), igual en iOS y en
-   Android — decidido con el usuario:
-     · Teléfono: flota abajo SOBRE el contenido. La pantalla es entera: nada
-       de franja reservada debajo (el usuario lo reportó como "unos píxeles
-       de margen, terriblemente mal"). Lo que cambia es el FINAL del scroll
-       y lo que va anclado abajo, que suben lo que tapa el Dock
+   La navegación la pintan simdes/Armazon.jsx (barra lateral de escritorio) y
+   simdes/Telefono.jsx (dock flotante del teléfono), y las pantallas viven en
+   `.paginas-vivas` (utils/enrutador.jsx).
+     · Teléfono: el dock flota abajo SOBRE el contenido. La pantalla es entera:
+       nada de franja reservada debajo (el usuario lo reportó como "unos
+       píxeles de margen, terriblemente mal"). Lo que cambia es el FINAL del
+       scroll y lo que va anclado abajo, que suben lo que tapa el dock
        (`--hueco-dock`, abajo).
-     · Escritorio: barra lateral fija a todo lo alto (el Dock en vertical),
-       primera columna del armazón, como el raíl de antes.
-
-   La barra de Ionic (`ion-tab-bar.mobile-tab-bar`) sigue montada porque sus
-   botones son los que el Dock pulsa para cambiar de pestaña (MainTabs.jsx),
-   pero no se ve ni ocupa sitio. */
-ion-tab-bar.mobile-tab-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 0;
-    min-height: 0;
-    padding: 0;
-    overflow: hidden;
-    visibility: hidden;
-    border: 0;
-    --border: 0;
-    box-shadow: none;
+     · Escritorio: barra lateral y hoja de contenido, primera columna del
+       armazón. */
+/* Lo que tapa el dock del teléfono (su alto + margen), para que el contenido
+   añada esto al final de su scroll. No es una franja: la pantalla sigue siendo
+   entera y el contenido pasa por debajo. */
+:root {
+    --dock-reserva: 80px;
 }
 
 /* ── El hueco del Dock ───────────────────────────────────────────────────────
@@ -113,13 +102,11 @@ html:not(.armazon-ancho) body.trazando .tabs-shell {
    bloque; si de alto, en el de abajo. */
 /* Shell = fila flex que llena el ion-page. */
 html.armazon-ancho .tabs-shell {
+    /* El suelo sobre el que van la barra y la hoja de contenido. */
+    background: var(--surface-sunken);
     display: flex;
     position: absolute;
     inset: 0;
-}
-/* La barra lateral (el Dock en vertical) es la primera columna. */
-html.armazon-ancho .tabs-shell > .bits-dock--vertical {
-    display: block;
 }
 html.armazon-ancho .tabs-shell__main {
     display: block;
@@ -327,4 +314,31 @@ html.armazon-ancho .desktop-page-head ion-searchbar {
    —o con los dos a la vez, que era lo que pasaba. */
 html.armazon-ancho .solo-estrecho {
     display: none;
+}
+
+/* ── Páginas vivas (utils/enrutador.jsx) ─────────────────────────────────
+   Cada pantalla visitada sigue montada; la que no está a la vista se oculta
+   (`hidden`). Cada una llena el área de contenido; su `IonPage` interno llena
+   a su vez este contenedor. Al volver, un fundido corto (solo opacidad: un
+   `transform` aquí rompería los hijos `position: fixed`). */
+.paginas-vivas {
+    position: absolute;
+    inset: 0;
+}
+.pagina-viva {
+    position: absolute;
+    inset: 0;
+}
+.pagina-viva[hidden] {
+    display: none;
+}
+.pagina-viva:not([hidden]) {
+    animation: pagina-viva-entra 160ms ease-out;
+}
+@keyframes pagina-viva-entra {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+body.ax-reduce-motion .pagina-viva:not([hidden]) {
+    animation: none;
 }

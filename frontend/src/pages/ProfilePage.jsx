@@ -25,7 +25,7 @@ import {
 
 import AppLayout from '../components/AppLayout';
 import MunicipioPickerModal from '../components/MunicipioPickerModal';
-import RequiereCuenta from '../components/ui/RequiereCuenta';
+import RequiereCuenta from '../simdes/RequiereCuenta';
 import { useAuth } from '../context/AuthContext';
 import AvatarImg from '../components/ui/AvatarImg';
 import LqBtn from '../components/ui/LqBtn';
@@ -44,7 +44,7 @@ import {
 import { ESTADO as ESTADO_UBIC } from '../utils/permisoUbicacion';
 import { ROLES, TONO_RESUMEN } from './data/perfil.data';
 import './ProfilePage.css';
-import { useHistory } from 'react-router-dom';
+import { useHistory } from 'react-router';
 import KpiCard, { RejillaKpi } from '../components/KpiCard';
 import Pastilla from '../components/bits/Pastilla';
 import { Seccion, SeccionTitulo, Renglon, Rotulo, Nota, Campo } from '../components/bits/Seccion';
@@ -654,7 +654,7 @@ const ProfilePage = () => {
     // existe — ver components/ui/RequiereCuenta.
     if (esInvitado) {
         return (
-            <AppLayout title="Mi perfil" search={false}>
+            <AppLayout pageHead={false} title="Mi perfil" search={false}>
                 <RequiereCuenta
                     titulo="Entraste como invitado"
                     mensaje="Tu perfil guarda tus datos, tu municipio y tus parcelas. Crea tu cuenta y lo que ya hiciste se queda contigo."

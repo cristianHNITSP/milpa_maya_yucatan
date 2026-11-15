@@ -1,37 +1,49 @@
-import { useEffect, useState } from 'react';
-import { IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, useIonRouter } from '@ionic/react';
-import { Route, Redirect, useLocation } from 'react-router';
-import { menuController } from '@ionic/core/components';
-import { useAccessibility } from '../context/AccessibilityContext';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
+import { PaginasVivas, useRouter } from '../utils/enrutador';
 import { useAuth } from '../context/AuthContext';
-import Dock from './bits/Dock';
+import { CabeceraTelefono, CajonMovil, DockTelefono } from '../simdes/Telefono';
+import { ejecutarBusqueda, useCargandoPantalla, useHayBusqueda } from '../utils/cargaPantalla';
+import { BarChart3Icon, GaugeIcon, MapIcon, SproutIcon } from 'lucide-react';
+import { BarraLateral, Hoja, PanelPrefs, precargarPrefs } from '../simdes/Armazon';
+import { useTheme } from '../context/ThemeContext';
+import { useLogoutConfirm } from '../utils/useLogoutConfirm';
 import ClickSpark from './bits/ClickSpark';
-import { esArmazonAncho, esArmazonBajo, onCambioArmazon } from '../utils/armazon';
-import NotificacionesModal from './NotificacionesModal';
+import { esArmazonAncho, onCambioArmazon } from '../utils/armazon';
 import { usePrimerosPasos } from '../hooks/usePrimerosPasos';
 import { useAvisosReportes } from '../hooks/useAvisosReportes';
 import { useAvisosProyectos } from '../hooks/useAvisosProyectos';
 import { useAvisosDescargas } from '../hooks/useAvisosDescargas';
+import { useAvisosBusquedas } from '../hooks/useAvisosBusquedas';
 import { rutaInicioPorRol } from '../pages/data/perfil.data';
 import { alPedirAvisos, alPedirRuta, avisoOk, accionVerAvisos } from '../utils/avisos';
 import { iniciarHub, suscribir } from '../utils/hubSocket';
 import { arrancarNuevaParcela } from '../utils/nuevaParcela';
 
-import { settingsOutline, notificationsOutline, add } from 'ionicons/icons';
-import { esActivo, pestanasVisibles, perfilEnCabeceraMovil } from '../utils/pestanas';
+import { add } from 'ionicons/icons';
+import { TABS, esActivo, pestanasVisibles, perfilEnCabeceraMovil } from '../utils/pestanas';
 
-import MapPage          from '../pages/MapPage';
-import MiResumenPage    from '../pages/MiResumenPage';
-import PacelasPage      from '../pages/MiParcelasPage';
-import AdminResumenPage from '../pages/AdminResumenPage';
-import NotificacionesPage from '../pages/NotificacionesPage';
-import ProfilePage      from '../pages/ProfilePage';
+import Cargando from '../vistas/Cargando';
 
+// Cada página baja su código al abrirse, no todas juntas al entrar (el mapa
+// arrastra MapLibre y three). `Pagina` da el aviso de carga mientras llega.
+const MapPage           = lazy(() => import('../pages/MapPage'));
+const MiResumenPage     = lazy(() => import('../pages/MiResumenPage'));
+const PacelasPage       = lazy(() => import('../pages/MiParcelasPage'));
+const AdminResumenPage  = lazy(() => import('../pages/AdminResumenPage'));
+const NotificacionesPage = lazy(() => import('../pages/NotificacionesPage'));
+const ProfilePage       = lazy(() => import('../pages/ProfilePage'));
+
+const Pagina = ({ de: Comp }) => (
+    <Suspense fallback={<Cargando entera={false} />}>
+        <Comp />
+    </Suspense>
+);
 
 const MainTabs = () => {
     const { pathname } = useLocation();
-    const { reducirMovimiento } = useAccessibility();
-    const { puedeAdministrar, rol } = useAuth();
+    const { puedeAdministrar, rol, perfil: datosCuenta, esInvitado } = useAuth();
+    const { modo, setModo, paletaFijaModo } = useTheme();
     // A dónde manda "/" — antes SIEMPRE '/map', sin mirar el rol, así que
     // un técnico entraba al mapa en vez de a su panel de administración.
     // rutaInicioPorRol (pages/data/perfil.data.js) es el único lugar que
@@ -72,7 +84,7 @@ const MainTabs = () => {
     // modales, y luego la ruta. Es lo que usan los avisos de las
     // búsquedas del bot (utils/busquedasEnCurso.js) para llevar a la
     // sección y no al panel.
-    const router = useIonRouter();
+    const router = useRouter();
     useEffect(() => alPedirRuta((ruta) => {
         document.querySelectorAll('ion-modal').forEach((m) => m.dismiss?.());
         router.push(ruta, 'forward');
@@ -115,25 +127,18 @@ const MainTabs = () => {
     const { sinVer: proyectosSinVer } = useAvisosProyectos();
     // Y las descargas sin conexión que el servidor ya actualizó.
     const { pendientes: descargasViejas } = useAvisosDescargas();
-    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer + descargasViejas;
+    // Y las búsquedas del bot en curso (la campana del teléfono ya las sumaba).
+    const { pendientes: busquedasPendientes } = useAvisosBusquedas();
+    const pendientes = pasosPendientes.length + reportesSinLeer + proyectosSinVer + descargasViejas + busquedasPendientes;
 
     // ¿Armazón de escritorio? Solo decide si el Dock suma Avisos y
     // Preferencias (en el teléfono están en la cabecera). Mismo origen que
     // el CSS (`html.armazon-ancho`), para que no se contradigan.
     const [ancho, setAncho] = useState(esArmazonAncho);
     useEffect(() => onCambioArmazon(setAncho), []);
-    // ¿Poco alto (teléfono tumbado)? Ahí el raíl vertical tiene que caber
-    // en ~375 px: sin el «+», que en el teléfono ya lo da "Marcar parcela".
-    const [bajo, setBajo] = useState(esArmazonBajo);
-    useEffect(() => {
-        const medir = () => setBajo(esArmazonBajo());
-        window.addEventListener('resize', medir);
-        return () => window.removeEventListener('resize', medir);
-    }, []);
-
     // Cambiar de pestaña = pulsar su botón (invisible) de la barra de Ionic:
     // ver el comentario del hueco del Dock, abajo.
-    const irAPestana = (tab) => document.getElementById(`tab-button-${tab}`)?.click();
+    const irAPestana = (tab) => router.push(TABS.find((t) => t.tab === tab).href);
 
     // El «+»: trazar una parcela nueva desde cualquier pantalla (va al mapa
     // en modo de trazado). Lo pidió el usuario; sustituye al botón flotante
@@ -147,138 +152,140 @@ const MainTabs = () => {
         activo: esActivo(pathname, href),
         onClick: () => irAPestana(tab),
     });
-    const perfil = tabsVisibles.find((t) => t.tab === 'perfil');
     const sinPerfil = tabsVisibles.filter((t) => t.tab !== 'perfil');
 
-    let itemsDock;
-    if (ancho) {
-        // Barra lateral: los sitios arriba (el «+» tras Mis Parcelas, que es
-        // lo que crea) y al pie lo de la cuenta: Avisos, Preferencias y Mi
-        // perfil (pedido: "el usuario va junto a notificaciones y
-        // preferencias").
-        const arriba = sinPerfil.map(itemDe);
-        const iParcelas = arriba.findIndex((i) => i.clave === 'Parcelas') + 1;
-        itemsDock = [
-            ...arriba.slice(0, iParcelas), ...(bajo ? [] : [itemNueva]), ...arriba.slice(iParcelas),
-            {
-                clave: 'avisos', etiqueta: 'Avisos', icono: notificationsOutline,
-                insignia: pendientes, alFinal: true,
-                onClick: () => setAvisosAbierto(true),
-            },
-            {
-                clave: 'preferencias', etiqueta: 'Preferencias', icono: settingsOutline,
-                // `toggle` y no `open`: el raíl sigue a la vista y tocable con
-                // el panel abierto (lo empuja, no lo tapa), así que el segundo
-                // toque llega aquí y con `open` no hacía nada (reportado:
-                // "se abre pero al presionarlo otra vez no lo cierra").
-                onClick: () => menuController.toggle('preferencias'),
-            },
-            // Tumbado no cabe todo en el alto que deja el navegador (siete
-            // botones de 32 px no entran en ~285 px; reportado con captura:
-            // se cortaba abajo). Mi perfil se queda fuera: se llega igual
-            // desde Preferencias, cuya tarjeta de cuenta lo abre.
-            ...(perfil && !bajo ? [itemDe(perfil)] : []),
-        ];
-    } else {
-        // Teléfono en vertical: los destinos Y el «+» tras Mis Parcelas. El
-        // «+» solo se quita con el teléfono TUMBADO (arriba, `bajo`: el
-        // raíl no tiene alto para él) — pedido dos veces: "en horizontal
-        // quitarlo" y después "en vertical la cruz desaparece, te dije que
-        // solo en horizontal". Mi perfil va a la cabecera cuando el número
-        // es impar (utils/pestanas.js, `perfilEnCabeceraMovil`).
-        const base = (perfilEnCabeceraMovil(puedeAdministrar) ? sinPerfil : tabsVisibles).map(itemDe);
-        const iParcelas = base.findIndex((i) => i.clave === 'Parcelas') + 1;
-        itemsDock = [...base.slice(0, iParcelas), itemNueva, ...base.slice(iParcelas)];
+    // Teléfono (el escritorio usa la barra lateral de simdes/Armazon.jsx).
+    // Teléfono en vertical: los destinos Y el «+» tras Mis Parcelas. El
+    // «+» solo se quita con el teléfono TUMBADO (arriba, `bajo`: el
+    // raíl no tiene alto para él) — pedido dos veces: "en horizontal
+    // quitarlo" y después "en vertical la cruz desaparece, te dije que
+    // solo en horizontal". Mi perfil va a la cabecera cuando el número
+    // es impar (utils/pestanas.js, `perfilEnCabeceraMovil`).
+    const base = (perfilEnCabeceraMovil(puedeAdministrar) ? sinPerfil : tabsVisibles).map(itemDe);
+    const iParcelas = base.findIndex((i) => i.clave === 'Parcelas') + 1;
+    const itemsDock = [...base.slice(0, iParcelas), itemNueva, ...base.slice(iParcelas)].map((i) => ({
+        id: i.clave, label: i.etiqueta, activo: i.activo, onClick: i.onClick,
+    }));
+
+    // Las pantallas, como páginas vivas (utils/enrutador.jsx). `Pagina` baja el
+    // código de cada una al abrirla. /admin ni siquiera monta el componente para
+    // quien no puede administrar: redirige antes (la pantalla ya se defendía con
+    // su RequiereCuenta, pero el componente sí llegaba a correr).
+    const rutas = [
+        { id: 'raiz', path: '/', redirect: rutaInicio },
+        { id: 'map', path: '/map', render: () => <Pagina de={MapPage} /> },
+        { id: 'miresumen', path: '/miresumen', render: () => <Pagina de={MiResumenPage} /> },
+        { id: 'Parcelas', path: '/Parcelas', render: () => <Pagina de={PacelasPage} /> },
+        // Todas las notificaciones, paginadas: sin pestaña propia, es a donde lleva el aviso.
+        { id: 'notificaciones', path: '/notificaciones', render: () => <Pagina de={NotificacionesPage} /> },
+        ...(puedeAdministrar
+            ? [{ id: 'admin', path: '/admin', render: () => <Pagina de={AdminResumenPage} /> }]
+            : [{ id: 'admin-no', path: '/admin', redirect: '/map' }]),
+        { id: 'perfil', path: '/perfil', render: () => <Pagina de={ProfilePage} /> },
+    ];
+    const tabs = <PaginasVivas rutas={rutas} alternativa={rutaInicio} />;
+
+    // ── Escritorio: barra lateral sobre el suelo + hoja de contenido ──────
+    const [plegada, setPlegada] = useState(() => {
+        try { return localStorage.getItem('simdes:barra-plegada') === '1'; } catch { return false; }
+    });
+    const [prefsAbiertas, setPrefsAbiertas] = useState(false);
+    // Preferencias se baja aparte: se precarga cuando el navegador está libre
+    // (después del mapa), para que al abrirla no haya que esperar.
+    useEffect(() => {
+        const bajar = () => { precargarPrefs().catch(() => {}); };
+        if ('requestIdleCallback' in window) { const id = requestIdleCallback(bajar, { timeout: 6000 }); return () => cancelIdleCallback(id); }
+        const id = setTimeout(bajar, 3000);
+        return () => clearTimeout(id);
+    }, []);
+    // Salir pregunta antes (el aviso explica qué pasa con un invitado).
+    const confirmarSalida = useLogoutConfirm();
+    const irAPerfil = () => { setPrefsAbiertas(false); irAPestana('perfil'); };
+    const irAPestanaPerfil = () => irAPestana('perfil');
+    const plegar = () => setPlegada((p) => {
+        try { localStorage.setItem('simdes:barra-plegada', p ? '0' : '1'); } catch { /* sin almacenamiento */ }
+        return !p;
+    });
+    useEffect(() => {
+        if (!ancho) return undefined;
+        const tecla = (e) => {
+            if (e.key === '[' && !e.target.closest?.('input, textarea, [contenteditable]')) plegar();
+            if (e.key === 'Escape' && !document.querySelector('ion-modal, ion-alert, ion-popover')) setPrefsAbiertas(false);
+        };
+        window.addEventListener('keydown', tecla);
+        return () => window.removeEventListener('keydown', tecla);
+    }, [ancho]);
+
+    const ICONOS = { map: MapIcon, Parcelas: SproutIcon, miresumen: GaugeIcon, admin: BarChart3Icon };
+    const seccion = ({ tab, href, label }) => ({
+        id: tab, label, icon: ICONOS[tab], activo: esActivo(pathname, href), onClick: () => irAPestana(tab),
+    });
+    const grupos = [
+        { titulo: 'Tu trabajo', items: sinPerfil.filter((t) => t.tab !== 'admin').map(seccion) },
+        ...(puedeAdministrar ? [{ titulo: 'Equipo técnico', items: sinPerfil.filter((t) => t.tab === 'admin').map(seccion) }] : []),
+    ];
+    const nombre = esInvitado ? 'Invitado' : `${datosCuenta?.nombre ?? ''} ${datosCuenta?.apellido_paterno ?? ''}`.trim() || 'Mi cuenta';
+    const cuenta = {
+        nombre,
+        correo: esInvitado ? 'Sin cuenta' : datosCuenta?.email ?? '',
+        iniciales: esInvitado ? '?' : `${(datosCuenta?.nombre ?? '')[0] ?? ''}${(datosCuenta?.apellido_paterno ?? '')[0] ?? ''}`.toUpperCase() || (datosCuenta?.email?.[0] ?? '').toUpperCase(),
+        foto: esInvitado ? null : datosCuenta?.avatar_url,
+        activa: esActivo(pathname, '/perfil'),
+        invitado: esInvitado,
+    };
+    const actual = TABS.find((t) => esActivo(pathname, t.href));
+    const titulo = actual?.label ?? (pathname.toLowerCase() === '/notificaciones' ? 'Notificaciones' : 'SIMDES');
+    const oscuroDe = (m) => (m === 'sistema' ? window.matchMedia('(prefers-color-scheme: dark)').matches : m === 'oscuro');
+    const cabecera = {
+        titulo, onNueva: () => arrancarNuevaParcela(router),
+        avisos: { cuenta: pendientes, abierto: avisosAbierto, onCambio: setAvisosAbierto, ir: (ruta) => router.push(ruta, 'forward') },
+        tema: { modo, setModo, fijo: paletaFijaModo, oscuroDe },
+    };
+
+    const cargando = useCargandoPantalla();
+    const hayBusqueda = useHayBusqueda();
+    const [cajon, setCajon] = useState(false);
+    useEffect(() => {
+        const abrir = () => setCajon(true);
+        window.addEventListener('simdes:abrir-cajon', abrir);
+        return () => window.removeEventListener('simdes:abrir-cajon', abrir);
+    }, []);
+
+    // ── Teléfono: cabecera, dock flotante y el cajón de cuenta ────────────
+    if (!ancho) {
+        return (
+            <div className="tabs-shell">
+                <CajonMovil abierto={cajon} setAbierto={setCajon} cuenta={cuenta} onPerfil={irAPestanaPerfil}>
+                    <div className="absolute inset-0 flex flex-col">
+                        <CabeceraTelefono titulo={titulo} cargando={cargando} avisos={cabecera.avisos} tema={cabecera.tema}
+                            cuenta={cuenta} onCuenta={() => setCajon(true)}
+                            onBuscar={hayBusqueda && esActivo(pathname, '/map') ? ejecutarBusqueda : null} />
+                        <div className="relative min-h-0 flex-1">{tabs}</div>
+                        <DockTelefono apps={itemsDock} onOpen={(a) => a.onClick()} />
+                    </div>
+                </CajonMovil>
+                <ClickSpark />
+            </div>
+        );
     }
 
     return (
-        // Shell: en escritorio llena el ion-page; en móvil usa
+        // Shell de escritorio: llena el ion-page. en móvil usa
         // display:contents (CSS) y todo queda como antes. La navegación es el
         // Dock, flotante, fuera del flujo.
         <div className="tabs-shell">
-            <NotificacionesModal
-                isOpen={avisosAbierto}
-                onDidDismiss={() => setAvisosAbierto(false)}
-            />
-
-            {/* La navegación principal, igual en iOS y Android: el Dock
-                (bits/Dock.jsx, de React Bits). En escritorio es la barra
-                lateral (primera columna del armazón, vertical); en el
-                teléfono flota abajo sobre el contenido. `key`: al cambiar
-                de armazón se monta de nuevo en su otra forma. */}
-            <Dock key={ancho ? 'v' : 'h'} items={itemsDock} vertical={ancho} sinLupa={ancho && bajo} />
+            <>
+                    <BarraLateral plegada={plegada} onPlegar={plegar} grupos={grupos} cuenta={cuenta} prefsAbiertas={prefsAbiertas}
+                        acciones={{
+                            onPreferencias: () => setPrefsAbiertas((a) => !a),
+                            onPerfil: irAPerfil,
+                            onSalir: confirmarSalida,
+                        }} />
+                    <PanelPrefs abierto={prefsAbiertas} onCerrar={() => setPrefsAbiertas(false)} cuenta={cuenta} onPerfil={irAPerfil} />
+            </>
 
             <div className="tabs-shell__main">
-                <IonTabs>
-                    <IonRouterOutlet animated={!reducirMovimiento}>
-                        <Redirect exact path="/" to={rutaInicio} />
-                        <Route path="/map"       render={() => <MapPage />}          exact />
-                        <Route path="/miresumen" render={() => <MiResumenPage />}    exact />
-                        <Route path="/Parcelas"  render={() => <PacelasPage />}      exact />
-                        {/* No basta con ocultar el botón de la pestaña: sin esto,
-                            un enlace directo a /admin montaba el componente entero
-                            para cualquier rol (la pantalla ya se defendía con su
-                            propio RequiereCuenta, pero el componente sí llegaba a
-                            correr). Aquí ni siquiera se monta para quien no puede
-                            administrar — redirige antes. */}
-                        {/* Todas las notificaciones, paginadas. El panel de la campana
-                            enseña solo las recientes y trae aquí. Sin pestaña propia:
-                            no es un sitio al que se va, es a donde lleva el aviso. */}
-                        <Route path="/notificaciones" render={() => <NotificacionesPage />} exact />
-                        <Route path="/admin"     render={() => (puedeAdministrar ? <AdminResumenPage /> : <Redirect to="/map" />)} exact />
-                        <Route path="/perfil"    render={() => <ProfilePage />}      exact />
-                        {/* Las rutas sin pestaña propia (notificaciones) van
-                            DENTRO de este mismo IonRouterOutlet: puestas como
-                            ruta hermana de MainTabs (fuera de IonTabs, en
-                            App.jsx) perdían la transición de página al volver.
-                            Aquí adentro usan la misma que /map y /perfil. */}
-
-                        {/* Cajón de sastre: cualquier URL que no case con
-                            nada de arriba va al aterrizaje del rol.
-                            SIN ESTO, con sesión iniciada y la URL en una
-                            ruta que este router no conoce, no se montaba
-                            NINGUNA página y quedaba el contenedor vacío —
-                            una pantalla en blanco, sin error en consola,
-                            imposible de diagnosticar mirando.
-                            
-                            Y no era hipotético: `/login` es exactamente ese
-                            caso. Se llega ahí desde el "Cerrar sesión" del
-                            panel de Flask y desde su redirección cuando la
-                            sesión no alcanza; al entrar de nuevo como
-                            técnico, la URL seguía en /login y la app se
-                            quedaba en blanco (reportado). Va AL FINAL: el
-                            outlet toma la primera ruta que case, así que
-                            aquí no le quita el sitio a ninguna. */}
-                        <Route render={() => <Redirect to={rutaInicio} />} />
-                    </IonRouterOutlet>
-
-                    {/* ── La barra de Ionic, sin sitio en pantalla ───────
-                        No se ve ni ocupa alto (desktop-nav.css): la
-                        pantalla es entera y el Dock flota encima. Se queda
-                        montada porque sus botones son los que cambian de
-                        pestaña: el Dock los PULSA, que es el único camino
-                        fiable con IonTabs (medido: 30 de 30, contra
-                        `router.push`, que desincronizaba las pestañas).
-                        Invisible, además, sale del orden de tabulación y
-                        del lector de pantalla: la navegación se anuncia una
-                        sola vez, en el Dock. */}
-                    <IonTabBar slot="bottom" className="mobile-tab-bar">
-                        {tabsVisibles.map(({ tab, href, label, on, off }) => {
-                            const activo = esActivo(pathname, href);
-                            return (
-                                <IonTabButton
-                                    key={tab}
-                                    tab={tab}
-                                    href={href}
-                                    layout="icon-top"
-                                >
-                                    <IonIcon icon={activo ? on : off} />
-                                    <IonLabel className="ion-hide-sm-down">{label}</IonLabel>
-                                </IonTabButton>
-                            );
-                        })}
-                    </IonTabBar>
-                </IonTabs>
+                <Hoja cabecera={cabecera}>{tabs}</Hoja>
 
                 <ClickSpark />
             </div>

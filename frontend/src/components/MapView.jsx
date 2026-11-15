@@ -1,6 +1,7 @@
+import { useAlEntrar, useAlSalir } from '../utils/enrutador';
 import { useRef, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useIonViewDidEnter, useIonViewWillLeave } from '@ionic/react';
+
 import maplibregl from 'maplibre-gl';
 import { animate as animarMotion } from 'motion/react';
 import { animacionesActivas } from '../utils/movimiento';
@@ -8470,9 +8471,9 @@ const Z_GOTA = ZOOM_SOLTAR_VISTA;
     // El valor de la capa va fijo sobre la página (ValorCapaCursor): al irse
     // a otra pestaña no debe quedarse flotando encima de ella.
     // Las banderitas no: cuelgan de la página y se esconden con ella.
-    useIonViewWillLeave(() => valorCursorRef.current?.ocultar());
+    useAlSalir(() => valorCursorRef.current?.ocultar());
 
-    useIonViewDidEnter(() => {
+    useAlEntrar(() => {
         mapRef.current?.resize();
     });
 

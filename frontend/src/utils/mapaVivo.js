@@ -39,5 +39,13 @@ export const reajustarMapa = (map) => {
     if (!mapaVivo(map)) return;
     const caja = map.getContainer();
     if (!caja.isConnected || !caja.clientWidth || !caja.clientHeight) return;
-    if (caja.clientWidth !== map.transform.width || caja.clientHeight !== map.transform.height) map.resize();
+    if (caja.clientWidth !== map.transform.width || caja.clientHeight !== map.transform.height) {
+        map.resize();
+        // Redibujar EN EL ACTO: `resize()` reasigna el tamaño del lienzo y eso lo
+        // borra; hasta el siguiente cuadro programado quedaba en blanco. Con la
+        // caja cambiando de tamaño a cada cuadro (la barra lateral al plegarse,
+        // el panel de Preferencias al abrirse) el mapa parpadeaba. MapLibre hace
+        // lo mismo en su propio observador (`resize(); redraw()`).
+        map.redraw();
+    }
 };

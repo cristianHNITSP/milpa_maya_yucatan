@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { menuController } from '@ionic/core/components';
 import { useDireccionSegmento } from '../utils/direccionSegmento';
 
 // Deslizar de lado sobre el contenido cambia de pestaña (pedido: "deslizar
@@ -62,9 +61,6 @@ const PanelDeSegmento = ({ valor, orden, onCambiar, children }) => {
             const { valor: v, orden: o, onCambiar: cambiar } = vivo.current;
             const i = o.indexOf(v) + (dx < 0 ? 1 : -1);
             if (i >= 0 && i < o.length) cambiar(o[i]);
-            // En la primera pestaña, hacia la derecha: Preferencias, como en
-            // el resto de la app (este contenido le quita ese gesto a Ionic).
-            else if (i < 0) menuController.open('preferencias');
         };
         el.addEventListener('touchstart', alEmpezar, { passive: true });
         el.addEventListener('touchend', alSoltar, { passive: true });

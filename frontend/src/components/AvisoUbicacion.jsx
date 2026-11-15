@@ -1,3 +1,4 @@
+import { useRouter } from '../utils/enrutador';
 import { useState, useEffect, useRef } from 'react';
 import { IonIcon } from '@ionic/react';
 import { locateOutline, closeOutline, informationCircleOutline } from 'ionicons/icons';
@@ -9,8 +10,8 @@ import {
 } from '../utils/ubicarUsuario';
 import { useAuth } from '../context/AuthContext';
 import './AvisoUbicacion.css';
-import { useLocation } from 'react-router-dom';
-import { useIonRouter } from '@ionic/react';
+import { useLocation } from 'react-router';
+
 import LatticeLoader from './bits/LatticeLoader';
 import Boton from './bits/Boton';
 
@@ -75,7 +76,7 @@ const RUTAS_CON_AVISO = ['/parcelas', '/miresumen', '/perfil', '/admin'];
 
 const AvisoUbicacion = () => {
     const { pathname } = useLocation();
-    const router = useIonRouter();
+    const router = useRouter();
     const { estado, revisar } = usePermisoUbicacion();
     // Para que el municipio recién guardado se vea sin recargar: el perfil
     // está en contexto y otras pantallas lo leen.

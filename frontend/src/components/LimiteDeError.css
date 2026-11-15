@@ -26,3 +26,24 @@
 .aviso-ubicacion--fallo .aviso-ubicacion__pie span {
     overflow-wrap: anywhere;
 }
+
+/* La pantalla de fallo de la raíz: el enchufe de devl y, debajo, la salida
+   alterna y el mensaje técnico. */
+.limite-raiz__col {
+    width: min(100%, 26rem);
+    display: grid;
+    gap: 8px;
+}
+.limite-raiz__pie {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+}
+.limite-raiz__detalle {
+    margin: 0;
+    max-width: 100%;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}

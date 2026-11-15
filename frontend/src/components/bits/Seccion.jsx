@@ -18,8 +18,9 @@
  * Un Renglon con `onClick` es un botón entero (y con `detail`, su flecha).
  * `lines="none"` quita la línea de debajo.
  */
+import { useRouter } from '../../utils/enrutador';
 import { Children, Fragment, isValidElement, useId, useLayoutEffect, useRef } from 'react';
-import { IonIcon, useIonRouter } from '@ionic/react';
+import { IonIcon } from '@ionic/react';
 import { chevronForward } from 'ionicons/icons';
 import './Seccion.css';
 
@@ -71,7 +72,7 @@ export function Renglon({
     // `routerLink` como en IonItem: navega con el router de Ionic (después
     // del `onClick`, si no lo cancela). Sin esto la prop llegaba al DOM y la
     // fila no llevaba a ningún sitio (la de "Mi cuenta" en Preferencias).
-    const router = useIonRouter();
+    const router = useRouter();
     const idCuerpo = useId();
     const alTocar = routerLink
         ? (e) => { onClick?.(e); if (!e.defaultPrevented) router.push(routerLink, routerDirection); }

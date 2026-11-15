@@ -1,22 +1,19 @@
-import { IonRouterOutlet } from '@ionic/react';
-import { IonReactRouter } from '@ionic/react-router';
-import { Route } from 'react-router';
 
-import PreferenciasMenu from './components/PreferenciasMenu';
-import MainTabs from './components/MainTabs';
-import LoginPage from './pages/LoginPage';
-import RegistroPage from './pages/RegistroPage';
-import AccesoShell from './components/AccesoShell';
+import Acceso from './vistas/Acceso';
+import Abriendo from './vistas/Abriendo';
 import PantallaMantenimiento from './components/PantallaMantenimiento';
 import { useAuth } from './context/AuthContext';
 import { rutaInicioPorRol, inicioEsExterno } from './pages/data/perfil.data';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { onPedidoRegistro } from './utils/accesoInicial';
 import { alPedirCuenta } from './utils/avisos';
-import { confirmarDescarte } from './utils/confirmarDescarte';
+import { Enrutador } from './utils/enrutador';
 import { alEntrarEnMantenimiento, apiFetch } from './utils/apiCliente';
 import { cancelarAvisoProximo } from './utils/mantenimientoProximo';
-import LatticeLoader from './components/bits/LatticeLoader';
+import Cargando from './vistas/Cargando';
+
+// MainTabs arrastra el mapa y las pantallas; solo se baja con sesión.
+const MainTabs = lazy(() => import('./components/MainTabs'));
 
 function App() {
   const { haySesion, cargandoSesion, rol, esInvitado } = useAuth();
@@ -120,9 +117,7 @@ function App() {
   // lenta, no la suma.
   if (cargandoSesion || !mantenimientoResuelto) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <LatticeLoader label="Cargando" />
-      </div>
+      <Cargando />
     );
   }
 
@@ -135,9 +130,7 @@ function App() {
   // no devuelve a una pantalla que este rol no debe ver.
   if (fueraDelSpa) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
-        <LatticeLoader label="Cargando" />
-      </div>
+      <Cargando />
     );
   }
 
@@ -165,10 +158,10 @@ function App() {
   // su misma fila se convierte en la cuenta y no se mueve nada.
   if (!haySesion || (esInvitado && enRegistro)) {
     return (
-      <AccesoShell
+      <Acceso
         enRegistro={enRegistro}
-        login={<LoginPage onRegistro={() => setEnRegistro(true)} />}
-        registro={<RegistroPage onVolver={() => setEnRegistro(false)} />}
+        onRegistro={() => setEnRegistro(true)}
+        onVolver={() => setEnRegistro(false)}
       />
     );
   }
@@ -187,33 +180,16 @@ function App() {
   }
 
   return (
-    <IonReactRouter
-      /*
-       * Cómo se pregunta antes de abandonar una pantalla con cambios sin
-       * guardar. Sin esto, React Router usa `window.confirm`: un diálogo que
-       * dibuja el NAVEGADOR, sin nuestro tema, sin respetar la escala de texto
-       * de accesibilidad y con la tipografía del sistema. Es justo lo que §1.5
-       * manda evitar cuando existe el componente de Ionic.
-       *
-       * Va aquí y no en cada pantalla a propósito: así CUALQUIER pantalla que
-       * llame a `history.block` recibe nuestro diálogo, sin tener que
-       * acordarse de nada. React Router pasa el mensaje que devolvió el
-       * bloqueo, así que cada una puede escribir el suyo.
-       */
-      getUserConfirmation={(mensaje, callback) => {
-        confirmarDescarte({ mensaje }).then(callback);
-      }}
-    >
-      <PreferenciasMenu />
-      {/* Ni el aviso de ubicación ni el de mantenimiento próximo van aquí:
-          los dos viven dentro de AppLayout (una sola instancia por página,
-          arriba del todo del contenido) — fuera de IonContent el
-          `position: sticky` no tiene contenedor de scroll del que colgar.
-          Ver el comentario en AppLayout.jsx. */}
-      <IonRouterOutlet id="main-content">
-        <Route render={() => <MainTabs />} />
-      </IonRouterOutlet>
-    </IonReactRouter>
+    // Sin Ionic: react-router + páginas vivas (utils/enrutador.jsx). El aviso de
+    // "hay cambios sin guardar" lo dibuja nuestro diálogo (confirmarDescarte),
+    // no `window.confirm`; va en el historial, así que vale para CUALQUIER pantalla
+    // que llame a `history.block`.
+    //
+    // Ni el aviso de ubicación ni el de mantenimiento próximo van aquí: viven
+    // dentro de AppLayout (una instancia por página, arriba del contenido).
+    <Enrutador>
+      <Suspense fallback={<Abriendo />}><MainTabs /></Suspense>
+    </Enrutador>
   );
 }
 
