@@ -225,3 +225,6 @@ secrets.*
 # Anexos de residencia/seguridad: SOLO LOCAL, nunca al repo (contienen evidencia de pentest)
 docs/residencia-seguridad/
 .~lock.*#
+
+# Documentación local: no se sube
+docs/
