@@ -228,3 +228,10 @@ docs/residencia-seguridad/
 
 # Documentación local: no se sube
 docs/
+
+# graphify: solo se versionan graph.json, graph.html, GRAPH_REPORT.md y manifest.json
+graphify-out/cache/
+graphify-out/converted/
+graphify-out/20*/
+graphify-out/.graphify_*
+graphify-out/cost.json

@@ -1,1 +1,0 @@
-select table_name, string_agg(column_name, ',') from information_schema.columns where (table_schema, table_name) in (('gis','municipio'),('parcelas','textura_suelo'),('calculos','proyecto_producto'),('parcelas','cultivo')) group by 1;
