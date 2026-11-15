@@ -26,26 +26,25 @@
 
 services:
 
-  # ── App (SPA de React) ──────────────────────────────────────────────────
-  # `target: prod` compila con Vite y sirve los estáticos con su propio
-  # Nginx (frontend/nginx.conf: gzip + caché de /assets/ de un año). El
-  # servidor de desarrollo de Vite NO tiene nada que hacer aquí: sin
-  # compresión, sin cacheado, y con el compilador entero cargado en memoria.
-  simdes-frontend:
+  # ── App (SPA de React: client/) ─────────────────────────────────────────
+  # Compila con Vite y sirve los estáticos con su propio Nginx
+  # (client/nginx.conf: gzip + caché de /assets/). Sin `ports`: solo lo
+  # alcanza el Nginx de borde por la red interna, que además manda /api,
+  # /interno (panel de Flask) y /ws a sus servicios. Reemplaza al antiguo
+  # `simdes-frontend` (frontend/, Ionic), que ya no se construye.
+  simdes-client:
+    container_name: simdes-client
     build:
+      context: ./client
       target: prod
     restart: unless-stopped
-    # Sin `ports`: solo lo alcanza el Nginx de borde por la red interna. Si
-    # el override de desarrollo se coló al servidor, esto NO revierte su
-    # `ports` (Compose los fusiona) — por eso el override no debe copiarse,
-    # y el deploy.sh lo comprueba antes de levantar.
     expose:
       - "80"
+    networks:
+      - internal
     deploy:
       resources:
         limits:
-          # Nginx sirviendo estáticos no necesita más; es casi todo caché
-          # de página del kernel, que no cuenta contra este límite.
           memory: 128M
 
   # ── API (Flask/Gunicorn) ────────────────────────────────────────────────
@@ -110,6 +109,11 @@ services:
 
   simdes-nginx:
     restart: unless-stopped
+    # Espera a la app para no arrancar con un nombre que aún no resuelve
+    # (`location /` daría 502 hasta reiniciarlo a mano).
+    depends_on:
+      simdes-client:
+        condition: service_started
     deploy:
       resources:
         limits:

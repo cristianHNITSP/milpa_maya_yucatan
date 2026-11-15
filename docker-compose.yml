@@ -97,7 +97,7 @@ services:
       SEARXNG_URL: http://simdes-searxng:8080
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
-    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
+    # (solo desarrollo), igual que el del cliente y por el mismo motivo.
     volumes:
       # Los PDF generados. Volumen con nombre y no un directorio del host:
       # los contenedores corren como `appuser` (uid 1001) y `scripts/data/`
@@ -130,53 +130,6 @@ services:
   # ────────────────────────────────────────────────────────────────────────────
   # Frontend — Vite/HMR (dev) / Nginx sirviendo estáticos (prod)
   # ────────────────────────────────────────────────────────────────────────────
-  simdes-frontend:
-    container_name: simdes-frontend
-    build:
-      context: ./frontend
-      target: ${DOCKER_TARGET:-dev}
-      # Vite resuelve `import.meta.env.VITE_*` en build time — para el target
-      # `prod` (build de producción) tienen que llegar como ARG, no como
-      # `environment:` de abajo (eso solo lo lee el proceso de Vite en dev).
-      args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
-        VITE_CESIUM_ION_TOKEN: ${VITE_CESIUM_ION_TOKEN}
-        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY}
-    restart: unless-stopped
-    # Sin `depends_on: simdes-api`, todavía a propósito. Con el proxy de Vite
-    # este contenedor SÍ habla con el API (antes solo lo hacía el navegador),
-    # pero el proxy tolera que el backend arranque después: mientras no esté,
-    # /api devuelve 502 y en cuanto levanta empieza a responder. Acoplar los
-    # ciclos de vida solo serviría para que el frontend no arranque cuando el
-    # backend tarda.
-    env_file:
-      - frontend/.env
-    environment:
-      # A dónde reenvía el PROXY de Vite (ver el `proxy` en
-      # frontend/vite.config.js). Va aquí y no en frontend/.env porque el valor
-      # correcto depende de DÓNDE corre Vite:
-      #
-      #   · dentro de este contenedor → `simdes-api`, el nombre del servicio en
-      #     la red de Docker. `localhost` aquí sería este mismo contenedor, donde
-      #     no escucha nadie — daba 502 en cada llamada a /api.
-      #   · en la máquina del desarrollador (npm run dev a pelo) → localhost:5000,
-      #     que es el valor por defecto de frontend/.env.
-      #
-      # Ojo: esto NO llega al navegador. El navegador siempre pide al mismo
-      # origen; quien resuelve esta dirección es el proceso de Vite.
-      VITE_API_TARGET: http://simdes-api:5000
-      VITE_HUB_TARGET: ws://simdes-hub:8765
-    # Los volúmenes de código (bind mount + node_modules) viven ahora en
-    # docker-compose.override.yml, que es SOLO desarrollo: montar `./frontend`
-    # encima del contenedor tiene sentido con Vite (recarga en caliente), pero
-    # con el target `prod` la imagen ya lleva los estáticos compilados dentro
-    # y montar el código fuente encima solo confunde a quien lea esto en el
-    # servidor.
-    expose:
-      - "80"   # target prod (Nginx). En desarrollo el override publica el 5173.
-    networks:
-      - internal
-
   # ────────────────────────────────────────────────────────────────────────────
   # Celery Worker — Procesamiento asíncrono (ETL Penman-Monteith)
   # ────────────────────────────────────────────────────────────────────────────
@@ -208,7 +161,7 @@ services:
       - reportes_data:/var/lib/simdes/reportes
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
-    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
+    # (solo desarrollo), igual que el del cliente y por el mismo motivo.
     networks:
       - internal
     depends_on:
@@ -296,7 +249,7 @@ services:
       TZ: America/Merida
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
-    # (solo desarrollo), igual que el del frontend y por el mismo motivo.
+    # (solo desarrollo), igual que el del cliente y por el mismo motivo.
     networks:
       - internal
     depends_on:
@@ -341,11 +294,6 @@ services:
     depends_on:
       simdes-api:
         condition: service_healthy
-      # Sin esto Nginx puede arrancar antes que el frontend y quedarse con
-      # que ese nombre no resuelve: `location /` responde 502 hasta que
-      # alguien lo reinicie a mano.
-      simdes-frontend:
-        condition: service_started
 
   # ────────────────────────────────────────────────────────────────────────────
   # Prometheus — Scrape de /metrics vía túnel SSH del servidor remoto
@@ -456,4 +404,3 @@ volumes:
   nginx_logs:
   prometheus_data:
   grafana_data:
-  frontend_node_modules:

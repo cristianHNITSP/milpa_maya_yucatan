@@ -64,21 +64,21 @@ jobs:
     - name: Set up Node
       uses: actions/setup-node@v4
       with:
-        node-version: '24.22.1'   # misma versión FIJADA que frontend/Dockerfile
+        node-version: '24.22.1'   # misma versión FIJADA que client/Dockerfile
         cache: 'npm'
-        cache-dependency-path: frontend/package-lock.json
+        cache-dependency-path: client/package-lock.json
 
     - name: Install dependencies (reproducible)
-      working-directory: frontend
+      working-directory: client
       run: npm ci
 
     - name: 🔍 npm audit (cadena de suministro)
-      working-directory: frontend
+      working-directory: client
       run: npm audit --audit-level=high || echo "Vulnerabilidades detectadas; no bloquea el pipeline (revisar)."
       # No bloquea, igual que pip-audit del backend: avisa sin frenar un deploy.
 
     - name: 🏗️ Frontend Build Check
-      working-directory: frontend
+      working-directory: client
       run: npm run build
 
   # GitFlow: solo en push a `main`, y solo si `test-and-security` y

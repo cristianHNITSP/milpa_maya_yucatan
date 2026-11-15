@@ -70,15 +70,6 @@ if [[ ! -f .env ]]; then
     exit 1
 fi
 
-# `frontend/.env` lo exige docker-compose.yml (`env_file`) y sin él Compose
-# ni siquiera compone: falla con "env file not found" DESPUÉS de haber
-# tumbado el servicio si el fallo llega tarde. Se comprueba aquí.
-if [[ ! -f frontend/.env ]]; then
-    rojo "✗ Falta frontend/.env (lo exige docker-compose.yml en env_file)."
-    rojo "  Basta un archivo vacío si no se usan las claves de Cesium/Google."
-    exit 1
-fi
-
 # Fail-fast de secretos. El backend ya revienta al arrancar si faltan
 # (backend/config.py::ProductionConfig no les da valor por defecto), pero
 # fallar AQUÍ evita bajar el servicio para levantarlo roto.
