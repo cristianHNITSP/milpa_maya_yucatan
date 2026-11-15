@@ -1,0 +1,398 @@
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { perezoso } from '@/lib/perezoso'
+import { avisoInfo } from '@/lib/avisos'
+import { AvisoUbicacion } from '@/simdes/AvisoUbicacion'
+import { LimiteDeError } from '@/simdes/LimiteDeError'
+import { isPlatform } from '@ionic/react'
+import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'motion/react'
+import { BarChart3Icon, UserRoundIcon, ChevronRightIcon, GaugeIcon, MonitorIcon, MoonIcon, SunIcon, LogOutIcon, MapIcon, PlusIcon, SproutIcon, XIcon } from 'lucide-react'
+import { DripBadge } from '@/components/devl/drip-badge'
+import { DropletButton } from '@/components/devl/droplet-button'
+import { MagnifyDock } from '@/components/devl/magnify-dock'
+import { cn } from '@/lib/utils'
+import Avisos from '@/simdes/Avisos'
+import Barra from '@/simdes/Barra'
+import { Mata } from '@/simdes/Marca'
+import { Hojita } from '@/simdes/Hojita'
+import { SinConexion } from '@/simdes/SinConexion'
+import { useEscalaTexto } from '@/simdes/escala'
+import Preferencias from '@/simdes/Preferencias'
+import { NOMBRE, ORDEN } from '@/simdes/navegacion'
+import { useAuth, useCuenta } from '@/lib/sesion'
+import { useConteos, useConteosVivos } from '@/lib/conteos'
+import { leerRuta, navegar } from '@/lib/ruta'
+import { Carga } from '@/simdes/Carga'
+import { cambiarTema } from '@/simdes/tema'
+import { PALETAS, esOscuro, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
+const Acceso = perezoso(() => import('@/vistas/Acceso'))
+const Administracion = perezoso(() => import('@/vistas/Administracion'))
+const Mapa = perezoso(() => import('@/vistas/Mapa'))
+const NoExiste = perezoso(() => import('@/vistas/NoExiste'))
+const CLAVE_ULTIMA = 'simdes:ultima-seccion'
+const MuestraHojita = perezoso(() => import('@/vistas/MuestraHojita'))
+const cargarNueva = () => import('@/vistas/NuevaParcela')
+const NuevaParcela = perezoso(cargarNueva)
+// En un rato libre se baja el asistente: si no, el primer toque a «Nueva parcela» esperaba el
+// archivo y la pantalla aparecía de golpe, sin crecer desde el botón.
+if (typeof window !== 'undefined') (window.requestIdleCallback ?? ((f) => setTimeout(f, 2500)))(() => cargarNueva().catch(() => {}))
+const Notificaciones = perezoso(() => import('@/vistas/Notificaciones'))
+const Parcelas = perezoso(() => import('@/vistas/Parcelas'))
+const Perfil = perezoso(() => import('@/vistas/Perfil'))
+const Resumen = perezoso(() => import('@/vistas/Resumen'))
+
+
+/** ¿Teléfono? Ionic sabe si lo es de verdad (iOS, Android, Capacitor); el ancho cubre la ventana angosta. */
+function useMovil(forzado) {
+  const [angosto, setAngosto] = useState(() => matchMedia('(max-width: 767px)').matches)
+  useEffect(() => {
+    const m = matchMedia('(max-width: 767px)')
+    const f = () => setAngosto(m.matches)
+    m.addEventListener('change', f)
+    return () => m.removeEventListener('change', f)
+  }, [])
+  return forzado || angosto || isPlatform('mobile')
+}
+
+export default function App() {
+  const { cargando, haySesion, esInvitado, puedeAdministrar, inicio, inicioExterno, salir, enRegistro, pedirRegistro, cancelarRegistro } = useAuth()
+  const [{ vista: vistaHash, parcela }, setRuta] = useState(() => leerRuta(NOMBRE))
+  // Sin dirección en la URL, cada rol aterriza donde le toca (técnico: administración).
+  const vista = vistaHash || inicio
+  const [direccion, setDireccion] = useState(1)
+  // La barra plegada se recuerda en este aparato (si el navegador no deja guardar, arranca abierta).
+  const [plegada, setPlegadaCruda] = useState(() => { try { return localStorage.getItem('simdes:barra-plegada') === '1' } catch { return false } })
+  const setPlegada = (v) => setPlegadaCruda((x) => { const n = typeof v === 'function' ? v(x) : v; try { localStorage.setItem('simdes:barra-plegada', n ? '1' : '0') } catch { /* sin almacenamiento: solo esta visita */ } return n })
+  const [sub, setSub] = useState(false)
+  const [menuAbierto, setMenuAbierto] = useState(false)
+  const [nueva, setNueva] = useState(false)
+  // Se queda montado tras abrirse una vez: así, al cerrar, puede animar su salida (regresar al botón)
+  // en vez de quitarse de golpe. Por dentro suelta el mapa al terminar de cerrar.
+  const [nuevaMontada, setNuevaMontada] = useState(false)
+  // Mientras el asistente se encoge de vuelta al «+», otro toque no lo reabre: tocar rápido abrir y
+  // cerrar lo dejaba trabado a medio camino (reportado).
+  const cerradaEn = useRef(0)
+  const abrirNueva = useCallback(() => { if (performance.now() - cerradaEn.current > 480) setNueva(true) }, [])
+  // Editar una parcela existente: el mismo asistente, con ella cargada y en el paso pedido.
+  const [editando, setEditando] = useState(null) // { p, paso }
+  const editarParcela = useCallback((p, paso, zona = 1) => { setEditando({ p, paso, zona }); setNueva(true) }, [])
+  useEffect(() => { if (nueva) setNuevaMontada(true) }, [nueva])
+  // El asistente trae SU mapa: mientras está abierto, el grande (que queda tapado detrás) se suelta
+  // en vez de seguir vivo (dos MapLibre con relieve, árboles y teselas a la vez). Se suelta ANTES de que
+  // el asistente monte el suyo (420 ms en la computadora, 600 en el teléfono): detrás queda la foto de
+  // su último cuadro, idéntica, así que no se nota. Al cerrar se pide de vuelta al momento y Mapa.jsx
+  // espera a que el del asistente se haya ido para renacer (la cámara la guarda mapa/vista.js).
+  const [mapaSuelto, setMapaSuelto] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setMapaSuelto(nueva), nueva ? 300 : 0); return () => clearTimeout(t) }, [nueva])
+  const [avisosAbiertos, setAvisosAbiertos] = useState(false)
+  const [sinLeer, setSinLeer] = useState(4)
+  // Tema y paleta: lib/preferencias.js (guardados y aplicados en <html>).
+  const [prefs, fijarPref] = usePreferencias()
+  const modo = prefs.modo
+  const temaFijo = PALETAS.find((x) => x.valor === prefs.paleta)?.oscura
+  const enMarco = new URLSearchParams(location.search).has('telefono')
+  const escala = useEscalaTexto()
+  const movil = useMovil(enMarco)
+  useConteosVivos(haySesion, puedeAdministrar)
+
+  // El cambio se derrama como una gota (tema.js) solo si de verdad pasa de claro a oscuro.
+  const setModo = (m) => {
+    const antes = esOscuro()
+    const despues = esOscuro({ ...obtenerPreferencias(), modo: m })
+    if (antes !== despues) cambiarTema(despues, () => fijarPref('modo', m))
+    else fijarPref('modo', m)
+  }
+  const tema = { modo, setModo }
+
+  const ir = useCallback((v, p = null) => {
+    setDireccion(ORDEN.indexOf(v) >= ORDEN.indexOf(leerRuta(NOMBRE).vista) ? 1 : -1)
+    navegar(`/${v}${p ? `/${encodeURIComponent(p)}` : ''}`)
+  }, [])
+  useEffect(() => {
+    const f = () => setRuta(leerRuta(NOMBRE))
+    addEventListener('popstate', f)
+    return () => removeEventListener('popstate', f)
+  }, [])
+  // En "/" con sesión, la dirección dice a dónde aterrizaste (/mapa, /admin).
+  useEffect(() => {
+    if (haySesion && !vistaHash && !inicioExterno) navegar(`/${inicio}`, { reemplazar: true })
+  }, [haySesion, vistaHash, inicio, inicioExterno])
+  // Una dirección que no es de la app (o la de administración sin ser técnico) ya no deja en «Esta
+  // página no existe» (pedido): lleva a la ÚLTIMA sección donde estuviste, o a tu inicio, y lo dice.
+  useEffect(() => {
+    if (!haySesion || inicioExterno) return
+    const prohibida = vista === 'admin' && !puedeAdministrar
+    if (vista !== 'no-existe' && !prohibida) { try { localStorage.setItem(CLAVE_ULTIMA, vista) } catch { /* nada */ } return }
+    let ultima = null
+    try { ultima = localStorage.getItem(CLAVE_ULTIMA) } catch { /* nada */ }
+    const destino = ultima && NOMBRE[ultima] && ultima !== 'no-existe' && (ultima !== 'admin' || puedeAdministrar) ? ultima : inicio
+    navegar(`/${destino}`, { reemplazar: true })
+    avisoInfo(prohibida ? 'Esa sección es solo para técnicos.' : 'Esa dirección no existe en SIMDES.', { descripcion: `Te llevé a ${NOMBRE[destino] ?? 'tu inicio'}.` })
+  }, [haySesion, vista, puedeAdministrar, inicio, inicioExterno])
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'Escape') setSub(false); if (e.key === '[' && !e.target.closest('input, textarea')) setPlegada((x) => !x) }
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [])
+
+  // Sin sesión (o un invitado que pidió crear su cuenta): el acceso, con la sesión REAL.
+  // El panel de administración de Flask (admin) está fuera de esta app: se sale a él.
+  if (cargando) return <Carga entera texto="Revisando tu sesión" />
+  if (!haySesion || (esInvitado && enRegistro)) return <Suspense fallback={<Carga entera />}><Acceso enRegistro={enRegistro} onRegistro={pedirRegistro} onVolver={cancelarRegistro} /></Suspense>
+  if (inicioExterno) { location.replace(inicio); return <Carga entera texto="Abriendo el panel de administración" /> }
+
+  const contenido = {
+    // Suelto, el mapa se va pero la vista sigue montada (lo elegido y la tarjeta vuelven; ver Mapa.jsx).
+    mapa: <Mapa movil={movil} suelto={mapaSuelto} abrirParcela={(id) => ir('parcelas', id)} parcelaInicial={vistaHash === 'mapa' ? parcela : null} />,
+    parcelas: <Parcelas movil={movil} abierta={parcela} setAbierta={(id) => ir('parcelas', id)} onNueva={abrirNueva} onEditar={editarParcela} />,
+    resumen: <Resumen ir={ir} onNueva={abrirNueva} />,
+    admin: puedeAdministrar ? <Administracion movil={movil} /> : <NoExiste ir={ir} />,
+    perfil: <Perfil />,
+    notificaciones: <Notificaciones />,
+    hojita: <MuestraHojita />,
+    'no-existe': <NoExiste ir={ir} />,
+  }[vista]
+  const pantalla = (
+    <AnimatePresence mode="popLayout" initial={false} custom={direccion}>
+      <motion.div key={vista} custom={direccion} className={cn('@container', vista === 'mapa' ? 'h-full' : 'min-h-full')}
+        variants={{ entra: (d) => ({ opacity: 0, y: d * 24 }), quieta: { opacity: 1, y: 0 }, sale: (d) => ({ opacity: 0, y: d * -24 }) }}
+        initial="entra" animate="quieta" exit="sale" transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}>
+        {/* «¿En qué municipio estás?»: solo donde cambia lo que se ve (como en la app anterior). */}
+        {['parcelas', 'resumen', 'perfil', 'admin'].includes(vista) && !parcela && <AvisoUbicacion ir={ir} />}
+        <LimiteDeError donde={`vista:${vista}`} llave={vista} onSalir={vista !== 'mapa' ? () => ir('mapa') : undefined}><Suspense fallback={<Carga />}>{contenido}</Suspense></LimiteDeError>
+      </motion.div>
+    </AnimatePresence>
+  )
+  const boton = 'grid size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+  // UN solo botón para los tres modos (pedido): cada toque pasa al siguiente
+  // (claro → oscuro → sistema) y el icono gira al cambiar.
+  const SIGUE = { claro: 'oscuro', oscuro: 'sistema', sistema: 'claro' }
+  const ICONO_TEMA = { claro: SunIcon, oscuro: MoonIcon, sistema: MonitorIcon }
+  const IconoTema = ICONO_TEMA[modo]
+  const accionTema = temaFijo ? null : (
+    <button type="button" onClick={() => setModo(SIGUE[modo])} aria-label={`Tema ${modo}. Cambiar a ${SIGUE[modo]}`} title={`Tema ${modo}`} className={cn(boton, 'relative overflow-hidden')}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span key={modo} className="grid place-items-center" initial={{ rotate: -90, scale: 0.4, opacity: 0 }} animate={{ rotate: 0, scale: 1, opacity: 1 }} exit={{ rotate: 90, scale: 0.4, opacity: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
+          <IconoTema className="size-[18px]" />
+        </motion.span>
+      </AnimatePresence>
+    </button>
+  )
+  const campana = <Avisos verMas={() => ir('notificaciones')} />
+  const comunes = (
+    <>
+      <SinConexion />
+      {(nueva || nuevaMontada) && <LimiteDeError donde="asistente" llave={nueva}><Suspense fallback={null}><NuevaParcela abierta={nueva} editar={editando} onCerrar={() => { cerradaEn.current = performance.now(); setNueva(false); setTimeout(() => setEditando(null), 450) }} movil={movil} verParcela={(id) => ir('parcelas', id)} /></Suspense></LimiteDeError>}
+    </>
+  )
+
+  if (movil) {
+    return (
+      <>
+        <CajonMovil abierto={menuAbierto} setAbierto={setMenuAbierto} ir={ir} tema={tema} salir={salir}>
+          <div className={cn('flex h-full justify-center', enMarco && 'items-center bg-sidebar')}>
+            <Telefono enMarco={enMarco} vista={vista} ir={ir} campana={campana} accionTema={accionTema} onPrefs={() => setMenuAbierto(true)} onNueva={abrirNueva} pantalla={pantalla} />
+          </div>
+        </CajonMovil>
+        {comunes}
+      </>
+    )
+  }
+
+  // Escritorio: la barra lateral va sobre el suelo y el contenido es su propia hoja
+  // (un panel aparte que flota al lado), como en el panel de reservas.
+  return (
+    <div className="h-full bg-sidebar">
+      {/* Como Frida: en pantallas anchas el armazón se centra sobre el fondo, con un margen que CRECE
+          con la pantalla (92 % del ancho, entre 1 480 y 2 560 px): en 1 920 deja ~77 px por lado en
+          vez de los ~220 del tope fijo de antes (reportado); en pantallas chicas llena todo. */}
+      <div className="mx-auto flex h-full max-w-[clamp(1480px,92vw,2560px)]">
+        <motion.aside animate={{ width: plegada ? 60 : 252 }} initial={false} transition={{ type: 'spring', stiffness: 420, damping: 40 }} className="relative h-full shrink-0 overflow-hidden">
+          <Barra vista={vista} ir={ir} plegada={plegada} onPlegar={() => setPlegada((p) => !p)} sub={sub} setSub={setSub} />
+        </motion.aside>
+        {/* Preferencias se despliega como un segundo panel junto a la barra y
+            EMPUJA la hoja de contenido hacia la derecha (como al abrir la barra). */}
+        <AnimatePresence initial={false}>
+          {sub && (
+            <motion.section key="prefs" aria-label="Preferencias" className="h-full shrink-0 overflow-hidden"
+              initial={{ width: 0, opacity: 0 }} animate={{ width: 340 * escala, opacity: 1 }} exit={{ width: 0, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 40 }}>
+              <div className="flex h-full flex-col" style={{ width: 340 * escala }}>
+                <div className="flex h-16 shrink-0 items-center gap-2 px-4">
+                  <b className="font-semibold text-[17px] tracking-tight">Preferencias</b>
+                  <button type="button" onClick={() => setSub(false)} aria-label="Cerrar preferencias" className="ms-auto grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"><XIcon className="size-4" /></button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 [scrollbar-width:thin]"><Preferencias tema={tema} /></div>
+              </div>
+            </motion.section>
+          )}
+        </AnimatePresence>
+        <main className="relative my-2 me-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-background shadow-[0_0_0_1px_var(--border),0_1px_2px_color-mix(in_srgb,var(--foreground)_5%,transparent)]">
+          <header className="flex h-14 shrink-0 items-center gap-2 border-b px-5">
+            <nav aria-label="Ruta" className="flex min-w-0 items-center gap-1.5 text-sm">
+              <span className="text-muted-foreground">SIMDES</span><ChevronRightIcon className="size-3.5 text-muted-foreground/60" />
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.b key={vista} className="font-medium" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>{NOMBRE[vista]}</motion.b>
+              </AnimatePresence>
+            </nav>
+            <div className="ms-auto flex items-center gap-1">
+              {campana}{accionTema}
+              {/* El asistente crece desde este botón y regresa a él (ver NuevaParcela: `data-origen-nueva`). */}
+              <span data-origen-nueva="" data-guia="nav-nueva" className="ms-2 inline-flex rounded-full">
+                <DropletButton onClick={abrirNueva}><PlusIcon /> Nueva parcela</DropletButton>
+              </span>
+            </div>
+          </header>
+          {/* El mapa (WebGL) no respeta el border-radius + overflow del panel mientras se compone: sus
+              esquinas de abajo salían cuadradas. clip-path sí lo recorta (y aquí, no en <main>, que
+              perdería su filo de sombra). */}
+          {/* layoutScroll: motion sabe que este contenedor se desplaza. Sin él, lo que se desliza con
+              layoutId (el subrayado de las pestañas) medía mal tras bajar y caía desde arriba. */}
+          <motion.div layoutScroll className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden [clip-path:inset(0_round_0_0_var(--radius-2xl)_var(--radius-2xl))]' : 'overflow-x-hidden overflow-y-auto')}>{pantalla}</motion.div>
+          {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela) se pinta
+              aquí, por portal: cubre el área visible de la hoja, bajo el encabezado,
+              sin importar cuánto mida la lista ni por dónde vaya el scroll. */}
+          <div id="capa-hoja" className="pointer-events-none absolute inset-x-0 top-14 bottom-0 z-30" />
+        </main>
+      </div>
+      {comunes}
+    </div>
+  )
+}
+
+/** El teléfono: título grande que se encoge al desplazar (como iOS), el contenido y el magnify-dock abajo. */
+function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, pantalla }) {
+  const cuenta = useCuenta()
+  const { puedeAdministrar } = useAuth()
+  const conteos = useConteos()
+  const [encogido, setEncogido] = useState(false)
+  // El título grande va DENTRO de lo que se desplaza (se mueve y rebota con el contenido, como en iOS):
+  // antes se encogía su alto al pasar 24 px y el contenido daba un salto de 44 px, que en el rebote parpadeaba.
+  // El chico de la barra aparece cuando el grande sale de la vista (IntersectionObserver: sin umbrales que tiemblen).
+  const titulo = useRef(null)
+  const lienzo = useRef(null)
+  useEffect(() => {
+    const el = titulo.current, raiz = lienzo.current
+    if (!el || !raiz) { setEncogido(false); return undefined }
+    const io = new IntersectionObserver(([e]) => setEncogido(!e.isIntersecting), { root: raiz, threshold: 0, rootMargin: '-8px 0px 0px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [vista])
+  // El alto REAL del Dock (con la zona segura del iPhone) para lo que flota encima, como el mapa.
+  const dock = useRef(null)
+  useEffect(() => {
+    const el = dock.current
+    if (!el) return undefined
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--alto-dock', `${Math.ceil(el.getBoundingClientRect().height)}px`))
+    ro.observe(el)
+    return () => { ro.disconnect(); document.documentElement.style.removeProperty('--alto-dock') }
+  }, [])
+  const apps = [
+    { id: 'mapa', name: 'Mapa', icon: <MapIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_16%,var(--card))] text-info-foreground' },
+    { id: 'parcelas', name: 'Mis parcelas', icon: <SproutIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-1)_16%,var(--card))] text-success-foreground' },
+    // El asistente se abre creciendo desde aquí hacia arriba y al cerrar regresa (`origen`).
+    { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', origen: true },
+    { id: 'resumen', name: 'Mi resumen', icon: <GaugeIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-3)_22%,var(--card))] text-warning-foreground' },
+    // Solo el técnico ve Administración; los demás (agricultor, invitado), en ese lugar, su perfil:
+    // abre el menú de cuenta y Preferencias.
+    puedeAdministrar
+      ? { id: 'admin', name: 'Administración', icon: <BarChart3Icon />, tile: 'bg-[color-mix(in_srgb,var(--chart-4)_18%,var(--card))] text-foreground', badge: conteos.pendientes || undefined }
+      : { id: 'perfil', name: 'Mi perfil', icon: <UserRoundIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_14%,var(--card))] text-info-foreground' },
+  ].map((a) => ({ ...a, running: a.id === vista }))
+  return (
+    <div className={cn('relative flex h-full w-full flex-col overflow-hidden bg-background', enMarco && 'h-[min(844px,calc(100vh-32px))] w-[390px] rounded-[46px] border-[10px] border-foreground/85 shadow-2xl')}>
+      <header className={cn('z-20 shrink-0 bg-background/95 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 transition-[border-color] duration-200', encogido || vista === 'mapa' ? 'border-b' : 'border-b border-transparent')}>
+        <div className="flex h-9 items-center gap-1">
+          <Mata className="size-7" tecnico={puedeAdministrar} />
+          <AnimatePresence>{encogido && vista !== 'mapa' && <motion.b initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="ms-2 font-semibold">{NOMBRE[vista]}</motion.b>}</AnimatePresence>
+          {/* En el mapa, su buscador (vistas/Mapa.jsx lo pone aquí con un portal). */}
+          {vista === 'mapa' && <div id="cabecera-mapa" className="mx-2 flex min-w-0 flex-1" />}
+          <span className="ms-auto flex shrink-0 items-center">{campana}{accionTema}
+            <button type="button" onClick={onPrefs} aria-label="Tu cuenta y preferencias" className="ms-1 grid size-8 place-items-center rounded-full bg-info/14 font-semibold text-[11px] text-info-foreground">{cuenta.iniciales}</button>
+          </span>
+        </div>
+      </header>
+      {/* isolate: lo de adentro (columnas alzadas, encabezados pegajosos) nunca sube encima del Dock. */}
+      {/* overflow-x-hidden: nada que se pase de ancho deja recorrer la pantalla de lado (Mi resumen se movía). */}
+      {/* En el marco de teléfono, el mapa redondeado con el marco (clip-path: el WebGL se salía del radio). */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <motion.div layoutScroll ref={lienzo} data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain pb-32', vista === 'mapa' && enMarco && '[clip-path:inset(0_round_0_0_36px_36px)]')}>
+        {vista !== 'mapa' && <h1 ref={titulo} key={vista} className="px-4 pt-1 font-semibold text-[30px] leading-[44px] tracking-tight">{NOMBRE[vista]}</h1>}
+        {pantalla}
+      </motion.div>
+      {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela), justo bajo la cabecera: como
+          `fixed` dentro de la pantalla quedaba DEBAJO de la cabecera y sus botones no se veían
+          hasta jalar hacia abajo (reportado). El Dock (z-20) sigue encima. */}
+      <div id="capa-hoja" className="pointer-events-none absolute inset-0 z-[19]" />
+      </div>
+      <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
+        <div className="pointer-events-auto"><MagnifyDock apps={apps} size={46} magnification={60} onOpen={(a) => (a.id === 'nueva' ? onNueva() : ir(a.id))} /></div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * El menú del teléfono (cuenta y Preferencias). La pantalla se encoge, se
+ * redondea y se corre a la izquierda y el menú aparece debajo, a la derecha.
+ * Todo sigue al dedo: se abre arrastrando desde la orilla derecha y se cierra
+ * arrastrando la pantalla de vuelta (o tocándola). Un solo valor, `p` (0 a 1),
+ * mueve todo; al soltar, un resorte decide según la posición y la velocidad.
+ */
+function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
+  const cuenta = useCuenta()
+  const letra = useEscalaTexto()
+  const ancho = typeof window === 'undefined' ? 320 : Math.min(window.innerWidth * (letra > 1.15 ? 0.92 : 0.84), 380 * letra)
+  const p = useMotionValue(0)
+  const x = useTransform(p, [0, 1], [0, -ancho])
+  const escala = useTransform(p, [0, 1], [1, 0.9])
+  const radio = useTransform(p, [0, 1], [0, 28])
+  const sombra = useTransform(p, [0, 1], ['0 0 0 0 rgb(0 0 0 / 0)', '0 30px 60px -20px rgb(0 0 0 / 0.45)'])
+  const menuX = useTransform(p, [0, 1], [ancho * 0.25, 0])
+  const menuOp = useTransform(p, [0, 0.35, 1], [0, 0.6, 1])
+  const resorte = { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }
+  useEffect(() => { animate(p, abierto ? 1 : 0, resorte) }, [abierto]) // eslint-disable-line react-hooks/exhaustive-deps
+  const soltar = (_, i) => {
+    const v = p.get()
+    const abre = i.velocity.x < -350 || (i.velocity.x < 350 && v > 0.45)
+    setAbierto(abre)
+    animate(p, abre ? 1 : 0, resorte)
+  }
+  const cerrar = () => setAbierto(false)
+  return (
+    <div className="relative h-full overflow-hidden bg-sidebar">
+      <motion.nav aria-label="Menú de la cuenta" style={{ x: menuX, opacity: menuOp, width: ancho }}
+        className="absolute inset-y-0 right-0 flex flex-col" inert={!abierto}>
+        <div className="flex items-center gap-3 px-4 pt-[max(18px,env(safe-area-inset-top))] pb-4">
+          {/* Tocar tu foto o tu nombre lleva a tu perfil */}
+          <button type="button" onClick={() => { cerrar(); ir('perfil') }} className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-info/14 font-semibold text-info-foreground">{cuenta.iniciales}</span>
+            <span className="grid min-w-0 flex-1 leading-tight"><b className="truncate font-semibold text-[17px]">{cuenta.nombre}</b><small className="truncate text-muted-foreground text-xs">Ver mi perfil</small></span>
+          </button>
+          <button type="button" onClick={cerrar} aria-label="Cerrar el menú" className="grid size-10 place-items-center rounded-full hover:bg-accent"><XIcon className="size-4" /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="mb-5 divide-y overflow-hidden rounded-2xl border bg-card">
+            <button type="button" onClick={() => { cerrar(); salir() }} className="flex w-full items-center gap-3 px-3.5 py-3.5 text-left text-destructive-foreground text-sm active:bg-accent"><LogOutIcon className="size-4" />Salir</button>
+          </div>
+          {abierto && <Preferencias tema={tema} />}
+        </div>
+      </motion.nav>
+
+      <motion.div style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '100% 50%' }} className="absolute inset-0 overflow-hidden bg-background">
+        {children}
+        {/* Esquinas tapadas (no recortadas): el mapa WebGL se salía del radio al transformarse. */}
+        {[['top-0 left-0', '100% 100%'], ['top-0 right-0', '0% 100%'], ['bottom-0 left-0', '100% 0%'], ['bottom-0 right-0', '0% 0%']].map(([sitio, centro]) => (
+          <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 ${sitio}`}
+            style={{ width: radio, height: radio, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
+        ))}
+        {/* Abierto: la pantalla entera se toca para cerrar o se arrastra de vuelta */}
+        {abierto && <motion.div className="absolute inset-0 z-40 touch-none" onTap={cerrar}
+          onPan={(_, i) => p.set(Math.max(0, Math.min(1, 1 - i.offset.x / ancho)))} onPanEnd={soltar} />}
+      </motion.div>
+      {/* Cerrado: la orilla derecha abre el menú siguiendo al dedo */}
+      {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 right-0 z-40 w-4 touch-none"
+        onPan={(_, i) => p.set(Math.max(0, Math.min(1, -i.offset.x / ancho)))} onPanEnd={soltar} />}
+    </div>
+  )
+}
+

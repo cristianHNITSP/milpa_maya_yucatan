@@ -1,0 +1,29 @@
+/**
+ * El perfil del mapa: el MISMO en todos los aparatos (sin medir la gráfica ni la memoria). Del
+ * aparato solo se lee si es táctil y si es iOS, que no es potencia sino forma de usarlo.
+ */
+const ua = navigator.userAgent
+const ios = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+const tactil = matchMedia('(pointer: coarse)').matches
+
+// UN solo perfil para todos (pedido: «nada de que detecte; que funcione con los mínimos recursos
+// y se vea aceptable»). Lo que sí se lee del aparato es lo que no es potencia: si es táctil y si es
+// iOS (para gestos y la interfaz). Resolución contenida, pocos hilos, caché chica. SIN tope de
+// cuadros (pedido: «que vuele, 144 o 240 si el equipo lo permite»): MapLibre pinta al ritmo de la
+// pantalla y en reposo no pinta; la resolución dinámica baja si un aparato no llega.
+export const NIVEL = 'unico'
+const PERFIL = { dpr: 1.25, workers: 2, cache: 64, niveles: 2, peticiones: 10, clima: 1024, satMax: 18 }
+
+// Hasta dónde puede mover la resolución el gobernador (gobernador.js): `escala` = lado de árboles, riego y
+// cultivos al moverse; `dprMin` = densidad mínima del mapa entero. En el teléfono no sube a 1 (la escala
+// completa al moverse calienta y no se nota en pantalla chica); en Android baja un poco más (gráficas muy
+// dispares); en la computadora puede llegar a nítido del todo y no baja tanto.
+// En la computadora: la escala no baja de 0.75 (a 0.55 se veía todo borroso al moverse, reportado)
+// y la densidad del mapa entero NO se toca (dprMin = su dpr): cambiarla a media caricia realoja el
+// lienzo y todos los búferes del mapa, y lo que se gana en una gráfica de escritorio no lo paga.
+// En la computadora, densidad 1 con FXAA (suavizadoMapa.js): un 36 % menos de píxeles que 1.25 y
+// las orillas suavizadas (pedido; el MSAA colgaba la Radeon del usuario). El teléfono, como estaba.
+const dpr = Math.min(devicePixelRatio || 1, tactil ? PERFIL.dpr : 1)
+const TOPES = ios ? { escala: [0.45, 0.85], dprMin: 1 } : tactil ? { escala: [0.4, 0.85], dprMin: 1 } : { escala: [0.75, 1], dprMin: dpr }
+
+export const GAMA = { nivel: NIVEL, ios, tactil, ...PERFIL, topes: TOPES, dpr }

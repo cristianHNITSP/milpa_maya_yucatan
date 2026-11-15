@@ -1,0 +1,69 @@
+import { useRef } from 'react'
+import { AnimatePresence, motion, useDragControls } from 'motion/react'
+import { cn } from '@/lib/utils'
+
+/**
+ * El contenido de una pantalla con secciones (pestañas): con el DEDO se desliza de lado para pasar a
+ * la vecina, sin tocar la píldora. Es el gesto de Administración, compartido para que todas las
+ * pantallas tengan el mismo resorte y el mismo umbral (a la izquierda = la siguiente).
+ *
+ * No pelea con nadie:
+ *  - El scroll vertical es nativo (`touch-action: pan-y`); el arrastre se fija al primer eje.
+ *  - Con ratón no se arrastra (seleccionar texto); solo dedo o lápiz.
+ *  - No arranca sobre lo que ya usa el gesto de lado: una tira que se desplaza de lado, la píldora
+ *    de segmentos, un deslizador, una tarjeta que se arrastra, un campo de texto, el mapa. Se
+ *    reconoce por su `touch-action` (quien reserva el eje x pone `none` o `pan-y`) o su scroll.
+ *  - Los cajones laterales tienen su franja de orilla encima: el toque les llega a ellos.
+ *
+ *   valor, valores: la sección que se ve y el orden de todas     onCambiar(v): pasar a otra
+ *   modo: el de AnimatePresence ('wait' donde el contenedor no está posicionado)
+ */
+export const RESORTE_SECCION = { type: 'spring', stiffness: 380, damping: 38 }
+const UMBRAL_PX = 80, UMBRAL_VEL = 500
+
+/** ¿Algo entre `el` y `tope` ya usa el arrastre de lado? */
+export function usaArrastreLateral(el, tope) {
+  for (let n = el; n && n !== tope && n.nodeType === 1; n = n.parentElement) {
+    if (n.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"], canvas, .maplibregl-map, [data-sin-deslizar]')) return true
+    const s = getComputedStyle(n)
+    const ta = s.touchAction
+    // `pan-y` en una lista con scroll vertical es la del bloque `hoja-gestos` de index.css: no reserva nada.
+    const desplazaVertical = /(auto|scroll)/.test(s.overflowY)
+    if (ta === 'none' || (ta.includes('pan-y') && !ta.includes('pan-x') && !desplazaVertical)) return true
+    if (n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(s.overflowX)) return true
+  }
+  return false
+}
+
+export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLayout', className, children }) {
+  const controles = useDragControls()
+  // La dirección de la entrada: hacia donde quedó la sección nueva respecto a la anterior.
+  const previo = useRef(valor)
+  const dir = useRef(1)
+  if (previo.current !== valor) { dir.current = valores.indexOf(valor) >= valores.indexOf(previo.current) ? 1 : -1; previo.current = valor }
+  const k = valores.indexOf(valor)
+
+  const empezar = (e) => {
+    if (e.pointerType === 'mouse' || !e.isPrimary || usaArrastreLateral(e.target, e.currentTarget)) return
+    controles.start(e)
+  }
+  const soltar = (_, i) => {
+    const lado = Math.abs(i.offset.x) > UMBRAL_PX ? Math.sign(i.offset.x) : Math.abs(i.velocity.x) > UMBRAL_VEL ? Math.sign(i.velocity.x) : 0
+    // Que el arrastre y el impulso vayan al mismo lado (un dedo que regresa no cambia de sección).
+    if (!lado || Math.sign(i.velocity.x) === -lado) return
+    const sig = valores[k - lado]
+    if (sig !== undefined) onCambiar(sig)
+  }
+  return (
+    <AnimatePresence mode={modo} initial={false} custom={dir.current}>
+      <motion.div key={valor} data-secciones custom={dir.current} className={cn("[touch-action:pan-y_pinch-zoom]", className)}
+        variants={{ entra: (d) => ({ opacity: 0, x: d * 40 }), quieta: { opacity: 1, x: 0 }, sale: (d) => ({ opacity: 0, x: d * -40 }) }}
+        initial="entra" animate="quieta" exit="sale" transition={RESORTE_SECCION}
+        drag="x" dragListener={false} dragControls={controles} dragDirectionLock dragConstraints={{ left: 0, right: 0 }}
+        dragElastic={{ left: k < valores.length - 1 ? 0.18 : 0.05, right: k > 0 ? 0.18 : 0.05 }} dragTransition={{ bounceStiffness: 380, bounceDamping: 38 }}
+        onPointerDown={empezar} onDragEnd={soltar}>
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  )
+}

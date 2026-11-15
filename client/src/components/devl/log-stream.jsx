@@ -1,0 +1,543 @@
+"use client";;
+import { ArrowDownIcon, ChevronRightIcon, PauseIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+import { Hojita } from "@/simdes/Hojita";
+import { BarraVentana, Caret, Estado, Prompt, Spinner } from "./terminal";
+
+const LEVELS = [
+  { id: "debug", label: "Detalle", short: "DET", text: "text-muted-foreground", dot: "bg-muted-foreground/60" },
+  { id: "info", label: "Normal", short: "NOR", text: "text-info-foreground", dot: "bg-info" },
+  { id: "warn", label: "Aviso", short: "AVI", text: "text-warning-foreground", dot: "bg-warning" },
+  { id: "error", label: "Grave", short: "GRV", text: "text-destructive-foreground", dot: "bg-destructive" },
+];
+const levelInfo = Object.fromEntries(LEVELS.map((l) => [l.id, l]));
+// SIMDES: en vez de «NOR/AVI/GRV» (nadie sabía qué era NOR), lo normal no se rotula y lo
+// que importa lleva su palabra; en modo terminal, el glifo dice cómo terminó cada paso.
+const CHIP = { warn: "bg-warning/14 text-warning-foreground", error: "bg-destructive/12 text-destructive-foreground" };
+const GLIFO = {
+  debug: ["·", "text-muted-foreground"],
+  info: ["✓", "text-success-foreground"],
+  warn: ["!", "font-semibold text-warning-foreground"],
+  error: ["✗", "text-destructive-foreground"],
+};
+function Nivel({ level }) {
+  if (!CHIP[level]) return null;
+  return <span className={cn("me-1.5 inline-flex rounded-[calc(var(--radius)*0.35)] px-1 align-[1px] font-medium font-sans text-[10.5px] leading-4", CHIP[level])}>{levelInfo[level].label.toLowerCase()}</span>;
+}
+function Glifo({ level, girando }) {
+  if (girando) return <Spinner />;
+  const [g, c] = GLIFO[level];
+  return <span aria-label={levelInfo[level].label} className={c}>{g}</span>;
+}
+/**
+ * SIMDES: Pausar/Reanudar DE VERDAD (detiene al bot, no solo la vista). `control`:
+ * { estado, pidiendo, bloqueadaHasta, alternar(pausar) }. Mientras el servidor y el worker
+ * confirman, dice «Pausando…»/«Reanudando…» y no se puede volver a pulsar; si el servidor
+ * castiga por insistir, cuenta los segundos que faltan.
+ */
+function BotonPausa({ control, ahora }) {
+  const { estado, pidiendo, bloqueadaHasta, alternar } = control;
+  const pausada = estado === "pausada";
+  const transito = pidiendo || estado === "pausando" || estado === "reanudando";
+  const espera = bloqueadaHasta ? Math.ceil((bloqueadaHasta - ahora) / 1000) : 0;
+  const etiqueta = estado === "pausando" ? "Pausando…" : estado === "reanudando" ? "Reanudando…"
+    : pidiendo ? (pausada ? "Reanudando…" : "Pausando…") : espera > 0 ? `Espera ${espera} s` : pausada ? "Reanudar" : "Pausar";
+  return (
+    <button
+      data-pausa=""
+      aria-busy={transito}
+      aria-label={espera > 0 && !transito ? `${pausada ? "Reanudar" : "Pausar"}: espera ${espera} segundos` : etiqueta}
+      aria-pressed={pausada}
+      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-none transition-[background-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:text-muted-foreground [@media(hover:hover)]:enabled:hover:bg-accent"
+      disabled={transito || espera > 0}
+      onClick={() => alternar(!pausada)}
+      type="button"
+    >
+      <span className="grid size-3 place-items-center font-mono">
+        {transito ? <Spinner /> : pausada ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
+      </span>
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.span animate={{ opacity: 1, y: 0 }} className="min-w-[5.5rem] text-start tabular-nums" exit={{ opacity: 0, y: -5 }} initial={{ opacity: 0, y: 5 }} key={etiqueta} transition={{ duration: 0.15 }}>
+          {etiqueta}
+        </motion.span>
+      </AnimatePresence>
+    </button>
+  );
+}
+
+const hoyEs = (ts) => new Date(ts).toDateString() === new Date().toDateString();
+
+/** Escribe `texto` letra por letra al montar (como la terminal de devl); sin movimiento, de golpe. */
+function useTecleo(texto, reduce) {
+  const [n, setN] = useState(reduce ? texto.length : 0);
+  useEffect(() => {
+    if (reduce) { setN(texto.length); return; }
+    setN(0);
+    let i = 0;
+    const t = setInterval(() => { i += 1; setN(i); if (i >= texto.length) clearInterval(t); }, Math.max(12, Math.min(34, 700 / Math.max(1, texto.length))));
+    return () => clearInterval(t);
+  }, [texto, reduce]);
+  return n;
+}
+
+const template = (m) => m.replace(/\b[0-9a-f]{6,}\b/gi, "#").replace(/\d+(\.\d+)?/g, "#");
+
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+const clock = (ts) => {
+  const d = new Date(ts);
+  // SIMDES: lo de hoy con segundos; lo de otro día, con su fecha (la bitácora trae historia).
+  if (d.toDateString() === new Date().toDateString()) return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${d.toLocaleDateString("es-MX", { day: "2-digit", month: "short" }).replace(".", "")} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+function Mark({
+  text,
+  q
+}) {
+  if (!q) return <>{text}</>;
+  const out = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  let hit = lower.indexOf(q);
+  while (hit !== -1) {
+    out.push(text.slice(at, hit));
+    out.push(
+      <mark className="rounded-[calc(var(--radius)*0.3)] bg-warning/30 px-px text-inherit dark:bg-warning/35" key={hit}>
+        {text.slice(hit, hit + q.length)}
+      </mark>,
+    );
+    at = hit + q.length;
+    hit = lower.indexOf(q, at);
+  }
+  out.push(text.slice(at));
+  return <>{out}</>;
+}
+
+function Row({
+  line,
+  q,
+  nested,
+  fresh,
+  terminal,
+  servicio,
+  girando
+}) {
+  const reduce = useReducedMotion();
+  return (
+    <motion.div
+      animate={{ opacity: 1, y: 0 }}
+      className={cn(
+        "grid grid-cols-(--log-cols) items-baseline gap-x-2.5 px-3 py-[3px] sm:grid-cols-(--log-cols-sm)",
+        line.level === "error" && !nested && "bg-destructive/[0.06]",
+        line.level === "warn" && !nested && "bg-warning/[0.06]",
+        nested && "ps-6",
+      )}
+      initial={fresh && !reduce ? { opacity: 0, y: 4 } : false}
+      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+    >
+      {terminal && <Glifo girando={girando} level={line.level} />}
+      <span className="text-muted-foreground tabular-nums">{clock(line.ts)}</span>
+      {servicio && <span className="truncate text-muted-foreground max-sm:hidden">{line.service}</span>}
+      <span className={cn("min-w-0 break-words", line.level === "debug" && "text-muted-foreground", girando && "text-foreground")}>
+        <Nivel level={line.level} />
+        <Mark q={q} text={line.message} />
+      </span>
+    </motion.div>
+  );
+}
+
+export function LogStream({
+  vacio,
+  // SIMDES: lo de antes se trae solo al subir hasta arriba (`anteriores()` → renglones más viejos,
+  // o [] si ya no hay), sin mover lo que se está leyendo.
+  anteriores,
+  hayAnteriores = false,
+  initialLines = [],
+  subscribe,
+  limit = 500,
+  foldAfter = 3,
+  title = "Logs",
+  // SIMDES: la bitácora como la terminal de devl (ventana, orden tecleada, paso en curso
+  // girando y línea de estado con reloj): { titulo, comando, cwd, enCurso, estado
+  // ('corriendo'|'listo'|'fallo'), resumen, desde, hasta }.
+  terminal,
+  className
+}) {
+  const reduce = useReducedMotion();
+  const [lines, setLines] = useState(initialLines);
+  const [shownCount, setShownCount] = useState(initialLines.length);
+  const [paused, setPaused] = useState(false);
+  const [follow, setFollow] = useState(true);
+  const [levels, setLevels] = useState(new Set(["debug", "info", "warn", "error"]));
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(new Set());
+  const [rate, setRate] = useState(0);
+  const [ahora, setAhora] = useState(() => Date.now());
+  const listRef = useRef(null);
+  const [trayendo, setTrayendo] = useState(false);
+  const [quedan, setQuedan] = useState(hayAnteriores);
+  const ancla = useRef(null); // alto del scroll antes de meter los de antes (para no saltar)
+  const traerAnteriores = async () => {
+    if (!anteriores || trayendo || !quedan) return;
+    setTrayendo(true);
+    try {
+      const viejas = (await anteriores()).filter((l) => !seen.current.has(l.id));
+      viejas.forEach((l) => seen.current.add(l.id));
+      if (!viejas.length) { setQuedan(false); return; }
+      ancla.current = listRef.current ? listRef.current.scrollHeight - listRef.current.scrollTop : null;
+      setLines((ls) => [...viejas, ...ls]);
+      setShownCount((n) => n + viejas.length);
+    } catch { /* quien la usa avisa; se puede volver a intentar subiendo */ } finally { setTrayendo(false); }
+  };
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && ancla.current != null) { el.scrollTop = el.scrollHeight - ancla.current; ancla.current = null; }
+  });
+  const seen = useRef(new Set(initialLines.map((l) => l.id)));
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+
+  useEffect(() => {
+    if (!subscribe) return;
+    setLines(initialLines);
+    return subscribe((line) => {
+      setLines((ls) => {
+        const next = [...ls, line];
+        return next.length > limit ? next.slice(next.length - limit) : next;
+      });
+    });
+  }, [subscribe, limit]);
+
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      const ls = linesRef.current;
+      let n = 0;
+      for (let i = ls.length - 1; i >= 0 && now - ls[i].ts < 5000; i--) n++;
+      setRate(n / 5);
+      setAhora(now);
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!paused) setShownCount(lines.length);
+  }, [lines.length, paused]);
+  const visible = paused ? lines.slice(0, Math.min(shownCount, lines.length)) : lines;
+  const newWhilePaused = paused ? Math.max(0, lines.length - shownCount) : 0;
+
+  const q = query.trim().toLowerCase();
+  const counts = useMemo(() => {
+    const c = { debug: 0, info: 0, warn: 0, error: 0 };
+    for (const l of visible) c[l.level]++;
+    return c;
+  }, [visible]);
+
+  const filtered = useMemo(
+    () => visible.filter((l) => levels.has(l.level) && (!q || l.message.toLowerCase().includes(q) || l.service.includes(q))),
+    [visible, levels, q],
+  );
+
+  const items = useMemo(() => {
+    const out = [];
+    let i = 0;
+    while (i < filtered.length) {
+      const first = filtered[i];
+      const key = `${first.level}|${first.service}|${template(first.message)}`;
+      let j = i + 1;
+      while (j < filtered.length && `${filtered[j].level}|${filtered[j].service}|${template(filtered[j].message)}` === key) j++;
+      if (j - i >= foldAfter) out.push({ kind: "group", id: first.id, lines: filtered.slice(i, j) });
+      else for (let k = i; k < j; k++) out.push({ kind: "line", line: filtered[k] });
+      i = j;
+    }
+    return out;
+  }, [filtered, foldAfter]);
+
+  const freshIds = useMemo(() => {
+    const fresh = new Set();
+    for (const l of filtered) if (!seen.current.has(l.id)) fresh.add(l.id);
+    return fresh;
+  }, [filtered]);
+  useEffect(() => {
+    for (const id of freshIds) seen.current.add(id);
+  }, [freshIds]);
+
+  const [behind, setBehind] = useState(0);
+  const lastLen = useRef(filtered.length);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    const added = filtered.length - lastLen.current;
+    lastLen.current = filtered.length;
+    if (!el) return;
+    if (follow && !paused) {
+      el.scrollTop = el.scrollHeight;
+      setBehind(0);
+    } else if (added > 0 && !paused) setBehind((b) => b + added);
+  }, [filtered.length, follow, paused, items.length]);
+
+  const jump = () => {
+    setPaused(false);
+    setFollow(true);
+    setBehind(0);
+    requestAnimationFrame(() => {
+      const el = listRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+    });
+  };
+
+  const toggleLevel = (lvl) =>
+    setLevels((s) => {
+      const n = new Set(s);
+      if (n.has(lvl) && n.size > 1) n.delete(lvl);
+      else n.add(lvl);
+      return n;
+    });
+
+  const pending = paused ? newWhilePaused : behind;
+
+  // Columnas: el glifo (terminal), la hora (con fecha si hay de otro día) y el servicio solo si hay más de uno.
+  const servicio = useMemo(() => new Set(lines.map((l) => l.service)).size > 1, [lines]);
+  const largo = useMemo(() => lines.some((l) => !hoyEs(l.ts)), [lines]);
+  const cols = [terminal && "1.1ch", largo ? "88px" : "60px"].filter(Boolean);
+  const colsVars = {
+    "--log-cols": [...cols, "minmax(0,1fr)"].join(" "),
+    "--log-cols-sm": [...cols, servicio && "64px", "minmax(0,1fr)"].filter(Boolean).join(" "),
+  };
+  const ultimo = lines[lines.length - 1]?.id;
+  const girando = (id) => Boolean(terminal?.enCurso) && id === ultimo;
+  const tecleado = useTecleo(terminal?.comando ?? "", reduce);
+  const cwd = terminal?.cwd ?? "simdes";
+
+  // La rueda del mouse: si la lista no se desplaza (cabe entera, p. ej. con los «parecidos»
+  // plegados) o ya está arriba, subir la rueda trae lo de antes; y si lo traído no llena la caja,
+  // se trae otra tanda (hasta 4) para que haya por dónde desplazarse.
+  const rellenos = useRef(0);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !anteriores || !quedan || trayendo || rellenos.current >= 4) return;
+    if (el.scrollHeight <= el.clientHeight + 4) { rellenos.current += 1; traerAnteriores(); }
+  });
+  const pausar = (
+    <button
+      aria-label={paused ? "Reanudar" : "Pausar"}
+      aria-pressed={paused}
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 text-xs shadow-xs/5 outline-none transition-[background-color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] dark:bg-input/32 [@media(hover:hover)]:hover:bg-accent"
+      onClick={() => (paused ? jump() : setPaused(true))}
+      type="button"
+    >
+      {paused ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
+      <span className="w-11 text-start">{paused ? "Seguir" : "Pausar"}</span>
+    </button>
+  );
+
+  return (
+    <div className={cn("flex w-full min-w-0 max-w-[640px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", className)} style={colsVars}>
+      {terminal && <BarraVentana titulo={terminal.titulo} derecha={terminal.control ? <BotonPausa ahora={ahora} control={terminal.control} />
+        : <span className="[&>button]:h-7 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:shadow-none">{pausar}</span>} />}
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5 sm:flex-nowrap">
+        <div aria-label="Niveles" className="flex shrink-0 items-center gap-1" role="group">
+          {LEVELS.filter((l) => l.id !== "debug" || counts.debug > 0).map((l) => {
+            const on = levels.has(l.id);
+            return (
+              <button
+                aria-pressed={on}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none transition-[background-color,border-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                  on ? "border-border bg-background text-foreground shadow-xs/5 dark:bg-input/32" : "border-transparent text-muted-foreground/70 [@media(hover:hover)]:hover:text-foreground",
+                )}
+                key={l.id}
+                onClick={() => toggleLevel(l.id)}
+                type="button"
+              >
+                {terminal ? <span aria-hidden className={cn("font-mono transition-opacity", GLIFO[l.id][1], !on && "opacity-40")}>{GLIFO[l.id][0]}</span>
+                  : <span className={cn("size-1.5 rounded-full transition-opacity max-sm:hidden", l.dot, !on && "opacity-40")} />}
+                {l.label}
+                <span className="text-muted-foreground tabular-nums">{counts[l.id]}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:basis-full">
+          <label className="relative flex h-8 min-w-0 flex-1 items-center rounded-lg border border-input bg-background shadow-xs/5 ring-ring/24 transition-shadow has-focus-visible:border-ring has-focus-visible:ring-[3px] dark:bg-input/32">
+            <SearchIcon className="ms-2 size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              aria-label="Buscar en la bitácora"
+              className="h-full min-w-0 flex-1 bg-transparent px-1.5 text-xs outline-none placeholder:text-muted-foreground/72"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              placeholder="Buscar"
+              value={query}
+            />
+            {query && (
+              <button aria-label="Borrar búsqueda" className="me-1 grid size-6 place-items-center rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:text-foreground" onClick={() => setQuery("")} type="button">
+                <XIcon className="size-3" />
+              </button>
+            )}
+          </label>
+          {!terminal && pausar}
+        </div>
+      </div>
+
+      <div className="relative">
+        <div
+          aria-label={title}
+          aria-live="off"
+          className={cn("h-[var(--alto-log,320px)] overflow-y-auto overscroll-y-contain py-1 font-mono text-[11.5px] leading-[18px] outline-none [scrollbar-width:thin] focus-visible:shadow-[inset_0_0_0_2px_var(--color-ring)]", terminal && "bg-code")}
+          onWheel={(e) => { if (e.deltaY < 0 && e.currentTarget.scrollTop <= 0) traerAnteriores(); }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollTop < 60) traerAnteriores();
+            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
+            if (atBottom !== follow) setFollow(atBottom);
+            if (atBottom) setBehind(0);
+          }}
+          ref={listRef}
+          role="log"
+          tabIndex={0}
+        >
+          {/* SIMDES: la fila de arriba dice qué hay antes (y se puede tocar si la lista no se desplaza) */}
+          {anteriores && items.length > 0 && (
+            <div className="flex h-8 items-center justify-center gap-2 font-sans text-[11px] text-muted-foreground">
+              {trayendo ? <><span className="size-1.5 animate-pulse rounded-full bg-primary" />Trayendo lo de antes…</>
+                : quedan ? <button type="button" onClick={traerAnteriores} className="rounded-full px-2 py-0.5 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Sube para ver lo de antes</button>
+                  : <span>Aquí empieza la bitácora</span>}
+            </div>
+          )}
+          {terminal?.comando && (
+            <div className="whitespace-pre-wrap break-words px-3 pt-1 pb-1.5">
+              <Prompt cwd={cwd} />
+              <span className="text-foreground">{terminal.comando.slice(0, tecleado)}</span>
+              {tecleado < terminal.comando.length && <Caret idle={false} />}
+            </div>
+          )}
+          {items.length === 0 && !terminal && (
+            <div className="grid h-full place-items-center px-6 text-center font-sans">
+              <div>
+                {/* SIMDES: los textos del vacío vienen de quien la usa (`vacio`), con Hojita. */}
+                <Hojita tam={56} animo={q ? 'pensativo' : 'contento'} sombra={false} className="mx-auto mb-2" />
+                <p className="font-medium text-sm">{q ? (vacio?.buscando?.(query.trim())[0] ?? `Nada coincide con «${query.trim()}»`) : (vacio?.titulo ?? 'Todavía no hay nada aquí')}</p>
+                <p className="mx-auto mt-1 max-w-[36ch] text-muted-foreground text-xs">{q ? (vacio?.buscando?.(query.trim())[1] ?? 'Prueba con menos palabras o enciende más niveles.') : (vacio?.nota ?? 'Lo nuevo aparece aquí al momento.')}</p>
+              </div>
+            </div>
+          )}
+          {items.map((item) => {
+            if (item.kind === "line") return <Row fresh={freshIds.has(item.line.id)} girando={girando(item.line.id)} key={item.line.id} line={item.line} q={q} servicio={servicio} terminal={terminal} />;
+            const isOpen = open.has(item.id);
+            const last = item.lines[item.lines.length - 1];
+            const freshGroup = item.lines.some((l) => freshIds.has(l.id));
+            return (
+              <div className={cn(last.level === "error" ? "bg-destructive/[0.06]" : last.level === "warn" ? "bg-warning/[0.06]" : "")} key={item.id}>
+                <button
+                  aria-expanded={isOpen}
+                  className="grid w-full grid-cols-(--log-cols) items-baseline gap-x-2.5 px-3 py-[3px] text-start outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-ring)] sm:grid-cols-(--log-cols-sm) [@media(hover:hover)]:hover:bg-accent/40"
+                  onClick={() =>
+                    setOpen((s) => {
+                      const n = new Set(s);
+                      if (n.has(item.id)) n.delete(item.id);
+                      else n.add(item.id);
+                      return n;
+                    })
+                  }
+                  type="button"
+                >
+                  {terminal && <Glifo girando={girando(last.id)} level={last.level} />}
+                  <span className="text-muted-foreground tabular-nums">{clock(last.ts)}</span>
+                  {servicio && <span className="truncate text-muted-foreground max-sm:hidden">{last.service}</span>}
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="min-w-0 truncate">
+                      <Nivel level={last.level} />
+                      <Mark q={q} text={last.message} />
+                    </span>
+                    <motion.span
+                      animate={{ scale: 1 }}
+                      className={cn(
+                        "inline-flex shrink-0 items-center gap-0.5 self-center rounded-full px-1.5 font-sans font-medium text-[10.5px] tabular-nums leading-4",
+                        last.level === "error" ? "bg-destructive/12 text-destructive-foreground" : "bg-muted text-muted-foreground",
+                      )}
+                      initial={freshGroup && !reduce ? { scale: 1.15 } : false}
+                      key={item.lines.length}
+                      transition={{ type: "spring", stiffness: 600, damping: 20 }}
+                    >
+                      <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="grid place-items-center" transition={{ duration: 0.15 }}>
+                        <ChevronRightIcon className="size-2.5" />
+                      </motion.span>
+                      {item.lines.length} parecidos
+                    </motion.span>
+                  </span>
+                </button>
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      animate={{ height: "auto", opacity: 1 }}
+                      className="overflow-hidden border-destructive/20 border-s-2 ms-3"
+                      exit={{ height: 0, opacity: 0 }}
+                      initial={{ height: 0, opacity: 0 }}
+                      transition={reduce ? { duration: 0 } : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                    >
+                      {item.lines.map((l) => (
+                        <Row fresh={false} key={l.id} line={l} nested q={q} servicio={servicio} terminal={terminal} />
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+          {terminal && terminal.estado !== "corriendo" && (
+            <div className="px-3 pt-1.5"><Prompt cwd={cwd} ok={terminal.estado !== "fallo"} /><Caret idle /></div>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {pending > 0 && (
+            <motion.button
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              className="absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-3 font-medium text-primary-foreground text-xs shadow-lg/10 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.97]"
+              exit={{ opacity: 0, y: 6, scale: 0.96 }}
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.96 }}
+              onClick={jump}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              type="button"
+            >
+              <ArrowDownIcon className="size-3" />
+              <span className="tabular-nums">
+                {pending} {pending === 1 ? "nueva" : "nuevas"}
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {terminal ? (
+        // `vivo`: una bitácora que no termina (Auditoría): dice si sigue o mira atrás, y cuántos renglones.
+        <Estado
+          estado={terminal.vivo && paused ? "quieto" : terminal.estado}
+          haciendo={terminal.vivo ? (follow ? "En vivo, siguiendo" : "En vivo, mirando atrás") : lines[lines.length - 1]?.message}
+          resumen={terminal.vivo ? "En pausa, guardando lo nuevo" : terminal.resumen}
+          ms={terminal.desde ? (terminal.hasta ?? ahora) - terminal.desde : null}
+          extra={terminal.vivo
+            ? <span className="shrink-0 text-muted-foreground tabular-nums">{rate > 0 && `${rate.toFixed(1)}/s · `}{q ? `${filtered.length} de ${visible.length}` : `${lines.length.toLocaleString("es-MX")} renglones`}</span>
+            : paused && <span className="shrink-0 text-muted-foreground">en pausa</span>}
+        />
+      ) : (
+      <div className="flex h-9 items-center gap-2 border-t px-3 text-muted-foreground text-xs">
+        <span className="relative flex size-2 shrink-0">
+          {!paused && <span className="absolute inset-0 animate-ping rounded-full bg-success/50 motion-reduce:hidden" />}
+          <span className={cn("relative size-2 rounded-full", paused ? "bg-muted-foreground/50" : "bg-success")} />
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {paused ? "En pausa, guardando" : follow ? "En vivo, siguiendo" : "En vivo, mirando atrás"}
+          {rate > 0 && <span className="tabular-nums"> · {rate.toFixed(1)} por segundo</span>}
+        </span>
+        <span className="shrink-0 tabular-nums">
+          {q ? `${filtered.length} de ${visible.length}` : `${lines.length.toLocaleString("es-MX")} renglones`}
+        </span>
+      </div>
+      )}
+    </div>
+  );
+}

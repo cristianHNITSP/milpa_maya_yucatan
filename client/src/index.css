@@ -1,0 +1,874 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: var(--color-white);
+  --foreground: var(--color-neutral-800);
+  --destructive-foreground: var(--color-red-700);
+  --info: var(--color-blue-500);
+  --info-foreground: var(--color-blue-700);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-700);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-700);
+  --accent: --alpha(var(--color-black) / 4%);
+  --accent-foreground: var(--color-neutral-800);
+  --border: --alpha(var(--color-black) / 8%);
+  --card: var(--color-white);
+  --card-foreground: var(--color-neutral-800);
+  --destructive: var(--color-red-500);
+  --input: --alpha(var(--color-black) / 10%);
+  --muted: --alpha(var(--color-black) / 4%);
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
+  --popover: var(--color-white);
+  --popover-foreground: var(--color-neutral-800);
+  --primary: var(--color-neutral-800);
+  --primary-foreground: var(--color-neutral-50);
+  --ring: var(--color-neutral-400);
+  --secondary: --alpha(var(--color-black) / 4%);
+  --secondary-foreground: var(--color-neutral-800);
+  --chart-1: var(--color-orange-600);
+  --chart-2: var(--color-teal-600);
+  --chart-3: var(--color-cyan-900);
+  --chart-4: var(--color-amber-400);
+  --chart-5: var(--color-amber-500);
+  --code: var(--color-white);
+  --code-foreground: var(--foreground);
+  --code-highlight: --alpha(var(--color-black) / 4%);
+  --radius: 0.625rem;
+  --sidebar: var(--color-neutral-50);
+  --sidebar-accent: --alpha(var(--color-black) / 4%);
+  --sidebar-accent-foreground: var(--color-neutral-800);
+  --sidebar-border: --alpha(var(--color-black) / 6%);
+  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-800) 64%, var(--sidebar));
+  --sidebar-primary: var(--color-neutral-800);
+  --sidebar-primary-foreground: var(--color-neutral-50);
+  --sidebar-ring: var(--color-neutral-400);
+  --brand: oklch(0.9 0.19 124);
+  --brand-foreground: oklch(0.27 0.06 130);
+  --brand-ink: oklch(0.52 0.15 135);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-ink: var(--brand-ink);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --animate-skeleton: skeleton 2s -1s infinite linear;
+  --animate-caret-blink: 1s ease-out infinite caret-blink;
+  --animate-toast-success-odd: toast-success-odd 0.32s cubic-bezier(0.5, 1, 0.89, 1);
+  --animate-toast-success-even: toast-success-even 0.32s cubic-bezier(0.5, 1, 0.89, 1);
+  --animate-toast-error-odd: toast-error-odd 0.28s cubic-bezier(0.5, 1, 0.89, 1);
+  --animate-toast-error-even: toast-error-even 0.28s cubic-bezier(0.5, 1, 0.89, 1);
+  --font-heading: var(--font-heading);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar: var(--sidebar);
+  --color-code-highlight: var(--code-highlight);
+  --code-foreground: var(--code-foreground);
+  --color-code: var(--code);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-ring: var(--ring);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-input: var(--input);
+  --color-destructive: var(--destructive);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning: var(--warning);
+  --color-success-foreground: var(--success-foreground);
+  --color-success: var(--success);
+  --color-info-foreground: var(--info-foreground);
+  --color-info: var(--info);
+  --color-destructive-foreground: var(--destructive-foreground);
+  /* Bare `rounded` and `rounded-xs` follow the theme radius too: 4px at the default, square when --radius is 0. */
+  --radius: calc(var(--radius) * 0.4);
+  --radius-xs: calc(var(--radius) * 0.4);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  @keyframes skeleton {
+  to {
+    background-position: -200% 0;
+    }
+  }
+  @keyframes caret-blink {
+  0%, 70%, to {
+    opacity: 1;
+    }
+  20%, 50% {
+    opacity: 0;
+    }
+  }
+  @keyframes toast-success-odd {
+  0% {
+    scale: 1;
+    }
+  30% {
+    scale: 1.025;
+    }
+  60% {
+    scale: 0.99;
+    }
+  100% {
+    scale: 1;
+    }
+  }
+  @keyframes toast-error-odd {
+  0% {
+    translate: 0 0;
+    }
+  25% {
+    translate: -3px 0;
+    }
+  50% {
+    translate: 3px 0;
+    }
+  75% {
+    translate: -3px 0;
+    }
+  100% {
+    translate: 0 0;
+    }
+  }
+  @keyframes toast-success-even {
+  0% {
+    scale: 1;
+    }
+  30% {
+    scale: 1.025;
+    }
+  60% {
+    scale: 0.99;
+    }
+  100% {
+    scale: 1;
+    }
+  }
+  @keyframes toast-error-even {
+  0% {
+    translate: 0 0;
+    }
+  25% {
+    translate: -3px 0;
+    }
+  50% {
+    translate: 3px 0;
+    }
+  75% {
+    translate: -3px 0;
+    }
+  100% {
+    translate: 0 0;
+    }
+  }
+  --color-chart-line-primary: var(--chart-line-primary);
+  --color-chart-line-secondary: var(--chart-line-secondary);
+  --color-chart-brush-border: var(--chart-brush-border);
+  --color-chart-tooltip-background: var(--chart-tooltip-background);
+  --color-chart-tooltip-foreground: var(--chart-tooltip-foreground);
+  --color-chart-tooltip-muted: var(--chart-tooltip-muted);
+  --color-chart-scale-02: var(--chart-scale-02);
+  --color-chart-scale-03: var(--chart-scale-03);
+  --color-chart-scale-04: var(--chart-scale-04);
+  --color-chart-scale-05: var(--chart-scale-05);
+  --color-chart-segment-line: var(--chart-segment-line);
+  --color-chart-segment-background: var(--chart-segment-background);
+  --color-chart-marker-badge-foreground: var(--chart-marker-badge-foreground);
+  --color-chart-marker-badge-background: var(--chart-marker-badge-background);
+  --color-chart-indicator-secondary-color: var(--chart-indicator-secondary-color);
+  --color-chart-indicator-color: var(--chart-indicator-color);
+  --color-chart-scale-pattern-color: var(--chart-scale-pattern-color);
+  --color-chart-scale-01: var(--chart-scale-01);
+  --color-chart-scale-mix: var(--chart-scale-mix);
+  --color-chart-label: var(--chart-label);
+  --color-chart-marker-foreground: var(--chart-marker-foreground);
+  --color-chart-marker-border: var(--chart-marker-border);
+  --color-chart-marker-background: var(--chart-marker-background);
+  --color-chart-grid: var(--chart-grid);
+  --color-chart-crosshair: var(--chart-crosshair);
+  --color-chart-foreground-muted: var(--chart-foreground-muted);
+  --color-chart-foreground: var(--chart-foreground);
+  --color-chart-background: var(--chart-background);
+  --color-chart-negative: var(--chart-negative);
+  --color-chart-positive: var(--chart-positive)
+}
+
+.dark {
+  --destructive-foreground: var(--color-red-400);
+  --info: var(--color-blue-500);
+  --info-foreground: var(--color-blue-400);
+  --success: var(--color-emerald-500);
+  --success-foreground: var(--color-emerald-400);
+  --warning: var(--color-amber-500);
+  --warning-foreground: var(--color-amber-400);
+  --accent: --alpha(var(--color-white) / 4%);
+  --accent-foreground: var(--color-neutral-100);
+  --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
+  --border: --alpha(var(--color-white) / 6%);
+  --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --card-foreground: var(--color-neutral-100);
+  --destructive: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
+  --foreground: var(--color-neutral-100);
+  --input: --alpha(var(--color-white) / 8%);
+  --muted: --alpha(var(--color-white) / 4%);
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 80%, var(--color-white));
+  --popover: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --popover-foreground: var(--color-neutral-100);
+  --primary: var(--color-neutral-100);
+  --primary-foreground: var(--color-neutral-800);
+  --ring: var(--color-neutral-500);
+  --secondary: --alpha(var(--color-white) / 4%);
+  --secondary-foreground: var(--color-neutral-100);
+  --chart-1: var(--color-blue-700);
+  --chart-2: var(--color-emerald-500);
+  --chart-3: var(--color-amber-500);
+  --chart-4: var(--color-purple-500);
+  --chart-5: var(--color-rose-500);
+  --code: color-mix(in srgb, var(--background) 98%, var(--color-white));
+  --code-foreground: var(--foreground);
+  --code-highlight: --alpha(var(--color-white) / 4%);
+  --sidebar: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+  --sidebar-accent: --alpha(var(--color-white) / 4%);
+  --sidebar-accent-foreground: var(--color-neutral-100);
+  --sidebar-border: --alpha(var(--color-white) / 5%);
+  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-100) 64%, var(--sidebar));
+  --sidebar-primary: var(--color-neutral-100);
+  --sidebar-primary-foreground: var(--color-neutral-800);
+  --sidebar-ring: var(--color-neutral-400);
+  --brand-ink: oklch(0.9 0.19 124);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  code, kbd, samp, pre {
+    font-family: var(--font-mono);
+  }
+  html {
+    @apply font-sans;
+  }
+}
+@utility dot-grid {
+  background-image: radial-gradient(--alpha(var(--color-foreground) / 12%) 1px, transparent 1px);
+  background-size: 14px 14px;
+  background-position: center;
+}
+
+/* bklit chart theme (https://ui.bklit.com, MIT) */
+:root {
+  --chart-positive: oklch(0.696 0.17 162.48);
+  --chart-negative: oklch(0.637 0.237 25.331);
+  --chart-background: oklch(1 0 0);
+  --chart-foreground: oklch(0.145 0.004 285);
+  --chart-foreground-muted: oklch(0.55 0.014 260);
+  --chart-line-primary: var(--chart-1);
+  --chart-line-secondary: var(--chart-2);
+  --chart-crosshair: oklch(0.4 0.1828 274.34);
+  --chart-grid: oklch(0.9 0 0);
+  --chart-brush-border: var(--chart-grid);
+  --chart-tooltip-background: var(--popover);
+  --chart-tooltip-foreground: var(--popover-foreground);
+  --chart-tooltip-muted: var(--muted-foreground);
+  --chart-marker-background: oklch(0.97 0.005 260);
+  --chart-marker-border: oklch(0.85 0.01 260);
+  --chart-marker-foreground: oklch(0.3 0.01 260);
+  --chart-label: oklch(0.45 0.01 260);
+  --chart-scale-mix: oklch(1 0 0);
+  --chart-scale-01: oklch(0.922 0 0);
+  --chart-scale-02: color-mix(in oklab, var(--chart-1) 35%, var(--chart-scale-mix));
+  --chart-scale-03: color-mix(in oklab, var(--chart-1) 55%, var(--chart-scale-mix));
+  --chart-scale-04: color-mix(in oklab, var(--chart-1) 78%, var(--chart-scale-mix));
+  --chart-scale-05: var(--chart-1);
+  --chart-scale-pattern-color: oklch(1 0 0);
+  --chart-indicator-color: oklch(0.21 0.006 285);
+  --chart-indicator-secondary-color: oklch(0.913 0 0);
+  --chart-marker-badge-background: oklch(0 0 0);
+  --chart-marker-badge-foreground: oklch(0.84 0 0);
+  --chart-segment-background: oklch(0.756 0 0 / 0.06);
+  --chart-segment-line: oklch(0.5 0 0 / 0.25);
+  --legend: oklch(1 0 0);
+  --legend-foreground: oklch(0.141 0.005 285.823);
+  --legend-muted: oklch(0.967 0.001 286.375);
+  --legend-muted-foreground: oklch(0.552 0.016 285.938);
+  --legend-track: oklch(0.92 0.004 286.32);
+}
+
+.dark {
+  --chart-positive: oklch(0.765 0.177 163.223);
+  --chart-negative: oklch(0.704 0.191 22.216);
+  --chart-background: oklch(0.145 0 0);
+  --chart-foreground: oklch(0.45 0 0);
+  --chart-foreground-muted: oklch(0.65 0.01 260);
+  --chart-crosshair: oklch(0.45 0 0);
+  --chart-grid: oklch(0.3 0 0);
+  --chart-brush-border: var(--chart-grid);
+  --chart-marker-background: oklch(0.25 0.01 260);
+  --chart-marker-border: oklch(0.4 0.01 260);
+  --chart-marker-foreground: oklch(0.9 0 0);
+  --chart-label: oklch(0.75 0.01 260);
+  --chart-scale-mix: oklch(0.25 0 0);
+  --chart-scale-01: oklch(0.3 0 0);
+  --chart-scale-02: color-mix(in oklab, var(--chart-1) 35%, var(--chart-scale-mix));
+  --chart-scale-03: color-mix(in oklab, var(--chart-1) 55%, var(--chart-scale-mix));
+  --chart-scale-04: color-mix(in oklab, var(--chart-1) 78%, var(--chart-scale-mix));
+  --chart-scale-05: var(--chart-1);
+  --chart-scale-pattern-color: oklch(0.145 0 0);
+  --chart-indicator-color: oklch(1 0 0);
+  --chart-indicator-secondary-color: oklch(0.145 0 0);
+  --chart-marker-badge-background: oklch(1 0 0);
+  --chart-marker-badge-foreground: oklch(0.15 0 0);
+  --chart-segment-background: oklch(0.41 0.0127 248.14 / 0.25);
+  --chart-segment-line: oklch(1 0 0 / 0.25);
+  --legend: oklch(0.21 0.006 285.885);
+  --legend-foreground: oklch(0.985 0 0);
+  --legend-muted: oklch(0.274 0.006 286.033);
+  --legend-muted-foreground: oklch(0.705 0.015 286.067);
+  --legend-track: oklch(0.274 0.006 286.033);
+}
+
+@layer utilities {
+  .text-chart-label {
+    color: var(--chart-label);
+  }
+  .text-chart-tooltip-foreground {
+    color: var(--chart-tooltip-foreground);
+  }
+  .text-chart-tooltip-muted {
+    color: var(--chart-tooltip-muted);
+  }
+  .bg-chart-tooltip-background {
+    background-color: var(--chart-tooltip-background);
+  }
+}
+
+.stage-surface {
+  background: radial-gradient(70% 60% at 50% 0%, var(--color-white) 0%, transparent 75%) var(--color-neutral-100);
+}
+.dark .stage-surface {
+  background: radial-gradient(70% 60% at 50% 0%, color-mix(in srgb, var(--color-white) 7%, transparent) 0%, transparent 75%) var(--card);
+}
+
+/* ═══════════ SIMDES: paleta Selva sobre los tokens de devl/coss ═══════════
+   Verde bosque con oliva y oro (theme/variables.css de la app, data-theme="selva").
+   Los nombres son los de devl, así cualquier pieza instalada toma la paleta. */
+:root {
+  --font-sans: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --background: #F7F8F2;
+  --foreground: #17201A;
+  --card: #FFFFFF; --card-foreground: #17201A;
+  --popover: #FFFFFF; --popover-foreground: #17201A;
+  --primary: #4C7A26; --primary-foreground: #FFFFFF;
+  --secondary: #EDEFE6; --secondary-foreground: #2C352E;
+  --muted: #EEF0E7; --muted-foreground: #5B665E;
+  --accent: #E8ECDF; --accent-foreground: #17201A;
+  --border: #DDE1D3; --input: #CDD2C2; --ring: #4C7A26;
+  --destructive: #B0473A; --destructive-foreground: #933B30;
+  --success: #2A7647; --success-foreground: #22623A;
+  --warning: #8F6A08; --warning-foreground: #75570A;
+  --info: #1F6E93; --info-foreground: #1A5C7B;
+  --sidebar: #EEF0E6; --sidebar-border: #DDE1D3;
+  --brand: #4C7A26; --brand-foreground: #FFFFFF; --brand-ink: #4C7A26;
+  --oliva: #736E1F; --oro: #C9A227; --agua: #1F6E93; --tierra: #9C6B3C;
+  --chart-1: #4C7A26; --chart-2: #1F6E93; --chart-3: #C9A227; --chart-4: #736E1F; --chart-5: #B0473A;
+  --chart-grid: #E3E7DA; --chart-scale-mix: #FFFFFF; --chart-scale-01: #EEF0E7;
+  --chart-crosshair: #4C7A26;
+}
+.dark {
+  --background: #111712;
+  --foreground: #E6ECE3;
+  --card: #18201A; --card-foreground: #E6ECE3;
+  --popover: #1C251E; --popover-foreground: #E6ECE3;
+  --primary: #8DB04E; --primary-foreground: #10170F;
+  --secondary: #1F2A21; --secondary-foreground: #D3DBD0;
+  --muted: #1D261F; --muted-foreground: #A2AEA4;
+  --accent: #222C24; --accent-foreground: #E6ECE3;
+  --border: #29342B; --input: #36433A; --ring: #8DB04E;
+  --destructive: #D16A5E; --destructive-foreground: #E58F84;
+  --success: #5DB37E; --success-foreground: #7CC897;
+  --warning: #E2BE4E; --warning-foreground: #E2C46A;
+  --info: #4C9CC4; --info-foreground: #7FB9D6;
+  --sidebar: #0D120E; --sidebar-border: #232D25;
+  --brand: #8DB04E; --brand-foreground: #10170F; --brand-ink: #A7C878;
+  --oliva: #A9A54B; --oro: #E2BE4E; --agua: #4C9CC4; --tierra: #C49163;
+  --chart-1: #8DB04E; --chart-2: #4C9CC4; --chart-3: #E2BE4E; --chart-4: #A9A54B; --chart-5: #D16A5E;
+  --chart-grid: #263028; --chart-scale-mix: #18201A; --chart-scale-01: #1F2A21;
+  --chart-crosshair: #8DB04E;
+}
+html, body, #root { height: 100%; }
+body { overflow: hidden; -webkit-font-smoothing: antialiased; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+/* Los surcos de la milpa (identidad de SIMDES): una trama horizontal casi invisible */
+.surcos { background-image: repeating-linear-gradient(to bottom, transparent 0 7px, color-mix(in srgb, var(--primary) 4%, transparent) 7px 8px); }
+
+/* ── Cambio de tema: líquido ─────────────────────────────────────────────
+   La forma (una gota que se derrama desde donde tocaste) la anima tema.js;
+   aquí solo se quitan las animaciones por defecto y se pone la nueva encima. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 2; }
+/* La vista nueva EMPIEZA oculta: si no, se veía completa un cuadro antes de
+   que tema.js arrancara la gota (claro → oscuro → claro, reportado). */
+html:is(.anochece, .amanece)::view-transition-new(root) { clip-path: circle(0px at var(--tema-x, 100%) var(--tema-y, 0%)); }
+.sin-transicion * { transition: none !important; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-new(root) { animation: none !important; } }
+
+/* Ionic: sus hojas toman la paleta de devl */
+ion-modal, ion-popover { --background: var(--popover); --color: var(--popover-foreground); --border-radius: 22px; }
+ion-modal::part(handle) { background: var(--input); }
+
+/* Ionic toma la letra de devl */
+:root { --ion-font-family: var(--font-sans); --ion-background-color: var(--background); --ion-text-color: var(--foreground); }
+
+ion-popover.simdes-avisos { --width: 500px; --max-width: calc(100vw - 24px); --max-height: min(720px, calc(100vh - 96px)); }
+ion-popover.simdes-avisos::part(content) { overflow: hidden; }
+
+/* Accesibilidad (Preferencias): se aplica al momento sobre <html>. */
+html.alto-contraste { --muted-foreground: var(--foreground); --border: color-mix(in srgb, var(--foreground) 45%, transparent); --input: color-mix(in srgb, var(--foreground) 55%, transparent); }
+html.negrita body { font-weight: 500; }
+html.negrita :is(b, strong, h1, h2, h3, .font-medium) { font-weight: 650; }
+html.sin-movimiento *, html.sin-movimiento *::before, html.sin-movimiento *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+
+/* Las opciones líquidas (liquid-segments) nunca se salen de su caja: si con letra
+   grande no caben, se deslizan de lado (la gota va dentro y se mueve con ellas). */
+[role='radiogroup'].isolate { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+[role='radiogroup'].isolate::-webkit-scrollbar { display: none; }
+
+/* El hilo de líquido de los avisos (components/devl/toast-deck.jsx): se vacía de derecha a izquierda. */
+@keyframes aviso-drena { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ═══════════ Las otras dos paletas (Preferencias → Paleta) ═══════════
+   Selva es la base de arriba. Estas la sustituyen con los colores de la app
+   anterior (theme/variables.css del frontend), sobre los mismos nombres de
+   devl, así que todas las piezas las toman solas. `data-paleta` lo pone
+   lib/preferencias.js en <html>. Deep es oscura siempre. */
+html[data-paleta="default"] {
+  --background: #F7F8F2; --foreground: #121A1C;
+  --card: #FDFEF9; --card-foreground: #121A1C; --popover: #FDFEF9; --popover-foreground: #121A1C;
+  --primary: #235C74; --primary-foreground: #FFFFFF;
+  --secondary: #EEEFE9; --secondary-foreground: #2D3536;
+  --muted: #EEEFE9; --muted-foreground: #646A69;
+  --accent: #E6E8E1; --accent-foreground: #121A1C;
+  --border: #D2D4D0; --input: #C6C9C3; --ring: #235C74;
+  --destructive: #B04A3E; --destructive-foreground: #963D33;
+  --success: #57823B; --success-foreground: #466A2F;
+  --warning: #907224; --warning-foreground: #765D1D;
+  --info: #4A7C8C; --info-foreground: #3C6774;
+  --sidebar: #EEEFE9; --sidebar-border: #D2D4D0;
+  --brand: #235C74; --brand-foreground: #FFFFFF; --brand-ink: #235C74;
+  --oliva: #6A7124; --oro: #C9A227; --agua: #4A7C8C; --tierra: #9C6B3C;
+  --chart-1: #235C74; --chart-2: #57823B; --chart-3: #C9A227; --chart-4: #6A7124; --chart-5: #B04A3E;
+  --chart-grid: #E2E4DD; --chart-scale-mix: #FFFFFF; --chart-scale-01: #EEEFE9; --chart-crosshair: #235C74;
+}
+html[data-paleta="default"].dark {
+  --background: #131C1E; --foreground: #E6E9E3;
+  --card: #20282A; --card-foreground: #E6E9E3; --popover: #2A3334; --popover-foreground: #E6E9E3;
+  --primary: #4E93AC; --primary-foreground: #121A1C;
+  --secondary: #1B2426; --secondary-foreground: #D3D8D2;
+  --muted: #1B2426; --muted-foreground: #A7ACA8;
+  --accent: #263032; --accent-foreground: #E6E9E3;
+  --border: #3D4545; --input: #4A5353; --ring: #4E93AC;
+  --destructive: #CE6A5C; --destructive-foreground: #E08D81;
+  --success: #7FAE55; --success-foreground: #98C371;
+  --warning: #D8B24A; --warning-foreground: #E2C46A;
+  --info: #6FA6B7; --info-foreground: #8EBBC9;
+  --sidebar: #0C1214; --sidebar-border: #2A3334;
+  --brand: #4E93AC; --brand-foreground: #121A1C; --brand-ink: #7DB3C7;
+  --oliva: #9BA24E; --oro: #E2BE4E; --agua: #6FA6B7; --tierra: #C49163;
+  --chart-1: #4E93AC; --chart-2: #7FAE55; --chart-3: #E2BE4E; --chart-4: #9BA24E; --chart-5: #CE6A5C;
+  --chart-grid: #2A3334; --chart-scale-mix: #20282A; --chart-scale-01: #1B2426; --chart-crosshair: #4E93AC;
+}
+html[data-paleta="deep"] {
+  --background: #0A1112; --foreground: #FFFFFF;
+  --card: #18211F; --card-foreground: #FFFFFF; --popover: #212B29; --popover-foreground: #FFFFFF;
+  --primary: #1685BA; --primary-foreground: #FFFFFF;
+  --secondary: #121A19; --secondary-foreground: #E2E6E5;
+  --muted: #121A19; --muted-foreground: #CCCCCC;
+  --accent: #1E2826; --accent-foreground: #FFFFFF;
+  --border: #3B4141; --input: #4A5151; --ring: #1685BA;
+  --destructive: #CE6A5C; --destructive-foreground: #E08D81;
+  --success: #7FAE55; --success-foreground: #98C371;
+  --warning: #D8B24A; --warning-foreground: #E2C46A;
+  --info: #2E86AB; --info-foreground: #6DB2CF;
+  --sidebar: #05090A; --sidebar-border: #1E2826;
+  --brand: #1685BA; --brand-foreground: #FFFFFF; --brand-ink: #5CB3DD;
+  --oliva: #97A23E; --oro: #D8B24A; --agua: #2E86AB; --tierra: #C49163;
+  --chart-1: #1685BA; --chart-2: #7FAE55; --chart-3: #D8B24A; --chart-4: #97A23E; --chart-5: #CE6A5C;
+  --chart-grid: #1E2826; --chart-scale-mix: #18211F; --chart-scale-01: #121A19; --chart-crosshair: #1685BA;
+}
+
+/* ── Las piezas de devl y coss traen colores fijos de Tailwind (violeta, rosa,
+   cielo…). En SIMDES son la paleta, como en el panel de Frida (§15 de su sistema
+   de diseño): así todas hablan el mismo color y siguen al tema y a las paletas
+   de Preferencias. Los claros se mezclan con la tarjeta (en oscuro quedan oscuros).
+   red y blue NO se tocan: los tokens base de coss los usan. ── */
+:root {
+  --color-violet-50: color-mix(in oklab, var(--primary) 12%, var(--card)); --color-violet-100: color-mix(in oklab, var(--primary) 20%, var(--card)); --color-violet-200: color-mix(in oklab, var(--primary) 35%, var(--card)); --color-violet-300: color-mix(in oklab, var(--primary) 55%, var(--card)); --color-violet-400: color-mix(in oklab, var(--primary) 80%, var(--card)); --color-violet-500: var(--primary); --color-violet-600: var(--primary); --color-violet-700: color-mix(in oklab, var(--primary) 80%, black); --color-violet-800: color-mix(in oklab, var(--primary) 65%, black); --color-violet-900: color-mix(in oklab, var(--primary) 50%, black); --color-violet-950: color-mix(in oklab, var(--primary) 38%, black);
+  --color-indigo-50: color-mix(in oklab, var(--primary) 12%, var(--card)); --color-indigo-100: color-mix(in oklab, var(--primary) 20%, var(--card)); --color-indigo-200: color-mix(in oklab, var(--primary) 35%, var(--card)); --color-indigo-300: color-mix(in oklab, var(--primary) 55%, var(--card)); --color-indigo-400: color-mix(in oklab, var(--primary) 80%, var(--card)); --color-indigo-500: var(--primary); --color-indigo-600: var(--primary); --color-indigo-700: color-mix(in oklab, var(--primary) 80%, black); --color-indigo-800: color-mix(in oklab, var(--primary) 65%, black); --color-indigo-900: color-mix(in oklab, var(--primary) 50%, black); --color-indigo-950: color-mix(in oklab, var(--primary) 38%, black);
+  --color-purple-50: color-mix(in oklab, var(--primary) 12%, var(--card)); --color-purple-100: color-mix(in oklab, var(--primary) 20%, var(--card)); --color-purple-200: color-mix(in oklab, var(--primary) 35%, var(--card)); --color-purple-300: color-mix(in oklab, var(--primary) 55%, var(--card)); --color-purple-400: color-mix(in oklab, var(--primary) 80%, var(--card)); --color-purple-500: var(--primary); --color-purple-600: var(--primary); --color-purple-700: color-mix(in oklab, var(--primary) 80%, black); --color-purple-800: color-mix(in oklab, var(--primary) 65%, black); --color-purple-900: color-mix(in oklab, var(--primary) 50%, black); --color-purple-950: color-mix(in oklab, var(--primary) 38%, black);
+  --color-emerald-50: color-mix(in oklab, var(--success) 12%, var(--card)); --color-emerald-100: color-mix(in oklab, var(--success) 20%, var(--card)); --color-emerald-200: color-mix(in oklab, var(--success) 35%, var(--card)); --color-emerald-300: color-mix(in oklab, var(--success) 55%, var(--card)); --color-emerald-400: color-mix(in oklab, var(--success) 80%, var(--card)); --color-emerald-500: var(--success); --color-emerald-600: var(--success); --color-emerald-700: color-mix(in oklab, var(--success) 80%, black); --color-emerald-800: color-mix(in oklab, var(--success) 65%, black); --color-emerald-900: color-mix(in oklab, var(--success) 50%, black); --color-emerald-950: color-mix(in oklab, var(--success) 38%, black);
+  --color-lime-50: color-mix(in oklab, var(--oliva) 12%, var(--card)); --color-lime-100: color-mix(in oklab, var(--oliva) 20%, var(--card)); --color-lime-200: color-mix(in oklab, var(--oliva) 35%, var(--card)); --color-lime-300: color-mix(in oklab, var(--oliva) 55%, var(--card)); --color-lime-400: color-mix(in oklab, var(--oliva) 80%, var(--card)); --color-lime-500: var(--oliva); --color-lime-600: var(--oliva); --color-lime-700: color-mix(in oklab, var(--oliva) 80%, black); --color-lime-800: color-mix(in oklab, var(--oliva) 65%, black); --color-lime-900: color-mix(in oklab, var(--oliva) 50%, black); --color-lime-950: color-mix(in oklab, var(--oliva) 38%, black);
+  --color-teal-50: color-mix(in oklab, var(--agua) 12%, var(--card)); --color-teal-100: color-mix(in oklab, var(--agua) 20%, var(--card)); --color-teal-200: color-mix(in oklab, var(--agua) 35%, var(--card)); --color-teal-300: color-mix(in oklab, var(--agua) 55%, var(--card)); --color-teal-400: color-mix(in oklab, var(--agua) 80%, var(--card)); --color-teal-500: var(--agua); --color-teal-600: var(--agua); --color-teal-700: color-mix(in oklab, var(--agua) 80%, black); --color-teal-800: color-mix(in oklab, var(--agua) 65%, black); --color-teal-900: color-mix(in oklab, var(--agua) 50%, black); --color-teal-950: color-mix(in oklab, var(--agua) 38%, black);
+  --color-sky-50: color-mix(in oklab, var(--agua) 12%, var(--card)); --color-sky-100: color-mix(in oklab, var(--agua) 20%, var(--card)); --color-sky-200: color-mix(in oklab, var(--agua) 35%, var(--card)); --color-sky-300: color-mix(in oklab, var(--agua) 55%, var(--card)); --color-sky-400: color-mix(in oklab, var(--agua) 80%, var(--card)); --color-sky-500: var(--agua); --color-sky-600: var(--agua); --color-sky-700: color-mix(in oklab, var(--agua) 80%, black); --color-sky-800: color-mix(in oklab, var(--agua) 65%, black); --color-sky-900: color-mix(in oklab, var(--agua) 50%, black); --color-sky-950: color-mix(in oklab, var(--agua) 38%, black);
+  --color-cyan-50: color-mix(in oklab, var(--agua) 12%, var(--card)); --color-cyan-100: color-mix(in oklab, var(--agua) 20%, var(--card)); --color-cyan-200: color-mix(in oklab, var(--agua) 35%, var(--card)); --color-cyan-300: color-mix(in oklab, var(--agua) 55%, var(--card)); --color-cyan-400: color-mix(in oklab, var(--agua) 80%, var(--card)); --color-cyan-500: var(--agua); --color-cyan-600: var(--agua); --color-cyan-700: color-mix(in oklab, var(--agua) 80%, black); --color-cyan-800: color-mix(in oklab, var(--agua) 65%, black); --color-cyan-900: color-mix(in oklab, var(--agua) 50%, black); --color-cyan-950: color-mix(in oklab, var(--agua) 38%, black);
+  --color-amber-50: color-mix(in oklab, var(--oro) 12%, var(--card)); --color-amber-100: color-mix(in oklab, var(--oro) 20%, var(--card)); --color-amber-200: color-mix(in oklab, var(--oro) 35%, var(--card)); --color-amber-300: color-mix(in oklab, var(--oro) 55%, var(--card)); --color-amber-400: color-mix(in oklab, var(--oro) 80%, var(--card)); --color-amber-500: var(--oro); --color-amber-600: var(--oro); --color-amber-700: color-mix(in oklab, var(--oro) 80%, black); --color-amber-800: color-mix(in oklab, var(--oro) 65%, black); --color-amber-900: color-mix(in oklab, var(--oro) 50%, black); --color-amber-950: color-mix(in oklab, var(--oro) 38%, black);
+  --color-yellow-50: color-mix(in oklab, var(--oro) 12%, var(--card)); --color-yellow-100: color-mix(in oklab, var(--oro) 20%, var(--card)); --color-yellow-200: color-mix(in oklab, var(--oro) 35%, var(--card)); --color-yellow-300: color-mix(in oklab, var(--oro) 55%, var(--card)); --color-yellow-400: color-mix(in oklab, var(--oro) 80%, var(--card)); --color-yellow-500: var(--oro); --color-yellow-600: var(--oro); --color-yellow-700: color-mix(in oklab, var(--oro) 80%, black); --color-yellow-800: color-mix(in oklab, var(--oro) 65%, black); --color-yellow-900: color-mix(in oklab, var(--oro) 50%, black); --color-yellow-950: color-mix(in oklab, var(--oro) 38%, black);
+  --color-orange-50: color-mix(in oklab, var(--tierra) 12%, var(--card)); --color-orange-100: color-mix(in oklab, var(--tierra) 20%, var(--card)); --color-orange-200: color-mix(in oklab, var(--tierra) 35%, var(--card)); --color-orange-300: color-mix(in oklab, var(--tierra) 55%, var(--card)); --color-orange-400: color-mix(in oklab, var(--tierra) 80%, var(--card)); --color-orange-500: var(--tierra); --color-orange-600: var(--tierra); --color-orange-700: color-mix(in oklab, var(--tierra) 80%, black); --color-orange-800: color-mix(in oklab, var(--tierra) 65%, black); --color-orange-900: color-mix(in oklab, var(--tierra) 50%, black); --color-orange-950: color-mix(in oklab, var(--tierra) 38%, black);
+  --color-rose-50: color-mix(in oklab, var(--destructive) 12%, var(--card)); --color-rose-100: color-mix(in oklab, var(--destructive) 20%, var(--card)); --color-rose-200: color-mix(in oklab, var(--destructive) 35%, var(--card)); --color-rose-300: color-mix(in oklab, var(--destructive) 55%, var(--card)); --color-rose-400: color-mix(in oklab, var(--destructive) 80%, var(--card)); --color-rose-500: var(--destructive); --color-rose-600: var(--destructive); --color-rose-700: color-mix(in oklab, var(--destructive) 80%, black); --color-rose-800: color-mix(in oklab, var(--destructive) 65%, black); --color-rose-900: color-mix(in oklab, var(--destructive) 50%, black); --color-rose-950: color-mix(in oklab, var(--destructive) 38%, black);
+  --color-pink-50: color-mix(in oklab, var(--destructive) 12%, var(--card)); --color-pink-100: color-mix(in oklab, var(--destructive) 20%, var(--card)); --color-pink-200: color-mix(in oklab, var(--destructive) 35%, var(--card)); --color-pink-300: color-mix(in oklab, var(--destructive) 55%, var(--card)); --color-pink-400: color-mix(in oklab, var(--destructive) 80%, var(--card)); --color-pink-500: var(--destructive); --color-pink-600: var(--destructive); --color-pink-700: color-mix(in oklab, var(--destructive) 80%, black); --color-pink-800: color-mix(in oklab, var(--destructive) 65%, black); --color-pink-900: color-mix(in oklab, var(--destructive) 50%, black); --color-pink-950: color-mix(in oklab, var(--destructive) 38%, black);
+  --color-fuchsia-50: color-mix(in oklab, var(--destructive) 12%, var(--card)); --color-fuchsia-100: color-mix(in oklab, var(--destructive) 20%, var(--card)); --color-fuchsia-200: color-mix(in oklab, var(--destructive) 35%, var(--card)); --color-fuchsia-300: color-mix(in oklab, var(--destructive) 55%, var(--card)); --color-fuchsia-400: color-mix(in oklab, var(--destructive) 80%, var(--card)); --color-fuchsia-500: var(--destructive); --color-fuchsia-600: var(--destructive); --color-fuchsia-700: color-mix(in oklab, var(--destructive) 80%, black); --color-fuchsia-800: color-mix(in oklab, var(--destructive) 65%, black); --color-fuchsia-900: color-mix(in oklab, var(--destructive) 50%, black); --color-fuchsia-950: color-mix(in oklab, var(--destructive) 38%, black);
+}
+
+/* ── Vida de los botones (lib/vida.js pone --x, --y, la onda y las gotitas), como en Frida ──
+   Todos son pastilla; el relleno nace por donde entra el cursor. */
+[data-slot="button"] { position: relative; border-radius: 999px; isolation: isolate; transition-property: color, background-color, border-color, box-shadow, scale; transition-duration: 0.15s; }
+[data-slot="button"]::before { border-radius: inherit; }
+[data-slot="button"][class*="rounded-e-none"] { border-radius: 999px 0 0 999px; }
+[data-slot="button"][class*="rounded-s-none"] { border-radius: 0 999px 999px 0; }
+[data-slot="button"]:active:not(:disabled) { scale: 0.94 0.9; }
+.onda-boton { position: absolute; z-index: -1; border-radius: 50%; background: currentColor; opacity: 0.16; scale: 0; pointer-events: none; animation: onda-boton 0.6s ease-out forwards; }
+@keyframes onda-boton { to { scale: 1; opacity: 0; } }
+.gotita-boton { position: fixed; z-index: 2100; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); pointer-events: none; }
+@media (hover: hover) {
+  [data-slot="button"]:not([class*="bg-primary"], [class*="bg-destructive"]) { overflow: hidden; }
+  [data-slot="button"]:not([class*="bg-primary"], [class*="bg-destructive"])::after {
+    content: ""; position: absolute; z-index: -1; left: var(--x, 50%); top: var(--y, 50%); width: 260%; aspect-ratio: 1; border-radius: 50%;
+    background: var(--accent); transform: translate(-50%, -50%) scale(0); transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none;
+  }
+  [data-slot="button"]:hover:not(:disabled)::after { transform: translate(-50%, -50%) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { [data-slot="button"]:active { scale: 1; } .onda-boton { animation: none; } }
+html.sin-movimiento [data-slot="button"]:active { scale: 1; }
+/* Listas que entran una a una */
+.entra-escalonado > * { animation: entra-fila 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.entra-escalonado > :nth-child(2) { animation-delay: 50ms; } .entra-escalonado > :nth-child(3) { animation-delay: 100ms; }
+.entra-escalonado > :nth-child(4) { animation-delay: 150ms; } .entra-escalonado > :nth-child(5) { animation-delay: 200ms; } .entra-escalonado > :nth-child(n + 6) { animation-delay: 250ms; }
+@keyframes entra-fila { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .entra-escalonado > * { animation: none; } }
+
+/* ── Barras de desplazamiento propias (iguales en Chrome, Edge, Firefox, Safari y Android) ──
+   Delgadas, del color de la tinta suave sobre el fondo; se oscurecen al tomarlas. Donde un
+   contenedor las oculta a propósito ([scrollbar-width:none]) siguen ocultas en todos. */
+@layer base {
+  /* Firefox solo entiende las propiedades estándar. En Chrome NO se ponen: si están, Chrome ignora
+     las ::-webkit-scrollbar de abajo, y con ellas el margen que respeta las esquinas redondas. */
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+    }
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  /* La barra no entra a las esquinas redondas: arranca y termina donde acaba la curva. */
+  ::-webkit-scrollbar-track:vertical { margin-block: 14px; }
+  ::-webkit-scrollbar-track:horizontal { margin-inline: 14px; }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--foreground) 22%, transparent) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklab, var(--foreground) 38%, transparent); }
+  ::-webkit-scrollbar-thumb:active { background-color: color-mix(in oklab, var(--primary) 60%, transparent); }
+  ::-webkit-scrollbar-corner, ::-webkit-scrollbar-button { display: none; background: transparent; }
+  [class*="scrollbar-width:none"]::-webkit-scrollbar { display: none; }
+}
+
+/* Las confirmaciones van SIEMPRE encima de las hojas (simdes/Ficha.jsx, z-70): si no, quedaban detrás. */
+[data-slot="alert-dialog-backdrop"], [data-slot="alert-dialog-viewport"] { z-index: 80; }
+
+/* Lo que llega en lugar del cargador de Hojita entra con un fundido corto (simdes/Carga.jsx). */
+.tras-carga > * { animation: tras-carga 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes tras-carga { from { opacity: 0; } } /* solo opacidad: un transform rompería lo que va en position: fixed */
+@media (prefers-reduced-motion: reduce) { .tras-carga > * { animation: none; } }
+html.sin-movimiento .tras-carga > * { animation: none; }
+
+/* Popups del mapa (MapLibre) con la tarjeta de devl: el valor del clima, o lo que se toque. */
+/* Como las tarjetas de devl: radio del tema ×1.6, el filo y la sombra los pone el filtro del popup
+   entero, así rodean también la punta (con borde propio la punta quedaba sin filo). */
+.popup-simdes { --popup-filo: color-mix(in oklab, var(--foreground) 22%, transparent); --popup-sombra: color-mix(in oklab, black 18%, transparent);
+  filter: drop-shadow(0 0 0.5px var(--popup-filo)) drop-shadow(0 10px 16px var(--popup-sombra)); }
+/* En oscuro la sombra con --foreground salía CLARA (un halo lechoso que la hacía ver pesada): sombra
+   negra de verdad y un filo apenas más claro que la tarjeta. */
+.dark .popup-simdes { --popup-filo: color-mix(in oklab, white 26%, transparent); --popup-sombra: color-mix(in oklab, black 55%, transparent); }
+/* Al arrastrar el mapa (o desde la tarjeta) no se selecciona su texto en azul; las cifras que valen
+   la pena copiar llevan select-text (doble clic). Alto tope: el que le deja el acomodo (MapaVivo). */
+.popup-simdes .maplibregl-popup-content { padding: 0.875rem; border-radius: calc(var(--radius) * 1.6); background: var(--popover); color: var(--popover-foreground); box-shadow: none; font: inherit;
+  user-select: none; -webkit-user-select: none; cursor: default; max-height: var(--popup-alto-max, none); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  transform-origin: var(--origen-popup, 50% 100%); animation: popup-entra 0.62s var(--resorte); }
+.popup-simdes.maplibregl-popup-anchor-top .maplibregl-popup-content, .popup-simdes.maplibregl-popup-anchor-top-left .maplibregl-popup-content, .popup-simdes.maplibregl-popup-anchor-top-right .maplibregl-popup-content { --origen-popup: 50% 0%; }
+.popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-content { --origen-popup: 0% 50%; }
+.popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-content { --origen-popup: 100% 50%; }
+/* Un resorte de verdad (rebasa y se asienta), como curva: lo que entra o vuelve rebota. */
+:root { --resorte: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1); }
+@keyframes popup-entra { from { opacity: 0; scale: 0.6; } 25% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .popup-simdes .maplibregl-popup-content { animation: none; } }
+/* Debajo del panel: se recoge hacia él (y vuelve igual al asomar). La transición va en el contenido:
+   el contenedor lo mueve MapLibre en cada cuadro. */
+/* Vuelve con el resorte (rebota); se va rápido, encogiéndose hacia el panel como una gota absorbida. */
+.popup-simdes .maplibregl-popup-content, .popup-simdes .maplibregl-popup-tip { transition: opacity 0.18s ease, scale 0.62s var(--resorte), translate 0.62s var(--resorte); }
+.popup-simdes.popup-tapada .maplibregl-popup-content, .popup-simdes.popup-tapada .maplibregl-popup-tip { transition: opacity 0.2s ease 0.06s, scale 0.26s cubic-bezier(0.5, 0, 0.75, 0), translate 0.26s cubic-bezier(0.5, 0, 0.75, 0); translate: -18px 0; }
+.popup-simdes.popup-tapada { pointer-events: none; }
+.popup-simdes.popup-tapada .maplibregl-popup-content, .popup-simdes.popup-tapada .maplibregl-popup-tip { opacity: 0; scale: 0.4; }
+/* La que solo se asoma (cursor encima de una parcela) no atrapa el ratón. */
+.popup-simdes.popup-asomada { pointer-events: none; }
+/* La punta es una GOTA que une la tarjeta con su punto (como un globo de diálogo líquido), no el
+   triángulo de MapLibre: un círculo que se funde con el borde de la tarjeta. */
+.popup-simdes .maplibregl-popup-tip { width: 16px; height: 16px; border: 0 !important; border-radius: 999px; background: var(--popover); align-self: center; }
+.popup-simdes[class*='maplibregl-popup-anchor-bottom'] .maplibregl-popup-tip { margin-top: -9px; }
+.popup-simdes[class*='maplibregl-popup-anchor-top'] .maplibregl-popup-tip { margin-bottom: -9px; }
+.popup-simdes.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .popup-simdes.maplibregl-popup-anchor-top-left .maplibregl-popup-tip { align-self: flex-start; margin-inline-start: 14px; }
+.popup-simdes.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip, .popup-simdes.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { align-self: flex-end; margin-inline-end: 14px; }
+.popup-simdes.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--popover); }
+.popup-simdes.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--popover); }
+.popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--popover); }
+.popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--popover); }
+.popup-simdes .maplibregl-popup-close-button { top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 999px; color: var(--muted-foreground); }
+.popup-dato { display: grid; gap: 1px; padding-right: 14px; }
+.popup-dato small { color: var(--muted-foreground); font-size: 11px; }
+.popup-dato b { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
+.popup-dato i { font-style: normal; font-weight: 400; font-size: 12px; color: var(--muted-foreground); }
+.maplibregl-ctrl-attrib { font-size: 10px; }
+/* La tarjeta del punto va por encima del panel del mapa (z-10): si no, su mitad quedaba debajo. */
+.maplibregl-popup.popup-simdes { z-index: 12; max-width: none !important; } /* el ancho lo da la tarjeta en rem (crece con el texto grande); el tope de 300 px la cortaba al 140 % */
+/* De lado (cuando no cabe ni arriba ni abajo del punto): la gota se funde con el costado. */
+.popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-tip { margin-right: -9px; }
+.popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-tip { margin-left: -9px; }
+
+/* banderitas: inicio */
+/* La flotante (el cursor) se aparta de las fijas desvaneciéndose: nunca las empuja (Banderitas.jsx). */
+.banderita { transition: opacity 0.16s ease; }
+.banderita[data-oculta='si'] { opacity: 0; }
+.banderita[data-oculta='si'] * { pointer-events: none !important; } /* escondida no atrapa clics */
+@media (prefers-reduced-motion: reduce) { .banderita { transition: none; } }
+/* banderitas: fin */
+
+/* Safari hace zoom al enfocar un campo con letra de menos de 16 px. En pantallas táctiles todos
+   los campos van a 16 px como mínimo (lo mismo que hace el Input de shadcn con `text-base md:text-sm`).
+   Sin `maximum-scale` en el viewport: eso quitaría el zoom con dos dedos en Android. Fuera de capa
+   a propósito: le gana a `text-sm`/`text-xs` sin !important. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select { font-size: max(16px, 1em); }
+}
+
+/* ── La bruma del horizonte del mapa (MapaVivo) ─────────────────────────────
+   El degradado lo escribe MapaVivo con la línea del horizonte; el color sale del tema. De noche,
+   arriba del horizonte, estrellas que titilan (solo CSS: la GPU del mapa no se entera). */
+.bruma-mapa { --bruma: color-mix(in srgb, var(--agua) 10%, var(--background)); transition: opacity 0.4s ease; }
+.estrellas-mapa { display: none; position: absolute; inset: 0 0 auto 0; height: var(--horizonte, 0px); overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, black 40%, transparent); mask-image: linear-gradient(to bottom, black 40%, transparent); }
+.dark .estrellas-mapa { display: block; }
+.estrellas-mapa::before, .estrellas-mapa::after { content: ''; position: absolute; inset: 0; background-repeat: repeat;
+  background-image: radial-gradient(1.2px 1.2px at 12% 22%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 33% 64%, #fff 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 58% 18%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 77% 48%, #fff 50%, transparent 51%),
+    radial-gradient(1.2px 1.2px at 91% 12%, #fff 50%, transparent 51%), radial-gradient(0.9px 0.9px at 46% 82%, #fff 50%, transparent 51%);
+  background-size: 180px 120px; animation: estrellas-titilan 3.4s ease-in-out infinite alternate; }
+.estrellas-mapa::after { background-size: 260px 150px; background-position: 70px 40px; animation-duration: 4.6s; animation-delay: -2s; }
+@keyframes estrellas-titilan { from { opacity: 0.25; } to { opacity: 0.9; } }
+@media (prefers-reduced-motion: reduce) { .estrellas-mapa::before, .estrellas-mapa::after { animation: none; opacity: 0.6; } }
+
+/* ── Tema industrial del mapa (mapa/viejo/utils/temaIndustrial.js, del mapa viejo) ───────────
+   Claro: maqueta de yeso blanco con acentos naranja. Oscuro: suelo negro con retícula de puntos,
+   curvas de nivel oliva y placas ámbar (inspirado en Arknights: Endfield, como en el mapa viejo). */
+:root {
+  --ind-suelo: #E6E6E2; --ind-tierra: #EEEEEA; --ind-puntos: rgba(40, 40, 36, 0.12); --ind-agua: #CFD3D6;
+  --ind-agua-trama: rgba(60, 70, 80, 0.16); --ind-curva: rgba(90, 88, 78, 0.22); --ind-curva-maestra: rgba(70, 68, 60, 0.45);
+  --ind-calle: #FFFFFF; --ind-calle-filo: #C6C6C0; --ind-edificio-bajo: #F4F4F1; --ind-edificio-alto: #FFFFFF;
+  --ind-texto: #2B2B28; --ind-texto-tenue: #77776F; --ind-halo: rgba(246, 246, 242, 0.9); --ind-limite: rgba(70, 70, 64, 0.35);
+  --ind-acento: #F26B1D; --ind-placa: #F26B1D; --ind-alerta: #D9301A; --ind-satelite-brillo: 1; --ind-satelite-base: 0.62;
+  --ind-arbol-bajo: #B8B8B2; --ind-arbol-alto: #FFFFFF;
+}
+.dark {
+  --ind-suelo: #0B0C0E; --ind-tierra: #121417; --ind-puntos: rgba(255, 255, 255, 0.10); --ind-agua: #07090B;
+  --ind-agua-trama: rgba(140, 150, 160, 0.16); --ind-curva: rgba(196, 190, 98, 0.30); --ind-curva-maestra: rgba(214, 206, 104, 0.62);
+  --ind-calle: #3A3D42; --ind-calle-filo: #17191C; --ind-edificio-bajo: #8D9097; --ind-edificio-alto: #E4E5E7;
+  --ind-texto: #F2F2EE; --ind-texto-tenue: #A7A9AD; --ind-halo: rgba(8, 9, 11, 0.85); --ind-limite: rgba(196, 198, 204, 0.45);
+  --ind-acento: #FFE600; --ind-placa: #D9821F; --ind-alerta: #FF4B2B; --ind-satelite-brillo: 0.24; --ind-satelite-base: 0;
+  --ind-arbol-bajo: #2A2C30; --ind-arbol-alto: #B9BBBF;
+}
+
+/* Los colores de las familias de negocios del mapa (los del mapa viejo, theme/variables.css). */
+:root { --map-shade: #121a1c; --map-poi-comida: #c0692f; --map-poi-tienda: #2f6886; --map-poi-salud: #b3443e; --map-poi-agro: #5c7a33;
+  --map-poi-auto: #56606a; --map-poi-servicios: #8a6a38; --map-poi-gobierno: #3b6c68; --map-poi-educacion: #6a5896; --map-poi-transporte: #2b7c95; }
+:root { --map-ciudad-manglar: #6f8f74; --map-ciudad-cienaga: #93ae95; --map-ciudad-marisma: #a4b084; }
+/* Edificios del mapa viejo: rampa de UN tono por altura, piedra clara (bajo) a taupe (alto). El blanco
+   de antes se perdía contra las calles claras (reportado: «el blanco de las casas no se ve bien»). */
+:root { --map-ciudad-edificio-bajo: #c2b280; --map-ciudad-edificio-alto: #7e7453; }
+
+/* HudLiquido: el cuerpo de cada pieza ES el líquido (su forma con goo detrás). Sin fondo, borde ni
+   sombra propios; el apretado (aria-pressed) y el cursor encima sí pintan su color. */
+.hud-liquido [data-cuerpo-liquido]:not([aria-pressed="true"]):not(:hover) { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+.hud-liquido [data-cuerpo-liquido][aria-pressed="true"], .hud-liquido [data-cuerpo-liquido]:hover { box-shadow: none !important; }
+
+
+/* La regla a escala de MapLibre (asistente de la parcela nueva), con los colores del tema. */
+.maplibregl-ctrl-scale { background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--foreground); border: 2px solid color-mix(in srgb, var(--foreground) 70%, transparent); border-top: 0; border-radius: 0 0 6px 6px; font: 500 11px/1.4 var(--font-sans, system-ui); padding: 1px 6px; }
+[aria-label="Nueva parcela"] .maplibregl-ctrl-bottom-right { margin: 0 12px 16px 0; }
+@media (max-width: 639px) { [aria-label="Nueva parcela"] .maplibregl-ctrl-bottom-right { margin-bottom: 44px; } }
+
+/* Asistente de parcela abierto: un solo contenedor con scroll (la página de atrás se queda quieta). */
+html.np-abierta, html.np-abierta body { overflow: hidden; overscroll-behavior: none; }
+html.np-abierta [data-scroll-app] { overflow: hidden !important; }
+
+
+/* trazado: inicio */
+/* El trazado del paso 1 (vistas/NuevaParcela.jsx; chinchetaEsquina y pastillaMedida de mapa/marcaParcela.js).
+   Lo que va EN EL SUELO (esquinas, asa, medidas, cifra) es de color y no cambia de superficie con el
+   tema: sobre la foto, las gotas del color de la tarjeta se veían negras en oscuro («todo negro»). Lo que
+   flota (botones, pastillas, consejo) es vidrio del tema: deja ver la foto y tiene filo de luz. */
+[aria-label="Nueva parcela"] {
+  --np-vidrio: color-mix(in srgb, var(--card) 84%, transparent);
+  --np-vidrio-hover: color-mix(in srgb, color-mix(in srgb, var(--card) 90%, var(--foreground)) 90%, transparent);
+  --np-vidrio-filo: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --np-vidrio-luz: color-mix(in srgb, white 70%, transparent);
+  --np-resorte: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.dark [aria-label="Nueva parcela"] {
+  --np-vidrio: color-mix(in srgb, color-mix(in srgb, var(--card) 76%, var(--foreground)) 72%, transparent);
+  --np-vidrio-hover: color-mix(in srgb, color-mix(in srgb, var(--card) 68%, var(--foreground)) 80%, transparent);
+  --np-vidrio-filo: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --np-vidrio-luz: color-mix(in srgb, white 16%, transparent);
+}
+.np-vidrio { background: var(--np-vidrio); color: var(--foreground); border: 1px solid var(--np-vidrio-filo); box-shadow: inset 0 1px 0 var(--np-vidrio-luz), 0 8px 20px -10px rgb(0 0 0 / 0.45); }
+/* Las pastillas y tarjetas (no los botones redondos: muchos desenfoques sobre el mapa cuestan en el iPhone). */
+.np-vidrio--desenfoque { -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+button.np-vidrio { transition: background-color 160ms ease; }
+button.np-vidrio:hover { background: var(--np-vidrio-hover); }
+.np-vidrio[aria-pressed="true"], button.np-vidrio[aria-pressed="true"]:hover { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+
+/* Las ESQUINAS: la misma gota que el pozo y los cultivos (marcaParcela.js): cuerpo claro, filo gris, disco
+   de color con el número en blanco (oro; la 1 en verde). Sombra y onda en el suelo, bajo la punta. Solo
+   transform y opacidad: nada repinta el mapa. */
+.np-esquina { --np-gota: color-mix(in srgb, var(--oro) 70%, black); width: 44px; height: 48px; display: flex; align-items: flex-end; justify-content: center; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; z-index: 1; }
+.np-esquina--1 { --np-gota: color-mix(in srgb, var(--primary) 80%, black); }
+.np-esquina__gota { position: relative; display: block; width: 34px; height: 40px; overflow: visible; transform-origin: 50% 100%; filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.28)); transition: transform 260ms var(--np-resorte), filter 200ms ease; animation: np-brota 520ms var(--np-resorte) backwards; }
+.np-esquina__cuerpo { fill: color-mix(in srgb, var(--card) 8%, white); stroke: color-mix(in srgb, black 16%, white); stroke-width: 1; }
+.np-esquina__disco { fill: var(--np-gota); }
+.np-esquina__num { fill: white; font: 700 17px/1 var(--font-sans, system-ui); }
+.np-esquina__sombra, .np-esquina__onda { position: absolute; left: 50%; bottom: 0; pointer-events: none; border-radius: 50%; }
+.np-esquina__sombra { width: 14px; height: 5px; margin: 0 0 -2.5px -7px; background: rgb(0 0 0 / 0.38); filter: blur(1.2px); transition: transform 260ms var(--np-resorte), opacity 200ms ease; }
+.np-esquina__onda { width: 22px; height: 9px; margin: 0 0 -4.5px -11px; border: 2px solid var(--np-gota); opacity: 0; }
+@media (hover: hover) { .np-esquina:hover .np-esquina__gota { transform: scale(1.08); } }
+/* Al apretar se aplasta (como DropletButton); al arrastrar crece desde la punta y su sombra se abre. */
+.np-esquina:active .np-esquina__gota { transform: scale(1.12, 0.86); transition-duration: 90ms; }
+.np-esquina.arrastrando { cursor: grabbing; z-index: 3; }
+.np-esquina.arrastrando .np-esquina__gota { transform: scale(1.34); filter: drop-shadow(0 8px 6px rgb(0 0 0 / 0.28)); }
+.np-esquina.arrastrando .np-esquina__sombra { transform: scale(1.9, 1.6); opacity: 0.55; }
+/* Al soltar: se asienta con un rebote corto y una onda sale por el suelo (asentar() en marcaParcela.js). */
+.np-esquina.asienta .np-esquina__gota { animation: np-asienta 560ms ease-out; }
+.np-esquina.brota .np-esquina__gota { animation: np-brota-otra 520ms var(--np-resorte); }
+.np-esquina.asienta .np-esquina__onda, .np-esquina.brota .np-esquina__onda { animation: np-onda 640ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+@keyframes np-brota { 0% { transform: scale(0.2, 0); } 60% { transform: scale(1.06, 1.12); } 100% { transform: scale(1); } }
+@keyframes np-brota-otra { 0% { transform: scale(0.2, 0); } 60% { transform: scale(1.06, 1.12); } 100% { transform: scale(1); } }
+@keyframes np-asienta { 0% { transform: scale(1.34); } 30% { transform: scale(1.18, 0.8); } 62% { transform: scale(0.95, 1.08); } 100% { transform: scale(1); } }
+@keyframes np-onda { 0% { opacity: 0.85; transform: scale(0.4); } 100% { opacity: 0; transform: scale(3.4); } }
+
+/* Sin `position` propia: el marcador ya es absoluto (maplibregl-marker); con `relative` ganando por orden
+   de hojas, cada chincheta se corría el alto de las anteriores. Su z-index vive DENTRO del mapa (aislado). */
+/* El nombre sobre la chincheta de cultivo del asistente: claro en los dos temas, como la chincheta. */
+.chincheta-cultivo .chincheta-cultivo__nombre { background: color-mix(in srgb, white 92%, transparent); color: color-mix(in srgb, black 82%, white); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1); }
+
+/* El asa para GIRAR: perilla clara con filo de oro, unida a la esquina más alta por un hilo punteado. */
+/* La perilla va junto a su esquina, afuera de la parcela (la coloca NuevaParcela con setOffset); el hilo
+   sale de su centro hacia la esquina (--np-asa-ang, --np-asa-largo) y la chincheta lo tapa al llegar. */
+.np-asa-giro { display: grid; place-items: center; cursor: grab; touch-action: none; z-index: 0; -webkit-tap-highlight-color: transparent; }
+.np-asa-giro.girando { cursor: grabbing; }
+.np-asa-perilla { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; background: color-mix(in srgb, var(--card) 8%, white); color: color-mix(in srgb, var(--oro) 70%, black); box-shadow: 0 0 0 1px color-mix(in srgb, black 16%, white), 0 3px 8px -2px rgb(0 0 0 / 0.4); transition: transform 260ms var(--np-resorte); animation: np-brota 520ms var(--np-resorte) 80ms backwards; }
+.np-asa-perilla svg { transition: transform 420ms var(--np-resorte); }
+@media (hover: hover) { .np-asa-giro:hover .np-asa-perilla { transform: scale(1.1); } }
+.np-asa-giro:active .np-asa-perilla { transform: scale(1.12, 0.88); transition-duration: 90ms; }
+.np-asa-giro.girando .np-asa-perilla { transform: scale(1.22); }
+.np-asa-giro.asienta .np-asa-perilla { animation: np-asienta-asa 460ms ease-out; }
+@keyframes np-asienta-asa { 0% { transform: scale(1.22); } 35% { transform: scale(1.1, 0.86); } 70% { transform: scale(0.96, 1.05); } 100% { transform: scale(1); } }
+.np-asa-giro.girando .np-asa-perilla svg { transform: rotate(-120deg); }
+.np-asa-tallo { position: absolute; left: 50%; top: 50%; width: 0; height: var(--np-asa-largo, 0px); margin-left: -1px; border-left: 2px dotted var(--oro); transform-origin: 1px 0; transform: rotate(var(--np-asa-ang, 0rad)); pointer-events: none; }
+.np-asa-perilla { position: relative; }
+
+/* La medida de cada orilla: pastilla clara con filo de oro (como la de antes en el estilo), en el DOM para
+   ir pegada al contorno al arrastrar. Las de orillas cortas en pantalla se esconden (fundido). */
+.np-medida { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--oro) 12%, white); box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--oro) 85%, black); color: color-mix(in srgb, var(--oro) 22%, black); font: 700 11.5px/18px var(--font-sans, system-ui); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 0; transition: opacity 180ms ease; }
+.np-medida--oculta { opacity: 0; }
+@media (pointer: coarse) { .np-asa-perilla { width: 40px; height: 40px; } }
+
+/* La cifra viva del arrastre (mecates, m², grados): se escribe directo, sin React. Brota como gota. */
+.np-cifra { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 12px 24px -12px rgb(0 0 0 / 0.55); transform-origin: 50% 0; animation: np-cifra 380ms var(--np-resorte) backwards; }
+.np-cifra[hidden] { display: none !important; }
+.np-cifra__mecates { font: 650 1.0625rem/1.1 var(--font-sans, system-ui); }
+.np-cifra__m2 { font-size: 0.8125rem; opacity: 0.82; }
+.np-cifra__grados:empty { display: none; }
+.np-cifra__grados { align-self: center; padding: 0.125rem 0.5rem; border-radius: 999px; background: color-mix(in srgb, var(--primary-foreground) 18%, transparent); font-size: 0.8125rem; font-weight: 600; }
+@keyframes np-cifra { 0% { opacity: 0; transform: scale(0.6, 0.4); } 100% { opacity: 1; transform: scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .np-esquina__gota, .np-esquina__sombra, .np-asa-perilla, .np-asa-perilla svg, .np-cifra { transition: none; animation: none; }
+  .np-esquina.asienta .np-esquina__gota, .np-esquina__onda { animation: none !important; }
+}
+/* trazado: fin */
+
+/* La chincheta del pozo en el asistente (se arrastra). */
+.chincheta-pozo { cursor: grab; touch-action: none; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.25)); }
+.chincheta-pozo:active { cursor: grabbing; }
+.chincheta-pozo svg { display: block; }
+/* La chincheta de un cultivo en el asistente: la planta con su anillo y el nombre arriba. No se toca
+   (se pinta a través de ella). */
+.chincheta-cultivo { display: grid; justify-items: center; pointer-events: none; filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.25)); }
+.chincheta-cultivo svg { display: block; }
+.chincheta-cultivo__nombre { margin-bottom: 2px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--foreground); font: 500 11px/1.5 var(--font-sans, system-ui); white-space: nowrap; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent); }
+
+/* El «sol» para orientar los paneles en la previa del equipo (vistas/NuevaParcela.jsx, paso 4). */
+.np-sol-paneles { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; background: var(--background); color: color-mix(in srgb, var(--tierra) 70%, #a33c1f); border: 2px solid currentColor; box-shadow: 0 2px 10px rgb(0 0 0 / 0.35); cursor: grab; touch-action: none; }
+.np-sol-paneles:active { cursor: grabbing; transform: scale(1.1); }
+@media (pointer: coarse) { .np-sol-paneles { width: 40px; height: 40px; } }
+
+/* El punto tocado del mapa cuando su tarjeta va abajo (teléfono): un anillo que late. */
+.toque-mapa { width: 22px; height: 22px; border-radius: 999px; background: color-mix(in oklab, var(--primary) 35%, transparent); border: 2.5px solid var(--primary); box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 45%, transparent); animation: toque-late 1.6s ease-out infinite; pointer-events: none; }
+@keyframes toque-late { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 45%, transparent); } 100% { box-shadow: 0 0 0 16px transparent; } }
+@media (prefers-reduced-motion: reduce) { .toque-mapa { animation: none; } }
+
+/* hoja-gestos: inicio */
+/* Deslizar entre secciones (simdes/SeccionesDeslizables): una lista con scroll VERTICAL dentro de la
+   sección corta la herencia de `touch-action` (se calcula hasta el contenedor con scroll más cercano)
+   y el navegador se quedaba con el arrastre de lado (pointercancel). Si solo desplaza en vertical, lo
+   de lado queda para el gesto. Las tiras con scroll de lado (overflow-x-auto / overflow-auto) no se tocan. */
+[data-secciones] .overflow-y-auto:not(.overflow-x-auto, .overflow-auto) { touch-action: pan-y pinch-zoom; }
+/* hoja-gestos: fin */
+
+/* zonas: inicio */
+/* El pozo de otra zona en el paso 4 del asistente (vistas/asistente/Zonas.jsx): la misma gota, apagada, con su número. */
+.zn-pozo { position: relative; cursor: pointer; filter: saturate(0.5) drop-shadow(0 2px 4px rgb(0 0 0 / 0.25)); opacity: 0.88; transition: opacity 0.15s, filter 0.15s; }
+.zn-pozo:hover { filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.25)); opacity: 1; }
+.zn-pozo__num { position: absolute; top: -6px; right: -8px; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 9999px; border: 1.5px solid var(--border); background: var(--card); color: var(--foreground); font: 600 0.72rem/1.1rem var(--font-sans, inherit); text-align: center; font-variant-numeric: tabular-nums; }
+/* zonas: fin */

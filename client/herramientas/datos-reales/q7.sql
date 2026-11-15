@@ -1,0 +1,1 @@
+select 'b', count(*), min(id), max(id) from catalogo.bomba union all select 'p', count(*), min(id), max(id) from catalogo.panel_solar union all select 'c', count(*), min(id), max(id) from catalogo.controlador;
