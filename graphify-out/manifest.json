@@ -1,0 +1,3188 @@
+{
+  "backend/SWAGGER_SETUP.md": {
+    "mtime": 1778282613.3231924,
+    "seen": 1793762505.997295,
+    "ast_hash": "135523966b642601020ece44cc8fb918",
+    "semantic_hash": "135523966b642601020ece44cc8fb918"
+  },
+  "backend/TESTING.md": {
+    "mtime": 1778282613.3231924,
+    "seen": 1793762505.997306,
+    "ast_hash": "e1c9795e6f905a26b3c8f1f5e0025fdc",
+    "semantic_hash": "e1c9795e6f905a26b3c8f1f5e0025fdc"
+  },
+  "frontend/README.md": {
+    "mtime": 1779220055.6375418,
+    "seen": 1793762505.9973109,
+    "ast_hash": "a28dc4cb878325f3e9e5649f3e1469ac",
+    "semantic_hash": "a28dc4cb878325f3e9e5649f3e1469ac"
+  },
+  "frontend/CAPACITOR.md": {
+    "mtime": 1788264471.7070742,
+    "seen": 1793762505.9973142,
+    "ast_hash": "2ea759014622c61669751f4a52f046b9",
+    "semantic_hash": "2ea759014622c61669751f4a52f046b9"
+  },
+  "docs/base-de-datos/README.md": {
+    "mtime": 1794364500.713164,
+    "seen": 1794722923.1858494,
+    "ast_hash": "0ec802e8f18008083734b79fa9e48c1a",
+    "semantic_hash": ""
+  },
+  "docs/GUIA_DE_FORMATO_DOCUMENTOS.md": {
+    "mtime": 1792794914.770298,
+    "seen": 1793762505.9973276,
+    "ast_hash": "4dd8025045488d172831db644e28f26f",
+    "semantic_hash": "4dd8025045488d172831db644e28f26f"
+  },
+  "docs/formato-documentos-ik.md": {
+    "mtime": 1792628041.1751,
+    "seen": 1793762505.99733,
+    "ast_hash": "b677eb3ac4ebb9d5e4ffcfae2720a4ea",
+    "semantic_hash": "b677eb3ac4ebb9d5e4ffcfae2720a4ea"
+  },
+  "docs/dash.md": {
+    "mtime": 1788264471.697074,
+    "seen": 1793762505.9973326,
+    "ast_hash": "7b52bff3e36838d9846c29871afb2c7b",
+    "semantic_hash": "7b52bff3e36838d9846c29871afb2c7b"
+  },
+  "docs/requisitos-e-infraestructura.md": {
+    "mtime": 1789454103.117304,
+    "seen": 1793762505.997338,
+    "ast_hash": "7b83c432882232d74a8df254e37e2e46",
+    "semantic_hash": "7b83c432882232d74a8df254e37e2e46"
+  },
+  "docs/estudios/catalogo-componentes-solares/README.md": {
+    "mtime": 1788264471.7010741,
+    "seen": 1793762505.9973407,
+    "ast_hash": "dd4f70a16b1be974e341b12cfdf412da",
+    "semantic_hash": "dd4f70a16b1be974e341b12cfdf412da"
+  },
+  "docs/estudios/dimensionamiento-valladolid.md": {
+    "mtime": 1788264471.705074,
+    "seen": 1793762505.997343,
+    "ast_hash": "1701efadd8156eb6cd8752a9272da762",
+    "semantic_hash": "1701efadd8156eb6cd8752a9272da762"
+  },
+  "docs/LIQUID_GLASS_ANIMATIONS-REFERENCIA.md": {
+    "mtime": 1788264471.6920736,
+    "seen": 1793762505.9973454,
+    "ast_hash": "a8a1788214e7255795247a3693382676",
+    "semantic_hash": "a8a1788214e7255795247a3693382676"
+  },
+  "docs/deploy-config-REFERENCIA.local.md": {
+    "mtime": 1789354554.3137317,
+    "seen": 1793762505.997348,
+    "ast_hash": "a61cfa577950a82c59905263678310a7",
+    "semantic_hash": "a61cfa577950a82c59905263678310a7"
+  },
+  "docs/SISTEMA-DE-DISENO-REFERENCIA.md": {
+    "mtime": 1791060152.3295853,
+    "seen": 1793762505.9973505,
+    "ast_hash": "43ab7e7b05457b360dc216bd6f73f45d",
+    "semantic_hash": "43ab7e7b05457b360dc216bd6f73f45d"
+  },
+  "graphify-out/converted/Diccionario_Datos_MilpaMaya_PostgreSQL_PostGIS_v2.1_35f0cc20.md": {
+    "mtime": 1794688857.714941,
+    "seen": 1794722923.185863,
+    "ast_hash": "da2fa32d4f731b7d6f9c415c816662c0",
+    "semantic_hash": ""
+  },
+  "docs/SIMDES-documentacion-tecnica.pdf": {
+    "mtime": 1790563272.5886815,
+    "seen": 1793762505.9973578,
+    "ast_hash": "c3e7f1b334cfa62602a5129236c5b987",
+    "semantic_hash": "c3e7f1b334cfa62602a5129236c5b987"
+  },
+  "backend/app/__init__.py": {
+    "mtime": 1794540341.8843367,
+    "seen": 1794688995.5288415,
+    "ast_hash": "20557bc013b5743712c920a71e8cada4",
+    "semantic_hash": "20557bc013b5743712c920a71e8cada4"
+  },
+  "backend/app/admin_panel.py": {
+    "mtime": 1791542161.1819892,
+    "seen": 1794688995.5288472,
+    "ast_hash": "d68302fdab82faac35f5739ad93c34d9",
+    "semantic_hash": "d68302fdab82faac35f5739ad93c34d9"
+  },
+  "backend/app/audit/__init__.py": {
+    "mtime": 1778282613.32348,
+    "seen": 1794688995.5288494,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/audit/models.py": {
+    "mtime": 1778282613.323518,
+    "seen": 1794688995.5288513,
+    "ast_hash": "c081706517558665cd473e40b9b505ba",
+    "semantic_hash": "c081706517558665cd473e40b9b505ba"
+  },
+  "backend/app/auth/__init__.py": {
+    "mtime": 1778282613.323518,
+    "seen": 1794688995.5288527,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/auth/geoip.py": {
+    "mtime": 1788264471.558069,
+    "seen": 1794688995.5288541,
+    "ast_hash": "75db6db77f25091e35dd6eaf3a1f78e6",
+    "semantic_hash": "75db6db77f25091e35dd6eaf3a1f78e6"
+  },
+  "backend/app/auth/models.py": {
+    "mtime": 1794113500.0567038,
+    "seen": 1794688995.528856,
+    "ast_hash": "1c75a54c2913eff0991655b463695020",
+    "semantic_hash": "1c75a54c2913eff0991655b463695020"
+  },
+  "backend/app/auth/reuso.py": {
+    "mtime": 1791759100.9499655,
+    "seen": 1794688995.5288572,
+    "ast_hash": "331c2a1c2842368ac434ae8ca6032723",
+    "semantic_hash": "331c2a1c2842368ac434ae8ca6032723"
+  },
+  "backend/app/auth/routes.py": {
+    "mtime": 1790733137.4755623,
+    "seen": 1794688995.5288587,
+    "ast_hash": "6c4fe91db05402059befb90a9271219b",
+    "semantic_hash": "6c4fe91db05402059befb90a9271219b"
+  },
+  "backend/app/auth/schemas.py": {
+    "mtime": 1790302601.5303218,
+    "seen": 1794688995.5288596,
+    "ast_hash": "28ec6c820ae92369fc874ca1ed91b6d6",
+    "semantic_hash": "28ec6c820ae92369fc874ca1ed91b6d6"
+  },
+  "backend/app/auth/utils.py": {
+    "mtime": 1790650965.8914294,
+    "seen": 1794688995.528861,
+    "ast_hash": "1dd5ff4f1e3a071f68e8a4e20bea6748",
+    "semantic_hash": "1dd5ff4f1e3a071f68e8a4e20bea6748"
+  },
+  "backend/app/calculos/__init__.py": {
+    "mtime": 1778282613.3236256,
+    "seen": 1794688995.5288622,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/calculos/brain.py": {
+    "mtime": 1791542103.5730727,
+    "seen": 1794688995.5288637,
+    "ast_hash": "cef8f79e490599f2a6f8b385389c62f1",
+    "semantic_hash": "cef8f79e490599f2a6f8b385389c62f1"
+  },
+  "backend/app/calculos/contraste.py": {
+    "mtime": 1789198011.5640373,
+    "seen": 1794688995.528865,
+    "ast_hash": "1a9014b72ed554dc430fe492d78d0137",
+    "semantic_hash": "1a9014b72ed554dc430fe492d78d0137"
+  },
+  "backend/app/calculos/desde_parcela.py": {
+    "mtime": 1792631104.9200153,
+    "seen": 1794688995.528866,
+    "ast_hash": "f3628c2d744ee082af66db47623492cc",
+    "semantic_hash": "f3628c2d744ee082af66db47623492cc"
+  },
+  "backend/app/calculos/electrico.py": {
+    "mtime": 1788379530.0,
+    "seen": 1794688995.5288672,
+    "ast_hash": "f391b978ce7250a80ffb2bf18847ec64",
+    "semantic_hash": "f391b978ce7250a80ffb2bf18847ec64"
+  },
+  "backend/app/calculos/engine.py": {
+    "mtime": 1791542063.8648453,
+    "seen": 1794688995.5288684,
+    "ast_hash": "7b9f75cee438de2426536ae6f6e14028",
+    "semantic_hash": "7b9f75cee438de2426536ae6f6e14028"
+  },
+  "backend/app/calculos/estimacion.py": {
+    "mtime": 1788522592.8011627,
+    "seen": 1794688995.5288696,
+    "ast_hash": "0d84c2a2d2c34352b6336c7966414aac",
+    "semantic_hash": "0d84c2a2d2c34352b6336c7966414aac"
+  },
+  "backend/app/calculos/horario_riego.py": {
+    "mtime": 1789599815.3084197,
+    "seen": 1794688995.5288708,
+    "ast_hash": "8b11c8f19b59dca7db411bf4be89feb2",
+    "semantic_hash": "8b11c8f19b59dca7db411bf4be89feb2"
+  },
+  "backend/app/calculos/incertidumbre.py": {
+    "mtime": 1788803785.9687843,
+    "seen": 1794688995.528872,
+    "ast_hash": "b4204e77a1a0830935a515310796e4c2",
+    "semantic_hash": "b4204e77a1a0830935a515310796e4c2"
+  },
+  "backend/app/calculos/memoria.py": {
+    "mtime": 1790302601.5321865,
+    "seen": 1794688995.528873,
+    "ast_hash": "57c26b6b79460ed15ecc6a99a90a2103",
+    "semantic_hash": "57c26b6b79460ed15ecc6a99a90a2103"
+  },
+  "backend/app/calculos/modelos_parametro.py": {
+    "mtime": 1791164103.3090672,
+    "seen": 1794688995.5288742,
+    "ast_hash": "21aa56ce918b60874ed59f8685d96239",
+    "semantic_hash": "21aa56ce918b60874ed59f8685d96239"
+  },
+  "backend/app/calculos/models.py": {
+    "mtime": 1791164103.3097658,
+    "seen": 1794688995.5288754,
+    "ast_hash": "6701f399b3e906ecd863fd68003f08f4",
+    "semantic_hash": "6701f399b3e906ecd863fd68003f08f4"
+  },
+  "backend/app/calculos/ocupacion.py": {
+    "mtime": 1794510719.2653162,
+    "seen": 1794688995.5288765,
+    "ast_hash": "8c3db5b292d3f96d5d9c11e8a396d1c7",
+    "semantic_hash": "8c3db5b292d3f96d5d9c11e8a396d1c7"
+  },
+  "backend/app/calculos/parametros.py": {
+    "mtime": 1788264471.563069,
+    "seen": 1794688995.5288777,
+    "ast_hash": "812ad584797347dec92ab0d14b5c5c4c",
+    "semantic_hash": "812ad584797347dec92ab0d14b5c5c4c"
+  },
+  "backend/app/calculos/por_zona.py": {
+    "mtime": 1792631397.7533135,
+    "seen": 1794688995.528879,
+    "ast_hash": "34d264a8651076ec651cc46aaa8ae626",
+    "semantic_hash": "34d264a8651076ec651cc46aaa8ae626"
+  },
+  "backend/app/calculos/queries.py": {
+    "mtime": 1789198011.5720952,
+    "seen": 1794688995.5288801,
+    "ast_hash": "8731caec94853cd4f689ecfbe435376b",
+    "semantic_hash": "8731caec94853cd4f689ecfbe435376b"
+  },
+  "backend/app/calculos/reparto.py": {
+    "mtime": 1789198011.572845,
+    "seen": 1794688995.5288856,
+    "ast_hash": "33d868c96039b5fc5ec1e855bb241e85",
+    "semantic_hash": "33d868c96039b5fc5ec1e855bb241e85"
+  },
+  "backend/app/calculos/routes.py": {
+    "mtime": 1794510758.6285331,
+    "seen": 1794688995.5288868,
+    "ast_hash": "4b62d6569254bcba25793a742cfc7b0f",
+    "semantic_hash": "4b62d6569254bcba25793a742cfc7b0f"
+  },
+  "backend/app/calculos/selector.py": {
+    "mtime": 1791481675.710986,
+    "seen": 1794688995.5288877,
+    "ast_hash": "ab7e714cd1651871abcd5151692981ba",
+    "semantic_hash": "ab7e714cd1651871abcd5151692981ba"
+  },
+  "backend/app/calculos/trazado.py": {
+    "mtime": 1791523780.732985,
+    "seen": 1794688995.5288892,
+    "ast_hash": "28e2e55f83eb10f5e1e5c7e9085b94bb",
+    "semantic_hash": "28e2e55f83eb10f5e1e5c7e9085b94bb"
+  },
+  "backend/app/calculos/tuberia.py": {
+    "mtime": 1791181397.519369,
+    "seen": 1794688995.5288901,
+    "ast_hash": "212b4de9652c5ad9c043a06be420d257",
+    "semantic_hash": "212b4de9652c5ad9c043a06be420d257"
+  },
+  "backend/app/catalogo/__init__.py": {
+    "mtime": 1778282613.3239243,
+    "seen": 1794688995.5288913,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/catalogo/busquedas.py": {
+    "mtime": 1794292375.7283485,
+    "seen": 1794688995.5288925,
+    "ast_hash": "5a4269ab6656995375dcbdb69ae76753",
+    "semantic_hash": "5a4269ab6656995375dcbdb69ae76753"
+  },
+  "backend/app/catalogo/criterios.py": {
+    "mtime": 1790302601.5334442,
+    "seen": 1794688995.5288937,
+    "ast_hash": "564111abf3f841c60228af1006d4faed",
+    "semantic_hash": "564111abf3f841c60228af1006d4faed"
+  },
+  "backend/app/catalogo/models.py": {
+    "mtime": 1794292315.3939922,
+    "seen": 1794688995.5288947,
+    "ast_hash": "0c7555c6a013f80da106900cc2846616",
+    "semantic_hash": "0c7555c6a013f80da106900cc2846616"
+  },
+  "backend/app/catalogo/routes.py": {
+    "mtime": 1794292500.9471855,
+    "seen": 1794688995.528896,
+    "ast_hash": "f169119ce73a60c43d26cda4f1216be8",
+    "semantic_hash": "f169119ce73a60c43d26cda4f1216be8"
+  },
+  "backend/app/catalogo/schemas.py": {
+    "mtime": 1791179150.2391076,
+    "seen": 1794688995.5288973,
+    "ast_hash": "eaeab8f41b24c4a2e4a5cbe958f8a903",
+    "semantic_hash": "eaeab8f41b24c4a2e4a5cbe958f8a903"
+  },
+  "backend/app/common/__init__.py": {
+    "mtime": 1778282613.324343,
+    "seen": 1794688995.5288982,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/common/audit.py": {
+    "mtime": 1778282613.3244624,
+    "seen": 1794688995.5288997,
+    "ast_hash": "3dd2899f1458e4eb8dbc6a2ad1e2ee1f",
+    "semantic_hash": "3dd2899f1458e4eb8dbc6a2ad1e2ee1f"
+  },
+  "backend/app/common/candado.py": {
+    "mtime": 1789550734.7357147,
+    "seen": 1794688995.5289009,
+    "ast_hash": "b9db11fdf9e6be9e45911a045cd23393",
+    "semantic_hash": "b9db11fdf9e6be9e45911a045cd23393"
+  },
+  "backend/app/common/decorators.py": {
+    "mtime": 1791502183.7272234,
+    "seen": 1794688995.5289018,
+    "ast_hash": "05be2f20281622e978c33ca693a2f0e2",
+    "semantic_hash": "05be2f20281622e978c33ca693a2f0e2"
+  },
+  "backend/app/common/error_handlers.py": {
+    "mtime": 1778282613.3244624,
+    "seen": 1794688995.5289032,
+    "ast_hash": "eb51df78585ac27225a80bdc99ec410e",
+    "semantic_hash": "eb51df78585ac27225a80bdc99ec410e"
+  },
+  "backend/app/common/eventos.py": {
+    "mtime": 1789640170.2646232,
+    "seen": 1794688995.5289044,
+    "ast_hash": "c95e81e12c5f19456637e7c9d676205c",
+    "semantic_hash": "c95e81e12c5f19456637e7c9d676205c"
+  },
+  "backend/app/common/maintenance.py": {
+    "mtime": 1794430886.3503902,
+    "seen": 1794688995.5289054,
+    "ast_hash": "7a41a820d7d19689b022b5104a32b1e4",
+    "semantic_hash": "7a41a820d7d19689b022b5104a32b1e4"
+  },
+  "backend/app/common/masivo.py": {
+    "mtime": 1788264471.5680692,
+    "seen": 1794688995.5289068,
+    "ast_hash": "96ce96640283130404522111a54e6be3",
+    "semantic_hash": "96ce96640283130404522111a54e6be3"
+  },
+  "backend/app/common/paginacion.py": {
+    "mtime": 1788264471.5690694,
+    "seen": 1794688995.5289078,
+    "ast_hash": "2ef3d26d70e7d89e0fd8fde579ce9d24",
+    "semantic_hash": "2ef3d26d70e7d89e0fd8fde579ce9d24"
+  },
+  "backend/app/common/texto.py": {
+    "mtime": 1788264471.5690694,
+    "seen": 1794688995.528909,
+    "ast_hash": "d5f5d729a97442208d329a451d89deff",
+    "semantic_hash": "d5f5d729a97442208d329a451d89deff"
+  },
+  "backend/app/data/__init__.py": {
+    "mtime": 1791481348.544202,
+    "seen": 1794688995.5289102,
+    "ast_hash": "156d2ff0787deefe65e1fad36aa89f56",
+    "semantic_hash": "156d2ff0787deefe65e1fad36aa89f56"
+  },
+  "backend/app/data/fisica.py": {
+    "mtime": 1788522592.80485,
+    "seen": 1794688995.5289114,
+    "ast_hash": "04769bb7f951811550d0c00d8f93cef2",
+    "semantic_hash": "04769bb7f951811550d0c00d8f93cef2"
+  },
+  "backend/app/data/operacion.py": {
+    "mtime": 1789422318.4860997,
+    "seen": 1794688995.5289125,
+    "ast_hash": "f01d99efbafd5332ffefb4036016d08f",
+    "semantic_hash": "f01d99efbafd5332ffefb4036016d08f"
+  },
+  "backend/app/data/riego.py": {
+    "mtime": 1791529560.3776677,
+    "seen": 1794688995.528914,
+    "ast_hash": "65100386d0917913bf9194985c1113da",
+    "semantic_hash": "65100386d0917913bf9194985c1113da"
+  },
+  "backend/app/diagnostico/__init__.py": {
+    "mtime": 1790650418.0827758,
+    "seen": 1794688995.528915,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/diagnostico/routes.py": {
+    "mtime": 1790650418.0867758,
+    "seen": 1794688995.5289161,
+    "ast_hash": "9ff282d9067a56156067a1c7015a58d5",
+    "semantic_hash": "9ff282d9067a56156067a1c7015a58d5"
+  },
+  "backend/app/gis/__init__.py": {
+    "mtime": 1778282613.3244624,
+    "seen": 1794688995.5289176,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/gis/_helpers.py": {
+    "mtime": 1788264471.5710695,
+    "seen": 1794688995.5289185,
+    "ast_hash": "8689b2ecf1bd39f9ed3f7dcf143757a0",
+    "semantic_hash": "8689b2ecf1bd39f9ed3f7dcf143757a0"
+  },
+  "backend/app/gis/analisis.py": {
+    "mtime": 1788264471.5720694,
+    "seen": 1794688995.5289197,
+    "ast_hash": "14cc9de06334190ab0e772d950c81a06",
+    "semantic_hash": "14cc9de06334190ab0e772d950c81a06"
+  },
+  "backend/app/gis/data/yucatan_frontera.json": {
+    "mtime": 1788264471.5740695,
+    "seen": 1794688995.5289211,
+    "ast_hash": "5f135d315993cc48add31c23bc8077b5",
+    "semantic_hash": "5f135d315993cc48add31c23bc8077b5"
+  },
+  "backend/app/gis/denue.py": {
+    "mtime": 1791586399.975635,
+    "seen": 1794688995.528922,
+    "ast_hash": "cdc33b519491feeb5805722243a3d78d",
+    "semantic_hash": "cdc33b519491feeb5805722243a3d78d"
+  },
+  "backend/app/gis/ingesta_clima.py": {
+    "mtime": 1789570169.4338436,
+    "seen": 1794688995.5289233,
+    "ast_hash": "8f8886b32c99b10f240fc1906135e4c5",
+    "semantic_hash": "8f8886b32c99b10f240fc1906135e4c5"
+  },
+  "backend/app/gis/interpolacion.py": {
+    "mtime": 1789198011.5980337,
+    "seen": 1794688995.5289245,
+    "ast_hash": "3e42c11135d1c7901ae96eb12cd86cf2",
+    "semantic_hash": "3e42c11135d1c7901ae96eb12cd86cf2"
+  },
+  "backend/app/gis/lugares.py": {
+    "mtime": 1791071855.636306,
+    "seen": 1794688995.5289257,
+    "ast_hash": "3647bf9f0030978510dc2e836fbb1d1b",
+    "semantic_hash": "3647bf9f0030978510dc2e836fbb1d1b"
+  },
+  "backend/app/gis/models.py": {
+    "mtime": 1789198011.6004894,
+    "seen": 1794688995.528927,
+    "ast_hash": "107da8bd328f2ad5f28709b9dcd492da",
+    "semantic_hash": "107da8bd328f2ad5f28709b9dcd492da"
+  },
+  "backend/app/gis/pmtiles_lector.py": {
+    "mtime": 1790554333.4877226,
+    "seen": 1794688995.528928,
+    "ast_hash": "5b98c24433cdc76e9de2443151acf580",
+    "semantic_hash": "5b98c24433cdc76e9de2443151acf580"
+  },
+  "backend/app/gis/raster.py": {
+    "mtime": 1792632797.362586,
+    "seen": 1794688995.5289292,
+    "ast_hash": "7a1060b17537948da80410f0edefb409",
+    "semantic_hash": "7a1060b17537948da80410f0edefb409"
+  },
+  "backend/app/gis/recinto_equipo.py": {
+    "mtime": 1794668472.1597893,
+    "seen": 1794688995.5289302,
+    "ast_hash": "b1eb96acfa61ac955c386a6f88733af4",
+    "semantic_hash": "b1eb96acfa61ac955c386a6f88733af4"
+  },
+  "backend/app/gis/routes.py": {
+    "mtime": 1794668579.286288,
+    "seen": 1794688995.5289316,
+    "ast_hash": "cad388822cff39150fa5ec45048c67ac",
+    "semantic_hash": "cad388822cff39150fa5ec45048c67ac"
+  },
+  "backend/app/gis/schemas.py": {
+    "mtime": 1788490211.4820843,
+    "seen": 1794688995.5289326,
+    "ast_hash": "32a476b94653757093b8b56044539a15",
+    "semantic_hash": "32a476b94653757093b8b56044539a15"
+  },
+  "backend/app/gis/services.py": {
+    "mtime": 1790809999.713284,
+    "seen": 1794688995.528934,
+    "ast_hash": "7845851d4cfbc1036a2b448d5106c0cc",
+    "semantic_hash": "7845851d4cfbc1036a2b448d5106c0cc"
+  },
+  "backend/app/gis/sitio.py": {
+    "mtime": 1794668479.588405,
+    "seen": 1794688995.528935,
+    "ast_hash": "d9eea06c9cdae442cf5643e2487b3b2f",
+    "semantic_hash": "d9eea06c9cdae442cf5643e2487b3b2f"
+  },
+  "backend/app/gis/suelo.py": {
+    "mtime": 1792638141.7652633,
+    "seen": 1794688995.528937,
+    "ast_hash": "e850dc11246ffbfa01d456a05c1b259d",
+    "semantic_hash": "e850dc11246ffbfa01d456a05c1b259d"
+  },
+  "backend/app/gis/suelo_urbano.py": {
+    "mtime": 1792628268.3805377,
+    "seen": 1794688995.5289385,
+    "ast_hash": "06a3cc40b5a0106235f74b63a9c0ea81",
+    "semantic_hash": "06a3cc40b5a0106235f74b63a9c0ea81"
+  },
+  "backend/app/gis/traslape.py": {
+    "mtime": 1790334325.6955945,
+    "seen": 1794688995.5289395,
+    "ast_hash": "911f7cf14eeb4b24a7ad714228addad6",
+    "semantic_hash": "911f7cf14eeb4b24a7ad714228addad6"
+  },
+  "backend/app/panel/__init__.py": {
+    "mtime": 1788264471.5770695,
+    "seen": 1794688995.5289412,
+    "ast_hash": "24330a19a0a27820c9af25849ac16bb3",
+    "semantic_hash": "24330a19a0a27820c9af25849ac16bb3"
+  },
+  "backend/app/panel/resumen.py": {
+    "mtime": 1788264471.5780697,
+    "seen": 1794688995.5289423,
+    "ast_hash": "776b6e3091254f2b2acec481fb3bbc51",
+    "semantic_hash": "776b6e3091254f2b2acec481fb3bbc51"
+  },
+  "backend/app/panel/routes.py": {
+    "mtime": 1794185378.001507,
+    "seen": 1794688995.5289433,
+    "ast_hash": "44044d04750ee6782f659066303ec7e6",
+    "semantic_hash": "44044d04750ee6782f659066303ec7e6"
+  },
+  "backend/app/parcelas/__init__.py": {
+    "mtime": 1778282613.3246632,
+    "seen": 1794688995.5289447,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/parcelas/models.py": {
+    "mtime": 1792630942.130547,
+    "seen": 1794688995.5289457,
+    "ast_hash": "a253e3c7f2f23040eaee1df6e1bc3771",
+    "semantic_hash": "a253e3c7f2f23040eaee1df6e1bc3771"
+  },
+  "backend/app/parcelas/routes.py": {
+    "mtime": 1791542161.1803524,
+    "seen": 1794688995.5289469,
+    "ast_hash": "73f6a3e9caeb94beff68ef02204fbfe2",
+    "semantic_hash": "73f6a3e9caeb94beff68ef02204fbfe2"
+  },
+  "backend/app/parcelas/schemas.py": {
+    "mtime": 1788338080.096822,
+    "seen": 1794688995.5289483,
+    "ast_hash": "0e4bb9d9522a359f1aecd1e944d3810e",
+    "semantic_hash": "0e4bb9d9522a359f1aecd1e944d3810e"
+  },
+  "backend/app/relieve/__init__.py": {
+    "mtime": 1788264471.5790696,
+    "seen": 1794688995.5289493,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/relieve/routes.py": {
+    "mtime": 1789357594.506269,
+    "seen": 1794688995.5289505,
+    "ast_hash": "3c3ff78a0edf463b3bb34605f9a3c4bb",
+    "semantic_hash": "3c3ff78a0edf463b3bb34605f9a3c4bb"
+  },
+  "backend/app/reportes/__init__.py": {
+    "mtime": 1778282613.325299,
+    "seen": 1794688995.528952,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/reportes/generador.py": {
+    "mtime": 1791542503.4993768,
+    "seen": 1794688995.5289528,
+    "ast_hash": "8bbb63efb87485c3bde7884dc1a0c882",
+    "semantic_hash": "8bbb63efb87485c3bde7884dc1a0c882"
+  },
+  "backend/app/reportes/models.py": {
+    "mtime": 1789422075.2380037,
+    "seen": 1794688995.528954,
+    "ast_hash": "46052af63f46b63f4da9b6808401c27a",
+    "semantic_hash": "46052af63f46b63f4da9b6808401c27a"
+  },
+  "backend/app/reportes/routes.py": {
+    "mtime": 1794510386.9857514,
+    "seen": 1794688995.5289552,
+    "ast_hash": "a8ecb86b0a20159ed8a8e2775912cbf5",
+    "semantic_hash": "a8ecb86b0a20159ed8a8e2775912cbf5"
+  },
+  "backend/app/scraping/__init__.py": {
+    "mtime": 1788264471.5810697,
+    "seen": 1794688995.5289564,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/scraping/busqueda_abierta.py": {
+    "mtime": 1794292392.0609405,
+    "seen": 1794688995.5289574,
+    "ast_hash": "e4af276bba59de4dc7a84c91e2ab128e",
+    "semantic_hash": "e4af276bba59de4dc7a84c91e2ab128e"
+  },
+  "backend/app/scraping/cliente.py": {
+    "mtime": 1788264471.5821502,
+    "seen": 1794688995.5289588,
+    "ast_hash": "aec20eeb49d4b01e91d888e26a0147dc",
+    "semantic_hash": "aec20eeb49d4b01e91d888e26a0147dc"
+  },
+  "backend/app/scraping/divisas.py": {
+    "mtime": 1788264471.5821502,
+    "seen": 1794688995.52896,
+    "ast_hash": "35b475758e56a82cf2f864b7ccf67c5f",
+    "semantic_hash": "35b475758e56a82cf2f864b7ccf67c5f"
+  },
+  "backend/app/scraping/extraccion_specs.py": {
+    "mtime": 1791180673.8728187,
+    "seen": 1794688995.5289612,
+    "ast_hash": "de7988d4584d1d9bb015793265020e75",
+    "semantic_hash": "de7988d4584d1d9bb015793265020e75"
+  },
+  "backend/app/scraping/extractor.py": {
+    "mtime": 1788490211.4858944,
+    "seen": 1794688995.5289626,
+    "ast_hash": "ffe96f546dc5c9289405fb264370b363",
+    "semantic_hash": "ffe96f546dc5c9289405fb264370b363"
+  },
+  "backend/app/scraping/mercadolibre.py": {
+    "mtime": 1788264471.5821502,
+    "seen": 1794688995.5289636,
+    "ast_hash": "bd85961a2f65a61c1443c24f48c50467",
+    "semantic_hash": "bd85961a2f65a61c1443c24f48c50467"
+  },
+  "backend/app/scraping/motores.py": {
+    "mtime": 1789198011.61547,
+    "seen": 1794688995.5289648,
+    "ast_hash": "d4e49d2fabdb603de15ec305ba620294",
+    "semantic_hash": "d4e49d2fabdb603de15ec305ba620294"
+  },
+  "backend/app/scraping/tiendas.py": {
+    "mtime": 1788264471.5830698,
+    "seen": 1794688995.5289662,
+    "ast_hash": "a89e3518d8a51913a602a624c835acfa",
+    "semantic_hash": "a89e3518d8a51913a602a624c835acfa"
+  },
+  "backend/app/services/__init__.py": {
+    "mtime": 1778282613.325402,
+    "seen": 1794688995.5289671,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "backend/app/services/clima_era5.py": {
+    "mtime": 1788803785.9713662,
+    "seen": 1794688995.5289683,
+    "ast_hash": "a6fcaf933552312d687ca4c28707bd85",
+    "semantic_hash": "a6fcaf933552312d687ca4c28707bd85"
+  },
+  "backend/app/services/lluvia_observada.py": {
+    "mtime": 1788803785.9717166,
+    "seen": 1794688995.5289698,
+    "ast_hash": "8454cd223fca9fda2aeff2063af920d8",
+    "semantic_hash": "8454cd223fca9fda2aeff2063af920d8"
+  },
+  "backend/app/services/viento_observado.py": {
+    "mtime": 1788803785.9717844,
+    "seen": 1794688995.528971,
+    "ast_hash": "107fe42feabc3315b6e5677d0abbcd68",
+    "semantic_hash": "107fe42feabc3315b6e5677d0abbcd68"
+  },
+  "backend/app/services/weather.py": {
+    "mtime": 1789198011.6161609,
+    "seen": 1794688995.5289721,
+    "ast_hash": "bd8a84d7d0f24647b53311a75b56856d",
+    "semantic_hash": "bd8a84d7d0f24647b53311a75b56856d"
+  },
+  "backend/app/swagger_spec.py": {
+    "mtime": 1788264471.5830698,
+    "seen": 1794688995.5289733,
+    "ast_hash": "8e48f59ed1d83c2014a9d881b2f7c661",
+    "semantic_hash": "8e48f59ed1d83c2014a9d881b2f7c661"
+  },
+  "backend/app/tasks.py": {
+    "mtime": 1794507046.4602072,
+    "seen": 1794688995.5289745,
+    "ast_hash": "265a0a7e4ea95945ae7c385c89b929af",
+    "semantic_hash": "265a0a7e4ea95945ae7c385c89b929af"
+  },
+  "backend/app/utils/cubeta.py": {
+    "mtime": 1788803785.9729314,
+    "seen": 1794688995.5289757,
+    "ast_hash": "5cddc2da0cc0b60e1016f2ed095a64a5",
+    "semantic_hash": "5cddc2da0cc0b60e1016f2ed095a64a5"
+  },
+  "backend/app/utils/penman.py": {
+    "mtime": 1789198011.6188254,
+    "seen": 1794688995.528977,
+    "ast_hash": "fb475d882518dd139419549ed410ae91",
+    "semantic_hash": "fb475d882518dd139419549ed410ae91"
+  },
+  "backend/config.py": {
+    "mtime": 1792819751.0769904,
+    "seen": 1794688995.5289779,
+    "ast_hash": "8ca8eb42fb5599862c129205fde3f284",
+    "semantic_hash": "8ca8eb42fb5599862c129205fde3f284"
+  },
+  "client/src/App.jsx": {
+    "mtime": 1794645842.2475102,
+    "seen": 1794688995.5289793,
+    "ast_hash": "cdae8ff2197a7957e506d0318178b043",
+    "semantic_hash": "cdae8ff2197a7957e506d0318178b043"
+  },
+  "client/src/components/bklit/bklit-area-chart.tsx": {
+    "mtime": 1794065067.013794,
+    "seen": 1794688995.5289805,
+    "ast_hash": "1ea6a360bbe8391afe8d5cdf837b232a",
+    "semantic_hash": "1ea6a360bbe8391afe8d5cdf837b232a"
+  },
+  "client/src/components/bklit/bklit-bar-chart.tsx": {
+    "mtime": 1794065067.0139854,
+    "seen": 1794688995.5289817,
+    "ast_hash": "8e6d37d9ad351589014c64f1cde733c2",
+    "semantic_hash": "8e6d37d9ad351589014c64f1cde733c2"
+  },
+  "client/src/components/bklit/bklit-gauge-chart.tsx": {
+    "mtime": 1794065067.0141027,
+    "seen": 1794688995.5289829,
+    "ast_hash": "8e2cdcff5e42e3a3aeb5bae05979996f",
+    "semantic_hash": "8e2cdcff5e42e3a3aeb5bae05979996f"
+  },
+  "client/src/components/bklit/bklit-heatmap-chart.tsx": {
+    "mtime": 1794065067.0142076,
+    "seen": 1794688995.528984,
+    "ast_hash": "e3af50d646ce6279e128a5febd76708c",
+    "semantic_hash": "e3af50d646ce6279e128a5febd76708c"
+  },
+  "client/src/components/bklit/bklit-pie-chart.tsx": {
+    "mtime": 1794065067.014314,
+    "seen": 1794688995.528985,
+    "ast_hash": "dc5183534ae7258adb92476cfebeea1a",
+    "semantic_hash": "dc5183534ae7258adb92476cfebeea1a"
+  },
+  "client/src/components/bklit/bklit-ring-chart.tsx": {
+    "mtime": 1794065067.0144172,
+    "seen": 1794688995.5289865,
+    "ast_hash": "0ce86bc6e73782a7efc694fe0005bbd8",
+    "semantic_hash": "0ce86bc6e73782a7efc694fe0005bbd8"
+  },
+  "client/src/components/charts/animation.js": {
+    "mtime": 1794064938.2402155,
+    "seen": 1794688995.5289874,
+    "ast_hash": "2a0933588a92b0867b3fc4b7e2bcac08",
+    "semantic_hash": "2a0933588a92b0867b3fc4b7e2bcac08"
+  },
+  "client/src/components/charts/arc-geometry.js": {
+    "mtime": 1794064956.2085896,
+    "seen": 1794688995.5289886,
+    "ast_hash": "6ce5a5d577fe7f8c0f6ec7a1d1109d1f",
+    "semantic_hash": "6ce5a5d577fe7f8c0f6ec7a1d1109d1f"
+  },
+  "client/src/components/charts/arc-path.js": {
+    "mtime": 1794064948.6654325,
+    "seen": 1794688995.52899,
+    "ast_hash": "436e8e5a85933a77de6bbfbfe989c4d9",
+    "semantic_hash": "436e8e5a85933a77de6bbfbfe989c4d9"
+  },
+  "client/src/components/charts/area-chart-loading.jsx": {
+    "mtime": 1794092803.7391117,
+    "seen": 1794688995.5289912,
+    "ast_hash": "b23d4dadc241d5e9ef094d78ea0a9b43",
+    "semantic_hash": "b23d4dadc241d5e9ef094d78ea0a9b43"
+  },
+  "client/src/components/charts/area-chart.jsx": {
+    "mtime": 1794064939.7392466,
+    "seen": 1794688995.5289922,
+    "ast_hash": "f0a2eb7582d40aae2ceb4ded7c09afd9",
+    "semantic_hash": "f0a2eb7582d40aae2ceb4ded7c09afd9"
+  },
+  "client/src/components/charts/area-gradient-defs.jsx": {
+    "mtime": 1794064939.6702452,
+    "seen": 1794688995.5289936,
+    "ast_hash": "5322b2b1b99aae43ec7cf14734ed7d19",
+    "semantic_hash": "5322b2b1b99aae43ec7cf14734ed7d19"
+  },
+  "client/src/components/charts/area-value-label-layout.js": {
+    "mtime": 1794064940.1542554,
+    "seen": 1794688995.5289946,
+    "ast_hash": "8f1b3af8a601ab8bb5ec7dfcfc4fa585",
+    "semantic_hash": "8f1b3af8a601ab8bb5ec7dfcfc4fa585"
+  },
+  "client/src/components/charts/area-value-labels.jsx": {
+    "mtime": 1794064940.136255,
+    "seen": 1794688995.5289958,
+    "ast_hash": "458e0edb538a320377b372a97fb90c6c",
+    "semantic_hash": "458e0edb538a320377b372a97fb90c6c"
+  },
+  "client/src/components/charts/area.jsx": {
+    "mtime": 1794064939.997252,
+    "seen": 1794688995.5289972,
+    "ast_hash": "b9ffddbd85f7738d9400607daebbf478",
+    "semantic_hash": "b9ffddbd85f7738d9400607daebbf478"
+  },
+  "client/src/components/charts/background.jsx": {
+    "mtime": 1794064987.7142463,
+    "seen": 1794688995.5289986,
+    "ast_hash": "bc204f80b300f13acfebc1e6baa10bc4",
+    "semantic_hash": "bc204f80b300f13acfebc1e6baa10bc4"
+  },
+  "client/src/components/charts/band-config.js": {
+    "mtime": 1794064939.8632493,
+    "seen": 1794688995.529,
+    "ast_hash": "74fdb9c256e873a71283355b765a446b",
+    "semantic_hash": "74fdb9c256e873a71283355b765a446b"
+  },
+  "client/src/components/charts/band-geometry.js": {
+    "mtime": 1794065111.5858388,
+    "seen": 1794688995.5290012,
+    "ast_hash": "56b8f2e136e52ec8d1144d49c6ebec50",
+    "semantic_hash": "56b8f2e136e52ec8d1144d49c6ebec50"
+  },
+  "client/src/components/charts/band.jsx": {
+    "mtime": 1794065111.5518382,
+    "seen": 1794688995.5290024,
+    "ast_hash": "ed2d0f797e22947811847847314f8d8b",
+    "semantic_hash": "ed2d0f797e22947811847847314f8d8b"
+  },
+  "client/src/components/charts/bar-chart-loading.jsx": {
+    "mtime": 1794065009.4517,
+    "seen": 1794688995.5290039,
+    "ast_hash": "dac04dc08ab267b8a73be544e36a4179",
+    "semantic_hash": "dac04dc08ab267b8a73be544e36a4179"
+  },
+  "client/src/components/charts/bar-chart.jsx": {
+    "mtime": 1794065009.1356933,
+    "seen": 1794688995.5290048,
+    "ast_hash": "d682b1664b92db984cb327f69865389c",
+    "semantic_hash": "d682b1664b92db984cb327f69865389c"
+  },
+  "client/src/components/charts/bar-depth-geometry.js": {
+    "mtime": 1794065009.3296974,
+    "seen": 1794688995.529006,
+    "ast_hash": "1f7649bbb16577bd83ee2e4885e54450",
+    "semantic_hash": "1f7649bbb16577bd83ee2e4885e54450"
+  },
+  "client/src/components/charts/bar-squares-layout.js": {
+    "mtime": 1794065009.3206973,
+    "seen": 1794688995.5290074,
+    "ast_hash": "7191fa77460be5ba6773be378b3c7bd4",
+    "semantic_hash": "7191fa77460be5ba6773be378b3c7bd4"
+  },
+  "client/src/components/charts/bar-squares.jsx": {
+    "mtime": 1794065009.308697,
+    "seen": 1794688995.5290084,
+    "ast_hash": "2f826fe6f439bf63fc91128fbe747197",
+    "semantic_hash": "2f826fe6f439bf63fc91128fbe747197"
+  },
+  "client/src/components/charts/bar-value-label-layout.js": {
+    "mtime": 1794065009.2496958,
+    "seen": 1794688995.5290093,
+    "ast_hash": "9fa81a76a657bde5ce98ee3a4edf9086",
+    "semantic_hash": "9fa81a76a657bde5ce98ee3a4edf9086"
+  },
+  "client/src/components/charts/bar-x-axis.jsx": {
+    "mtime": 1794065009.3496978,
+    "seen": 1794688995.5290108,
+    "ast_hash": "05465cf9765b9d3063aac4ab97eb3333",
+    "semantic_hash": "05465cf9765b9d3063aac4ab97eb3333"
+  },
+  "client/src/components/charts/bar-y-axis.jsx": {
+    "mtime": 1794065009.3766985,
+    "seen": 1794688995.529012,
+    "ast_hash": "bdd0c11517ab98cd3441a5b0b403ab00",
+    "semantic_hash": "bdd0c11517ab98cd3441a5b0b403ab00"
+  },
+  "client/src/components/charts/bar.jsx": {
+    "mtime": 1794065009.2416956,
+    "seen": 1794688995.5290132,
+    "ast_hash": "55ea27841fdc61f2067d98159f67ed68",
+    "semantic_hash": "55ea27841fdc61f2067d98159f67ed68"
+  },
+  "client/src/components/charts/bollinger.js": {
+    "mtime": 1794065111.6208396,
+    "seen": 1794688995.5290148,
+    "ast_hash": "baa4a31cde4ab649f1bc276cdf38f5ce",
+    "semantic_hash": "baa4a31cde4ab649f1bc276cdf38f5ce"
+  },
+  "client/src/components/charts/chart-center-typography.js": {
+    "mtime": 1794064948.7264338,
+    "seen": 1794688995.5290158,
+    "ast_hash": "978c0c960aa62c927f58c610fe2533e5",
+    "semantic_hash": "978c0c960aa62c927f58c610fe2533e5"
+  },
+  "client/src/components/charts/chart-child-passthrough.js": {
+    "mtime": 1794064939.9492512,
+    "seen": 1794688995.529017,
+    "ast_hash": "8d70cb37c44f836a77414d987a1875dc",
+    "semantic_hash": "8d70cb37c44f836a77414d987a1875dc"
+  },
+  "client/src/components/charts/chart-config-context.jsx": {
+    "mtime": 1794064938.8572283,
+    "seen": 1794688995.5290184,
+    "ast_hash": "30ed24265876d1fceba5ace7070ffca2",
+    "semantic_hash": "30ed24265876d1fceba5ace7070ffca2"
+  },
+  "client/src/components/charts/chart-context.jsx": {
+    "mtime": 1794064938.5212214,
+    "seen": 1794688995.5290194,
+    "ast_hash": "ff30e2f9dcecafe04251e1848d31544f",
+    "semantic_hash": "ff30e2f9dcecafe04251e1848d31544f"
+  },
+  "client/src/components/charts/chart-defs.js": {
+    "mtime": 1794064938.308217,
+    "seen": 1794688995.5290208,
+    "ast_hash": "30b4328856bde4bb7506b1868ffe1127",
+    "semantic_hash": "30b4328856bde4bb7506b1868ffe1127"
+  },
+  "client/src/components/charts/chart-formatters.js": {
+    "mtime": 1794065385.5949156,
+    "seen": 1794688995.5290217,
+    "ast_hash": "74388164e975d1247ee49462960818cc",
+    "semantic_hash": "74388164e975d1247ee49462960818cc"
+  },
+  "client/src/components/charts/chart-legend-hover.jsx": {
+    "mtime": 1794064939.5462427,
+    "seen": 1794688995.529023,
+    "ast_hash": "b5235c63fd3527c90bcefddc7cfd5e60",
+    "semantic_hash": "b5235c63fd3527c90bcefddc7cfd5e60"
+  },
+  "client/src/components/charts/chart-loading-label.jsx": {
+    "mtime": 1794092803.7376966,
+    "seen": 1794688995.5290244,
+    "ast_hash": "d03b92a923398e41d2631dc6c1d447a1",
+    "semantic_hash": "d03b92a923398e41d2631dc6c1d447a1"
+  },
+  "client/src/components/charts/chart-parent-size.jsx": {
+    "mtime": 1794064938.3562179,
+    "seen": 1794688995.5290258,
+    "ast_hash": "ddf17e499cc2ddd8fcd16a9c09422416",
+    "semantic_hash": "ddf17e499cc2ddd8fcd16a9c09422416"
+  },
+  "client/src/components/charts/chart-phase.js": {
+    "mtime": 1794064938.7062252,
+    "seen": 1794688995.5290267,
+    "ast_hash": "0ce908da77ea346d75c2fd22c2ed4ce8",
+    "semantic_hash": "0ce908da77ea346d75c2fd22c2ed4ce8"
+  },
+  "client/src/components/charts/chart-reveal-clip.jsx": {
+    "mtime": 1794064938.2892165,
+    "seen": 1794688995.529028,
+    "ast_hash": "b12ba1c8ff06aa914c95758b332485c7",
+    "semantic_hash": "b12ba1c8ff06aa914c95758b332485c7"
+  },
+  "client/src/components/charts/chart-scale.js": {
+    "mtime": 1794064988.0492532,
+    "seen": 1794688995.5290291,
+    "ast_hash": "4ab7624b0d5ccabdcc21ccfa824465c8",
+    "semantic_hash": "4ab7624b0d5ccabdcc21ccfa824465c8"
+  },
+  "client/src/components/charts/chart-stat-flow.jsx": {
+    "mtime": 1794064948.685433,
+    "seen": 1794688995.5290303,
+    "ast_hash": "409a0d30375ea1fa46adcc5381a63633",
+    "semantic_hash": "409a0d30375ea1fa46adcc5381a63633"
+  },
+  "client/src/components/charts/dash-tail-stroke.jsx": {
+    "mtime": 1794064939.5252423,
+    "seen": 1794688995.5290318,
+    "ast_hash": "27ba4be6dd7de06e0bd0ba8da72b0002",
+    "semantic_hash": "27ba4be6dd7de06e0bd0ba8da72b0002"
+  },
+  "client/src/components/charts/decimate-time-series.js": {
+    "mtime": 1794064938.168214,
+    "seen": 1794688995.5290327,
+    "ast_hash": "7cc75f34a9c31674f99a28f0bd6d6a36",
+    "semantic_hash": "7cc75f34a9c31674f99a28f0bd6d6a36"
+  },
+  "client/src/components/charts/fade-edges.js": {
+    "mtime": 1794064939.7122462,
+    "seen": 1794688995.529034,
+    "ast_hash": "e3630de7392e2004e61136aa8016e921",
+    "semantic_hash": "e3630de7392e2004e61136aa8016e921"
+  },
+  "client/src/components/charts/fast-path.js": {
+    "mtime": 1794064938.644224,
+    "seen": 1794688995.5290353,
+    "ast_hash": "758f8b6ab3a077fcca70591bf69a9d42",
+    "semantic_hash": "758f8b6ab3a077fcca70591bf69a9d42"
+  },
+  "client/src/components/charts/filter-data-by-x-domain.js": {
+    "mtime": 1794064938.7622263,
+    "seen": 1794688995.5290363,
+    "ast_hash": "7a87e5838dd3839f93299968b197a64a",
+    "semantic_hash": "7a87e5838dd3839f93299968b197a64a"
+  },
+  "client/src/components/charts/gauge-label-layout.jsx": {
+    "mtime": 1794065016.3088431,
+    "seen": 1794688995.5290375,
+    "ast_hash": "6883d79e2ae4e889786c974fe2a627d6",
+    "semantic_hash": "6883d79e2ae4e889786c974fe2a627d6"
+  },
+  "client/src/components/charts/gauge.jsx": {
+    "mtime": 1794065016.2218413,
+    "seen": 1794688995.529039,
+    "ast_hash": "6e5d7d653e12f43ee5b573d94f0d65fb",
+    "semantic_hash": "6e5d7d653e12f43ee5b573d94f0d65fb"
+  },
+  "client/src/components/charts/generate-chart-skeleton-data.js": {
+    "mtime": 1794064938.7712266,
+    "seen": 1794688995.5290418,
+    "ast_hash": "02d025ba2f58496cec3d03d8958f3b54",
+    "semantic_hash": "02d025ba2f58496cec3d03d8958f3b54"
+  },
+  "client/src/components/charts/gradients.jsx": {
+    "mtime": 1794064938.401219,
+    "seen": 1794688995.5290427,
+    "ast_hash": "9ee1aac54c2526808ec2d232aebb7000",
+    "semantic_hash": "9ee1aac54c2526808ec2d232aebb7000"
+  },
+  "client/src/components/charts/grid-lines.jsx": {
+    "mtime": 1794064939.2592368,
+    "seen": 1794688995.529044,
+    "ast_hash": "3002dbb278b7d19e05dc873f432f9bf4",
+    "semantic_hash": "3002dbb278b7d19e05dc873f432f9bf4"
+  },
+  "client/src/components/charts/grid.jsx": {
+    "mtime": 1794064939.230236,
+    "seen": 1794688995.529045,
+    "ast_hash": "3176ad66379cc7669be9f54f76e3b038",
+    "semantic_hash": "3176ad66379cc7669be9f54f76e3b038"
+  },
+  "client/src/components/charts/heatmap/generate-heatmap-skeleton-data.js": {
+    "mtime": 1794064988.1712558,
+    "seen": 1794688995.5290463,
+    "ast_hash": "20250822913a2abd9fc560afdab8a0cd",
+    "semantic_hash": "20250822913a2abd9fc560afdab8a0cd"
+  },
+  "client/src/components/charts/heatmap/heatmap-animation.js": {
+    "mtime": 1794064988.1532555,
+    "seen": 1794688995.5290473,
+    "ast_hash": "d402150244b771a64ee04074b2492fa9",
+    "semantic_hash": "d402150244b771a64ee04074b2492fa9"
+  },
+  "client/src/components/charts/heatmap/heatmap-cells.jsx": {
+    "mtime": 1794064987.8862498,
+    "seen": 1794688995.5290487,
+    "ast_hash": "7435106dfc6050304073540b2fffc630",
+    "semantic_hash": "7435106dfc6050304073540b2fffc630"
+  },
+  "client/src/components/charts/heatmap/heatmap-chart-loading.jsx": {
+    "mtime": 1794092803.7385433,
+    "seen": 1794688995.5290496,
+    "ast_hash": "5b353e9022c0f270fbacc9474fec45ec",
+    "semantic_hash": "5b353e9022c0f270fbacc9474fec45ec"
+  },
+  "client/src/components/charts/heatmap/heatmap-chart.jsx": {
+    "mtime": 1794064987.7952478,
+    "seen": 1794688995.5290508,
+    "ast_hash": "c267e0d3817d867263115a24f5092e77",
+    "semantic_hash": "c267e0d3817d867263115a24f5092e77"
+  },
+  "client/src/components/charts/heatmap/heatmap-colors.js": {
+    "mtime": 1794064988.0462532,
+    "seen": 1794688995.529052,
+    "ast_hash": "a7bd08897c2a77dff23143becdb35fef",
+    "semantic_hash": "a7bd08897c2a77dff23143becdb35fef"
+  },
+  "client/src/components/charts/heatmap/heatmap-context.jsx": {
+    "mtime": 1794064987.8212485,
+    "seen": 1794688995.5290532,
+    "ast_hash": "549ea05c61e2fbb1b9f5ecd96a909484",
+    "semantic_hash": "549ea05c61e2fbb1b9f5ecd96a909484"
+  },
+  "client/src/components/charts/heatmap/heatmap-legend-gradient.jsx": {
+    "mtime": 1794064987.9752517,
+    "seen": 1794688995.5290544,
+    "ast_hash": "a071d31165107bf3452ee139e9e7afd8",
+    "semantic_hash": "a071d31165107bf3452ee139e9e7afd8"
+  },
+  "client/src/components/charts/heatmap/heatmap-legend-swatch.jsx": {
+    "mtime": 1794064987.9542513,
+    "seen": 1794688995.5290556,
+    "ast_hash": "733ce2c4d9d3250c7927f95989f9058e",
+    "semantic_hash": "733ce2c4d9d3250c7927f95989f9058e"
+  },
+  "client/src/components/charts/heatmap/heatmap-legend.jsx": {
+    "mtime": 1794065404.4499447,
+    "seen": 1794688995.5290568,
+    "ast_hash": "b7513a7e443e2090c10677eb53bfeab8",
+    "semantic_hash": "b7513a7e443e2090c10677eb53bfeab8"
+  },
+  "client/src/components/charts/heatmap/heatmap-pattern-defs.jsx": {
+    "mtime": 1794064988.1582556,
+    "seen": 1794688995.5290577,
+    "ast_hash": "f9e51b0183fe548114b2506cd261495c",
+    "semantic_hash": "f9e51b0183fe548114b2506cd261495c"
+  },
+  "client/src/components/charts/heatmap/heatmap-rect-cells.js": {
+    "mtime": 1794064987.89525,
+    "seen": 1794688995.5290592,
+    "ast_hash": "4932152e357fac1bf9a7342dd446059a",
+    "semantic_hash": "4932152e357fac1bf9a7342dd446059a"
+  },
+  "client/src/components/charts/heatmap/heatmap-resolve-separator.js": {
+    "mtime": 1794064988.0242527,
+    "seen": 1794688995.5290606,
+    "ast_hash": "440abf1f0012eb430365e15f39f7ffce",
+    "semantic_hash": "440abf1f0012eb430365e15f39f7ffce"
+  },
+  "client/src/components/charts/heatmap/heatmap-separator.jsx": {
+    "mtime": 1794064988.0132525,
+    "seen": 1794688995.5290618,
+    "ast_hash": "1979ff9070e4975322744000f13be91f",
+    "semantic_hash": "1979ff9070e4975322744000f13be91f"
+  },
+  "client/src/components/charts/heatmap/heatmap-tooltip.jsx": {
+    "mtime": 1794064987.9892519,
+    "seen": 1794688995.529063,
+    "ast_hash": "ec71c4c2303b4880155521318e566b7b",
+    "semantic_hash": "ec71c4c2303b4880155521318e566b7b"
+  },
+  "client/src/components/charts/heatmap/heatmap-utils.js": {
+    "mtime": 1794065404.4470193,
+    "seen": 1794688995.5290642,
+    "ast_hash": "455170984562da4974b86d635eb1d24f",
+    "semantic_hash": "455170984562da4974b86d635eb1d24f"
+  },
+  "client/src/components/charts/heatmap/heatmap-x-axis.jsx": {
+    "mtime": 1794065385.5954053,
+    "seen": 1794688995.5290651,
+    "ast_hash": "7daaac726262100ccad1c903cc878714",
+    "semantic_hash": "7daaac726262100ccad1c903cc878714"
+  },
+  "client/src/components/charts/heatmap/heatmap-y-axis.jsx": {
+    "mtime": 1794064987.9262507,
+    "seen": 1794688995.5290666,
+    "ast_hash": "89291a3864569c740821268138fa0c68",
+    "semantic_hash": "89291a3864569c740821268138fa0c68"
+  },
+  "client/src/components/charts/heatmap/index.js": {
+    "mtime": 1794064988.179256,
+    "seen": 1794688995.5290678,
+    "ast_hash": "f8a485fa0f541a4a72ec9d141ac0be13",
+    "semantic_hash": "f8a485fa0f541a4a72ec9d141ac0be13"
+  },
+  "client/src/components/charts/highlight-segment-bounds.js": {
+    "mtime": 1794064939.4942417,
+    "seen": 1794688995.5290687,
+    "ast_hash": "222586e3a7a43a621f4e5fdd1c60d0a8",
+    "semantic_hash": "222586e3a7a43a621f4e5fdd1c60d0a8"
+  },
+  "client/src/components/charts/highlight-segment.jsx": {
+    "mtime": 1794064939.516242,
+    "seen": 1794688995.52907,
+    "ast_hash": "3485bba9c927fac18418929099ab370a",
+    "semantic_hash": "3485bba9c927fac18418929099ab370a"
+  },
+  "client/src/components/charts/indicator-fade.js": {
+    "mtime": 1794064938.8692286,
+    "seen": 1794688995.529071,
+    "ast_hash": "08670660c84a3ba891861f6055f37636",
+    "semantic_hash": "08670660c84a3ba891861f6055f37636"
+  },
+  "client/src/components/charts/line-backdrop.jsx": {
+    "mtime": 1794065111.498837,
+    "seen": 1794688995.529072,
+    "ast_hash": "82dad950c87b29d8cc5325c280105bc4",
+    "semantic_hash": "82dad950c87b29d8cc5325c280105bc4"
+  },
+  "client/src/components/charts/line-chart-loading.jsx": {
+    "mtime": 1794092803.7388487,
+    "seen": 1794688995.5290735,
+    "ast_hash": "91105cd478a4a7eee003777efa787557",
+    "semantic_hash": "91105cd478a4a7eee003777efa787557"
+  },
+  "client/src/components/charts/line-chart.jsx": {
+    "mtime": 1794065111.1368294,
+    "seen": 1794688995.5290747,
+    "ast_hash": "02044fd0b39b541cc79c936e7ecb2779",
+    "semantic_hash": "02044fd0b39b541cc79c936e7ecb2779"
+  },
+  "client/src/components/charts/line-loading-pulse.jsx": {
+    "mtime": 1794064940.0272527,
+    "seen": 1794688995.5290756,
+    "ast_hash": "a3e60cf2ad71dd3e09bb261f8d688965",
+    "semantic_hash": "a3e60cf2ad71dd3e09bb261f8d688965"
+  },
+  "client/src/components/charts/line-loading-timing.js": {
+    "mtime": 1794064938.8462281,
+    "seen": 1794688995.529077,
+    "ast_hash": "b47a07e96d419d0a085e6bb5b3110e75",
+    "semantic_hash": "b47a07e96d419d0a085e6bb5b3110e75"
+  },
+  "client/src/components/charts/line-path.jsx": {
+    "mtime": 1794064938.6162233,
+    "seen": 1794688995.529078,
+    "ast_hash": "58bee5766c4e3877dd3123e3338a3a01",
+    "semantic_hash": "58bee5766c4e3877dd3123e3338a3a01"
+  },
+  "client/src/components/charts/line-series-terminal-marker.jsx": {
+    "mtime": 1794065111.3848345,
+    "seen": 1794688995.5290792,
+    "ast_hash": "4f25be10ebd8d9d4b161711ee86f7bb7",
+    "semantic_hash": "4f25be10ebd8d9d4b161711ee86f7bb7"
+  },
+  "client/src/components/charts/line.jsx": {
+    "mtime": 1794065111.4808366,
+    "seen": 1794688995.5290804,
+    "ast_hash": "12cd144989dba92d8fd92708282a34c1",
+    "semantic_hash": "12cd144989dba92d8fd92708282a34c1"
+  },
+  "client/src/components/charts/loading-sweep.jsx": {
+    "mtime": 1794064940.086254,
+    "seen": 1794688995.5290816,
+    "ast_hash": "04e98238c7c97bc2b5fbf9b68dde5087",
+    "semantic_hash": "04e98238c7c97bc2b5fbf9b68dde5087"
+  },
+  "client/src/components/charts/local-point.js": {
+    "mtime": 1794064938.6692245,
+    "seen": 1794688995.5290825,
+    "ast_hash": "98693d41bdb3eafc69ac333c220f551d",
+    "semantic_hash": "98693d41bdb3eafc69ac333c220f551d"
+  },
+  "client/src/components/charts/motion-utils.js": {
+    "mtime": 1794064938.2542157,
+    "seen": 1794688995.5290837,
+    "ast_hash": "2c4db9a1645735856fbbdfcd7d9096a1",
+    "semantic_hash": "2c4db9a1645735856fbbdfcd7d9096a1"
+  },
+  "client/src/components/charts/notch-gauge-shared.js": {
+    "mtime": 1794065016.2878428,
+    "seen": 1794688995.529085,
+    "ast_hash": "0512efd9df71874d25f1032f76f516c9",
+    "semantic_hash": "0512efd9df71874d25f1032f76f516c9"
+  },
+  "client/src/components/charts/path-stroke-utils.js": {
+    "mtime": 1794064939.4082398,
+    "seen": 1794688995.529092,
+    "ast_hash": "122481a7db0b0cfb6f315a5aa67396e2",
+    "semantic_hash": "122481a7db0b0cfb6f315a5aa67396e2"
+  },
+  "client/src/components/charts/pattern-area.jsx": {
+    "mtime": 1794064940.1062543,
+    "seen": 1794688995.5290933,
+    "ast_hash": "0051b115c4b3078578264c936ab25d56",
+    "semantic_hash": "0051b115c4b3078578264c936ab25d56"
+  },
+  "client/src/components/charts/pattern-preset.jsx": {
+    "mtime": 1794064986.7722266,
+    "seen": 1794688995.5290947,
+    "ast_hash": "1ca97e6d851d72b67d70103b8bf06de4",
+    "semantic_hash": "1ca97e6d851d72b67d70103b8bf06de4"
+  },
+  "client/src/components/charts/pattern-tile.jsx": {
+    "mtime": 1794064986.7832267,
+    "seen": 1794688995.5290956,
+    "ast_hash": "c9907a9345bcead67863d6e4365da4ff",
+    "semantic_hash": "c9907a9345bcead67863d6e4365da4ff"
+  },
+  "client/src/components/charts/patterns/circles.jsx": {
+    "mtime": 1794064986.8332279,
+    "seen": 1794688995.5290966,
+    "ast_hash": "8f703c541c8fa236e7c46b5c7eeadc9a",
+    "semantic_hash": "8f703c541c8fa236e7c46b5c7eeadc9a"
+  },
+  "client/src/components/charts/patterns/constants.js": {
+    "mtime": 1794064986.798227,
+    "seen": 1794688995.5290983,
+    "ast_hash": "d1bd880c453cc4a9028a2c5ba6017311",
+    "semantic_hash": "d1bd880c453cc4a9028a2c5ba6017311"
+  },
+  "client/src/components/charts/patterns/hexagons.jsx": {
+    "mtime": 1794064986.8692286,
+    "seen": 1794688995.5290992,
+    "ast_hash": "98a042533b1424ae27c40444dbc3998b",
+    "semantic_hash": "98a042533b1424ae27c40444dbc3998b"
+  },
+  "client/src/components/charts/patterns/index.js": {
+    "mtime": 1794064986.7882268,
+    "seen": 1794688995.5291007,
+    "ast_hash": "e0b1c2f77a95c3b7a215e4e2c22bfb98",
+    "semantic_hash": "e0b1c2f77a95c3b7a215e4e2c22bfb98"
+  },
+  "client/src/components/charts/patterns/lines.jsx": {
+    "mtime": 1794064986.8202276,
+    "seen": 1794688995.5291016,
+    "ast_hash": "a56c99c973de9e2fe6edf54978ad08ce",
+    "semantic_hash": "a56c99c973de9e2fe6edf54978ad08ce"
+  },
+  "client/src/components/charts/patterns/path.jsx": {
+    "mtime": 1794064986.8912292,
+    "seen": 1794688995.5291028,
+    "ast_hash": "2f7241a1fd483bd577d0f328e917f4df",
+    "semantic_hash": "2f7241a1fd483bd577d0f328e917f4df"
+  },
+  "client/src/components/charts/patterns/pattern.jsx": {
+    "mtime": 1794064986.7942271,
+    "seen": 1794688995.5291038,
+    "ast_hash": "7bb894ac7fb31ab99b5343bf42c0cb21",
+    "semantic_hash": "7bb894ac7fb31ab99b5343bf42c0cb21"
+  },
+  "client/src/components/charts/patterns/waves.jsx": {
+    "mtime": 1794064986.8452282,
+    "seen": 1794688995.5291052,
+    "ast_hash": "7a7cc5a2c5494436eb8bc35e40bf773f",
+    "semantic_hash": "7a7cc5a2c5494436eb8bc35e40bf773f"
+  },
+  "client/src/components/charts/pie-center-shell.jsx": {
+    "mtime": 1794064948.7114334,
+    "seen": 1794688995.5291061,
+    "ast_hash": "79102577c897987804d3ff29501c7b65",
+    "semantic_hash": "79102577c897987804d3ff29501c7b65"
+  },
+  "client/src/components/charts/pie-center.jsx": {
+    "mtime": 1794064948.7244337,
+    "seen": 1794688995.5291076,
+    "ast_hash": "7d884cbf6498666e07b384095d5a7a4f",
+    "semantic_hash": "7d884cbf6498666e07b384095d5a7a4f"
+  },
+  "client/src/components/charts/pie-chart.jsx": {
+    "mtime": 1794064948.5594304,
+    "seen": 1794688995.5291085,
+    "ast_hash": "cc9a1b6b1edd91af4f04c2ad3fd4ae94",
+    "semantic_hash": "cc9a1b6b1edd91af4f04c2ad3fd4ae94"
+  },
+  "client/src/components/charts/pie-context.jsx": {
+    "mtime": 1794064948.5924308,
+    "seen": 1794688995.5291097,
+    "ast_hash": "3eb7d00c7c5ba8ddc9404c9b0cd2f533",
+    "semantic_hash": "3eb7d00c7c5ba8ddc9404c9b0cd2f533"
+  },
+  "client/src/components/charts/pie-slice.jsx": {
+    "mtime": 1794064948.6524322,
+    "seen": 1794688995.5291107,
+    "ast_hash": "586d7387bc11a7b127ba06ec9adf2f10",
+    "semantic_hash": "586d7387bc11a7b127ba06ec9adf2f10"
+  },
+  "client/src/components/charts/projection-config.js": {
+    "mtime": 1794064939.850249,
+    "seen": 1794688995.5291119,
+    "ast_hash": "7bef6265bcb660c99bd48d6ca63063af",
+    "semantic_hash": "7bef6265bcb660c99bd48d6ca63063af"
+  },
+  "client/src/components/charts/projection-line-end-marker.jsx": {
+    "mtime": 1794065111.3688343,
+    "seen": 1794688995.529113,
+    "ast_hash": "7a145cf5cafd45ba36fff93e45845d29",
+    "semantic_hash": "7a145cf5cafd45ba36fff93e45845d29"
+  },
+  "client/src/components/charts/projection-line.jsx": {
+    "mtime": 1794065111.3608341,
+    "seen": 1794688995.529114,
+    "ast_hash": "1c5dba419d536ac79f1476895ffcded7",
+    "semantic_hash": "1c5dba419d536ac79f1476895ffcded7"
+  },
+  "client/src/components/charts/projection-utils.js": {
+    "mtime": 1794064939.9192505,
+    "seen": 1794688995.5291152,
+    "ast_hash": "ac94f739e5ccb3231a7e290eedf93fc5",
+    "semantic_hash": "ac94f739e5ccb3231a7e290eedf93fc5"
+  },
+  "client/src/components/charts/reference-area-config.js": {
+    "mtime": 1794064938.5292215,
+    "seen": 1794688995.5291164,
+    "ast_hash": "aa27262823634fe55f8b263bc8f7b9c2",
+    "semantic_hash": "aa27262823634fe55f8b263bc8f7b9c2"
+  },
+  "client/src/components/charts/reference-area-geometry.js": {
+    "mtime": 1794065146.672576,
+    "seen": 1794688995.5291176,
+    "ast_hash": "0a93dda012f150ffb174e8c4146cca8b",
+    "semantic_hash": "0a93dda012f150ffb174e8c4146cca8b"
+  },
+  "client/src/components/charts/reference-area-registration-context.jsx": {
+    "mtime": 1794064939.8352487,
+    "seen": 1794688995.529119,
+    "ast_hash": "34a93122a6ea62cda26d0bbc4370a4d4",
+    "semantic_hash": "34a93122a6ea62cda26d0bbc4370a4d4"
+  },
+  "client/src/components/charts/responsive-chart-label-count.js": {
+    "mtime": 1794064939.3952396,
+    "seen": 1794688995.5291204,
+    "ast_hash": "da4e2e86be47cd81b02eeb0e91b00359",
+    "semantic_hash": "da4e2e86be47cd81b02eeb0e91b00359"
+  },
+  "client/src/components/charts/ring-center.jsx": {
+    "mtime": 1794064956.0585864,
+    "seen": 1794688995.5291224,
+    "ast_hash": "6a88932b2744b24d1f039756211c9949",
+    "semantic_hash": "6a88932b2744b24d1f039756211c9949"
+  },
+  "client/src/components/charts/ring-chart.jsx": {
+    "mtime": 1794064955.9475842,
+    "seen": 1794688995.5291238,
+    "ast_hash": "08da5ac578501088746f2d3a11237bbc",
+    "semantic_hash": "08da5ac578501088746f2d3a11237bbc"
+  },
+  "client/src/components/charts/ring-context.jsx": {
+    "mtime": 1794064955.9785848,
+    "seen": 1794688995.5291255,
+    "ast_hash": "345ef725ee849876916270b4e4941495",
+    "semantic_hash": "345ef725ee849876916270b4e4941495"
+  },
+  "client/src/components/charts/ring-grid.jsx": {
+    "mtime": 1794064956.135588,
+    "seen": 1794688995.5291266,
+    "ast_hash": "592ad4b9a41b08c57abca817160850cc",
+    "semantic_hash": "592ad4b9a41b08c57abca817160850cc"
+  },
+  "client/src/components/charts/ring-labels.jsx": {
+    "mtime": 1794064956.1555884,
+    "seen": 1794688995.5291278,
+    "ast_hash": "49f50661c3a254da835c55bcb7eda5b5",
+    "semantic_hash": "49f50661c3a254da835c55bcb7eda5b5"
+  },
+  "client/src/components/charts/ring.jsx": {
+    "mtime": 1794064956.0155854,
+    "seen": 1794688995.529129,
+    "ast_hash": "0c4280ba31950c48b39312c7b1616391",
+    "semantic_hash": "0c4280ba31950c48b39312c7b1616391"
+  },
+  "client/src/components/charts/scatter-chart-shell.jsx": {
+    "mtime": 1794166338.388869,
+    "seen": 1794688995.5291302,
+    "ast_hash": "aa5752c0b543a680f7078b65c2e87d6b",
+    "semantic_hash": "aa5752c0b543a680f7078b65c2e87d6b"
+  },
+  "client/src/components/charts/scatter-chart.jsx": {
+    "mtime": 1794166338.3228598,
+    "seen": 1794688995.5291314,
+    "ast_hash": "34442bcf64f2a857338ef694c81883f6",
+    "semantic_hash": "34442bcf64f2a857338ef694c81883f6"
+  },
+  "client/src/components/charts/scatter-jitter.js": {
+    "mtime": 1794166338.808928,
+    "seen": 1794688995.529133,
+    "ast_hash": "f6337b88cd13f05191345072a8e25bd0",
+    "semantic_hash": "f6337b88cd13f05191345072a8e25bd0"
+  },
+  "client/src/components/charts/scatter-svg.js": {
+    "mtime": 1794166338.785925,
+    "seen": 1794688995.5291345,
+    "ast_hash": "703ea6e2440b43b5c835c8f84429adbd",
+    "semantic_hash": "703ea6e2440b43b5c835c8f84429adbd"
+  },
+  "client/src/components/charts/scatter.jsx": {
+    "mtime": 1794166338.723916,
+    "seen": 1794688995.5291362,
+    "ast_hash": "d9c2322ea8c4fcc80accad26015e99ab",
+    "semantic_hash": "d9c2322ea8c4fcc80accad26015e99ab"
+  },
+  "client/src/components/charts/series-bar-layout.js": {
+    "mtime": 1794064939.9582512,
+    "seen": 1794688995.5291374,
+    "ast_hash": "0e649595c24415fa7c49e78e52722c13",
+    "semantic_hash": "0e649595c24415fa7c49e78e52722c13"
+  },
+  "client/src/components/charts/series-dash-tail-overlay.jsx": {
+    "mtime": 1794064939.5352426,
+    "seen": 1794688995.529139,
+    "ast_hash": "148e19ffc9e71e537774167e06ef4231",
+    "semantic_hash": "148e19ffc9e71e537774167e06ef4231"
+  },
+  "client/src/components/charts/series-highlight-layer.jsx": {
+    "mtime": 1794064939.5412426,
+    "seen": 1794688995.5291402,
+    "ast_hash": "e5193e9b520794c6a5042d8c12bc7ea3",
+    "semantic_hash": "e5193e9b520794c6a5042d8c12bc7ea3"
+  },
+  "client/src/components/charts/series-hover-dim.jsx": {
+    "mtime": 1794064939.5522428,
+    "seen": 1794688995.5291414,
+    "ast_hash": "b5055be0fad10aa4305b5319ac3b87da",
+    "semantic_hash": "b5055be0fad10aa4305b5319ac3b87da"
+  },
+  "client/src/components/charts/series-markers.jsx": {
+    "mtime": 1794064939.6202443,
+    "seen": 1794688995.5291426,
+    "ast_hash": "35ca0fe7e04d343673a0619823215df1",
+    "semantic_hash": "35ca0fe7e04d343673a0619823215df1"
+  },
+  "client/src/components/charts/series-path-utils.js": {
+    "mtime": 1794064939.4542408,
+    "seen": 1794688995.5291436,
+    "ast_hash": "b95a546d75617a289c220a43e81aad74",
+    "semantic_hash": "b95a546d75617a289c220a43e81aad74"
+  },
+  "client/src/components/charts/series-point-marker.jsx": {
+    "mtime": 1794064939.5782433,
+    "seen": 1794688995.5291448,
+    "ast_hash": "74c5d933527ba84c2bd3de4b6ce38a6b",
+    "semantic_hash": "74c5d933527ba84c2bd3de4b6ce38a6b"
+  },
+  "client/src/components/charts/static-chart-preview-context.jsx": {
+    "mtime": 1794064938.2952166,
+    "seen": 1794688995.5291462,
+    "ast_hash": "2347d3263c224659fce640b4b12478f2",
+    "semantic_hash": "2347d3263c224659fce640b4b12478f2"
+  },
+  "client/src/components/charts/time-series-chart-shell.jsx": {
+    "mtime": 1794064939.8302486,
+    "seen": 1794688995.5291471,
+    "ast_hash": "663ff9bb4758a29be3b53ace2f19fb43",
+    "semantic_hash": "663ff9bb4758a29be3b53ace2f19fb43"
+  },
+  "client/src/components/charts/tooltip/chart-tooltip.jsx": {
+    "mtime": 1794291890.8629835,
+    "seen": 1794688995.5291483,
+    "ast_hash": "658e56e69149ae347366ecba9cf86970",
+    "semantic_hash": "658e56e69149ae347366ecba9cf86970"
+  },
+  "client/src/components/charts/tooltip/cursor-tooltip-box.jsx": {
+    "mtime": 1794064939.0682328,
+    "seen": 1794688995.5291495,
+    "ast_hash": "5ae2a984f6fba8f3dba3c02e213eb434",
+    "semantic_hash": "5ae2a984f6fba8f3dba3c02e213eb434"
+  },
+  "client/src/components/charts/tooltip/date-ticker.jsx": {
+    "mtime": 1794064939.1862352,
+    "seen": 1794688995.5291507,
+    "ast_hash": "1e8325038924cd4630ba3b7cdea0af2f",
+    "semantic_hash": "1e8325038924cd4630ba3b7cdea0af2f"
+  },
+  "client/src/components/charts/tooltip/index.js": {
+    "mtime": 1794064939.1902354,
+    "seen": 1794688995.5291517,
+    "ast_hash": "7390448621b4f2d8613c0875c760d8a4",
+    "semantic_hash": "7390448621b4f2d8613c0875c760d8a4"
+  },
+  "client/src/components/charts/tooltip/tooltip-box.jsx": {
+    "mtime": 1794064939.0422323,
+    "seen": 1794688995.529153,
+    "ast_hash": "c514e31b686e42ed11e28b4b6d5e1e7c",
+    "semantic_hash": "c514e31b686e42ed11e28b4b6d5e1e7c"
+  },
+  "client/src/components/charts/tooltip/tooltip-content.jsx": {
+    "mtime": 1794064939.078233,
+    "seen": 1794688995.529154,
+    "ast_hash": "ed65147e2479f00a76f249da8fab8486",
+    "semantic_hash": "ed65147e2479f00a76f249da8fab8486"
+  },
+  "client/src/components/charts/tooltip/tooltip-dot.jsx": {
+    "mtime": 1794064939.1072335,
+    "seen": 1794688995.5291553,
+    "ast_hash": "0338ad21c985757fad6d316ffa2b125f",
+    "semantic_hash": "0338ad21c985757fad6d316ffa2b125f"
+  },
+  "client/src/components/charts/tooltip/tooltip-indicator.jsx": {
+    "mtime": 1794064939.129234,
+    "seen": 1794688995.5291567,
+    "ast_hash": "c23958fccf7b963f70fb4bd0ad4e1d0e",
+    "semantic_hash": "c23958fccf7b963f70fb4bd0ad4e1d0e"
+  },
+  "client/src/components/charts/tooltip/use-delayed-tooltip-data.js": {
+    "mtime": 1794064939.135234,
+    "seen": 1794688995.5291576,
+    "ast_hash": "5d5aa7bd0655a29d3f3f4801a39c7c9f",
+    "semantic_hash": "5d5aa7bd0655a29d3f3f4801a39c7c9f"
+  },
+  "client/src/components/charts/use-animated-band.js": {
+    "mtime": 1794065111.6108394,
+    "seen": 1794688995.529159,
+    "ast_hash": "19513d326f39f614367c3e44536c89aa",
+    "semantic_hash": "19513d326f39f614367c3e44536c89aa"
+  },
+  "client/src/components/charts/use-animated-series-path.js": {
+    "mtime": 1794064939.4842415,
+    "seen": 1794688995.5291603,
+    "ast_hash": "27aaf4d3c2fc57fb1986e492367bdfa9",
+    "semantic_hash": "27aaf4d3c2fc57fb1986e492367bdfa9"
+  },
+  "client/src/components/charts/use-animated-y-domains.js": {
+    "mtime": 1794064938.8022273,
+    "seen": 1794688995.5291612,
+    "ast_hash": "1b16e7b1cb79c7873340fad4d91e550d",
+    "semantic_hash": "1b16e7b1cb79c7873340fad4d91e550d"
+  },
+  "client/src/components/charts/use-chart-interaction.js": {
+    "mtime": 1794064938.5882227,
+    "seen": 1794688995.5291624,
+    "ast_hash": "391a12fb16ab374c131f908b18d4f963",
+    "semantic_hash": "391a12fb16ab374c131f908b18d4f963"
+  },
+  "client/src/components/charts/use-chart-phase-orchestrator.js": {
+    "mtime": 1794064938.843228,
+    "seen": 1794688995.5291636,
+    "ast_hash": "01b98630c3f038c1ece2234ccd8c4d35",
+    "semantic_hash": "01b98630c3f038c1ece2234ccd8c4d35"
+  },
+  "client/src/components/charts/use-enter-complete.js": {
+    "mtime": 1794064938.2682161,
+    "seen": 1794688995.5291648,
+    "ast_hash": "53047b7fd451a5caafbf3afe1d755123",
+    "semantic_hash": "53047b7fd451a5caafbf3afe1d755123"
+  },
+  "client/src/components/charts/use-grid-shimmer.js": {
+    "mtime": 1794064939.2772372,
+    "seen": 1794688995.5291657,
+    "ast_hash": "9e5d8131ff79285db70a1a7b72dae704",
+    "semantic_hash": "9e5d8131ff79285db70a1a7b72dae704"
+  },
+  "client/src/components/charts/use-highlight-segment.js": {
+    "mtime": 1794064939.6402447,
+    "seen": 1794688995.5291672,
+    "ast_hash": "69b10ef5c3f458226fb781e70a7668a7",
+    "semantic_hash": "69b10ef5c3f458226fb781e70a7668a7"
+  },
+  "client/src/components/charts/use-mount-progress.js": {
+    "mtime": 1794064938.261216,
+    "seen": 1794688995.5291681,
+    "ast_hash": "b8e67cfa933dd5c8eb09aa699ef99cd4",
+    "semantic_hash": "b8e67cfa933dd5c8eb09aa699ef99cd4"
+  },
+  "client/src/components/charts/use-scatter-chart-interaction.js": {
+    "mtime": 1794166338.780924,
+    "seen": 1794688995.529169,
+    "ast_hash": "27d60c941fcbbca48a290551230dccf1",
+    "semantic_hash": "27d60c941fcbbca48a290551230dccf1"
+  },
+  "client/src/components/charts/use-scheduled-tooltip.js": {
+    "mtime": 1794064938.2022147,
+    "seen": 1794688995.5291705,
+    "ast_hash": "c6400c18b944f7318be8100422a6ca1d",
+    "semantic_hash": "c6400c18b944f7318be8100422a6ca1d"
+  },
+  "client/src/components/charts/visx-pattern.jsx": {
+    "mtime": 1794064987.7192464,
+    "seen": 1794688995.5291715,
+    "ast_hash": "fff22fe1c7d2910f32353666271f6a92",
+    "semantic_hash": "fff22fe1c7d2910f32353666271f6a92"
+  },
+  "client/src/components/charts/x-axis.jsx": {
+    "mtime": 1794064939.3902395,
+    "seen": 1794688995.5291727,
+    "ast_hash": "2f90241b966ae241553e606c8c6a38db",
+    "semantic_hash": "2f90241b966ae241553e606c8c6a38db"
+  },
+  "client/src/components/charts/y-axis-scales.js": {
+    "mtime": 1794064938.6872249,
+    "seen": 1794688995.5291739,
+    "ast_hash": "70e0e5bfc09799b6ea93e9c2f3eac1f3",
+    "semantic_hash": "70e0e5bfc09799b6ea93e9c2f3eac1f3"
+  },
+  "client/src/components/charts/y-axis-ticks.js": {
+    "mtime": 1794064938.693225,
+    "seen": 1794688995.529175,
+    "ast_hash": "c705bd7d8a007e6b0eed73b71526f98a",
+    "semantic_hash": "c705bd7d8a007e6b0eed73b71526f98a"
+  },
+  "client/src/components/charts/y-axis.jsx": {
+    "mtime": 1794065146.632575,
+    "seen": 1794688995.529176,
+    "ast_hash": "d0679cc80e762e8b2f8f69ceb5f29355",
+    "semantic_hash": "d0679cc80e762e8b2f8f69ceb5f29355"
+  },
+  "client/src/components/charts/y-domain-utils.js": {
+    "mtime": 1794064938.750226,
+    "seen": 1794688995.5291774,
+    "ast_hash": "d64b6193f654b2eee8b8bd3b2293754f",
+    "semantic_hash": "d64b6193f654b2eee8b8bd3b2293754f"
+  },
+  "client/src/components/coss/alert-dialog.jsx": {
+    "mtime": 1794295300.863647,
+    "seen": 1794688995.5291784,
+    "ast_hash": "b0ed73f51289a6c0bc5cce46980b76d2",
+    "semantic_hash": "b0ed73f51289a6c0bc5cce46980b76d2"
+  },
+  "client/src/components/coss/avatar.jsx": {
+    "mtime": 1794064339.971125,
+    "seen": 1794688995.5291796,
+    "ast_hash": "c7ec4829cce7f400b1bfe58868b27f4a",
+    "semantic_hash": "c7ec4829cce7f400b1bfe58868b27f4a"
+  },
+  "client/src/components/coss/badge.jsx": {
+    "mtime": 1794065071.968008,
+    "seen": 1794688995.5291808,
+    "ast_hash": "0f91e0cd4ed4f5c0718e0b062f539bc4",
+    "semantic_hash": "0f91e0cd4ed4f5c0718e0b062f539bc4"
+  },
+  "client/src/components/coss/button.jsx": {
+    "mtime": 1794064340.1211276,
+    "seen": 1794688995.529182,
+    "ast_hash": "002aaca2b8a193efada7728af9b7266d",
+    "semantic_hash": "002aaca2b8a193efada7728af9b7266d"
+  },
+  "client/src/components/coss/checkbox.jsx": {
+    "mtime": 1794066740.9233336,
+    "seen": 1794688995.529183,
+    "ast_hash": "d295294cbc94b799484ae32b1774346c",
+    "semantic_hash": "d295294cbc94b799484ae32b1774346c"
+  },
+  "client/src/components/coss/collapsible.jsx": {
+    "mtime": 1794202085.6652498,
+    "seen": 1794688995.5291843,
+    "ast_hash": "57e29fe3fdd181e3ded49a768502a458",
+    "semantic_hash": "57e29fe3fdd181e3ded49a768502a458"
+  },
+  "client/src/components/coss/dialog.jsx": {
+    "mtime": 1794279732.8821886,
+    "seen": 1794688995.5291853,
+    "ast_hash": "1f3a58f73e8473596151cb0804bfe395",
+    "semantic_hash": "1f3a58f73e8473596151cb0804bfe395"
+  },
+  "client/src/components/coss/input-group.jsx": {
+    "mtime": 1794066741.1053214,
+    "seen": 1794688995.5291865,
+    "ast_hash": "83cdc10fbf738b5e9cce84493d94e2da",
+    "semantic_hash": "83cdc10fbf738b5e9cce84493d94e2da"
+  },
+  "client/src/components/coss/input.jsx": {
+    "mtime": 1794066740.9443324,
+    "seen": 1794688995.5291882,
+    "ast_hash": "9886792db7b4ea475d9d486f6e3639a4",
+    "semantic_hash": "9886792db7b4ea475d9d486f6e3639a4"
+  },
+  "client/src/components/coss/kbd.jsx": {
+    "mtime": 1794064339.9931252,
+    "seen": 1794688995.5291893,
+    "ast_hash": "35d48802005d8e5ab3eb358ea1a69f6b",
+    "semantic_hash": "35d48802005d8e5ab3eb358ea1a69f6b"
+  },
+  "client/src/components/coss/label.jsx": {
+    "mtime": 1794066782.7126253,
+    "seen": 1794688995.5291905,
+    "ast_hash": "f657167fc5c60ac09948e44abda41ba5",
+    "semantic_hash": "f657167fc5c60ac09948e44abda41ba5"
+  },
+  "client/src/components/coss/menu.jsx": {
+    "mtime": 1794064340.0761268,
+    "seen": 1794688995.529192,
+    "ast_hash": "8e57c22d81973748de50e78b317e58b1",
+    "semantic_hash": "8e57c22d81973748de50e78b317e58b1"
+  },
+  "client/src/components/coss/scroll-area.jsx": {
+    "mtime": 1794279732.5901766,
+    "seen": 1794688995.5291932,
+    "ast_hash": "aa7324bc075030b870c80025da50959d",
+    "semantic_hash": "aa7324bc075030b870c80025da50959d"
+  },
+  "client/src/components/coss/segmented-control.jsx": {
+    "mtime": 1794064784.6750379,
+    "seen": 1794688995.5291946,
+    "ast_hash": "db9f48ea7e7ef635ee08c96b104fe7e6",
+    "semantic_hash": "db9f48ea7e7ef635ee08c96b104fe7e6"
+  },
+  "client/src/components/coss/select.jsx": {
+    "mtime": 1794152321.4296036,
+    "seen": 1794688995.529196,
+    "ast_hash": "44b9e7607d8b64c1ef6ee86c8504d00c",
+    "semantic_hash": "44b9e7607d8b64c1ef6ee86c8504d00c"
+  },
+  "client/src/components/coss/spinner.jsx": {
+    "mtime": 1794092803.7346966,
+    "seen": 1794688995.5291975,
+    "ast_hash": "913b8a37fd61cb6dbcbd9ad2737a6e03",
+    "semantic_hash": "913b8a37fd61cb6dbcbd9ad2737a6e03"
+  },
+  "client/src/components/coss/switch.jsx": {
+    "mtime": 1794279732.8361866,
+    "seen": 1794688995.529199,
+    "ast_hash": "2ccf024a5fe4d21fd6d187ccd1d8194c",
+    "semantic_hash": "2ccf024a5fe4d21fd6d187ccd1d8194c"
+  },
+  "client/src/components/coss/table.jsx": {
+    "mtime": 1794066741.0683239,
+    "seen": 1794688995.5292,
+    "ast_hash": "ba12099135807cfccb163606664ad84a",
+    "semantic_hash": "ba12099135807cfccb163606664ad84a"
+  },
+  "client/src/components/coss/tabs.jsx": {
+    "mtime": 1794064784.7130387,
+    "seen": 1794688995.5292017,
+    "ast_hash": "4e3d5a01e64ef910803bccfdbf70a204",
+    "semantic_hash": "4e3d5a01e64ef910803bccfdbf70a204"
+  },
+  "client/src/components/coss/textarea.jsx": {
+    "mtime": 1794066740.9613311,
+    "seen": 1794688995.5292027,
+    "ast_hash": "f0638f6fbdeccca6f46bc54817cb26b6",
+    "semantic_hash": "f0638f6fbdeccca6f46bc54817cb26b6"
+  },
+  "client/src/components/coss/tooltip.jsx": {
+    "mtime": 1794064340.0931273,
+    "seen": 1794688995.5292037,
+    "ast_hash": "04ece65c8a1411223ef6a897ff9c7f62",
+    "semantic_hash": "04ece65c8a1411223ef6a897ff9c7f62"
+  },
+  "client/src/components/devl/admin-users.jsx": {
+    "mtime": 1794066741.6562843,
+    "seen": 1794688995.529205,
+    "ast_hash": "27fc73c8d1569b761ce0970be97de170",
+    "semantic_hash": "27fc73c8d1569b761ce0970be97de170"
+  },
+  "client/src/components/devl/before-after-hero.jsx": {
+    "mtime": 1794074213.992335,
+    "seen": 1794688995.5292063,
+    "ast_hash": "ae5b862bfaea1fba22f806714e1dd1ae",
+    "semantic_hash": "ae5b862bfaea1fba22f806714e1dd1ae"
+  },
+  "client/src/components/devl/bell-quiet.jsx": {
+    "mtime": 1794064790.4851575,
+    "seen": 1794688995.5292075,
+    "ast_hash": "da49b6539fc5fd617625b0025f3ba967",
+    "semantic_hash": "da49b6539fc5fd617625b0025f3ba967"
+  },
+  "client/src/components/devl/card-pile.jsx": {
+    "mtime": 1794065700.80732,
+    "seen": 1794688995.529209,
+    "ast_hash": "5010f8b7e418f84dac6927c33cb7f647",
+    "semantic_hash": "5010f8b7e418f84dac6927c33cb7f647"
+  },
+  "client/src/components/devl/code-review.jsx": {
+    "mtime": 1794279719.8437288,
+    "seen": 1794688995.5292099,
+    "ast_hash": "9535b747cf3916cd9f7b2c090da86ca7",
+    "semantic_hash": "9535b747cf3916cd9f7b2c090da86ca7"
+  },
+  "client/src/components/devl/connection-lost.jsx": {
+    "mtime": 1794202077.0483923,
+    "seen": 1794688995.529211,
+    "ast_hash": "2397570d384b024cd093c851a7e71d95",
+    "semantic_hash": "2397570d384b024cd093c851a7e71d95"
+  },
+  "client/src/components/devl/connector-search.jsx": {
+    "mtime": 1794529167.08022,
+    "seen": 1794688995.5292127,
+    "ast_hash": "6e8b2966468252a0ef01ecbab151946a",
+    "semantic_hash": "6e8b2966468252a0ef01ecbab151946a"
+  },
+  "client/src/components/devl/credit-gauge.jsx": {
+    "mtime": 1794187469.373005,
+    "seen": 1794688995.529214,
+    "ast_hash": "29ce7dbdd18c46d000ac5183eaa63747",
+    "semantic_hash": "29ce7dbdd18c46d000ac5183eaa63747"
+  },
+  "client/src/components/devl/dashboard-header.jsx": {
+    "mtime": 1794066731.9929411,
+    "seen": 1794688995.5292153,
+    "ast_hash": "8a4bd75b2c1bf688810805fe5f6bba52",
+    "semantic_hash": "8a4bd75b2c1bf688810805fe5f6bba52"
+  },
+  "client/src/components/devl/deploy-pipeline.jsx": {
+    "mtime": 1794510688.1973164,
+    "seen": 1794688995.5292165,
+    "ast_hash": "a4fa63d2caf3a008ac0c4630ae828778",
+    "semantic_hash": "a4fa63d2caf3a008ac0c4630ae828778"
+  },
+  "client/src/components/devl/developer-settings.jsx": {
+    "mtime": 1794279733.1982014,
+    "seen": 1794688995.5292175,
+    "ast_hash": "87404cc0054dfe86650d92ed5d7fd782",
+    "semantic_hash": "87404cc0054dfe86650d92ed5d7fd782"
+  },
+  "client/src/components/devl/donut-legend.jsx": {
+    "mtime": 1794152933.0660727,
+    "seen": 1794688995.529219,
+    "ast_hash": "bce8c5c6d5f6f8747ec85800ab0d1a96",
+    "semantic_hash": "bce8c5c6d5f6f8747ec85800ab0d1a96"
+  },
+  "client/src/components/devl/drip-badge.jsx": {
+    "mtime": 1794091837.0030847,
+    "seen": 1794688995.5292199,
+    "ast_hash": "62a33669cad3a9611f60f2b6142d0a7b",
+    "semantic_hash": "62a33669cad3a9611f60f2b6142d0a7b"
+  },
+  "client/src/components/devl/drip-loaders.jsx": {
+    "mtime": 1794204295.860123,
+    "seen": 1794688995.5292213,
+    "ast_hash": "298d465212f441db7ccb7f6d00564f31",
+    "semantic_hash": "298d465212f441db7ccb7f6d00564f31"
+  },
+  "client/src/components/devl/drip-tabs.jsx": {
+    "mtime": 1794081895.2008023,
+    "seen": 1794688995.5292227,
+    "ast_hash": "8ade222397790d3285deef6b4359876c",
+    "semantic_hash": "8ade222397790d3285deef6b4359876c"
+  },
+  "client/src/components/devl/droplet-button.jsx": {
+    "mtime": 1794064384.50299,
+    "seen": 1794688995.529224,
+    "ast_hash": "bd300d82acd9f48da3d6031ca0e1d4a5",
+    "semantic_hash": "bd300d82acd9f48da3d6031ca0e1d4a5"
+  },
+  "client/src/components/devl/droplet-ring.jsx": {
+    "mtime": 1794663238.974823,
+    "seen": 1794688995.529225,
+    "ast_hash": "3c5170257e2aee7d9d9ab837281b8e7a",
+    "semantic_hash": "3c5170257e2aee7d9d9ab837281b8e7a"
+  },
+  "client/src/components/devl/empty-bag.jsx": {
+    "mtime": 1794415376.726617,
+    "seen": 1794688995.5292265,
+    "ast_hash": "963a5e1d7b98942c57a67087abc859c4",
+    "semantic_hash": "963a5e1d7b98942c57a67087abc859c4"
+  },
+  "client/src/components/devl/facets.jsx": {
+    "mtime": 1794112413.745162,
+    "seen": 1794688995.5292277,
+    "ast_hash": "8f01d56d3b38c229f1a55696054ae122",
+    "semantic_hash": "8f01d56d3b38c229f1a55696054ae122"
+  },
+  "client/src/components/devl/footnoted-answer.jsx": {
+    "mtime": 1794178808.656318,
+    "seen": 1794688995.5292287,
+    "ast_hash": "6a57704df8d46357862488995d6d0700",
+    "semantic_hash": "6a57704df8d46357862488995d6d0700"
+  },
+  "client/src/components/devl/hairline-shell.jsx": {
+    "mtime": 1794064340.4571342,
+    "seen": 1794688995.52923,
+    "ast_hash": "9fe3c5438a6f2f7561d1f2dc84242619",
+    "semantic_hash": "9fe3c5438a6f2f7561d1f2dc84242619"
+  },
+  "client/src/components/devl/highlighter.jsx": {
+    "mtime": 1794437058.052403,
+    "seen": 1794688995.5292313,
+    "ast_hash": "f56f0f5544cb2eefd90e91a836d43fc9",
+    "semantic_hash": "f56f0f5544cb2eefd90e91a836d43fc9"
+  },
+  "client/src/components/devl/incident-banner.jsx": {
+    "mtime": 1794175528.997489,
+    "seen": 1794688995.5292325,
+    "ast_hash": "d8f2832da4fc38b2c432a2bf2baa2e8f",
+    "semantic_hash": "d8f2832da4fc38b2c432a2bf2baa2e8f"
+  },
+  "client/src/components/devl/issue-tracker.jsx": {
+    "mtime": 1794279686.2002156,
+    "seen": 1794688995.5292337,
+    "ast_hash": "ffa80111f831e697be8c6df892799c03",
+    "semantic_hash": "ffa80111f831e697be8c6df892799c03"
+  },
+  "client/src/components/devl/keyboard-cat.jsx": {
+    "mtime": 1794091452.666148,
+    "seen": 1794688995.529235,
+    "ast_hash": "95645d87bbaaf51b9be5db36f476c469",
+    "semantic_hash": "95645d87bbaaf51b9be5db36f476c469"
+  },
+  "client/src/components/devl/lava-lamp.jsx": {
+    "mtime": 1794074220.4390104,
+    "seen": 1794688995.5292363,
+    "ast_hash": "fafd97e5c812d25193fa25f98ca11cf4",
+    "semantic_hash": "fafd97e5c812d25193fa25f98ca11cf4"
+  },
+  "client/src/components/devl/leaderboard.jsx": {
+    "mtime": 1794186454.0466459,
+    "seen": 1794688995.5292373,
+    "ast_hash": "94d10c669683f617645e20f2fc463b33",
+    "semantic_hash": "94d10c669683f617645e20f2fc463b33"
+  },
+  "client/src/components/devl/liquid-checkbox.jsx": {
+    "mtime": 1794081872.470977,
+    "seen": 1794688995.5292385,
+    "ast_hash": "4a7feb11c9b938c27573d4943133d58c",
+    "semantic_hash": "4a7feb11c9b938c27573d4943133d58c"
+  },
+  "client/src/components/devl/liquid-cursor.jsx": {
+    "mtime": 1794152362.388597,
+    "seen": 1794688995.52924,
+    "ast_hash": "6dbc07bfda5a6a62c18e7217b8ee4574",
+    "semantic_hash": "6dbc07bfda5a6a62c18e7217b8ee4574"
+  },
+  "client/src/components/devl/liquid-progress.jsx": {
+    "mtime": 1794081888.8441236,
+    "seen": 1794688995.529241,
+    "ast_hash": "b5003ad29229e5aabb06b262da51a3d9",
+    "semantic_hash": "b5003ad29229e5aabb06b262da51a3d9"
+  },
+  "client/src/components/devl/liquid-segments.jsx": {
+    "mtime": 1794633823.9898696,
+    "seen": 1794688995.529242,
+    "ast_hash": "8af6605d76baad2bca3ae249c9662a47",
+    "semantic_hash": "8af6605d76baad2bca3ae249c9662a47"
+  },
+  "client/src/components/devl/liquid-slider.jsx": {
+    "mtime": 1794091847.5807369,
+    "seen": 1794688995.5292435,
+    "ast_hash": "77b873282e7d6b2498c841a45b1913d5",
+    "semantic_hash": "77b873282e7d6b2498c841a45b1913d5"
+  },
+  "client/src/components/devl/liquid-switch.jsx": {
+    "mtime": 1794091530.3180983,
+    "seen": 1794688995.5292447,
+    "ast_hash": "2516a2edf38ba7f87a299e09d05a1cbb",
+    "semantic_hash": "2516a2edf38ba7f87a299e09d05a1cbb"
+  },
+  "client/src/components/devl/log-stream.jsx": {
+    "mtime": 1794292977.5152824,
+    "seen": 1794688995.5292459,
+    "ast_hash": "ced86dc5df8c4695a12a23ece0a87283",
+    "semantic_hash": "ced86dc5df8c4695a12a23ece0a87283"
+  },
+  "client/src/components/devl/magnify-dock.jsx": {
+    "mtime": 1794437240.1256616,
+    "seen": 1794688995.529247,
+    "ast_hash": "7ee342d151e77645f0915fdbd2e11fe2",
+    "semantic_hash": "7ee342d151e77645f0915fdbd2e11fe2"
+  },
+  "client/src/components/devl/metric-card.jsx": {
+    "mtime": 1794166179.9881957,
+    "seen": 1794688995.5292485,
+    "ast_hash": "40af06f151f3e414db788cb342371267",
+    "semantic_hash": "40af06f151f3e414db788cb342371267"
+  },
+  "client/src/components/devl/milestone-rail.jsx": {
+    "mtime": 1794139534.2546563,
+    "seen": 1794688995.5292494,
+    "ast_hash": "fde4e3d524ec59306cc839a9a0d31a02",
+    "semantic_hash": "fde4e3d524ec59306cc839a9a0d31a02"
+  },
+  "client/src/components/devl/mini-sheet.jsx": {
+    "mtime": 1794174774.9932811,
+    "seen": 1794688995.5292509,
+    "ast_hash": "7d80dd303612bd5283b1d30adcf80662",
+    "semantic_hash": "7d80dd303612bd5283b1d30adcf80662"
+  },
+  "client/src/components/devl/morph-icons.jsx": {
+    "mtime": 1794064840.408187,
+    "seen": 1794688995.5292518,
+    "ast_hash": "125c1c429a9287a7aa988b670ad031de",
+    "semantic_hash": "125c1c429a9287a7aa988b670ad031de"
+  },
+  "client/src/components/devl/no-results.jsx": {
+    "mtime": 1794202068.1205454,
+    "seen": 1794688995.529253,
+    "ast_hash": "3c18708f38657856090159851ea7c54d",
+    "semantic_hash": "3c18708f38657856090159851ea7c54d"
+  },
+  "client/src/components/devl/not-found.jsx": {
+    "mtime": 1794239496.8173296,
+    "seen": 1794688995.5292544,
+    "ast_hash": "381b429d5f221ee7eb6637f5fdcbae22",
+    "semantic_hash": "381b429d5f221ee7eb6637f5fdcbae22"
+  },
+  "client/src/components/devl/notification-centre.jsx": {
+    "mtime": 1794291927.1385427,
+    "seen": 1794688995.529258,
+    "ast_hash": "ad7cf01668d68a2c2e55384f47dfab63",
+    "semantic_hash": "ad7cf01668d68a2c2e55384f47dfab63"
+  },
+  "client/src/components/devl/odometer.jsx": {
+    "mtime": 1794064359.6735065,
+    "seen": 1794688995.529259,
+    "ast_hash": "484baf44a892938842290090f42835cc",
+    "semantic_hash": "484baf44a892938842290090f42835cc"
+  },
+  "client/src/components/devl/order-tracker.jsx": {
+    "mtime": 1794157724.6472309,
+    "seen": 1794688995.5292604,
+    "ast_hash": "4bdc467d3c084f3918848c5b6736403d",
+    "semantic_hash": "4bdc467d3c084f3918848c5b6736403d"
+  },
+  "client/src/components/devl/plant-progress.jsx": {
+    "mtime": 1794065700.7843196,
+    "seen": 1794688995.5292616,
+    "ast_hash": "6eda0f0d2711c900c6381fef10263c5b",
+    "semantic_hash": "6eda0f0d2711c900c6381fef10263c5b"
+  },
+  "client/src/components/devl/pour-progress.jsx": {
+    "mtime": 1794091837.0040636,
+    "seen": 1794688995.5292625,
+    "ast_hash": "290e9ff81b10de6aff97ad894930e3fb",
+    "semantic_hash": "290e9ff81b10de6aff97ad894930e3fb"
+  },
+  "client/src/components/devl/prompt-test-bench.jsx": {
+    "mtime": 1794279741.7595482,
+    "seen": 1794688995.529264,
+    "ast_hash": "a3d4b53c5507b5b296a66a36426e50d9",
+    "semantic_hash": "a3d4b53c5507b5b296a66a36426e50d9"
+  },
+  "client/src/components/devl/quota-ring.jsx": {
+    "mtime": 1794153023.2898228,
+    "seen": 1794688995.5292652,
+    "ast_hash": "09eaa21e599ea9003f299ec6d6a8ad6b",
+    "semantic_hash": "09eaa21e599ea9003f299ec6d6a8ad6b"
+  },
+  "client/src/components/devl/search-scan.jsx": {
+    "mtime": 1794082289.1063929,
+    "seen": 1794688995.5292664,
+    "ast_hash": "125ef3c53711890c855f28f0d19e3e47",
+    "semantic_hash": "125ef3c53711890c855f28f0d19e3e47"
+  },
+  "client/src/components/devl/security-settings.jsx": {
+    "mtime": 1794066783.1405985,
+    "seen": 1794688995.5292678,
+    "ast_hash": "860b0e9b6fef161b46d6f35eb61e9e14",
+    "semantic_hash": "860b0e9b6fef161b46d6f35eb61e9e14"
+  },
+  "client/src/components/devl/sign-in-card.jsx": {
+    "mtime": 1794092799.2057798,
+    "seen": 1794688995.529269,
+    "ast_hash": "27823caf35fa8aacbd61a5b38c8e99c5",
+    "semantic_hash": "27823caf35fa8aacbd61a5b38c8e99c5"
+  },
+  "client/src/components/devl/since-you-left.jsx": {
+    "mtime": 1794166274.8194726,
+    "seen": 1794688995.5292702,
+    "ast_hash": "7d5ae5be8582f607be2a9221eb840c26",
+    "semantic_hash": "7d5ae5be8582f607be2a9221eb840c26"
+  },
+  "client/src/components/devl/skeleton-sweep.jsx": {
+    "mtime": 1794092803.7344234,
+    "seen": 1794688995.5292716,
+    "ast_hash": "7d132238fe76ba896f97a5268f724fbb",
+    "semantic_hash": "7d132238fe76ba896f97a5268f724fbb"
+  },
+  "client/src/components/devl/something-went-wrong.jsx": {
+    "mtime": 1794202085.8672464,
+    "seen": 1794688995.5292726,
+    "ast_hash": "8df26640a7db9ea3a20c29b034e5e1b8",
+    "semantic_hash": "8df26640a7db9ea3a20c29b034e5e1b8"
+  },
+  "client/src/components/devl/split-card.jsx": {
+    "mtime": 1794157724.6462278,
+    "seen": 1794688995.5292737,
+    "ast_hash": "3633819311f8ff30dbb9fb7353d193e9",
+    "semantic_hash": "3633819311f8ff30dbb9fb7353d193e9"
+  },
+  "client/src/components/devl/stacked-explorer.jsx": {
+    "mtime": 1794152933.0664659,
+    "seen": 1794688995.529275,
+    "ast_hash": "d1682e8639511414560b76404a6bb7a2",
+    "semantic_hash": "d1682e8639511414560b76404a6bb7a2"
+  },
+  "client/src/components/devl/stats-band.jsx": {
+    "mtime": 1794066807.7261045,
+    "seen": 1794688995.5292761,
+    "ast_hash": "78bd3e5ad46a089efe546bb68517728a",
+    "semantic_hash": "78bd3e5ad46a089efe546bb68517728a"
+  },
+  "client/src/components/devl/status-console.jsx": {
+    "mtime": 1794279839.6947656,
+    "seen": 1794688995.5292773,
+    "ast_hash": "0c2acfbde59c4afb80991a1dd5c392d9",
+    "semantic_hash": "0c2acfbde59c4afb80991a1dd5c392d9"
+  },
+  "client/src/components/devl/status-pill.jsx": {
+    "mtime": 1794152957.7349107,
+    "seen": 1794688995.5292785,
+    "ast_hash": "81add2547cdcf2d3ebded0dfc624a277",
+    "semantic_hash": "81add2547cdcf2d3ebded0dfc624a277"
+  },
+  "client/src/components/devl/step-flow.jsx": {
+    "mtime": 1794066774.272155,
+    "seen": 1794688995.5292797,
+    "ast_hash": "407d087d5b920597b26816ea559ea5ec",
+    "semantic_hash": "407d087d5b920597b26816ea559ea5ec"
+  },
+  "client/src/components/devl/terminal.jsx": {
+    "mtime": 1794290736.3775308,
+    "seen": 1794688995.5292807,
+    "ast_hash": "e5ae3d2a8c579576643b71f78ba65394",
+    "semantic_hash": "e5ae3d2a8c579576643b71f78ba65394"
+  },
+  "client/src/components/devl/toast-deck.jsx": {
+    "mtime": 1794418197.618371,
+    "seen": 1794688995.529282,
+    "ast_hash": "d2ddbb62f303a8f594a7c50abe16628d",
+    "semantic_hash": "d2ddbb62f303a8f594a7c50abe16628d"
+  },
+  "client/src/components/devl/unplugged.jsx": {
+    "mtime": 1794150863.7853477,
+    "seen": 1794688995.529283,
+    "ast_hash": "d9ce3c3a542fde5120767956230dc521",
+    "semantic_hash": "d9ce3c3a542fde5120767956230dc521"
+  },
+  "client/src/components/devl/upload-cloud.jsx": {
+    "mtime": 1794082294.6033247,
+    "seen": 1794688995.5292842,
+    "ast_hash": "a76750a9e649f0e22b538eea94e60a05",
+    "semantic_hash": "a76750a9e649f0e22b538eea94e60a05"
+  },
+  "client/src/components/devl/versus-table.jsx": {
+    "mtime": 1794162059.9960988,
+    "seen": 1794688995.5292857,
+    "ast_hash": "168baa44a9c71e25be1e86bc75a2f8a5",
+    "semantic_hash": "168baa44a9c71e25be1e86bc75a2f8a5"
+  },
+  "client/src/components/devl/webhook-relay.jsx": {
+    "mtime": 1794291726.7630794,
+    "seen": 1794688995.5292866,
+    "ast_hash": "f6de00b7c2b969b6d3a85385b9466fed",
+    "semantic_hash": "f6de00b7c2b969b6d3a85385b9466fed"
+  },
+  "client/src/components/devl/working-out-loud.jsx": {
+    "mtime": 1794152968.7460616,
+    "seen": 1794688995.529288,
+    "ast_hash": "d691c5955fbd914f3a76d5440f6999f9",
+    "semantic_hash": "d691c5955fbd914f3a76d5440f6999f9"
+  },
+  "client/src/components/shimmering-text.jsx": {
+    "mtime": 1794064938.4162192,
+    "seen": 1794688995.5292892,
+    "ast_hash": "d3f8bbc290ee94ecc796fdd45d6954b7",
+    "semantic_hash": "d3f8bbc290ee94ecc796fdd45d6954b7"
+  },
+  "client/src/main.jsx": {
+    "mtime": 1794438214.7457092,
+    "seen": 1794688995.5292904,
+    "ast_hash": "04cb6f68dd6b07e2bb386f1a2dfc5434",
+    "semantic_hash": "04cb6f68dd6b07e2bb386f1a2dfc5434"
+  },
+  "client/src/mapa/Banderitas.jsx": {
+    "mtime": 1794682964.1989706,
+    "seen": 1794688995.5292919,
+    "ast_hash": "a1da69903284d03100842ab5deef6d8b",
+    "semantic_hash": "a1da69903284d03100842ab5deef6d8b"
+  },
+  "client/src/mapa/Brujula.jsx": {
+    "mtime": 1794276269.3415196,
+    "seen": 1794688995.529293,
+    "ast_hash": "87d5aea746bd9b06eee16ae8f3a2cadc",
+    "semantic_hash": "87d5aea746bd9b06eee16ae8f3a2cadc"
+  },
+  "client/src/mapa/Buscador.jsx": {
+    "mtime": 1794239444.374245,
+    "seen": 1794688995.5292943,
+    "ast_hash": "a33e6bfd63d398cd18c9473f36ca4a00",
+    "semantic_hash": "a33e6bfd63d398cd18c9473f36ca4a00"
+  },
+  "client/src/mapa/CajonMapa.jsx": {
+    "mtime": 1794633070.2516963,
+    "seen": 1794688995.5292957,
+    "ast_hash": "522abfb572828070951307a00f3a5f0e",
+    "semantic_hash": "522abfb572828070951307a00f3a5f0e"
+  },
+  "client/src/mapa/Creditos.jsx": {
+    "mtime": 1794274820.5827699,
+    "seen": 1794688995.5292969,
+    "ast_hash": "13008293e94fd0b7a72e0daf07860d40",
+    "semantic_hash": "13008293e94fd0b7a72e0daf07860d40"
+  },
+  "client/src/mapa/HojaEscalones.jsx": {
+    "mtime": 1794204388.3194783,
+    "seen": 1794688995.529298,
+    "ast_hash": "35b08d6fcc3154687f545ebf15166c8a",
+    "semantic_hash": "35b08d6fcc3154687f545ebf15166c8a"
+  },
+  "client/src/mapa/HojaMapa.jsx": {
+    "mtime": 1794634572.4618735,
+    "seen": 1794688995.5292995,
+    "ast_hash": "c6643f61ecf1622c88b2936a0130dc0a",
+    "semantic_hash": "c6643f61ecf1622c88b2936a0130dc0a"
+  },
+  "client/src/mapa/HudLiquido.jsx": {
+    "mtime": 1794509319.475509,
+    "seen": 1794688995.5293007,
+    "ast_hash": "bdb3d7d44f3b4f2e479cba4d56633615",
+    "semantic_hash": "bdb3d7d44f3b4f2e479cba4d56633615"
+  },
+  "client/src/mapa/IndicadorGiro.jsx": {
+    "mtime": 1794295981.210519,
+    "seen": 1794688995.5293021,
+    "ast_hash": "1dad204ac730332442e9cdf6cbe4cd03",
+    "semantic_hash": "1dad204ac730332442e9cdf6cbe4cd03"
+  },
+  "client/src/mapa/MapaVivo.jsx": {
+    "mtime": 1794721138.232777,
+    "seen": 1794722923.185622,
+    "ast_hash": "862d0e81db73ac3523a1a2b25a06a3a3",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/QueVer.jsx": {
+    "mtime": 1794644112.9845552,
+    "seen": 1794688995.5293043,
+    "ast_hash": "abc579f6469c5ad6ed3988c4595391a2",
+    "semantic_hash": "abc579f6469c5ad6ed3988c4595391a2"
+  },
+  "client/src/mapa/ReglaL.jsx": {
+    "mtime": 1794323330.2132468,
+    "seen": 1794688995.5293057,
+    "ast_hash": "55dcd1e22c796a6dda8f76353c7f7e79",
+    "semantic_hash": "55dcd1e22c796a6dda8f76353c7f7e79"
+  },
+  "client/src/mapa/RiegoDelDia.jsx": {
+    "mtime": 1794636033.077268,
+    "seen": 1794688995.5293067,
+    "ast_hash": "2c23a8b60f03b2dfe948b706fcafa00c",
+    "semantic_hash": "2c23a8b60f03b2dfe948b706fcafa00c"
+  },
+  "client/src/mapa/TarjetaMapa.jsx": {
+    "mtime": 1794681244.54745,
+    "seen": 1794688995.5293078,
+    "ast_hash": "9772ee54a65211d9ccbda24587339a03",
+    "semantic_hash": "9772ee54a65211d9ccbda24587339a03"
+  },
+  "client/src/mapa/__pruebas__/gobernador.check.mjs": {
+    "mtime": 1794643670.4123747,
+    "seen": 1794688995.5293093,
+    "ast_hash": "e113ae7019940183fe8364d0e03ff1c2",
+    "semantic_hash": "e113ae7019940183fe8364d0e03ff1c2"
+  },
+  "client/src/mapa/anchoVias.js": {
+    "mtime": 1794238801.4256663,
+    "seen": 1794688995.5293105,
+    "ast_hash": "684a7e341f5cc3fda477db06c76a8c18",
+    "semantic_hash": "684a7e341f5cc3fda477db06c76a8c18"
+  },
+  "client/src/mapa/cercania.js": {
+    "mtime": 1794246066.1743665,
+    "seen": 1794688995.5293117,
+    "ast_hash": "0d28689af8a52a077a2dd649a9011019",
+    "semantic_hash": "0d28689af8a52a077a2dd649a9011019"
+  },
+  "client/src/mapa/cieloCapa.js": {
+    "mtime": 1794681435.3982887,
+    "seen": 1794688995.529313,
+    "ast_hash": "48cdc80cc79b482822ecae073dd6f6bd",
+    "semantic_hash": "48cdc80cc79b482822ecae073dd6f6bd"
+  },
+  "client/src/mapa/clima.js": {
+    "mtime": 1794246333.943148,
+    "seen": 1794688995.5293143,
+    "ast_hash": "b89f41f0a9e4b0a1abc7daa528bd6f86",
+    "semantic_hash": "b89f41f0a9e4b0a1abc7daa528bd6f86"
+  },
+  "client/src/mapa/clima.worker.js": {
+    "mtime": 1794248923.153191,
+    "seen": 1794688995.5293155,
+    "ast_hash": "b152f58c48677d60ec44369b09c71a78",
+    "semantic_hash": "b152f58c48677d60ec44369b09c71a78"
+  },
+  "client/src/mapa/dibujoABaja.js": {
+    "mtime": 1794719676.532067,
+    "seen": 1794722923.1856434,
+    "ast_hash": "efe55f231102cb294316fd333bffafd1",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/estilo.js": {
+    "mtime": 1794691198.7268116,
+    "seen": 1794722923.1856449,
+    "ast_hash": "6360fc3c3bfbbefcd8ee531067a82e56",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/fotoMapa.js": {
+    "mtime": 1794645489.1365137,
+    "seen": 1794688995.5293193,
+    "ast_hash": "36ce904af97e355e94a9aeb631943b66",
+    "semantic_hash": "36ce904af97e355e94a9aeb631943b66"
+  },
+  "client/src/mapa/gama.js": {
+    "mtime": 1794719704.2279518,
+    "seen": 1794722923.185648,
+    "ast_hash": "de9a6d06c2a64a8e63182269c7d52a67",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/geo.js": {
+    "mtime": 1794441536.2672496,
+    "seen": 1794688995.5293217,
+    "ast_hash": "1445450fa5bd9dde0bc2f60ec4b1b1d4",
+    "semantic_hash": "1445450fa5bd9dde0bc2f60ec4b1b1d4"
+  },
+  "client/src/mapa/gobernador.js": {
+    "mtime": 1794681196.39381,
+    "seen": 1794688995.5293229,
+    "ast_hash": "0b8922ea72c0d78a154d4b934ac42b66",
+    "semantic_hash": "0b8922ea72c0d78a154d4b934ac42b66"
+  },
+  "client/src/mapa/guardado.js": {
+    "mtime": 1794278763.2981958,
+    "seen": 1794688995.529324,
+    "ast_hash": "64b23b5cb88d4c2036ea12e5809fca8d",
+    "semantic_hash": "64b23b5cb88d4c2036ea12e5809fca8d"
+  },
+  "client/src/mapa/mallaEscala.js": {
+    "mtime": 1794645615.0796804,
+    "seen": 1794688995.5293252,
+    "ast_hash": "7c5019d0a254281f62c04c5ef1989da3",
+    "semantic_hash": "7c5019d0a254281f62c04c5ef1989da3"
+  },
+  "client/src/mapa/marcaParcela.js": {
+    "mtime": 1794663251.6033268,
+    "seen": 1794688995.529327,
+    "ast_hash": "6ee386894edcc70d18e30306d78d0699",
+    "semantic_hash": "6ee386894edcc70d18e30306d78d0699"
+  },
+  "client/src/mapa/mecates.js": {
+    "mtime": 1794347518.0879414,
+    "seen": 1794688995.5293279,
+    "ast_hash": "19f4fd1cd46474c63748ee3fe5ede706",
+    "semantic_hash": "19f4fd1cd46474c63748ee3fe5ede706"
+  },
+  "client/src/mapa/motor.js": {
+    "mtime": 1794719704.2286358,
+    "seen": 1794722923.1856575,
+    "ast_hash": "a6aa10a2a7c33f422aa71ba2de93ab76",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/movimiento.js": {
+    "mtime": 1794719371.3099585,
+    "seen": 1794722923.185659,
+    "ast_hash": "d6fc7748a82651ebcb25941073737f4e",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/panelRendimiento.js": {
+    "mtime": 1794695041.3996272,
+    "seen": 1794722923.1856601,
+    "ast_hash": "cd4069abe9f3405a7cd4c5d47fc6d614",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/planPozo.js": {
+    "mtime": 1794689049.6134856,
+    "seen": 1794722923.1856616,
+    "ast_hash": "9643c7eb8126808b4d8a9bae77a605d2",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/puentesCapa3d.js": {
+    "mtime": 1794456700.6252258,
+    "seen": 1794688995.529334,
+    "ast_hash": "6f0358f7befd4a3c6f035669383f2504",
+    "semantic_hash": "6f0358f7befd4a3c6f035669383f2504"
+  },
+  "client/src/mapa/puentesGeometria.js": {
+    "mtime": 1794238801.3756678,
+    "seen": 1794688995.529335,
+    "ast_hash": "8c7b3ed7c1da47b003b9bed3b57a8f1c",
+    "semantic_hash": "8c7b3ed7c1da47b003b9bed3b57a8f1c"
+  },
+  "client/src/mapa/redConduccion.js": {
+    "mtime": 1794377805.6091173,
+    "seen": 1794688995.5293362,
+    "ast_hash": "9db07bb2dae8dfd8b2010172d9b4603a",
+    "semantic_hash": "9db07bb2dae8dfd8b2010172d9b4603a"
+  },
+  "client/src/mapa/rejillaMecates.js": {
+    "mtime": 1794191971.4516084,
+    "seen": 1794688995.5293376,
+    "ast_hash": "8f1bcd4a12ae53c49624eb6d5390e162",
+    "semantic_hash": "8f1bcd4a12ae53c49624eb6d5390e162"
+  },
+  "client/src/mapa/rendererCompartido.js": {
+    "mtime": 1794597944.8836515,
+    "seen": 1794688995.5293386,
+    "ast_hash": "c41c0b1923bdaa482c2198d307dbdf4a",
+    "semantic_hash": "c41c0b1923bdaa482c2198d307dbdf4a"
+  },
+  "client/src/mapa/riego.js": {
+    "mtime": 1794600151.1087565,
+    "seen": 1794688995.5293398,
+    "ast_hash": "46e1d9264d21134ccb44b4c3c173a1ee",
+    "semantic_hash": "46e1d9264d21134ccb44b4c3c173a1ee"
+  },
+  "client/src/mapa/rotulosCultivo.js": {
+    "mtime": 1794441399.6612678,
+    "seen": 1794688995.529341,
+    "ast_hash": "5e42d29c6752e2f85e66986c7a6d6ece",
+    "semantic_hash": "5e42d29c6752e2f85e66986c7a6d6ece"
+  },
+  "client/src/mapa/sueloTextura.js": {
+    "mtime": 1794298358.4017303,
+    "seen": 1794688995.5293422,
+    "ast_hash": "fd8bced7d1dae9b379d29b76a76ba6f1",
+    "semantic_hash": "fd8bced7d1dae9b379d29b76a76ba6f1"
+  },
+  "client/src/mapa/sueloTextura.worker.js": {
+    "mtime": 1794362114.7243419,
+    "seen": 1794688995.5293431,
+    "ast_hash": "658b6412ea9ff568d2bb5181d18f8c30",
+    "semantic_hash": "658b6412ea9ff568d2bb5181d18f8c30"
+  },
+  "client/src/mapa/viejo/components/graficas/paleta.js": {
+    "mtime": 1794254789.6678288,
+    "seen": 1794688995.5293446,
+    "ast_hash": "0068d80f7800c329a757296368939c02",
+    "semantic_hash": "0068d80f7800c329a757296368939c02"
+  },
+  "client/src/mapa/viejo/data/arbolesAjustes.js": {
+    "mtime": 1794268492.7842586,
+    "seen": 1794688995.5293458,
+    "ast_hash": "bdd51ed1320103d83e6aba72d3b89d68",
+    "semantic_hash": "bdd51ed1320103d83e6aba72d3b89d68"
+  },
+  "client/src/mapa/viejo/utils/aclareo.js": {
+    "mtime": 1794268492.7870784,
+    "seen": 1794688995.5293467,
+    "ast_hash": "b3e01cf710d3eaace65ecace3c4bff84",
+    "semantic_hash": "b3e01cf710d3eaace65ecace3c4bff84"
+  },
+  "client/src/mapa/viejo/utils/arbolesCachePersistente.js": {
+    "mtime": 1794268492.787263,
+    "seen": 1794688995.5293481,
+    "ast_hash": "13e6878f985461ff32aa67771c12d88e",
+    "semantic_hash": "13e6878f985461ff32aa67771c12d88e"
+  },
+  "client/src/mapa/viejo/utils/arbolesCapa3d.js": {
+    "mtime": 1794721138.23388,
+    "seen": 1794722923.1856847,
+    "ast_hash": "d4ee58a7e4ccf615255214e55d80b586",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/viejo/utils/arbolesCopa.js": {
+    "mtime": 1794268492.7876196,
+    "seen": 1794688995.5293505,
+    "ast_hash": "77165e0c495b9f2e7d909ecfc0a8b338",
+    "semantic_hash": "77165e0c495b9f2e7d909ecfc0a8b338"
+  },
+  "client/src/mapa/viejo/utils/arbolesDatos.js": {
+    "mtime": 1794712859.3058286,
+    "seen": 1794722923.185688,
+    "ast_hash": "a635d730d4b90055abee499587c4cd9d",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/viejo/utils/arbolesGeom.js": {
+    "mtime": 1794268492.7882802,
+    "seen": 1794688995.5293527,
+    "ast_hash": "b2bca61da392a9b6d1f1044a41f2cfbe",
+    "semantic_hash": "b2bca61da392a9b6d1f1044a41f2cfbe"
+  },
+  "client/src/mapa/viejo/utils/arbolesImpostores.js": {
+    "mtime": 1794712859.3063304,
+    "seen": 1794722923.1856906,
+    "ast_hash": "fec3447846017bd9152ffde94f4ddc46",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/viejo/utils/arbolesModelos.js": {
+    "mtime": 1794611789.7636259,
+    "seen": 1794688995.529355,
+    "ast_hash": "ee08f0fa7cc1847c336187f576c8b840",
+    "semantic_hash": "ee08f0fa7cc1847c336187f576c8b840"
+  },
+  "client/src/mapa/viejo/utils/arbolesMuestreo.js": {
+    "mtime": 1794268492.7893949,
+    "seen": 1794688995.529356,
+    "ast_hash": "fc786475ae197498e156decdf2ccf01d",
+    "semantic_hash": "fc786475ae197498e156decdf2ccf01d"
+  },
+  "client/src/mapa/viejo/utils/arbolesNiveles.js": {
+    "mtime": 1794268492.7899098,
+    "seen": 1794688995.5293572,
+    "ast_hash": "878da02968e31710257c107956a413c2",
+    "semantic_hash": "878da02968e31710257c107956a413c2"
+  },
+  "client/src/mapa/viejo/utils/arbolesWorkerPool.js": {
+    "mtime": 1794358629.2411458,
+    "seen": 1794688995.5293586,
+    "ast_hash": "2cbed60bea2b4a93fd35f6fb0ba1795a",
+    "semantic_hash": "2cbed60bea2b4a93fd35f6fb0ba1795a"
+  },
+  "client/src/mapa/viejo/utils/avisoCapaCaida.js": {
+    "mtime": 1794268492.7902513,
+    "seen": 1794688995.5293596,
+    "ast_hash": "0f894b17882cee655999eaee743f2bbe",
+    "semantic_hash": "0f894b17882cee655999eaee743f2bbe"
+  },
+  "client/src/mapa/viejo/utils/avisos.js": {
+    "mtime": 1794268533.8692553,
+    "seen": 1794688995.529361,
+    "ast_hash": "873ec82b2630876e6e26ea1c0cd234d0",
+    "semantic_hash": "873ec82b2630876e6e26ea1c0cd234d0"
+  },
+  "client/src/mapa/viejo/utils/camaraSuelo.js": {
+    "mtime": 1794685910.7823215,
+    "seen": 1794688995.529362,
+    "ast_hash": "4430f9ddbfc37f4ed1744beed57479a2",
+    "semantic_hash": "4430f9ddbfc37f4ed1744beed57479a2"
+  },
+  "client/src/mapa/viejo/utils/capacidadDispositivo.js": {
+    "mtime": 1794381459.758276,
+    "seen": 1794688995.5293632,
+    "ast_hash": "8b4b90faded995a848b88d595dbc70e1",
+    "semantic_hash": "8b4b90faded995a848b88d595dbc70e1"
+  },
+  "client/src/mapa/viejo/utils/capasCaidas.js": {
+    "mtime": 1794268492.7909684,
+    "seen": 1794688995.529364,
+    "ast_hash": "ac938c66b612b54c4ff1ffff1018857a",
+    "semantic_hash": "ac938c66b612b54c4ff1ffff1018857a"
+  },
+  "client/src/mapa/viejo/utils/catalogos.js": {
+    "mtime": 1794270839.6207771,
+    "seen": 1794688995.5293655,
+    "ast_hash": "d3ad8d342d649131f443c52c01d6d711",
+    "semantic_hash": "d3ad8d342d649131f443c52c01d6d711"
+  },
+  "client/src/mapa/viejo/utils/colisionSuelo.js": {
+    "mtime": 1794451790.3372993,
+    "seen": 1794688995.5293667,
+    "ast_hash": "2dd8923417fda8436dd6edc76aeaee9c",
+    "semantic_hash": "2dd8923417fda8436dd6edc76aeaee9c"
+  },
+  "client/src/mapa/viejo/utils/costurasArboles.js": {
+    "mtime": 1794454325.7559884,
+    "seen": 1794688995.529368,
+    "ast_hash": "a6704dfa5f7fc36362a5d6f27820cdf4",
+    "semantic_hash": "a6704dfa5f7fc36362a5d6f27820cdf4"
+  },
+  "client/src/mapa/viejo/utils/cultivos.js": {
+    "mtime": 1794270839.6175506,
+    "seen": 1794688995.529369,
+    "ast_hash": "939b62f99473d8aeda752de446e5f755",
+    "semantic_hash": "939b62f99473d8aeda752de446e5f755"
+  },
+  "client/src/mapa/viejo/utils/cultivosCapa3d.js": {
+    "mtime": 1794597944.8899627,
+    "seen": 1794688995.52937,
+    "ast_hash": "2d1d2a84c2df6a478c79a3e4569a8d4d",
+    "semantic_hash": "2d1d2a84c2df6a478c79a3e4569a8d4d"
+  },
+  "client/src/mapa/viejo/utils/cultivosModelos.js": {
+    "mtime": 1794270839.6202264,
+    "seen": 1794688995.5293715,
+    "ast_hash": "8f4ed83ec5b77a9d35f3dce0f363069d",
+    "semantic_hash": "8f4ed83ec5b77a9d35f3dce0f363069d"
+  },
+  "client/src/mapa/viejo/utils/cultivosSurcos.js": {
+    "mtime": 1794254789.6449695,
+    "seen": 1794688995.5293725,
+    "ast_hash": "b1e94a2738b180db866322fe71d156de",
+    "semantic_hash": "b1e94a2738b180db866322fe71d156de"
+  },
+  "client/src/mapa/viejo/utils/doselSuperficie.js": {
+    "mtime": 1794268492.7913077,
+    "seen": 1794688995.5293736,
+    "ast_hash": "488af05cc8f029f050d10a33cd433681",
+    "semantic_hash": "488af05cc8f029f050d10a33cd433681"
+  },
+  "client/src/mapa/viejo/utils/entorno.js": {
+    "mtime": 1794268492.7914798,
+    "seen": 1794688995.529375,
+    "ast_hash": "e14c3900f16469971b2879877e50ed28",
+    "semantic_hash": "e14c3900f16469971b2879877e50ed28"
+  },
+  "client/src/mapa/viejo/utils/equipoMallas.js": {
+    "mtime": 1794644236.7022014,
+    "seen": 1794688995.5293763,
+    "ast_hash": "c07208ba78f3865cf83b42e9a6c9c9c6",
+    "semantic_hash": "c07208ba78f3865cf83b42e9a6c9c9c6"
+  },
+  "client/src/mapa/viejo/utils/equipoModelos3d.js": {
+    "mtime": 1794646459.7406235,
+    "seen": 1794688995.5293772,
+    "ast_hash": "1c822774473ca3fdbab737a756f7c1b8",
+    "semantic_hash": "1c822774473ca3fdbab737a756f7c1b8"
+  },
+  "client/src/mapa/viejo/utils/equipoPiezas.js": {
+    "mtime": 1794254789.6539068,
+    "seen": 1794688995.5293787,
+    "ast_hash": "0e153dbafc379963598890afda0c8e42",
+    "semantic_hash": "0e153dbafc379963598890afda0c8e42"
+  },
+  "client/src/mapa/viejo/utils/estiloVisual.js": {
+    "mtime": 1794254789.6565793,
+    "seen": 1794688995.5293796,
+    "ast_hash": "1366fe57d29f2c5119aec043573e18a6",
+    "semantic_hash": "1366fe57d29f2c5119aec043573e18a6"
+  },
+  "client/src/mapa/viejo/utils/fuenteLocalContada.js": {
+    "mtime": 1794268558.6320307,
+    "seen": 1794688995.5293808,
+    "ast_hash": "e5e97d104c073bfe81cfa277c38dab5f",
+    "semantic_hash": "e5e97d104c073bfe81cfa277c38dab5f"
+  },
+  "client/src/mapa/viejo/utils/goterosAlineados.js": {
+    "mtime": 1794254789.658607,
+    "seen": 1794688995.529382,
+    "ast_hash": "aee1645651a42005f279084dacda0f43",
+    "semantic_hash": "aee1645651a42005f279084dacda0f43"
+  },
+  "client/src/mapa/viejo/utils/lruConPeso.js": {
+    "mtime": 1794268492.7920272,
+    "seen": 1794688995.5293832,
+    "ast_hash": "a0f87620bdf9df574129acd2161f8ecd",
+    "semantic_hash": "a0f87620bdf9df574129acd2161f8ecd"
+  },
+  "client/src/mapa/viejo/utils/mapaVivo.js": {
+    "mtime": 1794451790.337476,
+    "seen": 1794688995.5293841,
+    "ast_hash": "ac869be070b63e6d4f0e6a28e8b1286b",
+    "semantic_hash": "ac869be070b63e6d4f0e6a28e8b1286b"
+  },
+  "client/src/mapa/viejo/utils/mascaraTeselas.js": {
+    "mtime": 1794376286.341855,
+    "seen": 1794688995.5293856,
+    "ast_hash": "f05aa4b165c2315e5fa9f7e055b56c78",
+    "semantic_hash": "f05aa4b165c2315e5fa9f7e055b56c78"
+  },
+  "client/src/mapa/viejo/utils/mecates.js": {
+    "mtime": 1794254789.6607356,
+    "seen": 1794688995.5293865,
+    "ast_hash": "aed17e7bfba7cfbce7131dd2ac36b99f",
+    "semantic_hash": "aed17e7bfba7cfbce7131dd2ac36b99f"
+  },
+  "client/src/mapa/viejo/utils/oclusionArboles.js": {
+    "mtime": 1794268492.792348,
+    "seen": 1794688995.5293875,
+    "ast_hash": "9405569dcde024b4e6dbc71235db904c",
+    "semantic_hash": "9405569dcde024b4e6dbc71235db904c"
+  },
+  "client/src/mapa/viejo/utils/perfLog.js": {
+    "mtime": 1794268573.5933135,
+    "seen": 1794688995.529389,
+    "ast_hash": "73e0da57cfee24553e45059ceb7696d4",
+    "semantic_hash": "73e0da57cfee24553e45059ceb7696d4"
+  },
+  "client/src/mapa/viejo/utils/pixelesImagen.js": {
+    "mtime": 1794255006.9410634,
+    "seen": 1794688995.5293899,
+    "ast_hash": "f82b94ced9821fb35fbc7dfb624ac383",
+    "semantic_hash": "f82b94ced9821fb35fbc7dfb624ac383"
+  },
+  "client/src/mapa/viejo/utils/platform.js": {
+    "mtime": 1794268533.8712552,
+    "seen": 1794688995.529391,
+    "ast_hash": "27128d1bdae0ef081abf0e99a62731bd",
+    "semantic_hash": "27128d1bdae0ef081abf0e99a62731bd"
+  },
+  "client/src/mapa/viejo/utils/pngCrudo.js": {
+    "mtime": 1794255006.9411173,
+    "seen": 1794688995.5293925,
+    "ast_hash": "805880695e08ed3e858a59cc201ecca5",
+    "semantic_hash": "805880695e08ed3e858a59cc201ecca5"
+  },
+  "client/src/mapa/viejo/utils/poiIconos.js": {
+    "mtime": 1794270774.2697823,
+    "seen": 1794688995.5293934,
+    "ast_hash": "e69869bb38826da2631df4a4b3989e33",
+    "semantic_hash": "e69869bb38826da2631df4a4b3989e33"
+  },
+  "client/src/mapa/viejo/utils/relieveConfig.js": {
+    "mtime": 1794268492.7941277,
+    "seen": 1794688995.5293946,
+    "ast_hash": "b398f4994103bb662d9552fe7b9eafa9",
+    "semantic_hash": "b398f4994103bb662d9552fe7b9eafa9"
+  },
+  "client/src/mapa/viejo/utils/relieveHybrid.js": {
+    "mtime": 1794255006.9427443,
+    "seen": 1794688995.5293958,
+    "ast_hash": "1318905fac6afb7b478dacdd82652f65",
+    "semantic_hash": "1318905fac6afb7b478dacdd82652f65"
+  },
+  "client/src/mapa/viejo/utils/relieveProtocol.js": {
+    "mtime": 1794268554.3662384,
+    "seen": 1794688995.529397,
+    "ast_hash": "02993d5e1c8af3a7cc4f3a8a01c13b45",
+    "semantic_hash": "02993d5e1c8af3a7cc4f3a8a01c13b45"
+  },
+  "client/src/mapa/viejo/utils/riegoCapa3d.js": {
+    "mtime": 1794694866.9520004,
+    "seen": 1794722923.1857464,
+    "ast_hash": "456415741d5a0468868b3dd2564f1bb5",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/viejo/utils/riegoLineas.js": {
+    "mtime": 1794254789.6631918,
+    "seen": 1794688995.5293992,
+    "ast_hash": "c9cfdca045126779d5b567698b63dfe9",
+    "semantic_hash": "c9cfdca045126779d5b567698b63dfe9"
+  },
+  "client/src/mapa/viejo/utils/spritesRiego.js": {
+    "mtime": 1794254789.6656587,
+    "seen": 1794688995.5294003,
+    "ast_hash": "4a47c29a14d2b07a24d712e2fb22743f",
+    "semantic_hash": "4a47c29a14d2b07a24d712e2fb22743f"
+  },
+  "client/src/mapa/viejo/utils/temaIndustrial.js": {
+    "mtime": 1794434443.150467,
+    "seen": 1794688995.5294013,
+    "ast_hash": "64e3108f564a95285424d09274e12901",
+    "semantic_hash": "64e3108f564a95285424d09274e12901"
+  },
+  "client/src/mapa/viejo/utils/tintesRaster.js": {
+    "mtime": 1794268492.794461,
+    "seen": 1794688995.5294027,
+    "ast_hash": "ee894fb98368ee30062dfd58dedac83c",
+    "semantic_hash": "ee894fb98368ee30062dfd58dedac83c"
+  },
+  "client/src/mapa/viejo/utils/tubosRiego.js": {
+    "mtime": 1794644293.514602,
+    "seen": 1794688995.5294037,
+    "ast_hash": "ee072e9358dbae414e1cc0a3f3c754ba",
+    "semantic_hash": "ee072e9358dbae414e1cc0a3f3c754ba"
+  },
+  "client/src/mapa/viejo/utils/usoSueloClases.js": {
+    "mtime": 1794268492.7946239,
+    "seen": 1794688995.5294046,
+    "ast_hash": "5c1802388b56f9603749fde49164456e",
+    "semantic_hash": "5c1802388b56f9603749fde49164456e"
+  },
+  "client/src/mapa/viejo/workers/arbolesChunkWorker.js": {
+    "mtime": 1794433964.4310184,
+    "seen": 1794688995.529406,
+    "ast_hash": "edb7c810122bc20d71fe427d5e272c03",
+    "semantic_hash": "edb7c810122bc20d71fe427d5e272c03"
+  },
+  "client/src/mapa/viejo/workers/repartoWorker.js": {
+    "mtime": 1794501423.9172258,
+    "seen": 1794688995.529407,
+    "ast_hash": "08fdd29b7af78a3e9bb1b0b4af2009fc",
+    "semantic_hash": "08fdd29b7af78a3e9bb1b0b4af2009fc"
+  },
+  "client/src/mapa/vista.js": {
+    "mtime": 1794415139.6350312,
+    "seen": 1794688995.529408,
+    "ast_hash": "da6268416d7180affdaf30de862ac0ed",
+    "semantic_hash": "da6268416d7180affdaf30de862ac0ed"
+  },
+  "client/src/simdes/AvisoCuenta.jsx": {
+    "mtime": 1794438361.0219762,
+    "seen": 1794688995.5294092,
+    "ast_hash": "786dd0057ba1399597227ad97af3a8ad",
+    "semantic_hash": "786dd0057ba1399597227ad97af3a8ad"
+  },
+  "client/src/simdes/AvisoUbicacion.jsx": {
+    "mtime": 1794438304.4028742,
+    "seen": 1794688995.5294104,
+    "ast_hash": "e6540fb43f27818608437a9f67f7c5b2",
+    "semantic_hash": "e6540fb43f27818608437a9f67f7c5b2"
+  },
+  "client/src/simdes/Avisos.jsx": {
+    "mtime": 1794292792.476409,
+    "seen": 1794688995.5294116,
+    "ast_hash": "bdce0b8f9f694238b4b245ef66be382d",
+    "semantic_hash": "bdce0b8f9f694238b4b245ef66be382d"
+  },
+  "client/src/simdes/Barra.jsx": {
+    "mtime": 1794437240.1248255,
+    "seen": 1794688995.5294125,
+    "ast_hash": "71957c79daf514f21dd6acb18ef73dfc",
+    "semantic_hash": "71957c79daf514f21dd6acb18ef73dfc"
+  },
+  "client/src/simdes/BarraEleccion.jsx": {
+    "mtime": 1794436322.5270643,
+    "seen": 1794688995.5294137,
+    "ast_hash": "e9201d95b129eda151dfb4de1afb86aa",
+    "semantic_hash": "e9201d95b129eda151dfb4de1afb86aa"
+  },
+  "client/src/simdes/BotTiendas.jsx": {
+    "mtime": 1794293215.3380592,
+    "seen": 1794688995.529415,
+    "ast_hash": "998ad6c264b7ee3f85ad81c72a646a4e",
+    "semantic_hash": "998ad6c264b7ee3f85ad81c72a646a4e"
+  },
+  "client/src/simdes/Carga.jsx": {
+    "mtime": 1794204388.3205976,
+    "seen": 1794688995.529416,
+    "ast_hash": "8ae7ccab9d3887b144ece87776efdbc5",
+    "semantic_hash": "8ae7ccab9d3887b144ece87776efdbc5"
+  },
+  "client/src/simdes/Cifras.jsx": {
+    "mtime": 1794152374.0709758,
+    "seen": 1794688995.5294173,
+    "ast_hash": "c8526150c258706685cf76e82af09513",
+    "semantic_hash": "c8526150c258706685cf76e82af09513"
+  },
+  "client/src/simdes/DesempenoEquipo.jsx": {
+    "mtime": 1794291399.474776,
+    "seen": 1794688995.5294185,
+    "ast_hash": "f96cd62510dff9fda1b33b2f6c5ab7ef",
+    "semantic_hash": "f96cd62510dff9fda1b33b2f6c5ab7ef"
+  },
+  "client/src/simdes/Diferido.jsx": {
+    "mtime": 1794081622.805552,
+    "seen": 1794688995.5294197,
+    "ast_hash": "e1749acaaa5d857d4aa4c1bd9e01eeb4",
+    "semantic_hash": "e1749acaaa5d857d4aa4c1bd9e01eeb4"
+  },
+  "client/src/simdes/DocumentosEnCurso.jsx": {
+    "mtime": 1794510688.1975725,
+    "seen": 1794688995.5294209,
+    "ast_hash": "b7edebf73b7caec5dc571cabe0bb11ed",
+    "semantic_hash": "b7edebf73b7caec5dc571cabe0bb11ed"
+  },
+  "client/src/simdes/EsperaCalculo.jsx": {
+    "mtime": 1794510744.6861749,
+    "seen": 1794688995.529422,
+    "ast_hash": "4bd16b4fc7127098bc81e8c0a4ec82b7",
+    "semantic_hash": "4bd16b4fc7127098bc81e8c0a4ec82b7"
+  },
+  "client/src/simdes/Fallo.jsx": {
+    "mtime": 1794150863.786645,
+    "seen": 1794688995.529423,
+    "ast_hash": "6df93f41e6f4095b607eede20af1e2ad",
+    "semantic_hash": "6df93f41e6f4095b607eede20af1e2ad"
+  },
+  "client/src/simdes/Ficha.jsx": {
+    "mtime": 1794201021.882236,
+    "seen": 1794688995.5294244,
+    "ast_hash": "0f5ecede2d2c9f4e28c7ec0a5c8a1295",
+    "semantic_hash": "0f5ecede2d2c9f4e28c7ec0a5c8a1295"
+  },
+  "client/src/simdes/FichaProductoExtra.jsx": {
+    "mtime": 1794163340.4311981,
+    "seen": 1794688995.5294254,
+    "ast_hash": "e3de29a5c98d09e58a437c32d7f2f986",
+    "semantic_hash": "e3de29a5c98d09e58a437c32d7f2f986"
+  },
+  "client/src/simdes/FichaVisual.jsx": {
+    "mtime": 1794247037.2723553,
+    "seen": 1794688995.5294263,
+    "ast_hash": "06d18526be46bccde189c9fc72d0d214",
+    "semantic_hash": "06d18526be46bccde189c9fc72d0d214"
+  },
+  "client/src/simdes/Hojita.jsx": {
+    "mtime": 1794191376.7795422,
+    "seen": 1794688995.5294278,
+    "ast_hash": "7643e62b20cad1f03dd81b53919d0fa4",
+    "semantic_hash": "7643e62b20cad1f03dd81b53919d0fa4"
+  },
+  "client/src/simdes/JuntarCandidatos.jsx": {
+    "mtime": 1794181363.9514427,
+    "seen": 1794688995.529429,
+    "ast_hash": "987ec6ab84e9b43971695ba299f92722",
+    "semantic_hash": "987ec6ab84e9b43971695ba299f92722"
+  },
+  "client/src/simdes/LimiteDeError.jsx": {
+    "mtime": 1794417431.3328817,
+    "seen": 1794688995.52943,
+    "ast_hash": "d8d28b2e45b3e974e1493194e5a111aa",
+    "semantic_hash": "d8d28b2e45b3e974e1493194e5a111aa"
+  },
+  "client/src/simdes/Liquido.jsx": {
+    "mtime": 1794152374.0699432,
+    "seen": 1794688995.5294313,
+    "ast_hash": "124e8c060b8fefb8ae08a589f2d11ff0",
+    "semantic_hash": "124e8c060b8fefb8ae08a589f2d11ff0"
+  },
+  "client/src/simdes/Mantenimiento.jsx": {
+    "mtime": 1794430864.1429763,
+    "seen": 1794688995.5294323,
+    "ast_hash": "2a49a27f9b7d3ad7a5d355c49b4d8a6b",
+    "semantic_hash": "2a49a27f9b7d3ad7a5d355c49b4d8a6b"
+  },
+  "client/src/simdes/Marca.jsx": {
+    "mtime": 1794139390.6728075,
+    "seen": 1794688995.5294335,
+    "ast_hash": "0d2df9c7d48bc7cb576a988a0a3757b0",
+    "semantic_hash": "0d2df9c7d48bc7cb576a988a0a3757b0"
+  },
+  "client/src/simdes/Marcado.jsx": {
+    "mtime": 1794437066.2427611,
+    "seen": 1794688995.529435,
+    "ast_hash": "7feaae8dcd11893f75bd03860fe6d72c",
+    "semantic_hash": "7feaae8dcd11893f75bd03860fe6d72c"
+  },
+  "client/src/simdes/MetodoVisual.jsx": {
+    "mtime": 1794177631.132684,
+    "seen": 1794688995.5294359,
+    "ast_hash": "a366fc7c77c1a3d2935bdb21b51f7ea8",
+    "semantic_hash": "a366fc7c77c1a3d2935bdb21b51f7ea8"
+  },
+  "client/src/simdes/PasosMini.jsx": {
+    "mtime": 1794291603.691379,
+    "seen": 1794688995.529437,
+    "ast_hash": "94b4abed97fa6c28a55f6f43975162ff",
+    "semantic_hash": "94b4abed97fa6c28a55f6f43975162ff"
+  },
+  "client/src/simdes/Preferencias.jsx": {
+    "mtime": 1794688593.4102502,
+    "seen": 1794688995.5294383,
+    "ast_hash": "97bc6ed5e8a2570e1f667aa2200c94aa",
+    "semantic_hash": "97bc6ed5e8a2570e1f667aa2200c94aa"
+  },
+  "client/src/simdes/Recorrido.jsx": {
+    "mtime": 1794450924.2447782,
+    "seen": 1794688995.5294392,
+    "ast_hash": "f7d6ae617b9f8af093378a8fad76cc9d",
+    "semantic_hash": "f7d6ae617b9f8af093378a8fad76cc9d"
+  },
+  "client/src/simdes/SeccionesDeslizables.jsx": {
+    "mtime": 1794635715.8844283,
+    "seen": 1794688995.5294404,
+    "ast_hash": "28df50edd44e4b2c787b563a8ad8567c",
+    "semantic_hash": "28df50edd44e4b2c787b563a8ad8567c"
+  },
+  "client/src/simdes/SinConexion.jsx": {
+    "mtime": 1794150863.7870207,
+    "seen": 1794688995.5294418,
+    "ast_hash": "a338f7ea3328efbade86312acdd61fbc",
+    "semantic_hash": "a338f7ea3328efbade86312acdd61fbc"
+  },
+  "client/src/simdes/Tarjeta.jsx": {
+    "mtime": 1794139500.6754584,
+    "seen": 1794688995.5294428,
+    "ast_hash": "d19d47768ec8e9a6eda7d4f5ec974338",
+    "semantic_hash": "d19d47768ec8e9a6eda7d4f5ec974338"
+  },
+  "client/src/simdes/TiendasProducto.jsx": {
+    "mtime": 1794161565.5770214,
+    "seen": 1794688995.529444,
+    "ast_hash": "373a760f048a9b909179b3c563c6e17a",
+    "semantic_hash": "373a760f048a9b909179b3c563c6e17a"
+  },
+  "client/src/simdes/datos.js": {
+    "mtime": 1794080903.7893255,
+    "seen": 1794688995.5294452,
+    "ast_hash": "d21cba5f5e610a728a45e027933fa520",
+    "semantic_hash": "d21cba5f5e610a728a45e027933fa520"
+  },
+  "client/src/simdes/dibujosCampo.jsx": {
+    "mtime": 1794450993.4432635,
+    "seen": 1794688995.5294464,
+    "ast_hash": "bee6062c0606112b760ea6ebe0076030",
+    "semantic_hash": "bee6062c0606112b760ea6ebe0076030"
+  },
+  "client/src/simdes/escala.js": {
+    "mtime": 1794091529.7114775,
+    "seen": 1794688995.5294478,
+    "ast_hash": "7f2137cab6b94b49e23c1b0659b623fc",
+    "semantic_hash": "7f2137cab6b94b49e23c1b0659b623fc"
+  },
+  "client/src/simdes/materiales.jsx": {
+    "mtime": 1794177563.1579142,
+    "seen": 1794688995.5294487,
+    "ast_hash": "9c1ce7676de355a349864c60326d3e3a",
+    "semantic_hash": "9c1ce7676de355a349864c60326d3e3a"
+  },
+  "client/src/simdes/navegacion.js": {
+    "mtime": 1794139374.187685,
+    "seen": 1794688995.5294497,
+    "ast_hash": "77034929c59805ccfc45892f7ecaf310",
+    "semantic_hash": "77034929c59805ccfc45892f7ecaf310"
+  },
+  "client/src/simdes/reales.js": {
+    "mtime": 1794093253.272582,
+    "seen": 1794688995.529451,
+    "ast_hash": "cd3c8e8211cf1f23b28994481b095881",
+    "semantic_hash": "cd3c8e8211cf1f23b28994481b095881"
+  },
+  "client/src/simdes/tema.js": {
+    "mtime": 1794090874.2052603,
+    "seen": 1794688995.529452,
+    "ast_hash": "8ae61ecfc035114c0ffc88f27f50fee8",
+    "semantic_hash": "8ae61ecfc035114c0ffc88f27f50fee8"
+  },
+  "client/src/vistas/Acceso.jsx": {
+    "mtime": 1794185693.8199568,
+    "seen": 1794688995.529453,
+    "ast_hash": "82eb870ea8dd688723c50515357b50b8",
+    "semantic_hash": "82eb870ea8dd688723c50515357b50b8"
+  },
+  "client/src/vistas/AdminCatalogo.jsx": {
+    "mtime": 1794291556.5524557,
+    "seen": 1794688995.5294542,
+    "ast_hash": "5a9e7cebbe4fba40594594e3faed8375",
+    "semantic_hash": "5a9e7cebbe4fba40594594e3faed8375"
+  },
+  "client/src/vistas/AdminParametros.jsx": {
+    "mtime": 1794198931.3813264,
+    "seen": 1794688995.5294557,
+    "ast_hash": "18da9f96f4910d8d8195824bd19ee6d5",
+    "semantic_hash": "18da9f96f4910d8d8195824bd19ee6d5"
+  },
+  "client/src/vistas/AdminSecciones.jsx": {
+    "mtime": 1794436829.6602273,
+    "seen": 1794688995.5294566,
+    "ast_hash": "8c40dd765c5f110cafc53e323b1c93a7",
+    "semantic_hash": "8c40dd765c5f110cafc53e323b1c93a7"
+  },
+  "client/src/vistas/Administracion.jsx": {
+    "mtime": 1794633763.018681,
+    "seen": 1794688995.5294578,
+    "ast_hash": "b72253e73e8baf4f2ed86e46b658359c",
+    "semantic_hash": "b72253e73e8baf4f2ed86e46b658359c"
+  },
+  "client/src/vistas/ConsolaBitacora.jsx": {
+    "mtime": 1794280117.079796,
+    "seen": 1794688995.529459,
+    "ast_hash": "c0c8e7fd50c7e62969c338f3fe8dd851",
+    "semantic_hash": "c0c8e7fd50c7e62969c338f3fe8dd851"
+  },
+  "client/src/vistas/CurvaKc.jsx": {
+    "mtime": 1794186417.1915321,
+    "seen": 1794688995.5294602,
+    "ast_hash": "a9caf0450b3fff818633dbfe086d2d93",
+    "semantic_hash": "a9caf0450b3fff818633dbfe086d2d93"
+  },
+  "client/src/vistas/DetalleParcela.jsx": {
+    "mtime": 1794663509.4016917,
+    "seen": 1794688995.5294611,
+    "ast_hash": "0667d915e6d4baf9833ab6a04736a674",
+    "semantic_hash": "0667d915e6d4baf9833ab6a04736a674"
+  },
+  "client/src/vistas/FichaUsuario.jsx": {
+    "mtime": 1794113537.5215316,
+    "seen": 1794688995.5294626,
+    "ast_hash": "103fd8b10281773813d71ae6f3e3ab05",
+    "semantic_hash": "103fd8b10281773813d71ae6f3e3ab05"
+  },
+  "client/src/vistas/Mapa.jsx": {
+    "mtime": 1794663776.5413656,
+    "seen": 1794688995.5294635,
+    "ast_hash": "acd8dfe23d4396d7f94f60869a1b8800",
+    "semantic_hash": "acd8dfe23d4396d7f94f60869a1b8800"
+  },
+  "client/src/vistas/MuestraHojita.jsx": {
+    "mtime": 1794092555.0043435,
+    "seen": 1794688995.5294647,
+    "ast_hash": "6dc07599d751897de1d83cf64c705eb1",
+    "semantic_hash": "6dc07599d751897de1d83cf64c705eb1"
+  },
+  "client/src/vistas/NoExiste.jsx": {
+    "mtime": 1794092570.069119,
+    "seen": 1794688995.529466,
+    "ast_hash": "2a0fcde925530b5f9cc5e309157f36dc",
+    "semantic_hash": "2a0fcde925530b5f9cc5e309157f36dc"
+  },
+  "client/src/vistas/Notificaciones.jsx": {
+    "mtime": 1794112110.3571374,
+    "seen": 1794688995.529467,
+    "ast_hash": "5f5a5cc1860dc56cdad5c1e103a67a3d",
+    "semantic_hash": "5f5a5cc1860dc56cdad5c1e103a67a3d"
+  },
+  "client/src/vistas/NuevaParcela.jsx": {
+    "mtime": 1794691965.3480778,
+    "seen": 1794722923.1858337,
+    "ast_hash": "19b131ea1ccc26751773a64803918774",
+    "semantic_hash": ""
+  },
+  "client/src/vistas/Parcelas.jsx": {
+    "mtime": 1794633879.8462224,
+    "seen": 1794688995.5294695,
+    "ast_hash": "fc5ed3ed3a8f5a4d4e1a2507709838ec",
+    "semantic_hash": "fc5ed3ed3a8f5a4d4e1a2507709838ec"
+  },
+  "client/src/vistas/Perfil.jsx": {
+    "mtime": 1794633853.824122,
+    "seen": 1794688995.5294704,
+    "ast_hash": "74a2db14441518e2c54c6caca7fc01ca",
+    "semantic_hash": "74a2db14441518e2c54c6caca7fc01ca"
+  },
+  "client/src/vistas/Resumen.jsx": {
+    "mtime": 1794633853.72372,
+    "seen": 1794688995.5294716,
+    "ast_hash": "6cf544149e029c8c86c300150f9fee3f",
+    "semantic_hash": "6cf544149e029c8c86c300150f9fee3f"
+  },
+  "client/src/vistas/asistente/Zonas.jsx": {
+    "mtime": 1794689108.193522,
+    "seen": 1794722923.1858394,
+    "ast_hash": "5786a754b27d8af63eeb5b9708587406",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/__pruebas__/reacomodo.check.mjs": {
+    "mtime": 1794689085.2500014,
+    "seen": 1794722923.1856315,
+    "ast_hash": "c34ece8bd0ffb9dabda88f6a6d5fdd67",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/detectorCorte.js": {
+    "mtime": 1794716005.246982,
+    "seen": 1794722923.1856418,
+    "ast_hash": "0a3d2734e9f6d67975d9093abba323d6",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/suavizadoMapa.js": {
+    "mtime": 1794719693.7039957,
+    "seen": 1794722923.185673,
+    "ast_hash": "2c31086a806ac8dee005217775573a33",
+    "semantic_hash": ""
+  },
+  "client/src/mapa/trazoCapa3d.js": {
+    "mtime": 1794691579.6725948,
+    "seen": 1794722923.185677,
+    "ast_hash": "2c859f6d9866015d46ca9f3c4a7b8b58",
+    "semantic_hash": ""
+  },
+  "client/package-lock.json": {
+    "mtime": 1794460234.8201828,
+    "seen": 1794722923.1858654,
+    "ast_hash": "a25255fba73a1f2f5f62e32427003f47",
+    "semantic_hash": ""
+  },
+  "frontend/package-lock.json": {
+    "mtime": 1794098615.5652282,
+    "seen": 1794722923.185867,
+    "ast_hash": "4cf8d08d591f8f019b35ad5764387433",
+    "semantic_hash": ""
+  }
+}
