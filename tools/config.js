@@ -5,7 +5,7 @@ const CONFIG = {
     // URL base de la API. Se ajusta automáticamente si estamos en desarrollo local o en producción (GitHub Pages)
     API_URL: (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
         ? 'http://localhost:5000'
-        : 'https://api-simdes.duckdns.org', // URL de producción vinculada a DigitalOcean
+        : 'https://simdes-mx-cicy.duckdns.org', // URL de producción vinculada a DigitalOcean
     
     VERSION: '1.2.5-stable',
     

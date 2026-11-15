@@ -350,7 +350,7 @@ services:
   # ────────────────────────────────────────────────────────────────────────────
   # Prometheus — Scrape de /metrics vía túnel SSH del servidor remoto
   # Túnel previo (en host, en cualquier interfaz local):
-  #   ssh -f -N -L 9090:127.0.0.1:443 root@167.71.173.172
+  #   ssh -f -N -L 9090:127.0.0.1:443 root@134.209.112.51
   # Usamos network_mode: host porque UFW del host bloquea el tráfico
   # bridge→host, lo que impide al contenedor alcanzar el túnel SSH.
   # Levantar:  docker compose --profile monitoring up -d simdes-prometheus simdes-grafana

@@ -12,7 +12,7 @@ scrape_configs:
       - targets: ['127.0.0.1:9090']
         labels:
           source: 'ssh-tunnel'
-          remote_host: '167.71.173.172'
+          remote_host: '134.209.112.51'
 
   - job_name: 'prometheus'
     static_configs:

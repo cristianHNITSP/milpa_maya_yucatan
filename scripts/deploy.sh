@@ -23,6 +23,7 @@
 #     DOMINIO        dominio público. Obligatorio, sale del .env — es el mismo
 #                    que Nginx pone en `server_name`
 #     SIN_MIGRAR=1   salta `flask db upgrade`
+#     AVISO_SEGUNDOS cuenta atrás que ve quien está dentro antes del corte (default: 60; 0 = sin aviso)
 # ============================================================================
 set -euo pipefail
 
@@ -163,9 +164,42 @@ revertir() {
     exit 1
 }
 
-# ── 3. Construir y levantar ─────────────────────────────────────────────────
+# ── 3. Construir, avisar y levantar ─────────────────────────────────────────
+# Se construye PRIMERO, con la versión vieja sirviendo: el corte dura solo lo
+# que tarda en levantarse la nueva, no la construcción.
 paso "Construyendo imágenes de producción"
 "${COMPOSE[@]}" build || revertir
+
+# Aviso previo y mantenimiento, como la climatología mensual (app/tasks.py):
+# `MANTENIMIENTO_PROXIMO` por el hub → la app enseña una cuenta atrás que pide
+# guardar; al llegar a 0 queda la pantalla de mantenimiento, que pregunta
+# /api/estado/mantenimiento y RECARGA al terminar (baja la versión nueva).
+# Va por redis-cli, no por el API: el API es justo lo que se va a recrear.
+# AVISO_SEGUNDOS=0 lo salta (un arreglo urgente); sin nada corriendo no hay
+# a quién avisar.
+AVISO_SEGUNDOS="${AVISO_SEGUNDOS:-60}"
+MENSAJE_DESPLIEGUE="Estamos actualizando SIMDES a una versión nueva. En unos minutos vuelve sola; lo que ya guardaste no se pierde."
+EN_MANTENIMIENTO=0
+redis_cli() { "${COMPOSE[@]}" exec -T simdes-redis redis-cli "$@" >/dev/null; }
+quitar_mantenimiento() {
+    (( EN_MANTENIMIENTO )) || return 0
+    redis_cli SET simdes:status:maintenance false && redis_cli DEL simdes:status:maintenance:mensaje \
+        && EN_MANTENIMIENTO=0 && verde "✓ Mantenimiento terminado: la app vuelve sola" \
+        || rojo "⚠ No se pudo quitar el mantenimiento: redis-cli SET simdes:status:maintenance false"
+}
+# Pase lo que pase (revertir, un fallo con set -e), no se queda la app bloqueada.
+trap quitar_mantenimiento EXIT
+if (( ${#ANTERIOR[@]} )) && (( AVISO_SEGUNDOS > 0 )); then
+    paso "Avisando a quien esté dentro (${AVISO_SEGUNDOS} s para guardar)"
+    aviso="$(python3 -c 'import json,sys; print(json.dumps({"tipo":"MANTENIMIENTO_PROXIMO","payload":{"segundos":int(sys.argv[1]),"mensaje":sys.argv[2]},"destino":"todos","usuario_id":None},ensure_ascii=False))' "$AVISO_SEGUNDOS" "$MENSAJE_DESPLIEGUE")"
+    if redis_cli PUBLISH simdes:eventos "$aviso"; then
+        sleep "$AVISO_SEGUNDOS"
+        redis_cli SET simdes:status:maintenance:mensaje "$MENSAJE_DESPLIEGUE"
+        redis_cli SET simdes:status:maintenance true && EN_MANTENIMIENTO=1
+    else
+        rojo "⚠ No se pudo avisar por el hub; se despliega sin aviso."
+    fi
+fi
 
 paso "Levantando el stack"
 "${COMPOSE[@]}" up -d --remove-orphans || revertir
@@ -276,6 +310,7 @@ verde "✓ API sano"
 paso "Recreando Nginx (toma la IP nueva del API y cualquier cambio a la plantilla)"
 "${COMPOSE[@]}" up -d --force-recreate --no-deps simdes-nginx || revertir
 sleep 1
+quitar_mantenimiento
 
 # ── 6. Verificación 2: humo (HTTP real a través de Nginx) ───────────────────
 # Lo que de verdad importa: que un navegador reciba la app. El health-check
