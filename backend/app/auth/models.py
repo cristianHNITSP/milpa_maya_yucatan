@@ -420,3 +420,34 @@ class TokenBlocklist(db.Model):
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+
+
+class Usuario2FA(db.Model):
+    """El doble factor TOTP de un usuario (app/auth/doble_factor.py).
+
+    El secreto va CIFRADO. `activo` es falso mientras se está dando de alta (secreto generado, código aún no
+    confirmado): solo cuando la persona demuestra que su app genera el código correcto se activa. `ultimo_paso`
+    es el último paso de 30 s aceptado, para que un mismo código no sirva dos veces."""
+
+    __tablename__ = "usuario_2fa"
+
+    usuario_id = db.Column(db.BigInteger, db.ForeignKey("usuario.id", ondelete="CASCADE"), primary_key=True)
+    secreto_cifrado = db.Column(db.Text, nullable=False)
+    activo = db.Column(db.Boolean, nullable=False, default=False)
+    ultimo_paso = db.Column(db.BigInteger, nullable=True)
+    activado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class CodigoRecuperacion(db.Model):
+    """Un código de recuperación de un solo uso. Solo se guarda su hash: no se puede volver a mostrar."""
+
+    __tablename__ = "codigo_recuperacion"
+    __table_args__ = (db.Index("ix_codigo_recuperacion_usuario", "usuario_id"),
+                      db.Index("ix_codigo_recuperacion_hash", "codigo_hash"))
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    usuario_id = db.Column(db.BigInteger, db.ForeignKey("usuario.id", ondelete="CASCADE"), nullable=False)
+    codigo_hash = db.Column(db.String(64), nullable=False)
+    usado_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))

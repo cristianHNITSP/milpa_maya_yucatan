@@ -521,6 +521,10 @@ def create_app(env: str | None = None) -> Flask:
     if "auth.register" in app.view_functions:
         app.view_functions["auth.register"] = limiter.limit("5 per minute")(
             app.view_functions["auth.register"])
+    # El segundo paso del login y la recuperación con código: tope propio por IP además del bloqueo por cuenta.
+    for nombre, tope in (("auth.login_segundo_factor", "10 per minute"), ("auth.recuperar_con_codigo", "5 per minute")):
+        if nombre in app.view_functions:
+            app.view_functions[nombre] = limiter.limit(tope)(app.view_functions[nombre])
     # Informes de fallos del cliente (app/diagnostico): pública, así que con
     # tope propio por IP — un bucle de fallos no llena el log.
     if "diagnostico.fallo_del_cliente" in app.view_functions:

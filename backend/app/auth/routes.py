@@ -374,6 +374,25 @@ def login():
             }), 423
         return jsonify({"error": "Credenciales inválidas"}), 401
 
+    # Contraseña correcta. Con doble factor activo todavía NO hay sesión: se devuelve un desafío firmado (5 min) y
+    # el segundo factor (código de la app o código de recuperación) se comprueba en POST /login/2fa. Hasta entonces
+    # los contadores de fallos NO se limpian: así adivinar el segundo factor cuenta para el mismo bloqueo.
+    from app.auth.doble_factor import crear_desafio
+    if _doble_factor_activo(usuario.id):
+        return jsonify({"requiere_2fa": True, "desafio": crear_desafio(usuario.id, recordar),
+                        "metodos": ["totp", "recuperacion"]}), 200
+    return _iniciar_sesion(usuario, recordar)
+
+
+def _doble_factor_activo(usuario_id: int) -> bool:
+    from app.auth.models import Usuario2FA
+    f = db.session.get(Usuario2FA, usuario_id)
+    return bool(f and f.activo)
+
+
+def _iniciar_sesion(usuario, recordar):
+    """Crea la sesión y fija las cookies. Es lo que sigue a una autenticación COMPLETA (contraseña y, si la hay,
+    segundo factor)."""
     # Login exitoso — resetear contadores de fallos y bloqueo
     usuario.intentos_fallidos = 0
     usuario.bloqueado_hasta = None
@@ -1978,3 +1997,7 @@ def _invitado_de_la_peticion():
     # vencido) todavía puede venir la cookie de resumen: es la MISMA fila,
     # y perderla aquí sería perder el trazo justo al crear la cuenta.
     return _usuario_de_cookie_resume()
+
+
+# Doble factor y recuperación: se registran sobre este mismo blueprint (import al final: usan `auth_bp` de aquí).
+from app.auth import routes_2fa  # noqa: E402,F401

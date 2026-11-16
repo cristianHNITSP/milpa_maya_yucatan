@@ -59,6 +59,9 @@ reportlab==4.2.5
 requests==2.33.0
 Flask-Mail==0.10.0
 
+# Doble factor (app/auth/doble_factor.py): cifra en reposo el secreto TOTP de cada usuario (Fernet).
+cryptography==50.0.2
+
 # Scraping de precios de catálogo (tarea verificar_precios_catalogo)
 beautifulsoup4==4.12.3
 lxml==6.1.0
