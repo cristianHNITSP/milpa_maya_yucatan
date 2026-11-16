@@ -1,0 +1,87 @@
+import { useSyncExternalStore } from 'react'
+
+/**
+ * Las preferencias del aparato (Preferencias): tema, paleta, idioma, avisos,
+ * ayuda y accesibilidad. Una sola fuente, guardada en localStorage, y aplicada
+ * en <html> al importar este módulo (main.jsx lo importa antes de pintar): así
+ * la app no arranca un instante con la paleta o el tamaño de letra equivocados.
+ *
+ *   const [prefs, fijar] = usePreferencias();  fijar('paleta', 'deep')
+ */
+const CLAVE = 'simdes:preferencias'
+export const DEFECTO = {
+  modo: 'sistema', // claro | oscuro | sistema
+  paleta: 'selva', // default | deep | selva
+  idioma: 'es-MX',
+  avisos: true, // recibir avisos (la campana)
+  consejos: true, // Hojita da consejos sola
+  voz: true, // Hojita lee en voz alta (al tocar «Escuchar»)
+  texto: 100, // % del tamaño de letra
+  contraste: false,
+  negrita: false,
+  movimiento: false, // reducir movimiento
+  mapaIndustrial: false, // el tema industrial del mapa (curvas de nivel, retícula, placas ámbar)
+  mapaGuardado: true, // guardar en el aparato lo que se ve del mapa (IndexedDB)
+  mapaOpacidadDatos: 78, // % de opacidad del dato del estado pintado (clima y suelo)
+  mapaRotar: true, // girar el mapa con dos dedos o el clic derecho
+  mapaFps: 120, // tope de cuadros por segundo al moverse: 60 o 120 (en reposo, 0)
+  mapaRendimiento: false, // contador de cuadros y controles sobre el mapa (mapa/panelRendimiento.js)
+  mapaArboles: 'normal', // cuántos árboles 3D en vista (ver ARBOLES_DENSIDAD)
+  mapaRiego: true, // el agua del riego corriendo en el mapa (interruptor en la ficha de aspersor, cinta, gotero o bomba)
+}
+/** Árboles 3D en vista por preset (Preferencias → Mapa). «Normal» es el que se sintió fluido en un
+ *  iPhone X; el panel de rendimiento puede ponerle otro cupo a mano. */
+// «tupida»: la selva de la referencia (pedido con capturas): el DOBLE de árboles por tesela, así que
+// a cada uno le toca la mitad de dosel y su copa sale sola más angosta y redonda (ver `cupoDeChunk`
+// en arbolesDatos.js). Más instancias: solo para equipos que lo aguanten.
+export const ARBOLES_DENSIDAD = { tupida: 10000, maxima: 9000, normal: 6000, baja: 4500 }
+export const FACTOR_SIEMBRA = { tupida: 2 }
+export const TEXTO_MIN = 80
+export const TEXTO_MAX = 140
+// Deep es oscura de nacimiento: con ella el modo claro/oscuro no aplica.
+export const PALETAS = [
+  { valor: 'default', label: 'Default', nota: 'Paleta CICY mate, con modo claro y oscuro.' },
+  { valor: 'deep', label: 'Deep', nota: 'Azul profundo, oscuro nativo (Yucatán Milpa).', oscura: true },
+  { valor: 'selva', label: 'Selva', nota: 'Verde bosque con oliva y oro, con modo claro y oscuro.' },
+]
+
+const leer = () => {
+  try { return { ...DEFECTO, ...(JSON.parse(localStorage.getItem(CLAVE)) || {}) } } catch { return { ...DEFECTO } }
+}
+let actual = leer()
+const oyentes = new Set()
+const mq = typeof matchMedia === 'undefined' ? null : matchMedia('(prefers-color-scheme: dark)')
+
+/** ¿Se pinta en oscuro con estas preferencias? */
+export const esOscuro = (p = actual) => PALETAS.find((x) => x.valor === p.paleta)?.oscura || (p.modo === 'sistema' ? Boolean(mq?.matches) : p.modo === 'oscuro')
+
+/** Lleva las preferencias a <html>. Directo y sin esperar a React (el cambio de tema líquido lo necesita así). */
+export function aplicar(p = actual) {
+  if (typeof document === 'undefined') return
+  const h = document.documentElement
+  h.dataset.paleta = p.paleta
+  h.classList.toggle('dark', esOscuro(p))
+  h.classList.toggle('alto-contraste', p.contraste)
+  h.classList.toggle('negrita', p.negrita)
+  h.classList.toggle('sin-movimiento', p.movimiento)
+  h.style.fontSize = p.texto === 100 ? '' : `${p.texto}%`
+  h.lang = p.idioma
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', esOscuro(p) ? 'dark' : 'light')
+}
+
+export function fijarPreferencia(clave, valor) {
+  actual = { ...actual, [clave]: valor }
+  try { localStorage.setItem(CLAVE, JSON.stringify(actual)) } catch { /* sin almacenamiento: vale para esta visita */ }
+  aplicar()
+  oyentes.forEach((cb) => cb())
+}
+export const obtenerPreferencias = () => actual
+
+export function usePreferencias() {
+  const p = useSyncExternalStore((cb) => { oyentes.add(cb); return () => oyentes.delete(cb) }, () => actual)
+  return [p, fijarPreferencia]
+}
+
+// Al cargar, y cada vez que el sistema cambia de claro a oscuro (si se sigue al sistema).
+aplicar()
+mq?.addEventListener('change', () => { if (actual.modo === 'sistema') { aplicar(); oyentes.forEach((cb) => cb()) } })

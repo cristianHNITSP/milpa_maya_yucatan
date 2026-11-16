@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { apiFetch } from './apiCliente'
+import { RECONECTADO, suscribir } from './hub'
+
+/**
+ * Lo común del panel de administración (técnico y administrador):
+ *
+ *   · usePanelVivo(tablas, fn): llama a `fn` cuando el servidor avisa por el hub
+ *     que cambió alguna de esas tablas (PANEL_CAMBIO, con 3 s de antirrebote en
+ *     el servidor) o al reconectar. Es lo que hace "en vivo" a Operación,
+ *     Usuarios y Auditoría sin preguntar cada X segundos.
+ *   · useDatos(cargar, deps): carga, error y recargar, sin pisar respuestas viejas.
+ *   · leerAccion(codigo): la acción de auditoría en palabras (de
+ *     pages/data/auditoria.data.js de la app anterior).
+ */
+export function usePanelVivo(tablas, fn) {
+  const vivo = useRef(fn)
+  useEffect(() => { vivo.current = fn })
+  const clave = tablas.join(',')
+  useEffect(() => {
+    const quiere = new Set(clave.split(','))
+    let rezagados = 0
+    const quitar1 = suscribir('PANEL_CAMBIO', (p) => {
+      const tocadas = p?.tablas ?? []
+      if (!tocadas.length || tocadas.some((t) => quiere.has(t))) vivo.current(p)
+      // El antirrebote del servidor (SET NX EX 3 en eventos.py) DESCARTA lo que
+      // pasa en los 3 s siguientes a un aviso, de cualquier tabla. Una segunda
+      // mirada a los 3.5 s recoge lo que cayó en esa ventana.
+      clearTimeout(rezagados)
+      rezagados = setTimeout(() => vivo.current({ rezagados: true }), 3500)
+    })
+    const quitar2 = suscribir(RECONECTADO, () => vivo.current({}))
+    return () => { clearTimeout(rezagados); quitar1(); quitar2() }
+  }, [clave])
+}
+
+/** `cargar()` devuelve una promesa; `datos` es el último resultado que llegó a tiempo. */
+export function useDatos(cargar, deps) {
+  const [estado, setEstado] = useState({ datos: null, error: null, cargando: true })
+  const turno = useRef(0)
+  const recargar = useCallback(async ({ silencioso = false } = {}) => {
+    const mio = ++turno.current
+    if (!silencioso) setEstado((e) => ({ ...e, cargando: true }))
+    try {
+      const datos = await cargar()
+      if (mio === turno.current) setEstado({ datos, error: null, cargando: false })
+    } catch (error) {
+      if (mio === turno.current) setEstado((e) => ({ ...e, error, cargando: false }))
+    }
+  }, deps) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { recargar() }, [recargar])
+  return { ...estado, recargar }
+}
+
+export const traerEstadisticas = (meses = 12) => apiFetch(`/api/panel/estadisticas?meses=${meses}`)
+export const traerCandidatosPendientes = () => apiFetch('/api/catalogo/candidatos?estado=pendiente&pagina=1&por_pagina=1').then((r) => r.meta?.total ?? 0)
+export const traerAuditoria = (ambito = 'todo', pagina = 1, porPagina = 200) => apiFetch(`/api/panel/auditoria?ambito=${encodeURIComponent(ambito)}&pagina=${pagina}&por_pagina=${porPagina}`)
+
+/** Todas las cuentas registradas (las facetas cuentan sobre todas). Tope: 10 páginas de 100. */
+export async function traerUsuarios({ papelera = false } = {}) {
+  const todos = []
+  let conteos = null
+  for (let pagina = 1; pagina <= 10; pagina += 1) {
+    const r = await apiFetch(`/api/auth/admin/usuarios?tipo=todos${papelera ? '&eliminados=1' : ''}&pagina=${pagina}&por_pagina=100`)
+    todos.push(...(r.usuarios ?? []))
+    conteos = r.conteos ?? conteos
+    if (!r.meta || pagina >= (r.meta.paginas ?? 1)) break
+  }
+  return { usuarios: todos, conteos }
+}
+
+// ── La auditoría en palabras ─────────────────────────────────────────────
+export const AMBITOS = [
+  { clave: 'todo', label: 'Todo' },
+  { clave: 'sesion', label: 'Sesión' },
+  { clave: 'usuarios', label: 'Usuarios' },
+  { clave: 'catalogo', label: 'Catálogo' },
+  { clave: 'parcelas', label: 'Parcelas' },
+  { clave: 'proyectos', label: 'Proyectos' },
+  { clave: 'reportes', label: 'Reportes' },
+]
+const EXCEPCIONES = {
+  LOGIN_OK: { texto: 'inició sesión', ambito: 'sesion', tono: 'neutro' },
+  LOGIN_FAIL: { texto: 'intento de acceso fallido', ambito: 'sesion', tono: 'aviso' },
+  LOGIN_LOCK: { texto: 'cuenta bloqueada por intentos fallidos', ambito: 'sesion', tono: 'grave' },
+  LOGOUT: { texto: 'cerró sesión', ambito: 'sesion', tono: 'neutro' },
+  REGISTER: { texto: 'creó su cuenta', ambito: 'sesion', tono: 'alta' },
+  CAMBIO_PASSWORD: { texto: 'cambió su contraseña', ambito: 'sesion', tono: 'aviso' },
+  CERRAR_OTRAS_SESIONES: { texto: 'cerró sus otras sesiones', ambito: 'sesion', tono: 'aviso' },
+  REPORTE_SOLICITADO: { texto: 'pidió un reporte', ambito: 'reportes', tono: 'neutro' },
+  REPORTE_DESCARGADO: { texto: 'descargó un reporte', ambito: 'reportes', tono: 'neutro' },
+  SESION_INVITADO: { texto: 'entró sin cuenta', ambito: 'sesion', tono: 'neutro' },
+  SESION_INVITADO_RESUME: { texto: 'volvió a su sesión sin cuenta', ambito: 'sesion', tono: 'neutro' },
+  CATALOGO_VERSION_RESTAURAR: { texto: 'restauró una versión del catálogo', ambito: 'catalogo', tono: 'aviso' },
+}
+const AMBITO_POR_PREFIJO = [['ADMIN_', 'usuarios'], ['CATALOGO_', 'catalogo'], ['PARCELA_', 'parcelas'], ['PROYECTO_', 'proyectos'], ['REPORTE_', 'reportes']]
+const VERBOS = [
+  ['BAJA_PERMANENTE', { verbo: 'eliminó para siempre', tono: 'grave' }],
+  ['ALTA_USUARIO', { verbo: 'dio de alta', tono: 'alta' }],
+  ['USUARIO_BAJA', { verbo: 'eliminó', tono: 'baja' }],
+  ['USUARIO_RESTAURAR', { verbo: 'restauró', tono: 'alta' }],
+  ['TOGGLE_ACTIVO', { verbo: 'activó o desactivó', tono: 'aviso' }],
+  ['EDITAR_USUARIO', { verbo: 'editó', tono: 'aviso' }],
+  ['RESTAURAR', { verbo: 'restauró', tono: 'alta' }],
+  ['CREAR', { verbo: 'creó', tono: 'alta' }],
+  ['EDITAR', { verbo: 'editó', tono: 'aviso' }],
+  ['BAJA', { verbo: 'eliminó', tono: 'baja' }],
+  ['DESCARTAR', { verbo: 'descartó', tono: 'baja' }],
+  ['PURGAR', { verbo: 'eliminó para siempre', tono: 'grave' }],
+  ['ELIMINAR', { verbo: 'eliminó', tono: 'baja' }],
+]
+const COSAS = {
+  BOMBA: 'una bomba', PANEL: 'un panel solar', CONTROLADOR: 'un controlador', ENLACE: 'una tienda', VERSION: 'una versión del catálogo',
+  USUARIO: 'un usuario', CANDIDATO: 'un candidato', CANDIDATO_ENLACE: 'la tienda de un candidato', TUBERIA: 'una tubería',
+  CULTIVO: 'un cultivo', METODO_RIEGO: 'un método de riego', PARAMETRO: 'un parámetro', PARCELA: 'una parcela', PROYECTO: 'un proyecto',
+}
+const COSA_POR_AMBITO = { usuarios: 'un usuario', parcelas: 'una parcela', proyectos: 'un proyecto', reportes: 'un reporte', catalogo: 'algo del catálogo' }
+
+export function leerAccion(codigo) {
+  const clave = String(codigo || '').toUpperCase()
+  if (EXCEPCIONES[clave]) return { ...EXCEPCIONES[clave], codigo: clave }
+  const ambito = AMBITO_POR_PREFIJO.find(([pref]) => clave.startsWith(pref))?.[1] ?? 'todo'
+  const verbo = VERBOS.find(([suf]) => clave.endsWith(suf) || clave.includes(suf))?.[1]
+  if (!verbo) return { texto: clave.toLowerCase().replaceAll('_', ' '), ambito, tono: 'neutro', codigo: clave }
+  const medio = clave
+    .replace(/^(ADMIN|CATALOGO|PARCELA|PROYECTO|REPORTE)_/, '')
+    .replace(/_(BAJA_PERMANENTE|BAJA|CREAR|EDITAR|RESTAURAR|ALTA|TOGGLE_ACTIVO|DESCARTAR|PURGAR|ELIMINAR)$/, '')
+  const cosa = COSAS[medio] || COSA_POR_AMBITO[ambito] || 'un registro'
+  return { texto: `${verbo.verbo} ${cosa}`, ambito, tono: verbo.tono, codigo: clave }
+}
+
+/** Una fila de GET /api/panel/auditoria como renglón del log-stream de devl. */
+const NIVEL = { neutro: 'info', alta: 'info', aviso: 'warn', baja: 'warn', grave: 'error' }
+export const renglonDeAuditoria = (f) => {
+  const a = leerAccion(f.accion)
+  return {
+    id: `${f.created_at}|${f.accion}|${f.usuario}|${f.tabla_afectada ?? ''}`,
+    ts: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
+    level: NIVEL[a.tono] ?? 'info',
+    service: AMBITOS.find((x) => x.clave === a.ambito)?.label.toLowerCase() ?? 'sistema',
+    // Las sesiones sin cuenta llegan con su correo interno (invitado-…@invitado.local).
+    message: `${/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema'} ${a.texto}`,
+  }
+}

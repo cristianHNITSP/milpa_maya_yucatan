@@ -60,6 +60,7 @@ eggs/
 .eggs/
 lib/
 !frontend/src/lib/
+!client/src/lib/
 lib64/
 parts/
 sdist/

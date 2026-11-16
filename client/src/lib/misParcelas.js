@@ -1,0 +1,166 @@
+import { pointInRing } from '@/mapa/geo'
+import { useEffect, useState } from 'react'
+import { apiFetch } from './apiCliente'
+import { RECONECTADO, avisarLocal, suscribir } from './hub'
+import { useDatos } from './panel'
+import { conEstado, docsPorProyecto } from './estadoParcela'
+import { resultadoAPropuesta } from './propuesta'
+
+/**
+ * Mis parcelas con datos reales. Sin paginar: el piloto deja 6 por cuenta
+ * (MAX_PROYECTOS_POR_USUARIO; 3 a un invitado), así que se piden todas de una:
+ *   GET /api/gis/parcelas, /api/calculos/proyectos (el cálculo guardado de cada
+ *   una, para el detalle), /api/reportes (si ya tiene su PDF) y
+ *   /api/calculos/proyectos/limite (el cupo).
+ */
+export const CUPO = 6
+
+async function cargar() {
+  const [ps, prs, rps, lim] = await Promise.all([
+    apiFetch('/api/gis/parcelas'),
+    apiFetch('/api/calculos/proyectos').catch(() => ({ proyectos: [] })),
+    apiFetch('/api/reportes?pagina=1&por_pagina=50').catch(() => ({ reportes: [] })),
+    apiFetch('/api/calculos/proyectos/limite').catch(() => null),
+  ])
+  const docs = docsPorProyecto(rps.reportes)
+  const proyectoDe = Object.fromEntries((prs.proyectos ?? []).map((x) => [x.parcela_id, x]))
+  return {
+    // `reportes`: los documentos de su propuesta (el detalle enseña los que se están preparando).
+    parcelas: (ps.parcelas ?? []).map((p) => ({ ...conEstado(p, docs), proyecto: proyectoDe[p.id] ?? null, reportes: (rps.reportes ?? []).filter((r) => r.parcela_id === p.id) })),
+    limite: lim?.limite ?? CUPO,
+  }
+}
+
+export function useMisParcelas() {
+  const estado = useDatos(cargar, [])
+  useEffect(() => {
+    let t = 0
+    const pronto = () => { clearTimeout(t); t = setTimeout(() => estado.recargar({ silencioso: true }), 400) }
+    // REPORTE_PROGRESO: el avance de un documento en preparación (etapas en el detalle).
+    const quitar = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', RECONECTADO].map((e) => suscribir(e, pronto))
+    return () => { clearTimeout(t); quitar.forEach((q) => q()) }
+  }, [estado.recargar]) // eslint-disable-line react-hooks/exhaustive-deps
+  return estado
+}
+
+/**
+ * La forma REAL de la parcela como path SVG en una caja de 100×100, con su
+ * proporción (proyección local: un grado de longitud mide menos que uno de
+ * latitud en Yucatán). El norte arriba.
+ */
+/** El croquis entero: la forma (`d`) y dónde cae un punto (el pozo) en las mismas coordenadas. */
+export function croquisSvg(vertices, punto, margen = 6) {
+  const v = (vertices ?? []).map((p) => (Array.isArray(p) ? p : [p.lng, p.lat])).filter((p) => p.length === 2)
+  if (v.length < 3) return { d: null, punto: null }
+  const lat0 = (v.reduce((a, p) => a + p[1], 0) / v.length) * (Math.PI / 180)
+  const aXY = ([lng, lat]) => [lng * Math.cos(lat0), -lat]
+  const xy = v.map(aXY)
+  // El POZO entra en el encuadre, a escala (antes se pegaba a la orilla del cuadro y parecía estar en
+  // la esquina aunque estuviera a 30 m): así se lee qué tan lejos queda.
+  const pozo = Array.isArray(punto) ? aXY(punto) : null
+  const todos = pozo ? [...xy, pozo] : xy
+  const xs = todos.map((p) => p[0]), ys = todos.map((p) => p[1])
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)]
+  const ancho = Math.max(...xs) - x0 || 1e-9, alto = Math.max(...ys) - y0 || 1e-9
+  const escala = (100 - margen * 2) / Math.max(ancho, alto)
+  const dx = margen + ((100 - margen * 2) - ancho * escala) / 2, dy = margen + ((100 - margen * 2) - alto * escala) / 2
+  const a = ([x, y]) => [dx + (x - x0) * escala, dy + (y - y0) * escala]
+  const d = `${xy.map((q, i) => { const [X, Y] = a(q); return `${i ? 'L' : 'M'}${X.toFixed(2)} ${Y.toFixed(2)}` }).join(' ')}Z`
+  const pt = pozo ? a(pozo) : null
+  // La tubería hasta la orilla más cercana, con sus metros (si el pozo queda fuera).
+  let tubo = null
+  if (pozo && !pointInRing(punto[0], punto[1], v)) {
+    let mejor = null
+    for (let i = 0; i < xy.length; i++) {
+      const [p, q] = [xy[i], xy[(i + 1) % xy.length]], [ux, uy] = [q[0] - p[0], q[1] - p[1]]
+      const t = Math.max(0, Math.min(1, ((pozo[0] - p[0]) * ux + (pozo[1] - p[1]) * uy) / (ux * ux + uy * uy || 1)))
+      const c = [p[0] + ux * t, p[1] + uy * t], dd = Math.hypot(c[0] - pozo[0], c[1] - pozo[1])
+      if (!mejor || dd < mejor.dd) mejor = { c, dd }
+    }
+    const metros = Math.round(mejor.dd * 111320)
+    if (metros >= 3) tubo = { desde: pt, hasta: a(mejor.c), metros }
+  }
+  return { d, punto: pt, tubo }
+}
+
+export function formaSvg(vertices, margen = 6) {
+  const v = (vertices ?? []).map((p) => (Array.isArray(p) ? p : [p.lng, p.lat])).filter((p) => p.length === 2)
+  if (v.length < 3) return null
+  const lat0 = (v.reduce((a, p) => a + p[1], 0) / v.length) * (Math.PI / 180)
+  const xy = v.map(([lng, lat]) => [lng * Math.cos(lat0), -lat])
+  const xs = xy.map((p) => p[0])
+  const ys = xy.map((p) => p[1])
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)]
+  const ancho = Math.max(...xs) - x0 || 1e-9
+  const alto = Math.max(...ys) - y0 || 1e-9
+  const escala = (100 - margen * 2) / Math.max(ancho, alto)
+  const dx = margen + ((100 - margen * 2) - ancho * escala) / 2
+  const dy = margen + ((100 - margen * 2) - alto * escala) / 2
+  return `${xy.map(([x, y], i) => `${i ? 'L' : 'M'}${(dx + (x - x0) * escala).toFixed(2)} ${(dy + (y - y0) * escala).toFixed(2)}`).join(' ')}Z`
+}
+
+/**
+ * El cálculo guardado de una parcela, completo y procesado como en la app real.
+ * La lista trae el proyecto LIGERO a propósito (escenarios_ligeros en
+ * calculos/models.py); esto se pide SOLO AL ABRIR el detalle, por zona
+ * (GET /api/calculos/proyectos/<id>/zonas/<n>: resultado del motor, memoria de
+ * cálculo y horario de riego), y cada zona pasa por resultadoAPropuesta
+ * (lib/propuesta.js, copia de la app).
+ *   { estado: 'cargando' | 'listo' | 'error', zonas: [{ numero, resultado, memoria, horario, p }] }
+ */
+export function useDetalleCalculo(proyecto, zonas) {
+  const [res, setRes] = useState({ estado: 'cargando', zonas: [] })
+  const numeros = (zonas?.length ? zonas.map((z) => z.numero) : [1]).join(',')
+  useEffect(() => {
+    if (!proyecto) { setRes({ estado: 'listo', zonas: [] }); return undefined }
+    let vivo = true
+    setRes({ estado: 'cargando', zonas: [] })
+    Promise.all(numeros.split(',').map((n) => apiFetch(`/api/calculos/proyectos/${proyecto.id}/zonas/${n}`).catch(() => null))).then((rs) => {
+      if (!vivo) return
+      const zs = rs.filter((r) => r?.resultado).map((r) => ({ numero: r.numero, escenario: r.escenario, resultado: r.resultado, memoria: r.memoria ?? null, horario: r.horario ?? null, p: resultadoAPropuesta(r.resultado) }))
+      setRes({ estado: zs.length ? 'listo' : 'error', zonas: zs })
+    })
+    return () => { vivo = false }
+  }, [proyecto, numeros])
+  return res
+}
+
+/**
+ * Las pestañas y la búsqueda de Mis parcelas, en el SERVIDOR: `?con_propuesta=1|0` y `?q=`
+ * (nombre, municipio o cultivo, sin acentos). El servidor dice cuáles; aquí se toman de la
+ * lista ya procesada (con su proyecto y su documento). Con «todas» y sin buscar, no se pide nada.
+ */
+export function useParcelasFiltradas(base, filtro, q) {
+  const [ids, setIds] = useState(null) // null = sin filtro
+  const [cargando, setCargando] = useState(false)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    const texto = q.trim()
+    if (filtro === 'todas' && !texto) { setIds(null); setCargando(false); return }
+    let vivo = true
+    setCargando(true)
+    const t = setTimeout(() => {
+      const p = new URLSearchParams()
+      if (filtro === 'listas') p.set('con_propuesta', '1')
+      if (filtro === 'borradores') p.set('con_propuesta', '0')
+      if (texto) p.set('q', texto)
+      apiFetch(`/api/gis/parcelas?${p}`)
+        .then((r) => { if (vivo) { setIds((r.parcelas ?? []).map((x) => x.id)); setError(null) } }, (err) => vivo && setError(err))
+        .finally(() => vivo && setCargando(false))
+    }, texto ? 300 : 0)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [filtro, q])
+  const porId = Object.fromEntries((base ?? []).map((p) => [p.id, p]))
+  return { lista: ids == null ? base ?? [] : ids.map((id) => porId[id]).filter(Boolean), cargando, error, filtrando: ids != null }
+}
+
+/**
+ * Guarda la PROPUESTA de una parcela (el cálculo de sus zonas, con su lista de compra) para poder
+ * pedir su PDF. El servidor recalcula lo vigente; `resultado` solo prueba que se calculó antes
+ * (igual que el asistente viejo, utils/dimensionamiento.js::guardarProyecto).
+ */
+export async function guardarPropuesta(parcelaId) {
+  const r = await apiFetch('/api/calculos/proyectos/guardar', { method: 'POST', body: JSON.stringify({ parcela_id: parcelaId, resultado: { zonas: true } }) })
+  avisarLocal('PROYECTO_GUARDADO', { parcela_id: parcelaId })
+  return r
+}
