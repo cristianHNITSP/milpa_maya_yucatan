@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { navegar } from '@/lib/ruta'
 import { alTerminarSesion, apiFetch, reanudarInvitado, sesionRecuperada } from './apiCliente'
 import { avisoError, avisoInfo, avisoOk } from './avisos'
 import { confirmar } from './confirmar'
@@ -200,6 +201,8 @@ export function AuthProvider({ children }) {
       .then(() => avisoOk(invitado ? 'Saliste del modo invitado.' : 'Sesión cerrada.'))
       .catch((err) => avisoError(err, 'Saliste de la app, pero no se pudo cerrar la sesión en el servidor.'))
     setSesion(null)
+    // El login no es /mapa: sin esto la barra de direcciones seguía diciendo la sección de la que saliste.
+    navegar('/', { reemplazar: true })
   }, [])
 
   // "Salir" desde la app pregunta antes. Al invitado se le dice qué pierde y se le

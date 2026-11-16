@@ -269,7 +269,7 @@ function ToastItem({
                 </motion.span>
               )}
             </span>
-            <div className="grid min-w-0 flex-1 gap-0.5 pe-5">
+            <div className="grid min-w-0 flex-1 gap-0.5 pe-9">
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.p
                   animate={{ opacity: 1, y: 0 }}
@@ -315,7 +315,7 @@ function ToastItem({
         {/* La ✕ solo en el de arriba (o con el mazo abierto): las de atrás se transparentaban. */}
         {(index === 0 || expanded) && <button
           aria-label="Descartar"
-          className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground/70 outline-none transition-[background-color,scale,opacity] hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:scale-90 pointer-fine:opacity-0 pointer-fine:group-hover/toast:opacity-100 [&_svg]:size-3.5"
+          className="absolute top-1/2 right-2.5 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-[background-color,scale] hover:bg-foreground/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-90 [&_svg]:size-4"
           onClick={onDismiss}
           onPointerDownCapture={(e) => e.stopPropagation()}
           type="button"
