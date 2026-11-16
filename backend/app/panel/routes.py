@@ -355,8 +355,8 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
             por_dia[clave] = [
                 {"dia": f["dia"].isoformat(), "n": f["n"]}
                 for f in _filas(
-                    "SELECT date(a.created_at) AS dia, count(*) AS n FROM audit.auditoria a"
-                    " WHERE a.created_at >= now() - interval '30 days'" + cond +
+                    "SELECT date(a.created_at) AS dia, count(*) AS n FROM audit.auditoria a"  # nosec B608
+                    " WHERE a.created_at >= now() - interval '30 days'" + cond +  # `cond` sale de _condicion_ambito (cláusulas fijas con parámetros)
                     " GROUP BY 1 ORDER BY 1", **params)  # nosec B608
             ]
 

@@ -649,7 +649,8 @@ class ReporteAdminView(_SoloLectura):
             # sin el volumen. Se dice, en vez de ofrecer un enlace que da 404.
             return Markup('<span style="color:var(--text-muted,#6e7372)">'
                           'no está en el servidor</span>')
-        return Markup(
+        # url_for arma la ruta con el id numérico de la fila: no hay texto del usuario aquí.
+        return Markup(  # nosec B704
             '<a href="{}">Descargar</a>'.format(
                 url_for(".descargar", reporte_id=fila.id))
         )
