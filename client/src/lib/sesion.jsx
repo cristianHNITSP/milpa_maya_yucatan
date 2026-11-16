@@ -159,7 +159,7 @@ export function AuthProvider({ children }) {
     }
   }, [entrarConUsuario])
 
-  const registrarse = useCallback(async (nombre, paterno, materno, correo, password, aceptaDatos) => {
+  const registrarse = useCallback(async (nombre, paterno, materno, correo, password, aceptaDatos, extra = {}) => {
     try {
       const { user } = await apiFetch('/api/auth/register', {
         method: 'POST',
@@ -171,6 +171,7 @@ export function AuthProvider({ children }) {
           password,
           // El servidor lo exige y guarda la fecha y la versión aceptada: tiene que VIAJAR.
           acepta_datos: aceptaDatos === true,
+          ...extra, // `prueba` (la prueba de trabajo) y `sitio_web` (el campo trampa): ver app/auth/antiabuso.py
         }),
       })
       recordarInvitado(false)
@@ -182,7 +183,7 @@ export function AuthProvider({ children }) {
       if (err.status === 409) return { ok: false, error: 'Ese correo ya tiene una cuenta.' }
       const detalle = err.data?.detalle
       const primero = detalle && Object.values(detalle)[0]?.[0]
-      return { ok: false, error: primero || 'No se pudo crear la cuenta. Intenta de nuevo.' }
+      return { ok: false, codigo: err.data?.codigo, error: primero || err.data?.error || 'No se pudo crear la cuenta. Intenta de nuevo.' }
     }
   }, [])
 

@@ -10,6 +10,7 @@ import { Hojita } from '@/simdes/Hojita'
 import { Mata } from '@/simdes/Marca'
 import { useAuth } from '@/lib/sesion'
 import { PasoCodigo, RecuperarClave } from '@/simdes/PasosDeAcceso'
+import { resolverReto } from '@/lib/pruebaDeTrabajo'
 
 /**
  * El acceso, con los textos y los campos de la app de antes (LoginPage.jsx y
@@ -210,11 +211,14 @@ function TarjetaEntrar({ onRegistro }) {
  */
 function TarjetaRegistro({ onVolver }) {
   const { registrarse, esInvitado, cerrarSesion } = useAuth()
-  const [f, setF] = useState({ nombre: '', paterno: '', materno: '', correo: '', clave: '', repetir: '' })
+  const [f, setF] = useState({ nombre: '', paterno: '', materno: '', correo: '', clave: '', repetir: '', sitio_web: '' })
   const [ver, setVer] = useState(false)
   const [acepta, setAcepta] = useState(false)
   const [error, setError] = useState(null)
   const [enviando, setEnviando] = useState(false)
+  // Empieza a resolverse apenas se abre el registro: así, al enviar, ya está lista.
+  const pruebaRef = useRef(null)
+  if (pruebaRef.current == null) { pruebaRef.current = resolverReto(); pruebaRef.current.catch(() => {}) }
   const set = (k) => (e) => { setError(null); setF((x) => ({ ...x, [k]: e.target.value })) }
   const fuerza = !f.clave ? 0 : Math.min(4, (f.clave.length >= 8) + /[0-9]/.test(f.clave) + /[A-Z]/.test(f.clave) + /[^A-Za-z0-9]/.test(f.clave) + (f.clave.length >= 12))
   // Un invitado ya tiene sesión: para volver al acceso hay que cerrarla (si no,
@@ -231,9 +235,13 @@ function TarjetaRegistro({ onVolver }) {
     if (f.clave !== f.repetir) return setError('Las dos contraseñas no coinciden.')
     if (!acepta) return setError('Para crear una cuenta hay que aceptar el uso de tus datos. Si prefieres no hacerlo, puedes entrar sin cuenta: verás el mapa y podrás medir, solo que nada se guardará.')
     setEnviando(true)
-    const r = await registrarse(f.nombre, f.paterno, f.materno, f.correo, f.clave, acepta)
+    // La prueba de trabajo se resolvió mientras llenabas el formulario; si aún no termina, se espera (≈1 s).
+    const prueba = await pruebaRef.current.catch(() => null)
+    if (!prueba) { setError('No se pudo preparar el registro. Recarga la página e inténtalo de nuevo.'); setEnviando(false); return }
+    const r = await registrarse(f.nombre, f.paterno, f.materno, f.correo, f.clave, acepta, { prueba, sitio_web: f.sitio_web })
     // Si sale bien no se apaga `enviando`: App.jsx cambia a la app y esto se desmonta.
-    if (!r.ok) { setError(r.error); setEnviando(false) }
+    // Cada reto vale una vez, hasta cuando el registro falla (por un correo mal escrito, por ejemplo): se prepara otro.
+    if (!r.ok) { setError(r.error); setEnviando(false); pruebaRef.current = resolverReto(); pruebaRef.current.catch(() => {}) }
   }
   const campo = (k, label, props) => (
     <label className="grid gap-1.5">
@@ -244,6 +252,8 @@ function TarjetaRegistro({ onVolver }) {
   return (
     <form onSubmit={enviar} noValidate className="overflow-hidden rounded-2xl border bg-card shadow-xs/5">
       <div className="grid gap-3 p-6 sm:px-8 sm:py-6">
+        {/* Campo trampa: una persona no lo ve ni lo toca; un bot que llena todo, sí (app/auth/antiabuso.py). */}
+        <input type="text" name="sitio_web" value={f.sitio_web} onChange={set('sitio_web')} tabIndex={-1} autoComplete="off" aria-hidden="true" className="pointer-events-none absolute -left-[9999px] size-px opacity-0" />
         <button type="button" onClick={volver} className="-ms-2 flex h-9 items-center gap-1 justify-self-start rounded-lg px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground"><ArrowLeftIcon className="size-4" />Ya tengo cuenta</button>
         <header className="grid justify-items-center gap-1 text-center">
           <Mata className="size-9" />

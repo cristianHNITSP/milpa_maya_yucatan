@@ -154,12 +154,29 @@ def register():
     """
     data = request.get_json(silent=True) or {}
 
+    # Freno a los registros masivos (app/auth/antiabuso.py). Los campos de control salen del cuerpo antes de validar.
+    from app.auth import antiabuso
+    trampa, prueba = data.pop("sitio_web", None), data.pop("prueba", None)
+    prueba = prueba if isinstance(prueba, dict) else {}
+    if current_app.config.get("REGISTRO_ANTIABUSO", not current_app.config.get("TESTING")):
+        if trampa:  # un campo que una persona no ve y un bot sí llena
+            return jsonify({"error": "Datos inválidos"}), 400
+        if not antiabuso.verificar_prueba(prueba.get("reto"), prueba.get("nonce")):
+            return jsonify({"error": "No se pudo verificar que eres una persona. Recarga la página e inténtalo de nuevo.",
+                            "codigo": "prueba_invalida"}), 400
+        if antiabuso.tope_global_alcanzado():
+            return jsonify({"error": "Hay muchos registros en este momento. Inténtalo en una hora."}), 429
+
     # A03 — Validación de entrada (marshmallow)
     errors = _register_schema.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
 
     email = data["email"].strip().lower()
+    if current_app.config.get("REGISTRO_ANTIABUSO", not current_app.config.get("TESTING")):
+        problema = antiabuso.revisar_correo(email)
+        if problema:
+            return jsonify({"error": "Datos inválidos", "detalle": {"email": [problema]}}), 400
     nombre = data["nombre"].strip()
     apellido_paterno = (data.get("apellido_paterno") or "").strip() or None
     apellido_materno = (data.get("apellido_materno") or "").strip() or None
@@ -2001,3 +2018,10 @@ def _invitado_de_la_peticion():
 
 # Doble factor y recuperación: se registran sobre este mismo blueprint (import al final: usan `auth_bp` de aquí).
 from app.auth import routes_2fa  # noqa: E402,F401
+
+
+@auth_bp.get("/reto")
+def reto_de_registro():
+    """El reto de la prueba de trabajo del registro (público, un reto nuevo por llamada)."""
+    from app.auth import antiabuso
+    return jsonify(antiabuso.crear_reto()), 200

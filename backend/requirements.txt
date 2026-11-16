@@ -62,6 +62,9 @@ Flask-Mail==0.10.0
 # Doble factor (app/auth/doble_factor.py): cifra en reposo el secreto TOTP de cada usuario (Fernet).
 cryptography==50.0.2
 
+# Registro (app/auth/antiabuso.py): comprueba que el dominio del correo tenga servidor de correo (consulta DNS, sin claves).
+dnspython==2.9.2
+
 # Scraping de precios de catálogo (tarea verificar_precios_catalogo)
 beautifulsoup4==4.12.3
 lxml==6.1.0
