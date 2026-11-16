@@ -1,0 +1,11 @@
+# SIMDES MX. Solo la página de entrada es pública; todo lo demás es de la app (con sesión).
+User-agent: *
+Allow: /$
+Allow: /og-simdes.jpg
+Allow: /favicon.svg
+Disallow: /api/
+Disallow: /ws
+Disallow: /teselas/
+Disallow: /assets/
+
+Sitemap: https://simdes-mx-cicy.duckdns.org/sitemap.xml
