@@ -133,7 +133,7 @@ if (faltantes.length > 0) {
     const detalle = faltantes.map((c) => `  - ${DEFINICION[c].env}`).join('\n');
     throw new Error(
         `[ENTORNO] Faltan variables obligatorias:\n${detalle}\n\n`
-        + 'Ponlas en frontend/.env (hay una plantilla en frontend/.env.example) '
+        + 'Ponlas en client/.env '
         + 'y reinicia el servidor de desarrollo.',
     );
 }

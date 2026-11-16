@@ -59,7 +59,6 @@ downloads/
 eggs/
 .eggs/
 lib/
-!frontend/src/lib/
 !client/src/lib/
 lib64/
 parts/
@@ -89,8 +88,7 @@ yarn-error.log*
 yarn.lock
 
 # Frontend build
-frontend/dist/
-frontend/.vite/
+client/.vite/
 
 # Editor & IDE
 .vscode/

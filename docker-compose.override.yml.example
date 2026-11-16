@@ -42,48 +42,66 @@ services:
       # Este archivo es SOLO desarrollo y no debe copiarse al servidor, así que
       # esto no afecta a producción — allí manda Nginx (perfil `prod`).
       - "0.0.0.0:5000:5000"
+    environment:
+      # Los contadores del limitador de peticiones en el Redis que ya corre
+      # para Celery (base 1, aparte de la 0 del broker), no en memoria:
+      # gunicorn levanta 4 workers y con `memory://` cada uno cuenta por su
+      # lado (un "50 por hora" eran 200) y además la librería `limits` deja
+      # un hilo Timer por worker que, con el recargador, moría con un
+      # "Exception ignored … KeyError" en el log. Mismo mecanismo que en
+      # producción (LIMITER_STORAGE_URI en .env), así dev y prod no difieren.
+      LIMITER_STORAGE_URI: redis://simdes-redis:6379/1
+    # En la laptop (5.5 GB de RAM) 2 workers bastan para desarrollar; el CMD
+    # del Dockerfile (4) sigue igual para producción. Cada worker ≈ 220 MB.
+    command: ["gunicorn", "run:app", "--bind", "0.0.0.0:5000", "--workers", "2",
+              "--threads", "2", "--timeout", "120", "--reload", "--reload-engine", "poll",
+              "--access-logfile", "-", "--error-logfile", "-"]
 
-  simdes-frontend:
-    # Código montado en caliente: es lo que hace que Vite recargue al guardar.
-    # Vive AQUÍ y no en docker-compose.yml porque en producción el target
-    # `prod` ya trae los estáticos compilados dentro de la imagen y montar el
-    # código fuente encima no aporta nada.
-    volumes:
-      - ./frontend:/app
-      # Volumen con nombre para node_modules: sin esto, el bind mount de
-      # arriba taparía el node_modules instalado DENTRO de la imagen Linux
-      # con el del host — mismo gotcha clásico de Node+Docker (binarios
-      # nativos de esbuild/rollup compilados para el SO equivocado).
-      - frontend_node_modules:/app/node_modules
+  # Entrada HTTPS + HTTP/2 de desarrollo, delante de Vite, el API y el hub.
+  # Los navegadores solo usan HTTP/2 sobre TLS y Vite cae a HTTP/1.1 en cuanto
+  # tiene `proxy`: con 6 conexiones por origen, los rangos de PMTiles del mapa
+  # se hacían fila al alejar la cámara. Aquí van multiplexados, y los PMTiles
+  # los sirve nginx directo del disco, como en producción. Ver
+  # backend/nginx/nginx.dev.conf.
+  #
+  # Antes de levantarlo por primera vez: scripts/cert-dev.sh (certificado
+  # autofirmado; el navegador avisa una vez). Entrar por
+  # https://localhost:5443, o https://<ip-de-tu-pc>:5443 desde el teléfono,
+  # donde además HTTPS es lo que permite usar la geolocalización.
+  # http://localhost:5174 sigue funcionando igual.
+  simdes-edge:
+    image: nginx:1.27-alpine
+    container_name: simdes-edge
+    restart: unless-stopped
     ports:
-      # Mismo razonamiento que simdes-api arriba: 0.0.0.0 para que el
-      # teléfono en la misma wifi llegue a Vite.
-      #
-      # Host 5174, NO 5173: el puerto 5173 en este host ya lo tiene tomado
-      # el contenedor `rsboapp-frontend-dev` de otro proyecto (confirmado en
-      # vivo: "port is already allocated" al intentar publicar 5173) — se
-      # decidió NO tocar ese otro contenedor y correr SIMDES en 5174 en su
-      # lugar. Adentro del contenedor Vite sigue escuchando en su puerto de
-      # siempre (5173, ver Dockerfile/vite.config.js); Docker mapea el 5174
-      # externo al 5173 interno, así que no hace falta cambiar nada de la
-      # config de Vite — el HMR funciona igual porque el navegador ya
-      # conectó por el 5174 y ahí mismo intenta reconectar el websocket.
-      #
-      # Para acceder: http://localhost:5174 (PC) o http://<ip-de-tu-pc>:5174
-      # (teléfono en la misma wifi) — y hay que abrir el 5174 en ufw, no el
-      # 5173 (ese lo sigue usando rsboapp).
-      - "0.0.0.0:5174:5173"
+      - "0.0.0.0:5443:443"
+    volumes:
+      - ./backend/nginx/nginx.dev.conf:/etc/nginx/nginx.conf:ro
+      - ./backend/nginx/certs-dev:/etc/nginx/certs:ro
+      - ./backend/scripts/data/relieve:/var/www/relieve:ro
+    networks:
+      - internal
+    depends_on:
+      - simdes-client
+      - simdes-api
 
   # Worker y beat corren el MISMO código que el API; en desarrollo también
   # deben recargarlo del host, o una tarea de Celery se quedaría ejecutando
   # la versión de la última construcción.
+  #
+  # Y con RECARGA al cambiar el código (scripts/celery_dev.py): montar el
+  # código no basta, Celery no lo vuelve a leer. Un worker arrancado hace
+  # días rechazaba las tareas con la firma nueva y los documentos no salían.
   simdes-worker:
     volumes:
       - ${CODE_VOLUME:-./backend}:/app
+    # --concurrency=2: sin él Celery abre un proceso por núcleo (8) ≈ 100 MB c/u.
+    command: python scripts/celery_dev.py worker --loglevel=info --concurrency=2
 
   simdes-beat:
     volumes:
       - ${CODE_VOLUME:-./backend}:/app
+    command: python scripts/celery_dev.py beat --loglevel=info -s /tmp/celerybeat-schedule
 
   # El hub no publica puerto en el compose base (se llega por Nginx). Aquí sí,
   # para poder probarlo directo con un cliente de WebSocket y para que un
@@ -94,3 +112,36 @@ services:
       - ${CODE_VOLUME:-./backend}:/app
     ports:
       - "127.0.0.1:8765:8765"
+
+  # El cliente nuevo (client/): la app rediseñada con devl.dev, que sustituye
+  # al frontend de Ionic (simdes-frontend, apagado). http://localhost:5181, o por
+  # la entrada HTTPS https://localhost:5443 (simdes-edge), que ahora apunta aquí.
+  #
+  # Habla con el API por el proxy de Vite (client/vite.config.js), igual que el
+  # frontend: un solo origen, así que las cookies de sesión no son cross-site.
+  # Misma imagen de Node, fijada, que el frontend. node_modules va en un volumen
+  # con nombre por el mismo gotcha de siempre (binarios nativos de otro SO bajo
+  # el bind mount) y se instala solo la primera vez.
+  simdes-client:
+    image: node:24.22.1-alpine
+    container_name: simdes-client
+    restart: unless-stopped
+    working_dir: /app
+    command: sh -c "(npm ls vite >/dev/null 2>&1 || npm ci) && exec npx vite --host 0.0.0.0 --port 5181 --strictPort"
+    environment:
+      # A dónde reenvía el proxy de Vite: el nombre del servicio en la red de
+      # Docker (`localhost` aquí sería este mismo contenedor).
+      VITE_API_TARGET: http://simdes-api:5000
+      VITE_HUB_TARGET: ws://simdes-hub:8765
+    volumes:
+      - ./client:/app
+      - client_node_modules:/app/node_modules
+    ports:
+      # 0.0.0.0 como el frontend: el teléfono en la misma wifi llega a
+      # http://<ip-de-tu-pc>:5181 (hay que abrir el 5181 en ufw).
+      - "0.0.0.0:5181:5181"
+    networks:
+      - internal
+
+volumes:
+  client_node_modules:

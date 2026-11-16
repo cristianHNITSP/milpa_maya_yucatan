@@ -31,7 +31,7 @@ services:
   # (client/nginx.conf: gzip + caché de /assets/). Sin `ports`: solo lo
   # alcanza el Nginx de borde por la red interna, que además manda /api,
   # /interno (panel de Flask) y /ws a sus servicios. Reemplaza al antiguo
-  # `simdes-frontend` (frontend/, Ionic), que ya no se construye.
+  # `simdes-frontend` (el cliente Ionic de antes, ya eliminado del repo).
   simdes-client:
     container_name: simdes-client
     build:
