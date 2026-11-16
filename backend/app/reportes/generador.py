@@ -967,19 +967,24 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
         return ox + (p[0] - x0) * k, oy + (p[1] - y0) * k
 
     d = Drawing(ancho, alto)
+    _lienzo(d, ancho, alto, tono=MILPA)
     for a in anillos:
-        d.add(Polygon([v for p in a for v in px(p)], fillColor=GRIS_SUAVE,
-                      strokeColor=FILO, strokeWidth=0.5))
+        # Cada mecate, una baldosa tintada con su filo blanco entre vecinos.
+        d.add(Polygon([v for p in a for v in px(p)], fillColor=_transparente(MILPA, 0.13),
+                      strokeColor=colors.white, strokeWidth=0.9, strokeLineJoin=1))
     for t in lat_pl:
         (ax, ay), (bx, by) = px(t[0]), px(t[1])
-        d.add(Line(ax, ay, bx, by, strokeColor=MILPA, strokeWidth=0.8))
+        d.add(Line(ax, ay, bx, by, strokeColor=AGUA, strokeWidth=1.1, strokeLineCap=1))
     for t in tub:
         for a, b in zip(t, t[1:]):
-            d.add(Line(*px(a), *px(b), strokeColor=AZUL, strokeWidth=1.6))
+            # Con un filo blanco debajo: se lee también sobre los laterales.
+            d.add(Line(*px(a), *px(b), strokeColor=colors.white, strokeWidth=3.4, strokeLineCap=1))
+            d.add(Line(*px(a), *px(b), strokeColor=AZUL, strokeWidth=1.8, strokeLineCap=1))
     if bomba_pl:
         bx, by = px(bomba_pl)
-        d.add(Rect(bx - 3.5, by - 3.5, 7, 7, fillColor=AZUL, strokeColor=colors.white,
-                   strokeWidth=0.8))
+        d.add(Circle(bx, by, 8, fillColor=_transparente(AZUL, 0.16), strokeColor=None))
+        d.add(Rect(bx - 3.5, by - 3.5, 7, 7, rx=1.8, ry=1.8, fillColor=AZUL, strokeColor=colors.white,
+                   strokeWidth=0.9))
         # Con fondo: la tubería sale justo de aquí y el rótulo caía encima.
         d.add(Rect(bx + 5, by - 4.5, 50, 9, fillColor=colors.white, strokeColor=None))
         _texto(d, bx + 6, by - 2.5, "Pozo y bomba", tam=6.5, color=AZUL, fuente=NEGRITA)
@@ -989,8 +994,9 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
         mx, my = min(pts, key=lambda p: (-round(p[1], 1), p[0]))
         cx, cy = px((mx, my))
         r = alcance * k
-        d.add(Circle(cx, cy, r, fillColor=_transparente(AZUL, 0.08),
+        d.add(Circle(cx, cy, r, fillColor=_transparente(AGUA, 0.10),
                      strokeColor=AZUL, strokeWidth=0.6))
+        d.add(Circle(cx, cy, r * 0.55, fillColor=_transparente(AGUA, 0.12), strokeColor=None))
         paso = max(r / 6, 2.5)
         c = -2 * r
         while c <= 2 * r:  # rectas x - y = c a 45°, recortadas al círculo
@@ -1011,9 +1017,13 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
     con_numero = len(pts) <= 90
     for (x, y), t in zip(pts, turnos):
         cx, cy = px((x, y))
-        d.add(Circle(cx, cy, rad, fillColor=TINTA, strokeColor=None))
+        # El color del punto es su turno (la paleta de zonas, en ciclo): de un
+        # vistazo se ve qué se riega junto.
+        col = COLORES_ZONA[(int(t) - 1) % len(COLORES_ZONA)] if t is not None else TINTA
+        d.add(Circle(cx, cy, rad + 1.6, fillColor=_transparente(col, 0.2), strokeColor=None))
+        d.add(Circle(cx, cy, rad, fillColor=col, strokeColor=colors.white, strokeWidth=0.6))
         if con_numero and t is not None:
-            _texto(d, cx + rad + 0.8, cy + rad + 0.6, str(t), tam=5.5, color=NARANJA,
+            _texto(d, cx + rad + 1.4, cy + rad + 0.6, str(t), tam=5.5, color=TINTA,
                    fuente=NEGRITA)
 
     # Cotas: separación en la fila de arriba, entre las dos filas de arriba
@@ -1054,9 +1064,9 @@ def _plano_aspersores(trazado, parcela, zona_numero, ancho):
         + (f", a {_num(marco, 1)} m como máximo entre sí: dentro de cada mecate se "
            "reparten parejos, así que la separación real es la de las cotas" if marco else "")
         + ". "
-        + (f"El número junto a cada uno es su <b>turno</b> ({n_turnos} de aspersores). " if con_numero and n_turnos else "")
+        + (f"El color y el número de cada uno son su <b>turno</b> ({n_turnos} de aspersores): los del mismo color se riegan juntos. " if con_numero and n_turnos else "")
         + antes
-        + f"<font color='{_hex(MILPA)}'><b>—</b></font> Laterales: "
+        + f"<font color='{_hex(AGUA)}'><b>—</b></font> Laterales: "
         f"{_num(laterales['longitud_m'], 0)} m (una línea por fila hasta el cabezal). "
         f"<font color='{_hex(AZUL)}'><b>—</b></font> Tubería principal desde el pozo. "
         "El círculo rayado es el alcance de un aspersor. Las cotas son de centro a centro.")
