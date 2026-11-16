@@ -128,7 +128,8 @@ services:
       start_period: 20s
 
   # ────────────────────────────────────────────────────────────────────────────
-  # Frontend — Vite/HMR (dev) / Nginx sirviendo estáticos (prod)
+  # La app web (client/) NO está aquí: en desarrollo es `simdes-client` (docker-compose.override.yml)
+  # y en producción `simdes-client` (docker-compose.prod.yml), que la sirve con Nginx.
   # ────────────────────────────────────────────────────────────────────────────
   # ────────────────────────────────────────────────────────────────────────────
   # Celery Worker — Procesamiento asíncrono (ETL Penman-Monteith)

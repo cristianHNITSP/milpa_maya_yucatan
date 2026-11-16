@@ -185,7 +185,7 @@ backend/scripts/.vendor-bin/
 backend/scripts/data/
 
 # Caché de Vite cuando el servidor se arranca desde la raíz del repo en vez de
-# desde frontend/ (el proyecto vive en frontend/, esto solo aparece por error).
+# desde client/ (el proyecto vive en client/, esto solo aparece por error).
 .vite/
 
 # Copia del doc de despliegue CON los secretos reales pegados. La versión del
@@ -198,7 +198,7 @@ docs/deploy-config.local.md
 # 2026-10-23). Queda solo local e ignorado. Respaldo: ~/env.example.RESPALDO
 
 # Imágenes sueltas en sprites/ que nadie referencia desde el código (motor de
-# búsqueda: cero resultados en frontend/ y backend/). Quedaron ahí por error;
+# búsqueda: cero resultados en client/ y backend/). Quedaron ahí por error;
 # no se versionan.
 /sprites/pngwing.com*.png
 /sprites/ntu1asvbv7n97nasqhemq23q43.png
