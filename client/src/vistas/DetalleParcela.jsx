@@ -22,6 +22,8 @@ import { CATEGORIAS, avisosDelCalculo, riegoDeZona } from '@/lib/propuesta'
 import { TIERRAS, caminoTracker } from '@/lib/estadoParcela'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
 import { Hojita } from '@/simdes/Hojita'
+import { NoIncluye } from '@/simdes/NoIncluye'
+import { OtraFormaDeRegar } from '@/simdes/OtraFormaDeRegar'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { pedirDocumento } from '@/lib/documento'
 import { DocumentosEnCurso } from '@/simdes/DocumentosEnCurso'
@@ -139,7 +141,7 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
             )}
             {todas
               ? <Todas zonas={calc.zonas} proyecto={p.proyecto} pestana={pestana} setPestana={setPestana} verZona={setZona} />
-              : <Zona z={z} proyecto={p.proyecto} p={p} numero={calc.zonas.length > 1 ? z.numero : null} pestana={pestana} setPestana={setPestana} />}
+              : <Zona z={z} proyecto={p.proyecto} p={p} alCambiar={alCambiar} numero={calc.zonas.length > 1 ? z.numero : null} pestana={pestana} setPestana={setPestana} />}
           </>
         )}
 
@@ -371,9 +373,27 @@ const PESTANAS = [
  * Todo lo de UNA zona, repartido en pestañas (de devl) para no ahogar: arriba
  * siempre lo que manda (el costo y los paneles, grandes); lo demás, a un toque.
  */
-function Zona({ z, proyecto, p, numero = null, pestana, setPestana }) {
+function Zona({ z, proyecto, p, alCambiar, numero = null, pestana, setPestana }) {
   const pr = z.p
   const r = z.resultado
+  const { esInvitado, pedirRegistro } = useAuth()
+  const [eligiendo, setEligiendo] = useState(false)
+  // «Usar esta y recalcular» (otra forma de regar / aspersores pesados): se guarda en la ZONA (la 1 es la
+  // parcela) y se recalcula, porque la elección cambia la bomba, los paneles y el costo.
+  const elegirForma = (campo) => async (valor) => {
+    if (esInvitado) { pedirRegistro(); return }
+    setEligiendo(true)
+    try {
+      const nz = z.numero ?? 1
+      await apiFetch(nz > 1 ? `/api/gis/parcelas/${p.id}/zonas/${nz}` : `/api/gis/parcelas/${p.id}`, { method: 'PATCH', body: JSON.stringify({ [campo]: valor }) })
+      await guardarPropuesta(p.id)
+      avisoOk('Listo: recalculé con esa forma de regar.')
+      alCambiar?.()
+    } catch (err) {
+      if (err?.data?.necesita_cuenta) { pedirRegistro(); return }
+      avisoError(err, 'No se pudo cambiar la forma de regar.')
+    } finally { setEligiendo(false) }
+  }
   const meses = useMemo(() => (r.agronomia?.desglose_mensual ?? []).map((m) => ({ mes: m.mes, deficit_m3: m.demanda_m3_mes ?? 0, requerida_kwh: m.energia_requerida_kwh ?? 0, disponible_kwh: m.energia_disponible_kwh ?? 0 })), [r])
   const potenciaHidraulica = r.propuesta?.potencia_hidraulica_w ?? r.ingenieria?.potencia_hidraulica_w
   // Con varias zonas, lo de ESTA bomba (el del proyecto es de la parcela entera).
@@ -410,10 +430,15 @@ function Zona({ z, proyecto, p, numero = null, pestana, setPestana }) {
           {meses.length > 0 && <Energia meses={meses} />}
           <CostoDona pr={pr} />
         </section>
+        <NoIncluye className="@3xl:col-span-12" />
       </>)}
       {pestana === 'materiales' && (<>
         <Sistema pr={pr} r={r} proyecto={proyecto} />
         {req && <Bomba req={req} />}
+        <OtraFormaDeRegar className="@3xl:col-span-12" alternativa={r.alternativa_aspersion} zona={numero} eligiendo={eligiendo}
+          onElegir={SOLO_LECTURA ? undefined : elegirForma('aspersion_alta')} />
+        <OtraFormaDeRegar className="@3xl:col-span-12" variante="pesados" alternativa={r.aspersores_pesados} zona={numero} eligiendo={eligiendo}
+          onElegir={SOLO_LECTURA ? undefined : elegirForma('aspersion_pesada')} />
       </>)}
       {pestana === 'equipos' && <Equipos cumplen={pr.cumplen} />}
       {pestana === 'riego' && (z.horario?.meses?.length > 0 ? <CuandoRegar h={z.horario} /> : <p className="text-muted-foreground text-sm @3xl:col-span-12">Este cálculo no trae su horario de riego.</p>)}
@@ -569,6 +594,7 @@ function Todas({ zonas, proyecto, pestana, setPestana, verZona }) {
           </Table>
         </Tarjeta>
       )}
+      <NoIncluye className="@3xl:col-span-12" />
       </SeccionesDeslizables>
     </>
   )
