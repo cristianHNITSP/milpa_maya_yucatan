@@ -19,7 +19,8 @@ import { confirmar } from '@/lib/confirmar'
 import { descargarReporte } from '@/lib/miResumen'
 import { guardarPropuesta, useDetalleCalculo } from '@/lib/misParcelas'
 import { CATEGORIAS, avisosDelCalculo, riegoDeZona } from '@/lib/propuesta'
-import { TIERRAS, caminoTracker } from '@/lib/estadoParcela'
+import { caminoTracker } from '@/lib/estadoParcela'
+import { useTierras } from '@/lib/tierras'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
 import { Hojita } from '@/simdes/Hojita'
 import { NoIncluye } from '@/simdes/NoIncluye'
@@ -115,7 +116,7 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
         <header className="grid gap-2 @3xl:col-span-12">
           <p className="text-muted-foreground text-sm">{[p.municipio, p.cultivo?.toLowerCase(), p.areaM2 && `${num(p.areaM2 / 10000)} ha (${Math.round(p.areaM2 / 400)} mecates)`, z?.resultado?.supuestos?.suelo && `suelo ${z.resultado.supuestos.suelo.split(',')[0].toLowerCase()}`].filter(Boolean).join(', ')}</p>
           <h1 className="flex flex-wrap items-center gap-2 font-semibold text-2xl tracking-tight @3xl:text-3xl">{p.nombre} <span className={cn('rounded-full px-2 py-0.5 font-medium text-xs', TONO[p.tono])}>{p.estado}</span></h1>
-          {onEditar && <TuParcela p={p} onEditar={onEditar} />}
+          {onEditar && <TuParcela p={p} onEditar={onEditar} supuestos={z?.resultado?.supuestos} />}
         </header>
 
         <AvisoCuenta que="esta parcela" className="@3xl:col-span-12" />
@@ -209,7 +210,7 @@ function CalcularYGuardar({ p, alCambiar, etiqueta = 'Calcular y guardar la prop
  * renglón abre el asistente en el paso donde se captura, con la parcela cargada.
  */
 let temporadasCache = null
-function TuParcela({ p, onEditar }) {
+function TuParcela({ p, onEditar, supuestos }) {
   const [temporadas, setTemporadas] = useState(() => temporadasCache ?? [])
   useEffect(() => {
     if (temporadasCache) return
@@ -218,6 +219,7 @@ function TuParcela({ p, onEditar }) {
   const ha = (x) => (x == null ? '' : `${Number(x).toLocaleString('es-MX', { maximumFractionDigits: 2 })} ha`)
   const reparto = (p.reparto ?? []).filter((c) => c.cultivo_id)
   const metodos = [...new Set(reparto.map((c) => c.metodo_riego).filter(Boolean))].map((m) => ({ goteo: 'goteo', aspersion: 'aspersión' })[m] ?? m)
+  const TIERRAS = useTierras()
   const tierra = TIERRAS.find(([id]) => id === p.textura_suelo_id)?.[1]
   const zonas = (p.zonas ?? []).length > 1 ? p.zonas : null
   const filas = [
@@ -226,6 +228,11 @@ function TuParcela({ p, onEditar }) {
     { paso: 1, titulo: 'Trazo', valor: p.areaM2 ? `${ha(p.areaM2 / 10000)}, ${Math.round(p.areaM2 / 400)} mecates` : 'Sin trazo' },
     { paso: 2, titulo: 'Qué siembra', valor: reparto.length ? reparto.map((c) => `${c.nombre} ${ha(c.area_ha)}`).join(', ') : 'Nada pintado' },
     { paso: 3, titulo: 'Cómo riega', valor: metodos.length ? metodos.join(' y ').replace(/^./, (x) => x.toUpperCase()) : 'Sin elegir' },
+    // «Riego por cultivo» y «Cuánto moja el goteo» (los paneles de la app anterior): aquí se MIRAN y se cambian en el paso 3.
+    reparto.length > 0 && { paso: 3, titulo: 'Riego por cultivo', valor: reparto.map((c) => `${c.nombre}: ${({ goteo: 'goteo', aspersion: 'aspersión' })[c.metodo_riego] ?? 'sin elegir'}`).join('; ') },
+    metodos.includes('goteo') && { paso: 3, titulo: 'Cuánto moja el goteo', valor: typeof supuestos?.fraccion_mojada === 'number'
+      ? `${Math.round(supuestos.fraccion_mojada * 100)} % del suelo (${{ medida: 'lo mediste', sin_dato: 'se supone todo mojado' }[supuestos.origen_fraccion_mojada] ?? 'estimado de tu tierra'})`
+      : 'Se calcula con tu tipo de tierra' },
     { paso: 3, titulo: 'Tipo de tierra', valor: tierra ? `${tierra} (la elegiste)` : p.textura_efectiva ? `Estimada: ${p.textura_efectiva.nombre.toLowerCase()}` : 'Sin dato del mapa de suelos' },
     { paso: 4, titulo: zonas ? `Pozos y equipos (${zonas.length})` : 'Pozo y equipo', valor: p.punto_equipo ? `Marcado${p.orientacion_equipo_grados != null ? `, paneles a ${Math.round(p.orientacion_equipo_grados)}°` : ''}` : 'Falta marcarlo', falta: !p.punto_equipo, zonas },
   ]
@@ -234,7 +241,7 @@ function TuParcela({ p, onEditar }) {
   // teléfono; se cierra arrastrándola) agrupada por lo que es: parcela, terreno, siembra, riego.
   // Antes eran siete cajas con siete «Cambiar»; luego una ficha al final que se perdía.
   const [abierta, setAbierta] = useState(false)
-  const porTitulo = Object.fromEntries(filas.map((f) => [f.titulo, f]))
+  const porTitulo = Object.fromEntries(filas.filter(Boolean).map((f) => [f.titulo, f]))
   const pozo = porTitulo[zonas ? `Pozos y equipos (${zonas.length})` : 'Pozo y equipo']
   const chips = [
     p.areaM2 ? `${Math.round(p.areaM2 / 400)} ${Math.round(p.areaM2 / 400) === 1 ? 'mecate' : 'mecates'}` : null,
@@ -246,7 +253,7 @@ function TuParcela({ p, onEditar }) {
     ['Parcela', ['Nombre']],
     ['Terreno', ['Trazo', 'Tipo de tierra']],
     ['Siembra', ['Qué siembra', 'Cuándo siembra']],
-    ['Riego', ['Cómo riega', pozo?.titulo]],
+    ['Riego', ['Cómo riega', 'Riego por cultivo', 'Cuánto moja el goteo', pozo?.titulo]],
   ]
   const ir = (paso, zona) => { setAbierta(false); onEditar(p, paso, zona) }
   const renglon = 'flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring'

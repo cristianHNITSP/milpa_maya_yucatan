@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DibujoTierra, IconoCultivo } from '@/simdes/dibujosCampo'
 import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
-import { TIERRAS } from '@/lib/estadoParcela'
+import { useTierras } from '@/lib/tierras'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
 import { avisosDelCalculo } from '@/lib/propuesta'
@@ -2050,6 +2050,7 @@ function Paso1({ vertices, area, orilla, suelo, ponerTamano, colocando, rejilla,
 // Lo de abajo de la tarjeta del paso 1 (revisión del sitio, avisos y tamaños): igual con la tarjeta
 // abierta o minimizada.
 function RestoPaso1({ suelo, ponerTamano, colocando, grupo, setGrupo }) {
+  const TIERRAS = useTierras()
   return (
     <>
       {/* El estado de la revisión del sitio en UN lugar que no salta: cambia con un fundido. */}
@@ -2272,6 +2273,7 @@ const TIERRA_DICE = {
   3: { como: 'Pega, hace bolita y se agrieta al secar.', agua: 'El agua **se extiende mucho** a los lados y baja despacio.', bulbo: [13.5, 7.5], grano: 1, granos: 62 },
 }
 function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros, gotero, setGotero, tierra, setTierra, estimada }) {
+  const TIERRAS = useTierras()
   // Dos partes para no ahogar (pedido: «puedes dividir eso en un segment»): el riego y la tierra.
   const [parte, setParte] = useState('riego')
   return (
