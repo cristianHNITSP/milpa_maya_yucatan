@@ -77,6 +77,11 @@ ORIGENES = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.str
 
 NIVEL_INVESTIGADOR = 50
 
+# La versión que está desplegada (la pone scripts/deploy.sh: el commit). Va en la BIENVENIDA de
+# cada conexión: cada despliegue recrea el hub, así que todo cliente abierto se reconecta y se
+# entera de la versión nueva por este evento, sin preguntar nada ni depender de un aviso previo.
+APP_VERSION = os.getenv("APP_VERSION", "")
+
 DESTINO_PANEL = "panel"
 DESTINO_TODOS = "todos"
 
@@ -203,7 +208,7 @@ async def manejar(ws: WebSocketServerProtocol):
     clientes.add(cliente)
     log.info("Conectado usuario=%s nivel=%s (total=%d)", usuario_id, nivel, len(clientes))
     try:
-        await ws.send(json.dumps({"tipo": "BIENVENIDA", "payload": {"nivel": nivel}}))
+        await ws.send(json.dumps({"tipo": "BIENVENIDA", "payload": {"nivel": nivel, "version": APP_VERSION}}))
         # El hub no espera nada de vuelta: los clientes no mandan órdenes
         # por aquí. Este bucle sólo mantiene la conexión abierta y descarta
         # lo que llegue — aceptar comandos convertiría un canal de avisos

@@ -224,6 +224,8 @@ services:
       # verificar sesiones y Redis para recibir los avisos.
       CELERY_BROKER_URL: redis://simdes-redis:6379/0
       TZ: America/Merida
+      # El commit desplegado (scripts/deploy.sh); el cliente lo compara con el suyo para avisar de una versión nueva.
+      APP_VERSION: ${APP_VERSION:-}
     expose:
       - "8765"
     networks:

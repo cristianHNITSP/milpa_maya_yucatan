@@ -133,6 +133,8 @@ services:
       # Docker (`localhost` aquí sería este mismo contenedor).
       VITE_API_TARGET: http://simdes-api:5000
       VITE_HUB_TARGET: ws://simdes-hub:8765
+      # Vacía en desarrollo: sin versión no se avisa de «versión nueva» (client/src/simdes/VersionNueva.jsx).
+      APP_VERSION: ${APP_VERSION:-}
     volumes:
       - ./client:/app
       - client_node_modules:/app/node_modules

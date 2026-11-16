@@ -14,6 +14,8 @@ const API = process.env.VITE_API_TARGET || 'http://localhost:5000'
 const HUB = process.env.VITE_HUB_TARGET || 'ws://localhost:8765'
 
 export default defineConfig({
+  // El commit con el que se construyó (lo pone el Dockerfile); en desarrollo, vacío.
+  define: { __APP_VERSION__: JSON.stringify(process.env.APP_VERSION || '') },
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {

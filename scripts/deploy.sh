@@ -38,6 +38,11 @@ DRY_RUN=0
 
 cd "$APP_DIR"
 
+# La versión que se va a desplegar (el commit). Entra al build del cliente y al hub, y el hub la dice en la
+# bienvenida de cada conexión: así cualquier pestaña abierta se entera de que salió una versión nueva.
+APP_VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo "")"
+export APP_VERSION
+
 COMPOSE=(docker compose
   -f docker-compose.yml
   -f docker-compose.prod.yml

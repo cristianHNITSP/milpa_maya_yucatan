@@ -41,7 +41,7 @@ function conectar() {
   socket.onmessage = (e) => {
     let m
     try { m = JSON.parse(e.data) } catch { return }
-    if (!m?.tipo || m.tipo === 'BIENVENIDA') return
+    if (!m?.tipo) return
     repartir(m.tipo, m.payload || {})
   }
   socket.onclose = (e) => {

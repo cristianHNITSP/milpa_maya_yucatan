@@ -37,6 +37,9 @@ services:
     build:
       context: ./client
       target: prod
+      args:
+        # El commit desplegado: queda dentro del JS (se compara con el del hub para avisar «versión nueva»).
+        APP_VERSION: ${APP_VERSION:-}
     restart: unless-stopped
     expose:
       - "80"
