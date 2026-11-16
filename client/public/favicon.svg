@@ -1,7 +1,20 @@
-<!-- La mata de SIMDES (simdes/Marca.jsx): tallo, dos hojas y el elote en oro, sobre verde milpa. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="9" fill="#4C7A26"/>
-  <path d="M16 26V9" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M16 17c-4-1-6-4-6-7 3 0 6 2 6 7Zm0 4c4-1 6-4 6-7-3 0-6 2-6 7Z" fill="#fff"/>
-  <circle cx="16" cy="7" r="2.2" fill="#E2BE4E"/>
+<!-- Hojita, la mascota de SIMDES (simdes/Hojita.jsx): la hoja del logo hecha personaje, en reposo y contenta. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="hoja" x1="0.15" x2="0.85" y1="0" y2="1">
+      <stop offset="0" stop-color="#BEF264"/><stop offset="0.55" stop-color="#22C55E"/><stop offset="1" stop-color="#15803D"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#F7F8F2"/>
+  <g transform="translate(6.4 5.2) scale(0.8)">
+    <path d="M32 57 Q31.5 60 29 62.5" fill="none" stroke="#15803D" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M33 3 C41 9 54 20 54 36 C54 49.5 44.5 58 32 58 C19.5 58 10 49.5 10 36 C10 21 23 9.5 33 3 Z" fill="url(#hoja)"/>
+    <path d="M16.5 30 C17.5 21 23.5 14 30.5 9.5 C31.6 8.8 32.6 10.2 31.7 11.1 C26 16.5 21.6 23.2 20.4 31.2 C20.1 33.4 16.2 33.3 16.5 30 Z" fill="#fff" fill-opacity="0.22"/>
+    <g transform="translate(11 41) rotate(-128)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
+    <g transform="translate(53 41) rotate(128)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
+    <g fill="#FDA4AF" opacity="0.7"><ellipse cx="19.5" cy="42" rx="3" ry="1.9"/><ellipse cx="44.5" cy="42" rx="3" ry="1.9"/></g>
+    <ellipse cx="25.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="25.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="26.4" cy="35.5" r="0.8" fill="#fff"/>
+    <ellipse cx="38.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="38.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="39.4" cy="35.5" r="0.8" fill="#fff"/>
+    <path d="M26 42.5 Q32 49.5 38 42.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
 </svg>
