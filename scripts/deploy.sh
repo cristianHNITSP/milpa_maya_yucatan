@@ -43,6 +43,11 @@ cd "$APP_DIR"
 APP_VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo "")"
 export APP_VERSION
 
+# Todo lo que diga este despliegue queda también en deploy.log (junto al repo, fuera de git): los contenedores se
+# recrean y con ellos sus logs, así que sin esto no hay forma de saber después si el aviso previo salió.
+exec > >(tee -a "$APP_DIR/deploy.log") 2>&1
+printf '\n===== %s despliegue de %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "${APP_VERSION:-sin-commit}"
+
 COMPOSE=(docker compose
   -f docker-compose.yml
   -f docker-compose.prod.yml
@@ -188,12 +193,15 @@ trap quitar_mantenimiento EXIT
 if (( ${#ANTERIOR[@]} )) && (( AVISO_SEGUNDOS > 0 )); then
     paso "Avisando a quien esté dentro (${AVISO_SEGUNDOS} s para guardar)"
     aviso="$(python3 -c 'import json,sys; print(json.dumps({"tipo":"MANTENIMIENTO_PROXIMO","payload":{"segundos":int(sys.argv[1]),"mensaje":sys.argv[2]},"destino":"todos","usuario_id":None},ensure_ascii=False))' "$AVISO_SEGUNDOS" "$MENSAJE_DESPLIEGUE")"
-    if redis_cli PUBLISH simdes:eventos "$aviso"; then
+    # PUBLISH devuelve cuántos suscriptores lo recibieron: el hub es 1. Con 0 nadie escuchaba y el aviso no salió.
+    recibieron="$("${COMPOSE[@]}" exec -T simdes-redis redis-cli PUBLISH simdes:eventos "$aviso" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$recibieron" =~ ^[0-9]+$ ]] && (( recibieron > 0 )); then
+        verde "✓ Aviso previo publicado (lo recibió el hub); se espera ${AVISO_SEGUNDOS} s"
         sleep "$AVISO_SEGUNDOS"
         redis_cli SET simdes:status:maintenance:mensaje "$MENSAJE_DESPLIEGUE"
         redis_cli SET simdes:status:maintenance true && EN_MANTENIMIENTO=1
     else
-        rojo "⚠ No se pudo avisar por el hub; se despliega sin aviso."
+        rojo "⚠ No se pudo avisar por el hub (suscriptores: ${recibieron:-ninguno}); se despliega sin aviso."
     fi
 fi
 

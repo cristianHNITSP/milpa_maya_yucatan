@@ -234,3 +234,6 @@ graphify-out/converted/
 graphify-out/20*/
 graphify-out/.graphify_*
 graphify-out/cost.json
+
+# Registro de los despliegues en el servidor (scripts/deploy.sh)
+deploy.log
