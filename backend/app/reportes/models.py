@@ -47,6 +47,9 @@ class Reporte(db.Model):
     # (`ProyectoDimensionamiento.escenarios_calculados`), hacía falta poder
     # distinguir CUÁL de los dos documentos es cuál sin abrir el PDF.
     escenario = db.Column(db.String(20), nullable=True)
+    # Paleta de la app con la que salió el documento (default | selva | deep);
+    # NULL = la de siempre (default). Ver `generador._PALETAS`.
+    paleta = db.Column(db.String(20), nullable=True)
     # NULL = documento COMBINADO (todas las zonas, el que se genera por
     # omisión). Con un número, es el documento de ESA zona sola — la
     # opción de "separar" que pidió el usuario. `SET NULL` y no CASCADE:

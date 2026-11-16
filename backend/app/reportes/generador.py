@@ -102,27 +102,57 @@ NOMBRE_MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
               "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 # ── Paleta ──────────────────────────────────────────────────────────────
-# Los mismos tokens que la app (frontend/src/theme/variables.css), no unos
-# inventados para el PDF. Se copian como literales porque el worker no ve
-# el frontend: si cambia la identidad hay que tocar los dos sitios.
+# Los mismos tokens que la app (client/src/index.css, Preferencias → Paleta),
+# no unos inventados para el PDF. Se copian como literales porque el worker no
+# ve el frontend: si cambia la identidad hay que tocar los dos sitios.
 #
-# Contraste sobre blanco (WCAG AA pide 4.5:1 para texto): AZUL 7.5, TINTA
-# 17, GRIS 4.8, NARANJA 5.4. MILPA da 4.46 y por eso NO se usa para texto,
-# solo para la hoja de la marca.
-AZUL = colors.HexColor("#235C74")        # --ion-color-primary
-TINTA = colors.HexColor("#121A1C")       # --text-strong
-GRIS = colors.HexColor("#6E7372")        # --text-muted
-GRIS_SUAVE = colors.HexColor("#FAFBF6")  # --surface-raised
-MILPA = colors.HexColor("#637F45")       # --ion-color-milpa, el verde de la hoja
-NARANJA = colors.HexColor("#9A5B12")     # --ion-color-warning, avisos
-FILO = colors.HexColor("#D2D4D0")        # --border, solo decorativo
+# El papel es SIEMPRE claro (un documento se imprime): de la paleta que el
+# usuario tiene elegida salen los acentos, las tintas y los colores de las
+# zonas. Deep es oscura de nacimiento en la app; aquí lleva sus mismos azul y
+# verde, un tono más hondos para que el texto pase 4.5:1 sobre blanco.
+#
+# Contraste sobre blanco (WCAG AA pide 4.5:1 para texto): AZUL ≥ 5, TINTA 17,
+# GRIS ≥ 4.8, NARANJA ≥ 5. MILPA NO se usa para texto, solo para la hoja de
+# la marca y los trazos.
+_PALETAS = {
+    # La de siempre: la «Default» de la app (azul CICY mate).
+    "default": dict(AZUL="#235C74", TINTA="#121A1C", GRIS="#6E7372", GRIS_SUAVE="#FAFBF6",
+                    MILPA="#637F45", NARANJA="#9A5B12", FILO="#D2D4D0", ROJIZO="#B0473A",
+                    AGUA="#5AA9DD", SUELO="#E7EEDC", ZONAS=("#235C74", "#9A5B12", "#637F45", "#6E7372", "#B0473A")),
+    # La base de la app (verde bosque con oliva y oro).
+    "selva": dict(AZUL="#4C7A26", TINTA="#17201A", GRIS="#5B665E", GRIS_SUAVE="#F7F8F2",
+                  MILPA="#4C7A26", NARANJA="#8F6A08", FILO="#DDE1D3", ROJIZO="#B0473A",
+                  AGUA="#4A9FC4", SUELO="#E8ECDF", ZONAS=("#4C7A26", "#1F6E93", "#C9A227", "#736E1F", "#B0473A")),
+    # Azul profundo (Yucatán Milpa), en su versión para papel.
+    "deep": dict(AZUL="#116F9C", TINTA="#0A1112", GRIS="#4A5555", GRIS_SUAVE="#F2F6F7",
+                 MILPA="#5E8A3E", NARANJA="#8A6A12", FILO="#C9D1D4", ROJIZO="#B04A3E",
+                 AGUA="#3FA3D1", SUELO="#E3ECEE", ZONAS=("#116F9C", "#5E8A3E", "#B8922A", "#6E7A2A", "#B04A3E")),
+}
+PALETAS_VALIDAS = tuple(_PALETAS)
 
-# Los colores de las zonas en el croquis, en orden. Salen de la paleta: con
-# más zonas que colores se repiten, y el rótulo "Zona N" dice cuál es cuál.
-ROJIZO = colors.HexColor("#B0473A")      # --ion-color-danger (claro)
-# Cinco, no tres: con cuatro pozos la Zona 4 salía del mismo azul que la 1
-# y en el croquis no se distinguían (visto en una parcela de 4 zonas).
-COLORES_ZONA = (AZUL, NARANJA, MILPA, GRIS, ROJIZO)
+
+def usar_paleta(nombre: str | None) -> None:
+    """Cambia los colores del documento a los de una paleta de la app.
+
+    ponytail: reasigna los globales del módulo, no es seguro entre hilos. Vale
+    porque el worker de Celery arma UN documento por proceso a la vez; si
+    algún día se arman en paralelo con hilos, pasar la paleta a cada función.
+    """
+    global AZUL, TINTA, GRIS, GRIS_SUAVE, MILPA, NARANJA, FILO, ROJIZO, AGUA, SUELO, COLORES_ZONA, MANGUERA, EST
+    p = _PALETAS.get(nombre or "default", _PALETAS["default"])
+    c = colors.HexColor
+    AZUL, TINTA, GRIS, GRIS_SUAVE = c(p["AZUL"]), c(p["TINTA"]), c(p["GRIS"]), c(p["GRIS_SUAVE"])
+    MILPA, NARANJA, FILO, ROJIZO = c(p["MILPA"]), c(p["NARANJA"]), c(p["FILO"]), c(p["ROJIZO"])
+    AGUA, SUELO = c(p["AGUA"]), c(p["SUELO"])
+    MANGUERA = AGUA
+    # Cinco, no tres: con cuatro pozos la Zona 4 salía del mismo azul que la 1
+    # y en el croquis no se distinguían (visto en una parcela de 4 zonas).
+    COLORES_ZONA = tuple(c(x) for x in p["ZONAS"])
+    if "EST" in globals():  # los estilos de texto se arman una vez: se rehacen con los colores nuevos
+        EST = _estilos()
+
+
+usar_paleta("default")
 
 
 def _transparente(color, alfa):
@@ -483,7 +513,45 @@ def _dibujar_hoja(c, x, y, lado):
 # un backend que hay que forzar dentro del contenedor, para dibujos que aquí
 # son unas cuantas primitivas. Y así escalan sin pixelarse al imprimir.
 
-def _texto(d, x, y, cadena, tam=7.5, color=TINTA, fuente=None, ancla="start"):
+def _lienzo(d, ancho, alto, tono=None, radio=9):
+    """El fondo de una ilustración: una tarjeta de esquinas redondas con un
+    tinte de la paleta y su filo, como las tarjetas de la app. Se dibuja
+    PRIMERO; lo demás va encima."""
+    from reportlab.graphics.shapes import Rect
+
+    d.add(Rect(0.5, 0.5, ancho - 1, alto - 1, rx=radio, ry=radio,
+               fillColor=_transparente(tono or AZUL, 0.045),
+               strokeColor=_transparente(FILO, 0.9), strokeWidth=0.6))
+
+
+def _suave(d, x, y, w, h, color, radio=3, brillo=True):
+    """Una pieza redondeada con sombra suave y un brillo a la izquierda: el
+    volumen de los dibujos de la app (devl), sin degradados que el PDF no
+    dibuja en formas sueltas."""
+    from reportlab.graphics.shapes import Rect
+
+    r = min(radio, w / 2, h / 2)
+    d.add(Rect(x + 0.6, y - 1.1, w, h, rx=r, ry=r,
+               fillColor=_transparente(TINTA, 0.07), strokeColor=None))
+    d.add(Rect(x, y, w, h, rx=r, ry=r, fillColor=color, strokeColor=None))
+    if brillo and w > 3 and h > 3:
+        d.add(Rect(x + w * 0.14, y + h * 0.06, w * 0.24, h * 0.88, rx=r * 0.6, ry=r * 0.6,
+                   fillColor=_transparente(colors.white, 0.22), strokeColor=None))
+
+
+def _gota(d, cx, cy, tam, color):
+    """Una gota de agua (punta arriba), el motivo de la app."""
+    from reportlab.graphics.shapes import Circle, Polygon
+
+    d.add(Polygon([cx, cy + tam * 1.35, cx - tam * 0.78, cy + tam * 0.25,
+                   cx + tam * 0.78, cy + tam * 0.25], fillColor=color, strokeColor=None))
+    d.add(Circle(cx, cy, tam * 0.82, fillColor=color, strokeColor=None))
+    d.add(Circle(cx - tam * 0.28, cy + tam * 0.1, tam * 0.24,
+                 fillColor=_transparente(colors.white, 0.45), strokeColor=None))
+
+
+def _texto(d, x, y, cadena, tam=7.5, color=None, fuente=None, ancla="start"):
+    color = color or TINTA  # a la hora de llamar, no al importar: así sigue a la paleta elegida
     from reportlab.graphics.shapes import String
     d.add(String(x, y, cadena, fontName=fuente or REGULAR, fontSize=tam,
                  fillColor=color, textAnchor=ancla))
@@ -495,7 +563,6 @@ def _texto(d, x, y, cadena, tam=7.5, color=TINTA, fuente=None, ancla="start"):
 # leía como si fueran lo mismo (reportado).
 PVC = colors.HexColor("#DCDED9")
 PVC_FILO = colors.HexColor("#5F635E")
-MANGUERA = colors.HexColor("#5AA9DD")
 
 
 def _cota_al_lado(d, x0, y0, x1, y1, texto, tam=6.5, lado=1):
@@ -530,7 +597,11 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=150):
     d = Drawing(ancho, alto)
     suelo = 62
     corte = ancho * 0.6
-    d.add(Line(0, suelo, corte - 8, suelo, strokeColor=FILO, strokeWidth=1.2))
+    _lienzo(d, ancho, alto)
+    # La tierra: una banda tintada bajo la línea del suelo, con el pozo adentro.
+    d.add(Rect(1, 1, corte - 8, suelo - 1, rx=0, ry=0,
+               fillColor=_transparente(SUELO, 0.9), strokeColor=None))
+    d.add(Line(1, suelo, corte - 8, suelo, strokeColor=FILO, strokeWidth=1.2, strokeLineCap=1))
 
     # Un panel, siempre: el dibujo enseña cómo se conectan las piezas, no
     # cuántas hay de cada una. Para eso está la tabla.
@@ -539,13 +610,17 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=150):
                strokeColor=TINTA, strokeWidth=1.4))
     d.add(Polygon([panel_x, suelo + 22, panel_x + 30, suelo + 34,
                    panel_x + 34, suelo + 27, panel_x + 4, suelo + 15],
-                  fillColor=AZUL, strokeColor=TINTA, strokeWidth=0.7))
+                  fillColor=AZUL, strokeColor=TINTA, strokeWidth=0.7, strokeLineJoin=1))
+    d.add(Polygon([panel_x + 3, suelo + 21, panel_x + 14, suelo + 26,
+                   panel_x + 16, suelo + 22, panel_x + 6, suelo + 17.5],
+                  fillColor=_transparente(colors.white, 0.28), strokeColor=None))
     _texto(d, panel_x - 4, suelo + 42, "Paneles", fuente=NEGRITA, color=AZUL)
 
     pozo_x = panel_x + 62
-    d.add(Rect(pozo_x, suelo - 34, 15, 34, fillColor=GRIS_SUAVE,
+    d.add(Rect(pozo_x, suelo - 34, 15, 34, rx=2.5, ry=2.5, fillColor=GRIS_SUAVE,
                strokeColor=FILO, strokeWidth=0.6))
-    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15, fillColor=TINTA, strokeColor=None))
+    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15, rx=2, ry=2, fillColor=TINTA, strokeColor=None))
+    _gota(d, pozo_x + 7.5, suelo - 40, 2.4, AGUA)
     _texto(d, pozo_x + 20, suelo - 22, "Bomba", tam=7, color=GRIS)
     if profundidad_m is not None:
         d.add(Line(pozo_x - 9, suelo, pozo_x - 9, suelo - 34,
@@ -567,7 +642,7 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=150):
 
     # ── Manguera: dentro de los mecates ────────────────────────────────
     fin = corte - 10
-    d.add(Rect(orilla, suelo - 6, fin - orilla, 6, fillColor=colors.HexColor("#E7EEDC"),
+    d.add(Rect(orilla, suelo - 6, fin - orilla, 6, fillColor=SUELO,
                strokeColor=None))
     x = orilla + 8
     while x < fin - 4:
@@ -631,7 +706,7 @@ def _diagrama_riego(ancho, alto=104):
     x_asp = max(10, (ancho - lado * 2 - hueco) / 2)
     x_got = x_asp + lado + hueco
     for x0, titulo in ((x_asp, "Aspersión"), (x_got, "Goteo")):
-        d.add(Rect(x0, base, lado, lado, fillColor=GRIS_SUAVE,
+        d.add(Rect(x0, base, lado, lado, rx=7, ry=7, fillColor=GRIS_SUAVE,
                    strokeColor=FILO, strokeWidth=0.8))
         _texto(d, x0, base + lado + 8, titulo, fuente=NEGRITA)
 
@@ -642,17 +717,18 @@ def _diagrama_riego(ancho, alto=104):
         for col in (0, 1):
             cx = x_asp + paso * (col + 0.5)
             cy = base + paso * (fila + 0.5)
-            d.add(Circle(cx, cy, paso * 0.72, fillColor=_transparente(AZUL, 0.22),
-                         strokeColor=None))
-            d.add(Circle(cx, cy, 1.8, fillColor=TINTA, strokeColor=None))
+            d.add(Circle(cx, cy, paso * 0.72, fillColor=_transparente(AGUA, 0.2),
+                         strokeColor=_transparente(AGUA, 0.5), strokeWidth=0.5))
+            d.add(Circle(cx, cy, paso * 0.4, fillColor=_transparente(AGUA, 0.16), strokeColor=None))
+            _gota(d, cx, cy - 1.2, 2.3, AGUA)
 
     n = 5
     paso_g = lado / n
     for i in range(n):
         y = base + paso_g * (i + 0.5)
-        d.add(Rect(x_got, y - paso_g * 0.21, lado, paso_g * 0.42,
-                   fillColor=_transparente(AZUL, 0.3), strokeColor=None))
-        d.add(Line(x_got, y, x_got + lado, y, strokeColor=TINTA, strokeWidth=0.5))
+        d.add(Rect(x_got + 1, y - paso_g * 0.21, lado - 2, paso_g * 0.42, rx=3, ry=3,
+                   fillColor=_transparente(AGUA, 0.3), strokeColor=None))
+        d.add(Line(x_got + 1, y, x_got + lado - 1, y, strokeColor=_transparente(TINTA, 0.55), strokeWidth=0.5))
 
     _texto(d, x_asp, 5, "Moja toda la tierra", tam=7, color=GRIS)
     _texto(d, x_got, 5, "Moja franjas, en medio queda seco", tam=7, color=GRIS)
@@ -724,24 +800,27 @@ def _croquis_de_zonas(parcela, ancho):
         return COLORES_ZONA[(numero - 1) % len(COLORES_ZONA)]
 
     d = Drawing(ancho, alto)
+    _lienzo(d, ancho, alto, tono=MILPA)
     for numero, puntos in celdas:
         plano = [v for x, y in puntos for v in px(x, y)]
         col = color_de(numero)
-        d.add(Polygon(plano, fillColor=_transparente(col, 0.18), strokeColor=col,
-                      strokeWidth=0.3))
+        # Cada mecate, una baldosa: relleno de su zona y un filo blanco entre vecinos.
+        d.add(Polygon(plano, fillColor=_transparente(col, 0.26), strokeColor=colors.white,
+                      strokeWidth=0.9, strokeLineJoin=1))
     # La tubería en TINTA con un filo blanco debajo: del color de su zona se
     # perdía sobre los mecates de esa misma zona (reportado con captura).
     for numero, tramos in tuberias.items():
         for tramo in tramos:
             for (ax, ay), (bx, by) in zip(tramo, tramo[1:]):
                 a, b = px(float(ax), float(ay)), px(float(bx), float(by))
-                d.add(Line(*a, *b, strokeColor=colors.white, strokeWidth=2.6))
-                d.add(Line(*a, *b, strokeColor=TINTA, strokeWidth=1.2))
+                d.add(Line(*a, *b, strokeColor=colors.white, strokeWidth=3, strokeLineCap=1))
+                d.add(Line(*a, *b, strokeColor=TINTA, strokeWidth=1.3, strokeLineCap=1))
     for numero, (x, y) in sorted(pozos.items()):
         cx, cy = px(x, y)
         col = color_de(numero)
-        d.add(Circle(cx, cy, 4.2, fillColor=col, strokeColor=colors.white,
-                     strokeWidth=1.2))
+        d.add(Circle(cx, cy, 9, fillColor=_transparente(col, 0.18), strokeColor=None))
+        d.add(Circle(cx, cy, 4.6, fillColor=col, strokeColor=colors.white,
+                     strokeWidth=1.4))
         _texto(d, cx + 7, cy - 3, f"Zona {numero}", fuente=NEGRITA, color=col)
     return d
 
@@ -1002,15 +1081,19 @@ def _grafica_barras(valores, etiquetas, ancho, alto, destacar=None, unidad=""):
     util_alto = alto - inf - sup
     for i in range(4):
         y = inf + util_alto * i / 3
-        d.add(Line(izq, y, ancho, y, strokeColor=FILO, strokeWidth=0.4))
+        d.add(Line(izq, y, ancho, y, strokeColor=FILO, strokeWidth=0.4,
+                   strokeDashArray=None if i == 0 else [1.5, 2.5]))
         _texto(d, izq - 4, y - 3, f"{maximo * i / 3:,.1f}{unidad}", tam=6.5,
                color=GRIS, ancla="end")
     paso = util_ancho / len(valores)
     for i, v in enumerate(valores):
         x = izq + i * paso
-        if v is not None:
-            d.add(Rect(x + paso * 0.18, inf, paso * 0.64, util_alto * v / maximo,
-                       fillColor=AZUL, strokeColor=None))
+        if v is not None and v > 0:
+            # El mes que dimensiona, a todo color; los demás, más suaves: se
+            # encuentra de un vistazo sin pintar nada de otro color.
+            fuerte = destacar is None or i == destacar
+            _suave(d, x + paso * 0.18, inf, paso * 0.64, max(util_alto * v / maximo, 1.5),
+                   AZUL if fuerte else _transparente(AZUL, 0.55), radio=2.6)
         _texto(d, x + paso * 0.5, inf - 10, etiquetas[i], tam=7,
                fuente=NEGRITA if i == destacar else REGULAR,
                color=TINTA if i == destacar else GRIS, ancla="middle")
@@ -1995,7 +2078,12 @@ def _diagrama_sol(sol, ancho, h0, h1, alto=120):
     puntos = [v for c in sol.get("curva") or []
               for v in (X(c["hora"]), Y(float(c.get("irradiancia_w_m2") or 0)))]
     if len(puntos) >= 4:
-        d.add(PolyLine(puntos, strokeColor=NARANJA, strokeWidth=1.6))
+        from reportlab.graphics.shapes import Polygon
+
+        # El área bajo la curva, tintada: el día se lee como una masa de luz.
+        d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
+                      fillColor=_transparente(NARANJA, 0.13), strokeColor=None))
+        d.add(PolyLine(puntos, strokeColor=NARANJA, strokeWidth=1.8, strokeLineCap=1, strokeLineJoin=1))
     for clave, rotulo in (("salida_sol", "Sale"), ("puesta_sol", "Se pone")):
         h = _hora(sol.get(clave))
         if h is not None:
@@ -2309,8 +2397,12 @@ def _cap_precios(cap, zonas, escenarios) -> list:
 
 def construir_pdf(proyecto, zonas: list, tipo: str = "propuesta",
                   zona_numero: int | None = None,
-                  zonas_totales: int | None = None) -> bytes:
+                  zonas_totales: int | None = None,
+                  paleta: str | None = None) -> bytes:
     """Arma el documento en memoria y devuelve los bytes.
+
+    `paleta`: la que el usuario tiene elegida en la app ('default', 'selva' o
+    'deep', ver `_PALETAS`); `None` es la de siempre.
 
     `zonas` con la forma de `por_zona.calculo_de_proyecto(...)["zonas"]`
     (solo las que tienen resultados): `[{"numero", "area_ha", "sin_pozo",
@@ -2330,6 +2422,7 @@ def construir_pdf(proyecto, zonas: list, tipo: str = "propuesta",
     """
     if not zonas:
         raise ValueError("No hay ninguna zona calculada que documentar.")
+    usar_paleta(paleta)
     from app.calculos.por_zona import resumen_de_resultado
 
     zonas_totales = zonas_totales or len(zonas)

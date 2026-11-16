@@ -78,6 +78,11 @@ def solicitar(proyecto_id: int):
     if escenario_doc != "ambos" and escenario_doc not in ESCENARIOS:
         return jsonify({"error": f"Escenario inválido. Use 'ambos' o uno de: {', '.join(ESCENARIOS)}"}), 400
     solo_escenario = None if escenario_doc == "ambos" else escenario_doc
+    # La paleta de la app del usuario: el documento sale con sus colores.
+    from app.reportes.generador import PALETAS_VALIDAS
+    paleta = cuerpo.get("paleta") or "default"
+    if paleta not in PALETAS_VALIDAS:
+        return jsonify({"error": f"paleta debe ser una de {', '.join(PALETAS_VALIDAS)}"}), 400
 
     # ── Un documento no se emite de un cálculo que dejó de valer ───────
     #
@@ -144,6 +149,9 @@ def solicitar(proyecto_id: int):
                      # anteriores a la opción (escenario vacío) traen los dos.
                      .filter(Reporte.escenario == solo_escenario if solo_escenario
                              else or_(Reporte.escenario.is_(None), Reporte.escenario == "ambos"))
+                     # De la misma paleta (sin dato = la de siempre).
+                     .filter(Reporte.paleta == paleta if paleta != "default"
+                             else or_(Reporte.paleta.is_(None), Reporte.paleta == "default"))
                      .filter(Reporte.deleted_at.is_(None),
                              Reporte.estado.in_(("listo", "generando")),
                              Reporte.created_at >= proyecto.updated_at)
@@ -174,6 +182,7 @@ def solicitar(proyecto_id: int):
         usuario_id=int(get_jwt_identity()),
         tipo=tipo,
         escenario=escenario_doc,
+        paleta=paleta,
         proyecto_zona_id=fila_zona.id if fila_zona else None,
         titulo=(f"Propuesta: {proyecto.nombre_proyecto or proyecto_id}"
                 + (f", zona {zona_numero}" if fila_zona else "")),
@@ -187,7 +196,7 @@ def solicitar(proyecto_id: int):
 
     tarea = generar_reporte_proyecto.delay(
         proyecto_id, str(get_jwt_identity()), tipo, reporte.id, "neutro",
-        zona_numero if fila_zona else None, solo_escenario)
+        zona_numero if fila_zona else None, solo_escenario, paleta)
     return jsonify({
         "mensaje": "Generación en curso. Se avisará al terminar.",
         "tarea_id": tarea.id,

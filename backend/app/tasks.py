@@ -2876,7 +2876,8 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
                              reporte_id: int | None = None,
                              escenario: str = "neutro",
                              zona_numero: int | None = None,
-                             solo_escenario: str | None = None):
+                             solo_escenario: str | None = None,
+                             paleta: str | None = None):
     """Genera el documento y, si falla, lo deja dicho.
 
     La generación en sí está en `_generar_reporte`. Esto solo es la red:
@@ -2885,7 +2886,7 @@ def generar_reporte_proyecto(self, proyecto_id: int, usuario_id: str,
     """
     try:
         return _generar_reporte(self, proyecto_id, usuario_id, tipo, reporte_id,
-                                escenario, zona_numero, solo_escenario)
+                                escenario, zona_numero, solo_escenario, paleta)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Falló la generación del reporte del proyecto %s",
                          proyecto_id)
@@ -2907,7 +2908,8 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
                      # optimista); `None` = los dos en un documento (pedido:
                      # "dar la opción de generar cuál escenario quiero y la
                      # opción de generar ambos en uno solo").
-                     solo_escenario: str | None = None):
+                     solo_escenario: str | None = None,
+                     paleta: str | None = None):
     """Construye el PDF de un proyecto y registra la fila en reportes.reporte.
 
     Corre en el worker y no en la petición: ver la cabecera de
@@ -3007,7 +3009,7 @@ def _generar_reporte(self, proyecto_id: int, usuario_id: str,
         avanzar(60, "Dibujando el documento")
         contenido = generador.construir_pdf(
             proyecto, zonas, tipo=tipo, zona_numero=zona_numero,
-            zonas_totales=zonas_totales)
+            zonas_totales=zonas_totales, paleta=paleta)
         avanzar(90, "Guardando el archivo")
         ruta, sha = generador.escribir(proyecto, contenido, zona=zona_numero)
 
