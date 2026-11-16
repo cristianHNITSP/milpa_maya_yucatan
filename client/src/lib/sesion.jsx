@@ -118,17 +118,24 @@ export function AuthProvider({ children }) {
   // registrarse, su misma fila se convierte en la cuenta y no pierde lo que trazó.
   const [enRegistro, setEnRegistro] = useState(false)
 
+  const entrarConUsuario = useCallback((user) => {
+    recordarInvitado(false)
+    setSesion({ tipo: 'usuario', perfil: user })
+    sesionRecuperada()
+    // El saludo por nombre confirma CON QUÉ CUENTA entraste (aparatos compartidos).
+    avisoOk(`Hola, ${user?.nombre || 'de nuevo'}`)
+  }, [])
+
+  // Con el doble factor activo, la contraseña sola NO da sesión: devuelve un desafío y hay que mandar el código
+  // (`segundoFactor`). `{ ok: false, desafio }` = falta ese paso.
   const iniciarSesion = useCallback(async (identificador, password, recordar = true) => {
     try {
-      const { user } = await apiFetch('/api/auth/login', {
+      const r = await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ identificador: String(identificador || '').trim(), password, recordar }),
       })
-      recordarInvitado(false)
-      setSesion({ tipo: 'usuario', perfil: user })
-      sesionRecuperada()
-      // El saludo por nombre confirma CON QUÉ CUENTA entraste (aparatos compartidos).
-      avisoOk(`Hola, ${user?.nombre || 'de nuevo'}`)
+      if (r?.requiere_2fa) return { ok: false, pideCodigo: true, desafio: r.desafio }
+      entrarConUsuario(r.user)
       return { ok: true }
     } catch (err) {
       // 423 = bloqueada por intentos fallidos. Lo demás es un mensaje genérico a
@@ -137,7 +144,20 @@ export function AuthProvider({ children }) {
       if (err.status === 423) return { ok: false, error: 'Cuenta bloqueada temporalmente por varios intentos fallidos. Intenta en unos minutos.' }
       return { ok: false, error: 'Correo o contraseña incorrectos.' }
     }
-  }, [])
+  }, [entrarConUsuario])
+
+  /** El segundo paso: el código de la app (6 dígitos) o uno de recuperación. */
+  const segundoFactor = useCallback(async (desafio, codigo) => {
+    try {
+      const { user } = await apiFetch('/api/auth/login/2fa', { method: 'POST', body: JSON.stringify({ desafio, codigo }) })
+      entrarConUsuario(user)
+      return { ok: true }
+    } catch (err) {
+      if (err.status === 423) return { ok: false, error: 'Cuenta bloqueada temporalmente por varios intentos fallidos. Intenta en unos minutos.' }
+      if (err.status === 401 && /venci/i.test(err.data?.error || '')) return { ok: false, vencio: true, error: 'Pasó demasiado tiempo. Vuelve a escribir tu contraseña.' }
+      return { ok: false, error: 'Ese código no es correcto.' }
+    }
+  }, [entrarConUsuario])
 
   const registrarse = useCallback(async (nombre, paterno, materno, correo, password, aceptaDatos) => {
     try {
@@ -227,10 +247,10 @@ export function AuthProvider({ children }) {
       puedeAdministrar: Boolean(info?.administra),
       inicio: info?.inicio ?? 'mapa',
       inicioExterno: Boolean(info?.externa),
-      iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil,
+      iniciarSesion, segundoFactor, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil,
       enRegistro, pedirRegistro: () => setEnRegistro(true), cancelarRegistro: () => setEnRegistro(false),
     }
-  }, [sesion, cargando, iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil, enRegistro])
+  }, [sesion, cargando, iniciarSesion, segundoFactor, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil, enRegistro])
 
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

@@ -16,6 +16,7 @@ import { navegar } from '@/lib/ruta'
 import { ROLES, useAuth, useCuenta } from '@/lib/sesion'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
+import { DobleFactor } from '@/simdes/DobleFactor'
 
 const PESTANAS = [{ value: 'datos', label: 'Tus datos', icon: UserRoundIcon }, { value: 'contacto', label: 'Contacto', icon: AtSignIcon }, { value: 'seguridad', label: 'Seguridad', icon: ShieldCheckIcon }]
 const PASSWORD_MAX = 128
@@ -216,6 +217,7 @@ function PerfilCuenta() {
             {pestana === 'seguridad' && (
               <div className="grid gap-3 @xl:gap-4 @4xl:grid-cols-12">
                 <Seguridad onTotal={setTotalSesiones} />
+                <DobleFactor className="@4xl:col-span-7" />
                 <Ayuda texto="Si perdiste tu teléfono, cierra aquí su sesión: tendrá que volver a entrar con tu contraseña." />
               </div>
             )}

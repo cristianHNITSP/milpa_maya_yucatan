@@ -9,6 +9,7 @@ import { LiquidCheckbox } from '@/components/devl/liquid-checkbox'
 import { Hojita } from '@/simdes/Hojita'
 import { Mata } from '@/simdes/Marca'
 import { useAuth } from '@/lib/sesion'
+import { PasoCodigo, RecuperarClave } from '@/simdes/PasosDeAcceso'
 
 /**
  * El acceso, con los textos y los campos de la app de antes (LoginPage.jsx y
@@ -107,6 +108,8 @@ function TarjetaEntrar({ onRegistro }) {
   const [ver, setVer] = useState(false)
   const [error, setError] = useState(null)
   const [enviando, setEnviando] = useState(false)
+  const [desafio, setDesafio] = useState(null) // con doble factor: la contraseña ya valió, falta el código
+  const [recuperando, setRecuperando] = useState(false)
 
   // Aviso de "sesión cerrada" cuando se sale desde el panel de Flask
   // (/interno/salir), que redirige aquí con `?sesion=cerrada`. La marca se
@@ -131,6 +134,7 @@ function TarjetaEntrar({ onRegistro }) {
     setEnviando(true)
     const r = await iniciarSesion(usuario, clave, recordar)
     // Si sale bien no se apaga `enviando`: App.jsx cambia a la app y esto se desmonta.
+    if (r.pideCodigo) { setDesafio(r.desafio); setEnviando(false); return }
     if (!r.ok) { fallar(r.error); setEnviando(false) }
   }
 
@@ -148,6 +152,9 @@ function TarjetaEntrar({ onRegistro }) {
       setEnviando(false)
     }
   }
+
+  if (desafio) return <div className="overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-xs/5"><PasoCodigo desafio={desafio} onVolver={() => { setDesafio(null); setClave('') }} /></div>
+  if (recuperando) return <div className="overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-xs/5"><RecuperarClave onVolver={() => setRecuperando(false)} /></div>
 
   return (
     <div className="overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-xs/5">
@@ -172,7 +179,10 @@ function TarjetaEntrar({ onRegistro }) {
             </InputGroupAddon>
           </InputGroup>
         </label>
-        <LiquidCheckbox checked={recordar} onCheckedChange={setRecordar} label="Mantener sesión iniciada" />
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <LiquidCheckbox checked={recordar} onCheckedChange={setRecordar} label="Mantener sesión iniciada" />
+          <button type="button" onClick={() => setRecuperando(true)} className="cursor-pointer rounded text-muted-foreground text-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">Olvidé mi contraseña</button>
+        </div>
         <AnimatePresence initial={false}>
           {error && (
             <motion.p role="alert" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="flex gap-2 overflow-hidden rounded-xl border border-destructive/20 bg-destructive/6 p-3 text-sm dark:bg-destructive/12">
