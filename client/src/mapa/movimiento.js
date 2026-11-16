@@ -127,6 +127,10 @@ export function primerRotulo(map) {
 
 export function movimientoDeCamara(map) {
   let Hprev = null
+  // Acercar o alejar (rueda, pellizco, doble toque) NO barre: el zoom es un barrido radial de toda la
+  // pantalla en cada cuadro, justo cuando también llegan teselas nuevas, y con la rueda los pasos se
+  // encadenan (reportado: «se acumula y se pone todo de golpe, tirones»). Arrastrar y girar sí.
+  let zoomPrevio = null, ultimoZoom = -1e9
   const Rs = Float64Array.from(IDENT)
   let gpu = null // { prog, buf, tex, loc, uR, uMax, w, h }
 
@@ -158,7 +162,11 @@ export function movimientoDeCamara(map) {
         if (GAMA.tactil) map.painter.options.anisotropicFilterPitch = baja ? 90 : map.__anisoPitch
         if (!baja) map.triggerRepaint()
       }
-      if (px > BARRE_DESDE_PX && !SIN_DESENFOQUE) barrer(gl, Rs, OBTURADOR * Math.min(1, (px - BARRE_DESDE_PX) / (PLENO_PX - BARRE_DESDE_PX)))
+      const z = map.transform.zoom
+      if (zoomPrevio != null && Math.abs(z - zoomPrevio) > 1e-4) ultimoZoom = performance.now()
+      zoomPrevio = z
+      const acercando = performance.now() - ultimoZoom < 250
+      if (px > BARRE_DESDE_PX && !SIN_DESENFOQUE && !acercando) barrer(gl, Rs, OBTURADOR * Math.min(1, (px - BARRE_DESDE_PX) / (PLENO_PX - BARRE_DESDE_PX)))
       // Sigue pintando mientras el barrido se desvanece (si no, el último cuadro quedaría borroso).
       if (px > 0.3) map.triggerRepaint()
       // Por debajo: a CERO y un último cuadro, ya con todo a plena calidad. Antes se quedaba en ~0.2

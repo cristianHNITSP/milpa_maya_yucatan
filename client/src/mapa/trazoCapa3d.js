@@ -56,17 +56,21 @@ void main() {
   vC = vec3(aEsq.x > 0.5 ? L + hw : -hw, aEsq.y * hw, L);
   gl_Position = c;
 }`
+// En táctil, mediump por defecto; pero `uAncho` también lo lee el vértice (highp) y GLSL ES 3.0 exige la
+// MISMA precisión en un uniforme de los dos sombreadores: con mediump el programa no enlazaba («Precisions
+// of uniform 'uAncho' differ») y en iPhone y Android el contorno no se dibujaba. Lo geométrico (ancho,
+// suavizado, distancia en píxeles, que llega a miles) va en highp; mediump queda para el color.
 const FRAG_LINEA = (precision) => /* glsl */ `
 precision ${precision} float;
 uniform vec3 uColor;
 uniform float uAlfa;
-uniform float uAncho;
-uniform float uSuave;
-in vec3 vC;
+uniform highp float uAncho;
+uniform highp float uSuave;
+in highp vec3 vC;
 out vec4 color;
 void main() {
-  float fuera = max(max(-vC.x, vC.x - vC.z), 0.0);
-  float d = length(vec2(fuera, vC.y)), h = uAncho * 0.5;
+  highp float fuera = max(max(-vC.x, vC.x - vC.z), 0.0);
+  highp float d = length(vec2(fuera, vC.y)), h = uAncho * 0.5;
   float a = uAlfa * (1.0 - smoothstep(h - uSuave, h + 0.5, d));
   if (a < 0.004) discard;
   color = vec4(uColor, a);
