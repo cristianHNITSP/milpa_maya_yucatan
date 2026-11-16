@@ -1,20 +1,43 @@
-<!-- Hojita, la mascota de SIMDES (simdes/Hojita.jsx): la hoja del logo hecha personaje, en reposo y contenta. -->
+<!-- SIMDES: Hojita, la mascota, sosteniendo una gota de agua en una milpa con sol (simdes/Marca.jsx::Icono). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="hoja" x1="0.15" x2="0.85" y1="0" y2="1">
-      <stop offset="0" stop-color="#BEF264"/><stop offset="0.55" stop-color="#22C55E"/><stop offset="1" stop-color="#15803D"/>
-    </linearGradient>
+    <linearGradient id="cielo" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#CFE6EE"/><stop offset="1" stop-color="#F1F5EA"/></linearGradient>
+    <linearGradient id="hoja" x1="0.15" x2="0.85" y1="0" y2="1"><stop offset="0" stop-color="#BEF264"/><stop offset="0.55" stop-color="#22C55E"/><stop offset="1" stop-color="#15803D"/></linearGradient>
+    <linearGradient id="oro" x1="0.2" x2="0.8" y1="0" y2="1"><stop offset="0" stop-color="#FBE38A"/><stop offset="0.55" stop-color="#E2BE4E"/><stop offset="1" stop-color="#B98F1C"/></linearGradient>
+    <linearGradient id="agua" x1="0.2" x2="0.8" y1="0" y2="1"><stop offset="0" stop-color="#9BD6F2"/><stop offset="0.6" stop-color="#3B9CCB"/><stop offset="1" stop-color="#1F6E93"/></linearGradient>
+    <linearGradient id="lomaA" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#B9E7C8"/><stop offset="1" stop-color="#8FD0A6"/></linearGradient>
+    <linearGradient id="lomaB" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7DB95C"/><stop offset="1" stop-color="#4C7A26"/></linearGradient>
+    <clipPath id="marco"><rect width="64" height="64" rx="16"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="16" fill="#F7F8F2"/>
-  <g transform="translate(6.4 5.2) scale(0.8)">
-    <path d="M32 57 Q31.5 60 29 62.5" fill="none" stroke="#15803D" stroke-width="2.8" stroke-linecap="round"/>
-    <path d="M33 3 C41 9 54 20 54 36 C54 49.5 44.5 58 32 58 C19.5 58 10 49.5 10 36 C10 21 23 9.5 33 3 Z" fill="url(#hoja)"/>
-    <path d="M16.5 30 C17.5 21 23.5 14 30.5 9.5 C31.6 8.8 32.6 10.2 31.7 11.1 C26 16.5 21.6 23.2 20.4 31.2 C20.1 33.4 16.2 33.3 16.5 30 Z" fill="#fff" fill-opacity="0.22"/>
-    <g transform="translate(11 41) rotate(-128)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
-    <g transform="translate(53 41) rotate(128)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
-    <g fill="#FDA4AF" opacity="0.7"><ellipse cx="19.5" cy="42" rx="3" ry="1.9"/><ellipse cx="44.5" cy="42" rx="3" ry="1.9"/></g>
-    <ellipse cx="25.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="25.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="26.4" cy="35.5" r="0.8" fill="#fff"/>
-    <ellipse cx="38.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="38.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="39.4" cy="35.5" r="0.8" fill="#fff"/>
-    <path d="M26 42.5 Q32 49.5 38 42.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+  <g clip-path="url(#marco)">
+    <rect width="64" height="64" fill="url(#cielo)"/>
+    <!-- el sol, con su brillo de devl -->
+    <circle cx="16" cy="14" r="6.6" fill="url(#oro)"/>
+    <path d="M11.6 12.2 C12.4 9.6 14.6 8.2 17 8.2" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="1.4" stroke-linecap="round"/>
+    <!-- lomas -->
+    <path d="M0 44 C14 37 30 38 44 43 C52 46 58 45 64 42 L64 64 L0 64 Z" fill="url(#lomaA)"/>
+    <path d="M0 52 C16 46 34 47 64 53 L64 64 L0 64 Z" fill="url(#lomaB)"/>
+    <path d="M6 61 C22 53 40 54 58 60" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="1.4" stroke-linecap="round"/>
+    <!-- Hojita -->
+    <ellipse cx="27" cy="55.4" rx="11" ry="2" fill="#15401A" fill-opacity="0.22"/>
+    <g transform="translate(7.6 17) scale(0.6)">
+      <path d="M32 57 Q31.5 60 29 62.5" fill="none" stroke="#15803D" stroke-width="2.8" stroke-linecap="round"/>
+      <g transform="translate(11 41) rotate(-128)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
+      <path d="M33 3 C41 9 54 20 54 36 C54 49.5 44.5 58 32 58 C19.5 58 10 49.5 10 36 C10 21 23 9.5 33 3 Z" fill="url(#hoja)"/>
+      <path d="M16.5 30 C17.5 21 23.5 14 30.5 9.5 C31.6 8.8 32.6 10.2 31.7 11.1 C26 16.5 21.6 23.2 20.4 31.2 C20.1 33.4 16.2 33.3 16.5 30 Z" fill="#fff" fill-opacity="0.22"/>
+      <path d="M33 4.5 Q32 11 32.4 18" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="1.4" stroke-linecap="round"/>
+      <g fill="#FDA4AF" opacity="0.7"><ellipse cx="19.5" cy="42" rx="3" ry="1.9"/><ellipse cx="44.5" cy="42" rx="3" ry="1.9"/></g>
+      <ellipse cx="25.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="25.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="26.4" cy="35.5" r="0.8" fill="#fff"/>
+      <ellipse cx="38.5" cy="36" rx="3.6" ry="4" fill="#fff"/><circle cx="38.5" cy="36.4" r="2.3" fill="#052E16"/><circle cx="39.4" cy="35.5" r="0.8" fill="#fff"/>
+      <path d="M26 42.5 Q32 49.5 38 42.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+      <!-- el bracito que sostiene la gota -->
+      <g transform="translate(53 41) rotate(38)"><path d="M0 0 C4 -2.4 5.6 -10.5 0 -15 C-5.6 -10.5 -4 -2.4 0 0 Z" fill="url(#hoja)"/></g>
+    </g>
+    <!-- la gota, con su brillo -->
+    <path d="M47.4 20.5 C50.8 24.6 53.2 27.6 53.2 31 C53.2 34.4 50.6 37 47.4 37 C44.2 37 41.6 34.4 41.6 31 C41.6 27.6 44 24.6 47.4 20.5 Z" fill="url(#agua)"/>
+    <path d="M44.6 29.6 C44.8 27.8 45.8 26.4 47 25.2" fill="none" stroke="#fff" stroke-opacity="0.65" stroke-width="1.5" stroke-linecap="round"/>
+    <!-- destellos -->
+    <path d="M55 19 l1 2.4 l2.4 1 l-2.4 1 l-1 2.4 l-1 -2.4 l-2.4 -1 l2.4 -1 Z" fill="#fff" fill-opacity="0.9"/>
+    <path d="M38 24 l0.7 1.6 l1.6 0.7 l-1.6 0.7 l-0.7 1.6 l-0.7 -1.6 l-1.6 -0.7 l1.6 -0.7 Z" fill="#fff" fill-opacity="0.75"/>
   </g>
 </svg>
