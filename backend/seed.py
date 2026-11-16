@@ -932,42 +932,52 @@ def seed():
         rol_map["agricultor"] = agricultor_rol.id
     print(f"[12] Roles: {roles_created} creados, {len(ROLES)-roles_created} ya existían")
 
-    # ── 13. Usuarios de desarrollo ───────────────────────────────
-    from werkzeug.security import generate_password_hash
-    pais = db.session.execute(
-        db.text("SELECT id FROM gis.pais WHERE iso_alpha2 = 'MX' LIMIT 1")
-    ).scalar()
+    # ── 13. Usuarios de desarrollo (SOLO a mano) ─────────────────
+    # Traen contraseñas conocidas (admin123…): jamás deben crearse solos. Ni el
+    # deploy ni un `flask seed-db` normal los tocan; hay que pedirlos a propósito
+    # con SEED_USUARIOS_DEMO=1, y en producción ni así (se niega).
+    import os
+    usuarios_demo = os.getenv("SEED_USUARIOS_DEMO") == "1"
+    if usuarios_demo and os.getenv("FLASK_ENV") == "production":
+        raise SystemExit("[13] Los usuarios de demostración no se crean en producción.")
+    if not usuarios_demo:
+        print("[13] Usuarios de demostración: omitidos (solo con SEED_USUARIOS_DEMO=1, nunca en producción)")
+    else:
+        from werkzeug.security import generate_password_hash
+        pais = db.session.execute(
+            db.text("SELECT id FROM gis.pais WHERE iso_alpha2 = 'MX' LIMIT 1")
+        ).scalar()
 
-    USUARIOS = [
-        # (username, email, password, nombre, apellido, rol_clave)
-        # Sin cuentas demo de consultor/agricultor a propósito (2026-08-24):
-        # 'consultor' se descartó como rol (ver ROLES arriba); 'agricultor'
-        # es la audiencia real de la app (se registra vía /register), no
-        # tiene sentido sembrar una cuenta de prueba con ese rol.
-        ("admin",    "admin@milpa.mx",    "admin123",    "Admin",    "Sistema",    "admin"),
-        ("tecnico1", "tecnico@milpa.mx",  "tecnico123",  "Técnico",  "Demo",       "tecnico"),
-    ]
-    usuarios_created = 0
-    for username, email, pwd, nombre, apellido, rol_clave in USUARIOS:
-        u = Usuario.query.filter_by(email=email).first()
-        if not u:
-            u = Usuario(
-                username=username,
-                email=email,
-                password_hash=generate_password_hash(pwd),
-                nombre=nombre,
-                apellido_paterno=apellido,
-                email_verificado=True,
-                activo=True,
-                pais_id=pais or 1,
-            )
-            db.session.add(u)
-            db.session.flush()
-            # Asignar rol
-            ur = UsuarioRol(usuario_id=u.id, rol_id=rol_map[rol_clave])
-            db.session.add(ur)
-            usuarios_created += 1
-    print(f"[13] Usuarios: {usuarios_created} creados, {len(USUARIOS)-usuarios_created} ya existían")
+        USUARIOS = [
+            # (username, email, password, nombre, apellido, rol_clave)
+            # Sin cuentas demo de consultor/agricultor a propósito (2026-08-24):
+            # 'consultor' se descartó como rol (ver ROLES arriba); 'agricultor'
+            # es la audiencia real de la app (se registra vía /register), no
+            # tiene sentido sembrar una cuenta de prueba con ese rol.
+            ("admin",    "admin@milpa.mx",    "admin123",    "Admin",    "Sistema",    "admin"),
+            ("tecnico1", "tecnico@milpa.mx",  "tecnico123",  "Técnico",  "Demo",       "tecnico"),
+        ]
+        usuarios_created = 0
+        for username, email, pwd, nombre, apellido, rol_clave in USUARIOS:
+            u = Usuario.query.filter_by(email=email).first()
+            if not u:
+                u = Usuario(
+                    username=username,
+                    email=email,
+                    password_hash=generate_password_hash(pwd),
+                    nombre=nombre,
+                    apellido_paterno=apellido,
+                    email_verificado=True,
+                    activo=True,
+                    pais_id=pais or 1,
+                )
+                db.session.add(u)
+                db.session.flush()
+                # Asignar rol
+                ur = UsuarioRol(usuario_id=u.id, rol_id=rol_map[rol_clave])
+                db.session.add(ur)
+                usuarios_created += 1
+        print(f"[13] Usuarios: {usuarios_created} creados, {len(USUARIOS)-usuarios_created} ya existían")
 
     # ── 14. Clave INEGI y polígono de cada municipio, por su NOMBRE ─
     # Al final: los datos de clima de arriba ya casaron con la clave interna
@@ -984,11 +994,12 @@ def seed():
     print("═" * 55)
     print("  Seed completado exitosamente ✓")
     print("═" * 55)
-    print()
-    print("  Credenciales de acceso:")
-    print("  admin@milpa.mx       / admin123")
-    print("  tecnico@milpa.mx     / tecnico123")
-    print("═" * 55)
+    if usuarios_demo:
+        print()
+        print("  Credenciales de acceso (SOLO desarrollo):")
+        print("  admin@milpa.mx       / admin123")
+        print("  tecnico@milpa.mx     / tecnico123")
+        print("═" * 55)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
