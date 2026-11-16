@@ -4,7 +4,7 @@ import { ChevronRightIcon, ChevronsUpDownIcon, LogOutIcon, PanelLeftCloseIcon, P
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from '@/components/coss/tooltip'
 import { cn } from '@/lib/utils'
-import { Mata, Nombre, subtituloDe } from './Marca'
+import { Sello, Nombre, subtituloDe } from './Marca'
 import { NAV } from './navegacion'
 import { useAuth, useCuenta } from '@/lib/sesion'
 import { useConteos } from '@/lib/conteos'
@@ -105,7 +105,7 @@ export default function Barra({ vista, ir, plegada, onPlegar, sub, setSub }) {
       <LayoutGroup id={grupo}>
         <div className="flex h-full min-h-0 flex-col [--barra:var(--sidebar)]" style={{ background: 'var(--barra)' }}>
           <div className="flex h-16 shrink-0 items-center px-2">
-            <span className={CELDA}><Mata className="size-8" tecnico={puedeAdministrar} /></span>
+            <span className={CELDA}><Sello className="size-8" tecnico={puedeAdministrar} /></span>
             <span className={cn('grid leading-tight', ocultar)}><Nombre /><small className="text-muted-foreground text-xs">{subtituloDe(esInvitado ? 'invitado' : rol)}</small></span>
             <ConGlobo plegada={plegada} texto={<span>Desplegar <kbd className="ms-1 rounded border px-1 text-[10px]">[</kbd></span>}>
               <button type="button" onClick={onPlegar} aria-label={plegada ? 'Desplegar barra' : 'Plegar barra'}

@@ -56,6 +56,35 @@ export function Mata({ className = 'size-8', tecnico = false }) {
   )
 }
 
+/**
+ * El sello de la barra: la silueta de Hojita en plano (hoja blanca, ojos y sonrisa en el color primario, un
+ * punto de oro) sobre el verde de la app. La ilustración completa (la milpa, el sol, la gota) se ve bien
+ * grande, en el acceso, y en el favicon; a 28 o 32 px dentro de la barra se vuelve ruido, y ahí manda la
+ * silueta. `tecnico`: lleva en la esquina el medidor en oro del equipo técnico.
+ */
+export function Sello({ className = 'size-8', tecnico = false }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <rect width="64" height="64" rx="16" fill="var(--primary)" />
+      <g transform="translate(6.4 6.4) scale(0.8)">
+        <path d="M33 3 C41 9 54 20 54 36 C54 49.5 44.5 58 32 58 C19.5 58 10 49.5 10 36 C10 21 23 9.5 33 3 Z" fill="var(--primary-foreground)" />
+        <path d="M33 6.5 Q32 15 32.4 25" fill="none" stroke="var(--primary)" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="25.5" cy="38" r="3.1" fill="var(--primary)" />
+        <circle cx="38.5" cy="38" r="3.1" fill="var(--primary)" />
+        <path d="M26.5 45 Q32 50.5 37.5 45" fill="none" stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" />
+      </g>
+      <circle cx="51.5" cy="13" r="5" fill="var(--oro)" />
+      {tecnico && (
+        <g>
+          <circle cx="51" cy="51" r="13" fill="var(--oro)" stroke="var(--barra, var(--background))" strokeWidth="4" />
+          <path d="M44.8 54.4a6.8 6.8 0 1 1 12.4 0" fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinecap="round" />
+          <path d="M51 53.2l3.2-4.4" stroke="var(--primary)" strokeWidth="3" strokeLinecap="round" />
+        </g>
+      )}
+    </svg>
+  )
+}
+
 /** Debajo del nombre, para quién es esta SIMDES. */
 export const SUBTITULO = { tecnico: 'Equipo técnico', admin: 'Administración', superadmin: 'Administración', invitado: 'Sin cuenta, de prueba' }
 export const subtituloDe = (rol) => SUBTITULO[rol] ?? 'Riego solar para tu milpa'

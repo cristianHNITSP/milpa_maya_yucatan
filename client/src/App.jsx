@@ -12,7 +12,7 @@ import { MagnifyDock } from '@/components/devl/magnify-dock'
 import { cn } from '@/lib/utils'
 import Avisos from '@/simdes/Avisos'
 import Barra from '@/simdes/Barra'
-import { Mata } from '@/simdes/Marca'
+import { Sello } from '@/simdes/Marca'
 import { Hojita } from '@/simdes/Hojita'
 import { SinConexion } from '@/simdes/SinConexion'
 import { useEscalaTexto } from '@/simdes/escala'
@@ -302,7 +302,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
     <div className={cn('relative flex h-full w-full flex-col overflow-hidden bg-background', enMarco && 'h-[min(844px,calc(100vh-32px))] w-[390px] rounded-[46px] border-[10px] border-foreground/85 shadow-2xl')}>
       <header className={cn('z-20 shrink-0 bg-background/95 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 transition-[border-color] duration-200', encogido || vista === 'mapa' ? 'border-b' : 'border-b border-transparent')}>
         <div className="flex h-9 items-center gap-1">
-          <Mata className="size-7" tecnico={puedeAdministrar} />
+          <Sello className="size-7" tecnico={puedeAdministrar} />
           <AnimatePresence>{encogido && vista !== 'mapa' && <motion.b initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="ms-2 font-semibold">{NOMBRE[vista]}</motion.b>}</AnimatePresence>
           {/* En el mapa, su buscador (vistas/Mapa.jsx lo pone aquí con un portal). */}
           {vista === 'mapa' && <div id="cabecera-mapa" className="mx-2 flex min-w-0 flex-1" />}
