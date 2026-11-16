@@ -349,4 +349,3 @@ export function avisosDelCalculo(r) {
   }
   return lista.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === 'alta' ? -1 : 1))
 }
-

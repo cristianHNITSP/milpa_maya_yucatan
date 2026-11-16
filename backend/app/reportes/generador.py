@@ -118,15 +118,15 @@ _PALETAS = {
     # La de siempre: la «Default» de la app (azul CICY mate).
     "default": dict(AZUL="#235C74", TINTA="#121A1C", GRIS="#6E7372", GRIS_SUAVE="#FAFBF6",
                     MILPA="#637F45", NARANJA="#9A5B12", FILO="#D2D4D0", ROJIZO="#B0473A",
-                    AGUA="#5AA9DD", SUELO="#E7EEDC", ZONAS=("#235C74", "#9A5B12", "#637F45", "#6E7372", "#B0473A")),
+                    AGUA="#5AA9DD", SUELO="#E7EEDC", ORO="#C9A227", ZONAS=("#235C74", "#9A5B12", "#637F45", "#6E7372", "#B0473A")),
     # La base de la app (verde bosque con oliva y oro).
     "selva": dict(AZUL="#4C7A26", TINTA="#17201A", GRIS="#5B665E", GRIS_SUAVE="#F7F8F2",
                   MILPA="#4C7A26", NARANJA="#8F6A08", FILO="#DDE1D3", ROJIZO="#B0473A",
-                  AGUA="#4A9FC4", SUELO="#E8ECDF", ZONAS=("#4C7A26", "#1F6E93", "#C9A227", "#736E1F", "#B0473A")),
+                  AGUA="#4A9FC4", SUELO="#E8ECDF", ORO="#C9A227", ZONAS=("#4C7A26", "#1F6E93", "#C9A227", "#736E1F", "#B0473A")),
     # Azul profundo (Yucatán Milpa), en su versión para papel.
     "deep": dict(AZUL="#116F9C", TINTA="#0A1112", GRIS="#4A5555", GRIS_SUAVE="#F2F6F7",
                  MILPA="#5E8A3E", NARANJA="#8A6A12", FILO="#C9D1D4", ROJIZO="#B04A3E",
-                 AGUA="#3FA3D1", SUELO="#E3ECEE", ZONAS=("#116F9C", "#5E8A3E", "#B8922A", "#6E7A2A", "#B04A3E")),
+                 AGUA="#3FA3D1", SUELO="#E3ECEE", ORO="#D8B24A", ZONAS=("#116F9C", "#5E8A3E", "#B8922A", "#6E7A2A", "#B04A3E")),
 }
 PALETAS_VALIDAS = tuple(_PALETAS)
 
@@ -138,12 +138,12 @@ def usar_paleta(nombre: str | None) -> None:
     porque el worker de Celery arma UN documento por proceso a la vez; si
     algún día se arman en paralelo con hilos, pasar la paleta a cada función.
     """
-    global AZUL, TINTA, GRIS, GRIS_SUAVE, MILPA, NARANJA, FILO, ROJIZO, AGUA, SUELO, COLORES_ZONA, MANGUERA, EST
+    global AZUL, TINTA, GRIS, GRIS_SUAVE, MILPA, NARANJA, FILO, ROJIZO, AGUA, SUELO, ORO, COLORES_ZONA, MANGUERA, EST
     p = _PALETAS.get(nombre or "default", _PALETAS["default"])
     c = colors.HexColor
     AZUL, TINTA, GRIS, GRIS_SUAVE = c(p["AZUL"]), c(p["TINTA"]), c(p["GRIS"]), c(p["GRIS_SUAVE"])
     MILPA, NARANJA, FILO, ROJIZO = c(p["MILPA"]), c(p["NARANJA"]), c(p["FILO"]), c(p["ROJIZO"])
-    AGUA, SUELO = c(p["AGUA"]), c(p["SUELO"])
+    AGUA, SUELO, ORO = c(p["AGUA"]), c(p["SUELO"]), c(p["ORO"])
     MANGUERA = AGUA
     # Cinco, no tres: con cuatro pozos la Zona 4 salía del mismo azul que la 1
     # y en el croquis no se distinguían (visto en una parcela de 4 zonas).
@@ -1149,7 +1149,7 @@ def _diagrama_horas_pico(mes, supuestos, ancho, h0, h1, p_max, alto=150):
     arranque, apagado = _hora(mes.get("arranque")), _hora(mes.get("apagado"))
     if arranque is not None:
         fin = apagado if apagado is not None else _hora(mes.get("puesta_sol")) or h1
-        d.add(Rect(X(arranque), inf, X(fin) - X(arranque), uy,
+        d.add(Rect(X(arranque), inf, X(fin) - X(arranque), uy, rx=3, ry=3,
                    fillColor=_transparente(AZUL, 0.12), strokeColor=None))
         _texto(d, (X(arranque) + X(fin)) / 2, inf + 6,
                f"Riego de {mes['arranque']} a {mes.get('apagado') or 'la puesta del sol'}",
@@ -1157,7 +1157,11 @@ def _diagrama_horas_pico(mes, supuestos, ancho, h0, h1, p_max, alto=150):
 
     puntos = [v for c in mes.get("curva") or [] for v in (X(c["hora"]), Y(c["potencia_w"]))]
     if len(puntos) >= 4:
-        d.add(PolyLine(puntos, strokeColor=AZUL, strokeWidth=1.6))
+        from reportlab.graphics.shapes import Polygon
+
+        d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
+                      fillColor=_transparente(AZUL, 0.14), strokeColor=None))
+        d.add(PolyLine(puntos, strokeColor=AZUL, strokeWidth=1.8, strokeLineCap=1, strokeLineJoin=1))
 
     pb = float(supuestos.get("potencia_bomba_w") or 0)
     umbral = float(mes.get("umbral_potencia_w") or 0)
@@ -1213,11 +1217,17 @@ def _diagrama_apagado(meses, ancho, h0, h1, alto=160):
         puntos = [v for c in mes.get("curva") or []
                   for v in (X(c["hora"]), Y(float(c.get("agua_m3") or 0)))]
         if len(puntos) >= 4:
-            d.add(PolyLine(puntos, strokeColor=color, strokeWidth=1.6,
-                           strokeDashArray=rayas))
+            if rayas is None:
+                from reportlab.graphics.shapes import Polygon
+
+                d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
+                              fillColor=_transparente(color, 0.1), strokeColor=None))
+            d.add(PolyLine(puntos, strokeColor=color, strokeWidth=1.8,
+                           strokeDashArray=rayas, strokeLineCap=1, strokeLineJoin=1))
         apagado = _hora(mes.get("apagado"))
         if apagado is not None:
-            d.add(Circle(X(apagado), Y(demanda), 3, fillColor=color, strokeColor=None))
+            d.add(Circle(X(apagado), Y(demanda), 6.5, fillColor=_transparente(color, 0.2), strokeColor=None))
+            d.add(Circle(X(apagado), Y(demanda), 3.2, fillColor=color, strokeColor=colors.white, strokeWidth=1))
             _texto(d, X(apagado) + 5, Y(demanda) + 4, f"Apagar a las {mes['apagado']}",
                    tam=7, fuente=NEGRITA, color=color)
     return d
@@ -2070,8 +2080,8 @@ def _diagrama_sol(sol, ancho, h0, h1, alto=120):
     _eje_de_horas(d, X, h0, h1, inf, uy)
     desde, hasta = _hora(sol.get("pico_desde")), _hora(sol.get("pico_hasta"))
     if desde is not None and hasta is not None:
-        d.add(Rect(X(desde), inf, X(hasta) - X(desde), uy,
-                   fillColor=_transparente(NARANJA, 0.12), strokeColor=None))
+        d.add(Rect(X(desde), inf, X(hasta) - X(desde), uy, rx=3, ry=3,
+                   fillColor=_transparente(ORO, 0.16), strokeColor=None))
         _texto(d, (X(desde) + X(hasta)) / 2, alto - 10,
                f"Sol fuerte de {sol['pico_desde']} a {sol['pico_hasta']}",
                tam=7, fuente=NEGRITA, color=NARANJA, ancla="middle")
@@ -2082,8 +2092,13 @@ def _diagrama_sol(sol, ancho, h0, h1, alto=120):
 
         # El área bajo la curva, tintada: el día se lee como una masa de luz.
         d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
-                      fillColor=_transparente(NARANJA, 0.13), strokeColor=None))
+                      fillColor=_transparente(ORO, 0.24), strokeColor=None))
         d.add(PolyLine(puntos, strokeColor=NARANJA, strokeWidth=1.8, strokeLineCap=1, strokeLineJoin=1))
+        # El sol en lo más alto de la curva.
+        from reportlab.graphics.shapes import Circle
+        cima = max(range(1, len(puntos), 2), key=lambda k: puntos[k])
+        d.add(Circle(puntos[cima - 1], puntos[cima], 7, fillColor=_transparente(ORO, 0.25), strokeColor=None))
+        d.add(Circle(puntos[cima - 1], puntos[cima], 3.6, fillColor=ORO, strokeColor=colors.white, strokeWidth=1))
     for clave, rotulo in (("salida_sol", "Sale"), ("puesta_sol", "Se pone")):
         h = _hora(sol.get(clave))
         if h is not None:
