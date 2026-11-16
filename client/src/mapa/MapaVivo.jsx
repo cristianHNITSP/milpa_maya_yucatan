@@ -20,6 +20,9 @@ import { guardarCamara, leerCamara } from './vista'
 import { aplanarDesdeArriba, seguirCercania } from './cercania'
 import { cargarMarcas, marcaFaltante } from './marcaParcela'
 
+// El detector del «corte» del suelo queda apagado (no se borra): true para volver a vigilarlo en desarrollo.
+const DETECTAR_CORTE = false
+
 // Lo que se puede tocar, del de más arriba al de más abajo.
 const TOCABLES = ['riego-cultivos', 'riego-equipo', 'riego-aspersores', 'riego-cintas', 'riego-tuberia', 'riego-cables', 'parcelas-grupo', 'parcelas-marca', 'parcelas-relleno']
 
@@ -480,8 +483,9 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     map.__conRelieve = base === 'relieve'
     mapa.current = map
     seguirCercania(map) // lo lejano, bajo la bruma, no se rotula
-    // DIAGNÓSTICO temporal (solo desarrollo): el «corte» del suelo al moverse (ver detectorCorte.js).
-    if (import.meta.env.DEV) import('./detectorCorte').then(({ detectarCorte }) => { if (!map._removed) detectarCorte(map) })
+    // DIAGNÓSTICO del «corte» del suelo al moverse (ver detectorCorte.js). APAGADO: el corte se corrigió
+    // (ruido IGN en movimiento.js). Cambiar DETECTAR_CORTE a true para volver a vigilarlo en desarrollo.
+    if (DETECTAR_CORTE && import.meta.env.DEV) import('./detectorCorte').then(({ detectarCorte }) => { if (!map._removed) detectarCorte(map) })
     // Desde arriba, todo plano; y en las bases de foto o dibujo del terreno, siempre plano.
     volumen.current = aplanarDesdeArriba(map, ['edificios-3d', 'c-muelles', 'riego-equipo'], () => props.current.base === 'ciudad')
     if (import.meta.env.DEV) window.__mapa = map // solo en desarrollo: para medirlo desde el arnés
