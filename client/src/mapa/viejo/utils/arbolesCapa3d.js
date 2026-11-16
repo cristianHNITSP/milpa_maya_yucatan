@@ -30,10 +30,12 @@ import { construirModelo, PERFILES, NIVELES, VARIANTES_POR_NIVEL } from './arbol
 import {
     hornearAtlas, materialImpostor, geometriaImpostor, vectoresDeCamara, columnaAtlas,
     VIDA_GLSL, DURACION_VIDA_MS, planosFrustum,
-    APLASTADO_GLSL, MAX_ANILLO, MAX_TUBO,
+    APLASTADO_GLSL, MAX_ANILLO, MAX_TUBO, copasDeMasa,
 } from './arbolesImpostores';
 import { ESPECIES } from './arbolesMuestreo';
 import { perf, perfEvento } from './perfLog';
+import { U, LUZ_GLSL, DOBLEZ_GLSL, lucesDeEscena, LUZ_SIMPLE, suavizarNormales } from '../../estilo3d.js';
+import { ambienteDelCuadro, pedirLatido, hayViento, VIENTO_CPS } from '../../latidoAmbiente.js';
 
 // ── Árboles LEJANOS: sprite 2D de cara a la cámara, no geometría 3D real ────
 // Pedido explícito, acotado por el propio usuario a lo que de verdad importa:
@@ -261,16 +263,21 @@ bool fueraDeVista() {
 const TRONCO_POR_ALTO = 0.45;
 
 // Monocromo del tema industrial, compartido con los impostores.
+// (× 1.05, antes 1.7: con la luz común de mapa/estilo3d.js las copas ya salen más claras y a 1.7
+// se quemaban en blanco.)
 export const GLSL_INDUSTRIAL = `uniform float uIndustrial;
 uniform vec3 uTonoBajo;
 uniform vec3 uTonoAlto;
 vec3 industrial(vec3 c) {
-    float l = clamp(dot(c, vec3(0.299, 0.587, 0.114)) * 1.7, 0.0, 1.0);
+    float l = clamp(dot(c, vec3(0.299, 0.587, 0.114)) * 1.05, 0.0, 1.0);
     return mix(c, mix(uTonoBajo, uTonoAlto, l), uIndustrial);
 }`;
 
 function inyectarVida(material, uniformes, achatar) {
     material.onBeforeCompile = (sh) => {
+        // Los del estilo común (mapa/estilo3d.js) primero; los propios de la capa encima (uOjo es el
+        // de la capa, que `render` copia también al común).
+        Object.assign(sh.uniforms, U);
         for (const nombre of ['uReloj', 'uAchatado', 'uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco', 'uTubo', 'uNTubo', 'uPlanos', 'uRecorte', 'uOjo', 'uFoco', 'uDesvanecer', 'uIndustrial', 'uTonoBajo', 'uTonoAlto']) {
             sh.uniforms[nombre] = uniformes[nombre];
         }
@@ -279,6 +286,15 @@ function inyectarVida(material, uniformes, achatar) {
         // tonos de la rampa son los del token tal cual).
         sh.fragmentShader = `${GLSL_INDUSTRIAL}\n${sh.fragmentShader.replace('#include <dithering_fragment>',
             'gl_FragColor.rgb = industrial(gl_FragColor.rgb);\n#include <dithering_fragment>')}`;
+        // SIMDES (client): el lenguaje común (mapa/estilo3d.js) en copas y troncos: degradado de la
+        // base a la punta (la base de la copa más profunda, la punta clara y cálida: su oclusión) y el
+        // borde de luz que la despega del suelo. La altura es la del MODELO (0 al pie, 1 en la punta).
+        if (achatar) {
+            sh.fragmentShader = sh.fragmentShader
+                .replace('#include <common>', `#include <common>\n${LUZ_GLSL.replace('uniform vec3 uOjo;', '')}\nvarying float vAlturaN;`)
+                .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= degradado(vAlturaN);')
+                .replace('#include <opaque_fragment>', 'outgoingLight += bordeDeLuz(normal, -vViewPosition, diffuseColor.rgb);\n#include <opaque_fragment>');
+        }
         // Desvanecido por TRAMADO de lo que queda entre la cámara y el
         // caminante (modo a pie, utils/modoSuelo.js): la técnica de los juegos
         // en tercera persona para que un arbusto no tape al personaje. Se
@@ -322,21 +338,33 @@ function inyectarVida(material, uniformes, achatar) {
     float kTronco = min(1.0, ${TRONCO_POR_ALTO.toFixed(3)} * length(instanceMatrix[1].xyz) / max(anchoI, 1e-4));
     transformed.xz = mix(transformed.xz, aTronco.yz + (transformed.xz - aTronco.yz) * kTronco, aTronco.x);
     #endif` : '';
-        sh.vertexShader = `attribute vec2 aVida;\n${achatar ? 'attribute vec3 aTronco;\n' : ''}uniform float uReloj;\nuniform float uAchatado;\n${VIDA_GLSL}\n${APLASTADO_GLSL}\n#ifdef USE_INSTANCING\n${RECORTE_GLSL}\n#endif\n`
+        sh.vertexShader = `attribute vec2 aVida;\n${achatar ? `attribute vec3 aTronco;\nvarying float vAlturaN;\n${DOBLEZ_GLSL}\n` : ''}uniform float uReloj;\nuniform float uAchatado;\n${VIDA_GLSL}\n${APLASTADO_GLSL}\n#ifdef USE_INSTANCING\n${RECORTE_GLSL}\n#endif\n`
             + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
     #ifdef USE_INSTANCING
     // Fuera del frustum: un punto más allá del plano lejano, que el recorte
     // de primitivas tira sin rasterizar (ver RECORTE_GLSL).
     if (fueraDeVista()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
     #endif${tronco}
-    transformed *= escalaVida();
+    ${achatar ? 'vAlturaN = position.y;' : ''}
+    transformed *= escalaVida3();
     ${achatar ? 'transformed.y *= uAchatado;' : ''}
     #ifdef USE_INSTANCING
     float ap = aplastado(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), length(instanceMatrix[0].xyz));
     ${aplastar}
     #endif`);
+        // Inercia de la cámara y viento (mapa/estilo3d.js): tras la matriz de la instancia, en metros
+        // del marco local; el pie del árbol no se mueve, la punta sí. Fase por árbol (su posición).
+        if (achatar) {
+            sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `vec4 mvPosition = vec4( transformed, 1.0 );
+    #ifdef USE_INSTANCING
+    mvPosition = instanceMatrix * mvPosition;
+    mvPosition.xz += doblez(mvPosition.y - instanceMatrix[3].y, length(instanceMatrix[1].xyz), fract(dot(instanceMatrix[3].xz, vec2(0.0731, 0.0419))), 1.0, 1.0);
+    #endif
+    mvPosition = modelViewMatrix * mvPosition;
+    gl_Position = projectionMatrix * mvPosition;`);
+        }
     };
-    material.customProgramCacheKey = () => `vida-aplastado-${achatar}`;
+    material.customProgramCacheKey = () => `vida-aplastado-${achatar}-estilo3d`;
 }
 
 /** Atributo por instancia (inicio, modo) de la animación de vida. */
@@ -665,13 +693,11 @@ export class CapaArboles3D {
         // (reportado). Con 0.32 y la clave más fuerte, cada lóbulo tiene cara
         // al sol y cara en sombra, que es de donde sale el volumen. El brillo
         // total apenas cambia: lo que cambia es el REPARTO.
-        const ambiente = new THREE.AmbientLight(0xffffff, 0.32);
-        const clave = new THREE.DirectionalLight(0xfff6e0, 1.55);
-        clave.position.set(-0.55, -0.55, 0.63).normalize();
-        const relleno = new THREE.DirectionalLight(0xcfe0ff, 0.35);
-        relleno.position.set(0.5, 0.6, 0.35).normalize();
+        // SIMDES (client): la luz ÚNICA de todo lo 3D (mapa/estilo3d.js): cielo y suelo suaves y un
+        // sol desde el noroeste. La de antes llevaba la clave por DEBAJO (y = −0.55) y las copas
+        // salían oscuras por arriba.
         // Guardadas: el atlas de impostores se fotografía con ESTAS luces.
-        this._luces = [ambiente, clave, relleno];
+        this._luces = lucesDeEscena();
         for (const luz of this._luces) this.scene.add(luz);
 
         // SIN flatShading a propósito, aunque el look buscado sea facetado:
@@ -741,7 +767,7 @@ export class CapaArboles3D {
             sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
                 'outgoingLight = max(outgoingLight, diffuseColor.rgb * 0.55);\n#include <opaque_fragment>');
         };
-        materialRamas.customProgramCacheKey = () => 'vida-aplastado-true-madera';
+        materialRamas.customProgramCacheKey = () => 'vida-aplastado-true-madera-estilo3d';
         this._materialRamas = materialRamas;
 
         // ── El catálogo de modelos: nivel × especie × variante ─────────────
@@ -764,6 +790,8 @@ export class CapaArboles3D {
                 const reserva = reservaPieza(nivel, e);
                 for (let v = 0; v < VARIANTES_POR_NIVEL[nivel]; v++) {
                     const { follaje, ramas } = construirModelo(e, nivel, v);
+                    // Volúmenes redondeados (mapa/estilo3d.js): la copa sin el facetado duro.
+                    suavizarNormales(follaje, 0.6);
                     follaje.setAttribute('aVida', atributoVida(reserva));
                     const mFollaje = new THREE.InstancedMesh(follaje, material, reserva);
                     // Creado de antemano: el bucle escribe el color directo en
@@ -848,6 +876,7 @@ export class CapaArboles3D {
         this._impostorGeo = geometriaImpostor(RESERVA_IMPOSTOR);
         this._impostorMat = materialImpostor(PERFILES.length * VARIANTES_ATLAS);
         this._impostorMat.uniforms.uReloj = this._uniformesVida.uReloj;
+        this._impostorMat.uniforms.uVariantes.value = VARIANTES_ATLAS;
         for (const u of ['uIndustrial', 'uTonoBajo', 'uTonoAlto']) this._impostorMat.uniforms[u] = this._uniformesVida[u];
         this._impostorMat.uniforms.uAchatado = this._uniformesVida.uAchatado;
         for (const nombre of ['uAnillo', 'uNAnillo', 'uCajaAnillo', 'uAplastar', 'uDisco', 'uTubo', 'uNTubo']) {
@@ -856,10 +885,10 @@ export class CapaArboles3D {
         // Las MISMAS luces de la escena para la luz de lejos de los impostores (LUZ_LEJOS_GLSL en
         // arbolesImpostores.js). Constantes: se fijan aquí una vez, nada por cuadro.
         const um = this._impostorMat.uniforms;
-        um.uLuzDir.value[0].copy(clave.position).normalize();
-        um.uLuzDir.value[1].copy(relleno.position).normalize();
-        um.uLuzInt.value.set(clave.intensity, relleno.intensity);
-        um.uLuzAmb.value = ambiente.intensity;
+        um.uLuzDir.value[0].copy(LUZ_SIMPLE.dir);
+        um.uLuzDir.value[1].copy(LUZ_SIMPLE.dir);
+        um.uLuzInt.value.set(LUZ_SIMPLE.fuerza, 0);
+        um.uLuzAmb.value = LUZ_SIMPLE.ambiente;
         um.uColorSombra.value.copy(this._sombraMat.color);
         this._impostor = new THREE.Mesh(this._impostorGeo, this._impostorMat);
         this._impostor.frustumCulled = false;
@@ -898,6 +927,9 @@ export class CapaArboles3D {
         // en Topográfico y Ciudad 3D (reportado).
         const industrial = this._uniformesVida.uIndustrial.value;
         this._uniformesVida.uIndustrial.value = 0;
+        // Sin borde de luz: depende del ojo y lo pone el impostor al dibujar (ver arbolesImpostores.js).
+        const rim = U.uRim.value.w;
+        U.uRim.value.w = 0;
         const vidas = [];
         for (const m of modelos.flat()) {
             for (const g of [m.follaje, m.ramas]) {
@@ -911,6 +943,7 @@ export class CapaArboles3D {
         this._uniformesVida.uAchatado.value = achatado;
         this._uniformesVida.uAplastar.value = aplastar;
         this._uniformesVida.uIndustrial.value = industrial;
+        U.uRim.value.w = rim;
         this._impostorMat.uniforms.uAtlas.value = this._atlas.texture;
         this.renderer.resetState();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -1584,7 +1617,11 @@ export class CapaArboles3D {
             // ── Dónde va (misma regla que antes, con el respaldo si su pieza se llenó) ──
             const { especie, forma, giro } = der;
             const perfil = PERFILES[especie];
-            let impostor = esImpostor(nivel);
+            // Una MASA (copa inflada que representa a varios, ver copasDeMasa en arbolesImpostores.js)
+            // va siempre de bosquecillo en impostor, también de cerca: como modelo sería un plato y
+            // cambiaría de forma al cruzar de banda (reportado). Cuesta menos que la geometría.
+            const masa = !esImpostor(nivel) && copasDeMasa(radio, alto) > 1;
+            let impostor = esImpostor(nivel) || masa;
             let pieza = null;
             if (impostor) {
                 if (L.imp.n >= reservaImpostor) { desbordes++; continue; }
@@ -1603,7 +1640,7 @@ export class CapaArboles3D {
             const lugar = { nivel, radio, alto, suelo, muere, vuelta, cont: impostor ? L.imp : pieza, i: -1, iSombra: -1, nivelDibujado: nivel };
 
             // Sombra, solo en las bandas con volumen (detalle y cerca).
-            if ((nivel === 'D' || nivel === 'C') && L.sombra.n < this._sombra.instanceMatrix.count) {
+            if ((nivel === 'D' || nivel === 'C') && !masa && L.sombra.n < this._sombra.instanceMatrix.count) {
                 const herbacea = perfil.forma === 'zacate' || perfil.forma === 'mata' || perfil.forma === 'agave';
                 const rSombra = radio * (herbacea ? 0.7 : SOMBRA_POR_COPA);
                 const iS = L.sombra.n++;
@@ -1765,6 +1802,12 @@ export class CapaArboles3D {
         const u = this._impostorMat.uniforms;
         vectoresDeCamara(this.camera.projectionMatrix.elements, u.uDerecha.value, u.uArriba.value, u.uOjo.value);
         this._uniformesVida.uOjo.value.copy(u.uOjo.value);
+        // El estilo común (mapa/estilo3d.js): el ojo para el borde de luz, y la inercia y el viento de
+        // este cuadro (mapa/latidoAmbiente.js). Viento solo de cerca y con árboles 3D cercanos en la
+        // escena (los de geometría, D y C: nacen de lo que hay en vista).
+        U.uOjo.value.copy(u.uOjo.value);
+        ambienteDelCuadro(this.map);
+        if (hayViento(this.map) && this.map.getLayoutProperty(this.id, 'visibility') !== 'none' && this._piezas.some((p) => p.n > 0)) pedirLatido(this.map, 'viento-arboles', VIENTO_CPS);
         if (!this._desvanecerConFoco) this._uniformesVida.uFoco.value.copy(u.uOjo.value);
         // SIMDES (client): al MOVER la cámara (no al solo presionar: la velocidad la mide
         // mapa/movimiento.js) los árboles —lo más pesado del mapa— se pintan a media resolución y

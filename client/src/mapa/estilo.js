@@ -5,6 +5,18 @@ import { capasPorClase, expresionAnchoVia, idsPorClase } from './anchoVias'
 import { conCercania, lejano } from './cercania'
 import { GIROS_POI, GIRO_POR_CATEGORIA, GRUPOS_CON_ICONO, FAMILIA_DE_GIRO } from './viejo/utils/poiIconos'
 
+// El SOL de todo lo 3D (x este, y arriba, z sur; mapa/estilo3d.js lo usa en árboles, cultivos, equipo,
+// tubería y puentes): desde el noroeste, como el sombreado del relieve. Aquí, sin three, para que los
+// edificios y muelles (`fill-extrusion` de MapLibre) tengan la misma luz.
+export const SOL_XYZ = [-0.45, 0.8, -0.4]
+const _l = Math.hypot(...SOL_XYZ)
+const LUZ_MAPLIBRE = {
+  anchor: 'map',
+  position: [1.15, ((Math.atan2(SOL_XYZ[0], -SOL_XYZ[2]) * 180) / Math.PI + 360) % 360, (Math.acos(SOL_XYZ[1] / _l) * 180) / Math.PI],
+  color: '#fff0d8',
+  intensity: 0.42,
+}
+
 /**
  * El estilo base, armado UNA vez. Cambiar de capa (Satélite, Relieve, Clima) solo prende y
  * apaga capas con `visibility`: nunca se rehace el estilo (eso vuelve a bajar y decodificar
@@ -198,6 +210,8 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
     // Sin transiciones de pintura: al cambiar de tema el mapa tiene que quedar con sus colores
     // nuevos en el MISMO cuadro, para que la gota del tema (View Transition) ya lo revele.
     transition: { duration: 0, delay: 0 },
+    // El sol de todo lo 3D (mapa/estilo3d.js) también en edificios y muelles: misma dirección y tono.
+    light: LUZ_MAPLIBRE,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
       // Edificios de OpenFreeMap (OSM, sin llave, desde su CDN: no cargan al servidor de SIMDES).

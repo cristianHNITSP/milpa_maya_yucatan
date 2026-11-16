@@ -35,6 +35,7 @@
 
 import * as THREE from 'three';
 import { GAMA } from '../../gama.js';
+import { U, RESORTE_GLSL, DOBLEZ_GLSL } from '../../estilo3d.js';
 
 /** Lado en píxeles de cada foto del atlas. Un árbol impostor mide como mucho
  *  el umbral de la banda cerca (~45 px CSS, ~60 de dispositivo): 128 sobra. */
@@ -228,13 +229,42 @@ export function planosFrustum(e, destino) {
  * `bufferSubData` (log del usuario: `árboles × 219` en 5 s).
  */
 export const DURACION_VIDA_MS = 450;
+// SIMDES (client): al NACER crece con el RESORTE común (mapa/estilo3d.js: sobrepaso leve y aplastar y
+// estirar, seco en Industrial) en vez de la curva cúbica; termina EXACTAMENTE en su tamaño de siempre.
+// Encoger sigue igual. Vector: (ancho, alto, ancho).
 export const VIDA_GLSL = /* glsl */ `
-float escalaVida() {
-    float q = clamp((uReloj - aVida.x) / ${(DURACION_VIDA_MS / 1000).toFixed(3)}, 0.0, 1.0);
-    if (aVida.y > 0.5) return 1.0 - pow(1.0 - q, 3.0);
-    if (aVida.y < -0.5) return pow(1.0 - q, 3.0);
-    return 1.0;
+${RESORTE_GLSL}
+vec3 escalaVida3() {
+    float t = uReloj - aVida.x;
+    if (aVida.y > 0.5) return escalaResorte(t);
+    float q = clamp(t / ${(DURACION_VIDA_MS / 1000).toFixed(3)}, 0.0, 1.0);
+    if (aVida.y < -0.5) return vec3(pow(1.0 - q, 3.0));
+    return vec3(1.0);
 }`;
+
+// ── La copa de MASA como bosquecillo, no como plato ──────────────────────
+//
+// Reportado desde iPhone: «una franja de árboles a media distancia se ve como manchas planas,
+// gigantes y aplastadas, y al acercarse cambian de golpe a árboles normales». Medido (scratchpad
+// simdes-pruebas/lod_medir.cjs y masas.cjs, monte en -88.93, 20.86, viewport de iPhone): en una
+// tesela gruesa caben menos árboles y cada uno REPRESENTA a varios (arbolesMuestreo.js,
+// `radioRepresentado`, hasta RADIO_MAX_MASA), así que su copa se infla con el mismo alto: radio/alto
+// mediano 1.1-1.2 (p90 ~2) a z15.5 contra ~0.55 del árbol suelto. El modelo escalado (radio, alto,
+// radio) es entonces un plato; y la foto del impostor, encajada con esa proporción, salía además
+// más chata que la geometría del mismo árbol (alto 0.67×, área 0.71×). Con la cámara inclinada las
+// teselas lejanas son las gruesas: de ahí la FRANJA, y el salto al acercarse (tesela fina, copa
+// propia).
+//
+// La masa se dibuja como lo que representa, un BOSQUECILLO: de lado, el mismo rectángulo con `k`
+// copas de proporción de árbol una junto a otra (cada una de la variante siguiente del atlas y un
+// poco más baja o alta), con el mismo ancho total, así que cubre lo mismo. Desde arriba se mezcla
+// con la foto cenital de la copa entera, como siempre. Mismo costo: 2 triángulos y una lectura.
+// `k` = radio / (ASPECTO_LADO · alto), redondeado, de 1 a MAX_COPAS_MASA. Una masa con k ≥ 2 va
+// siempre en impostor, también de cerca (`esMasa`, arbolesCapa3d.js): así no cambia de forma al
+// cruzar de banda.
+export const ASPECTO_LADO = 0.55;
+export const MAX_COPAS_MASA = 4;
+export const copasDeMasa = (radio, alto) => Math.min(MAX_COPAS_MASA, Math.max(1, Math.floor(radio / (ASPECTO_LADO * Math.max(alto, 0.05)) + 0.5)));
 
 // ── Aplastado bajo la parcela, en la GPU ────────────────────────────────
 //
@@ -337,10 +367,10 @@ float aplastado(vec2 c, float r) {
 // mip (de cerca la foto ya tiene su detalle: nada cambia) y cuesta unas sumas por píxel.
 const LUZ_LEJOS_GLSL = /* glsl */ `
 float mediaDisco(float vl) { return vl >= 0.0 ? 0.212 + 0.455 * vl : 0.212 * (1.0 + vl); }
-vec3 luzLejos(float mip) {
+vec3 luzLejos(float mip, vec2 esfera) {
     float w = smoothstep(0.75, 2.75, mip) * 0.85;
     if (w <= 0.0) return vec3(1.0);
-    vec2 e = vEsfera / max(1.0, length(vEsfera));
+    vec2 e = esfera / max(1.0, length(esfera));
     vec3 v = normalize(vAlOjo);
     vec3 n = normalize(uDerecha * e.x + uArriba * e.y + v * sqrt(max(0.0, 1.0 - dot(e, e))));
     float luz = uLuzAmb + uLuzInt.x * max(dot(n, uLuzDir[0]), 0.0) + uLuzInt.y * max(dot(n, uLuzDir[1]), 0.0);
@@ -360,6 +390,7 @@ uniform float uReloj;
 uniform float uAchatado;
 ${VIDA_GLSL}
 ${APLASTADO_GLSL}
+${DOBLEZ_GLSL}
 attribute float aCelda;   // columna del atlas
 attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
 // Detalle por banda (BAJA_* en arbolesCapa3d.js). 0: completo. 1: medio, una
@@ -387,6 +418,14 @@ varying float vPie;
 varying float vAlto;
 // La sombra de contacto: xy = posición en el disco (−1..1); z = 1 si este vértice es de la sombra.
 varying vec3 vSombra;
+// Bosquecillo (masa, ver copasDeMasa): x = copas (1 = árbol suelto), y = posición en el rectángulo
+// (0..1) a lo ancho, z = a lo alto, w = altura del pie en la foto (0..1).
+varying vec4 vMasa;
+// Celda base de la masa: especie × variantes, variante, y las dos filas de azimut.
+varying vec4 vCeldaMasa;
+uniform float uVariantes;
+const float ASPECTO_LADO = ${ASPECTO_LADO.toFixed(3)};
+const float MAX_COPAS = ${MAX_COPAS_MASA.toFixed(1)};
 const float ANCHO = ${ANCHO_ENCUADRE.toFixed(4)};
 const float BASE = ${BASE_ENCUADRE.toFixed(4)};
 const float TECHO = ${TECHO_ENCUADRE.toFixed(4)};
@@ -394,13 +433,16 @@ const float SEN_E = ${SEN_E.toFixed(6)};
 const float COS_E = ${COS_E.toFixed(6)};
 const float AZIMUTS = ${AZIMUTS.toFixed(1)};
 void main() {
-    float vida = escalaVida();
+    vec3 vida3 = escalaVida3();
+    float vida = vida3.x;
     float ap = aplastado(aCentro.xz, aTam.x);
     // El ancho baja con ap²: dentro de la parcela (ap = 1) desaparece del todo
     // —la vista cenital no deja una mancha de copa en el suelo— y el que el
     // borde solo roza queda achatado pero reconocible.
-    vec3 tam = vec3(aTam.x * vida * (1.0 - ap * ap), aTam.y * vida * uAchatado * (1.0 - ap), aTam.z);
+    vec3 tam = vec3(aTam.x * vida * (1.0 - ap * ap), aTam.y * vida3.y * uAchatado * (1.0 - ap), aTam.z);
     vSombra = vec3(0.0);
+    vMasa = vec4(1.0, 0.0, 0.0, 0.0);
+    vCeldaMasa = vec4(0.0);
     vEsfera = vec2(0.0);
     vAlOjo = vec3(0.0, 1.0, 0.0);
     vPie = 1.0;
@@ -420,8 +462,14 @@ void main() {
         vGiroMezcla = 0.0; vCenital = 1.0; vColor = vec3(1.0);
         return;
     }
-    vec2 q = position.xy + 0.5;
+    // Copas del bosquecillo, con el tamaño QUIETO del dato (no cambia al nacer ni al aplastar).
+    float copas = clamp(floor(aTam.x / (ASPECTO_LADO * max(aTam.y, 0.05)) + 0.5), 1.0, MAX_COPAS);
+    // El octágono corta las esquinas, y en un bosquecillo ahí hay copas: cuadrado completo.
+    vec2 pos = copas > 1.5 ? sign(position.xy) * 0.5 : position.xy;
+    vec2 q = pos + 0.5;
     float ancho = 2.0 * ANCHO * tam.x;
+    // Radio de CADA copa (el ancho total sigue siendo el de la masa).
+    float rCopa = tam.x / copas;
     float col = mod(aCelda, uCeldas.x);
     float fila0 = floor(aCelda / uCeldas.x) * uFilasBloque;
     vUvCen = vec2((col + q.x) / uCeldas.x, (fila0 + AZIMUTS + q.y) / uCeldas.y);
@@ -431,14 +479,14 @@ void main() {
         // todas iguales), medio metro sobre el suelo como la sombra.
         float c = cos(aTam.z);
         float s = sin(aTam.z);
-        vec2 xy = position.xy * ancho;
+        vec2 xy = pos * ancho;
         vec3 pSuelo = aCentro + vec3(c * xy.x - s * xy.y, 0.5, s * xy.x + c * xy.y);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pSuelo, 1.0);
         vUvLat = vUvCen;
         vUvLat2 = vUvCen;
         vGiroMezcla = 0.0;
         vCenital = 1.0;
-        vEsfera = position.xy * 2.0 * ANCHO;
+        vEsfera = pos * 2.0 * ANCHO;
         return;
     }
     vec3 medio = aCentro + vec3(0.0, tam.y * 0.5, 0.0);
@@ -447,19 +495,23 @@ void main() {
     float cenital = smoothstep(0.75, 0.97, normalize(uOjo - medio).y);
     // Lateral: pivote en el pie, la foto va de su base a su techo a lo largo
     // del "arriba" de pantalla (con el alto y el radio de ESTE árbol).
-    float vLat = mix(BASE * COS_E * tam.y - ANCHO * SEN_E * tam.x,
-                     TECHO * COS_E * tam.y + ANCHO * SEN_E * tam.x, q.y);
+    // En un bosquecillo, con el radio de cada copa (su profundidad hacia la cámara).
+    float vLat0 = BASE * COS_E * tam.y - ANCHO * SEN_E * rCopa;
+    float vLat1 = TECHO * COS_E * tam.y + ANCHO * SEN_E * rCopa;
+    float vLat = mix(vLat0, vLat1, q.y);
     // Cenital: la copa vista desde arriba, a la altura de la copa.
-    float vCen = position.y * ancho;
+    float vCen = pos.y * ancho;
     vec3 p = aCentro + vec3(0.0, tam.y * 0.7 * cenital, 0.0)
-        + uDerecha * (position.x * ancho) + uArriba * mix(vLat, vCen, cenital);
+        + uDerecha * (pos.x * ancho) + uArriba * mix(vLat, vCen, cenital);
+    // Inercia de la cámara y viento (mapa/estilo3d.js): la punta se va, el pie no.
+    p.xz += doblez(p.y - aCentro.y, tam.y, fract(dot(aCentro.xz, vec2(0.0731, 0.0419))), 1.0, 1.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     // La copa como ESFERA en pantalla: de lado, centrada a ~0.62 del alto y con radio vertical del
     // radio de copa (más su escorzo); desde arriba, el disco de radio de copa. Lineal en el cuadro,
     // así que el rasterizado la interpola exacta.
-    float rC = max(tam.x, 0.05);
-    vec2 esfLat = vec2(position.x * ancho / rC, (vLat - 0.62 * COS_E * tam.y) / (rC * (COS_E + SEN_E)));
-    vEsfera = mix(esfLat, vec2(position.x, position.y) * 2.0 * ANCHO, cenital);
+    float rC = max(rCopa, 0.05);
+    vec2 esfLat = vec2(pos.x * ancho / rC, (vLat - 0.62 * COS_E * tam.y) / (rC * (COS_E + SEN_E)));
+    vEsfera = mix(esfLat, pos * 2.0 * ANCHO, cenital);
     vAlOjo = normalize(uOjo - medio);
     vPie = q.y;
 
@@ -476,6 +528,13 @@ void main() {
     vUvLat = vec2((col + q.x) / uCeldas.x, (fila0 + k0 + q.y) / uCeldas.y);
     vUvLat2 = vec2((col + q.x) / uCeldas.x, (fila0 + k1 + q.y) / uCeldas.y);
     vCenital = cenital;
+    if (copas > 1.5) {
+        // Bosquecillo: el fragmento arma la celda de cada copa (ver FRAGMENT). Con la foto más
+        // cercana, sin mezclar azimuts (una lectura).
+        float variante = mod(aCelda, uVariantes);
+        vMasa = vec4(copas, q.x, q.y, -vLat0 / max(vLat1 - vLat0, 1e-4));
+        vCeldaMasa = vec4(aCelda - variante, variante, vGiroMezcla > 0.5 ? k1 : k0, 0.0);
+    }
 }`;
 
 // En pantallas TÁCTILES el color va en `mediump` (en iPhone y en las GPU de Android, la mitad de
@@ -498,6 +557,11 @@ varying vec3 vAlOjo;
 varying float vPie;
 varying float vAlto;
 varying vec3 vSombra;
+varying highp vec4 vMasa;
+varying highp vec4 vCeldaMasa;
+uniform highp float uVariantes;
+uniform highp vec2 uCeldas;
+uniform highp float uFilasBloque;
 // highp explícito: en táctil este shader va en mediump y un uniforme compartido con el de vértices
 // tiene que tener la misma precisión en los dos (si no, el programa no enlaza).
 uniform highp vec3 uDerecha;
@@ -507,6 +571,8 @@ uniform vec2 uLuzInt;       // intensidad de la clave y del relleno (las de la e
 uniform float uLuzAmb;      // la del ambiente
 uniform float uSombra;      // opacidad de la sombra (la de los cercanos, con la inclinación)
 uniform vec3 uColorSombra;
+uniform vec4 uRim;
+uniform float uRimDuro;
 ${LUZ_LEJOS_GLSL}
 float nivelMip(vec2 uv) {
     vec2 p = uv * uTexeles;
@@ -528,6 +594,29 @@ void main() {
     // una. Los valores son constantes en cada rectángulo, así que la rama es
     // la misma para todo el cuadro de píxeles (las derivadas siguen bien).
     vec4 t;
+    float mip;
+    vec2 esfera = vEsfera;
+    if (vMasa.x > 1.5 && vCenital < 0.999) {
+        // BOSQUECILLO (ver copasDeMasa): la copa j del rectángulo es la variante j siguiente, un poco
+        // más alta o más baja (escalada desde su pie). El nivel de mip sale de la coordenada
+        // CONTINUA: con la cortada, en la unión de dos copas el cuadro de 2×2 píxeles saltaba de
+        // celda y leía un mip altísimo (una raya).
+        // highp: son coordenadas del atlas (en táctil el resto del fragmento va en mediump).
+        highp float j = floor(vMasa.y * vMasa.x);
+        highp float u = fract(vMasa.y * vMasa.x);
+        highp float celda = vCeldaMasa.x + mod(vCeldaMasa.y + j, uVariantes);
+        highp float col = mod(celda, uCeldas.x);
+        highp float fila = floor(celda / uCeldas.x) * uFilasBloque + vCeldaMasa.z;
+        highp float escala = 1.0 - 0.07 * mod(j + vCeldaMasa.y, 3.0);
+        highp float v = vMasa.w + (vMasa.z - vMasa.w) / escala;
+        highp vec2 continua = vec2(vMasa.y * vMasa.x, vMasa.z) / uCeldas;
+        vec2 dx = dFdx(continua), dy = dFdy(continua);
+        vec4 lat = (v < 0.0 || v > 1.0) ? vec4(0.0)
+            : textureGrad(uAtlas, vec2((col + u) / uCeldas.x, (fila + v) / uCeldas.y), dx, dy);
+        t = vCenital < 0.001 ? lat : mix(lat, texture2D(uAtlas, vUvCen), vCenital);
+        mip = vCenital < 0.5 ? max(0.0, 0.5 * log2(max(dot(dx * uTexeles, dx * uTexeles), dot(dy * uTexeles, dy * uTexeles)))) : nivelMip(vUvCen);
+        esfera.x = mix(u - 0.5, vMasa.y - 0.5, vCenital) * ${(2 * ANCHO_ENCUADRE).toFixed(4)};
+    } else {
     if (vCenital > 0.999) t = texture2D(uAtlas, vUvCen);
     else {
         vec4 lat = vGiroMezcla < 0.001 ? texture2D(uAtlas, vUvLat)
@@ -535,13 +624,19 @@ void main() {
             : mix(texture2D(uAtlas, vUvLat), texture2D(uAtlas, vUvLat2), vGiroMezcla);
         t = vCenital < 0.001 ? lat : mix(lat, texture2D(uAtlas, vUvCen), vCenital);
     }
-    float mip = nivelMip(vCenital < 0.5 ? vUvLat : vUvCen);
+    mip = nivelMip(vCenital < 0.5 ? vUvLat : vUvCen);
+    }
     float alfa = t.a * (1.0 + mip * 0.5);
     if (alfa < 0.5) discard;
-    gl_FragColor = vec4(t.rgb * vColor * luzLejos(mip), 1.0);
+    gl_FragColor = vec4(t.rgb * vColor * luzLejos(mip, esfera), 1.0);
+    // Borde de luz (el de mapa/estilo3d.js) en la orilla de la copa vista como esfera, más arriba que
+    // abajo: despega la copa del suelo también de lejos. La foto del atlas se hornea sin él.
+    float orilla = smoothstep(0.55, 1.0, length(esfera)) * mix(0.55, 1.0, smoothstep(0.2, 0.9, vPie));
+    orilla = mix(orilla, step(0.8, orilla) * 0.8, uRimDuro);
+    gl_FragColor.rgb += mix(uRim.rgb, gl_FragColor.rgb * 1.6, 0.35) * uRim.a * orilla * 0.7;
     #include <colorspace_fragment>
     // Tema industrial: monocromo (ver GLSL_INDUSTRIAL en arbolesCapa3d.js).
-    float l = clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.7, 0.0, 1.0);
+    float l = clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.05, 0.0, 1.0);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uTonoBajo, uTonoAlto, l), uIndustrial);
 }`;
 
@@ -554,6 +649,7 @@ export function materialImpostor(celdas) {
             uTexeles: { value: new THREE.Vector2(ancho, alto) },
             uCeldas: { value: new THREE.Vector2(columnas, bloques * FILAS_ATLAS) },
             uFilasBloque: { value: FILAS_ATLAS },
+            uVariantes: { value: 1 }, // variantes por especie en el atlas: la fija la capa
             uDerecha: { value: new THREE.Vector3(1, 0, 0) },
             uArriba: { value: new THREE.Vector3(0, 0, -1) },
             uOjo: { value: new THREE.Vector3(0, 1e6, 0) },
@@ -568,6 +664,8 @@ export function materialImpostor(celdas) {
             uLuzAmb: { value: 0.3 },
             uSombra: { value: 0 },
             uColorSombra: { value: new THREE.Color(0x1a2413) },
+            // Los compartidos del estilo (resorte, doblez, borde de luz): por referencia.
+            uResorte: U.uResorte, uInercia: U.uInercia, uViento: U.uViento, uRim: U.uRim, uRimDuro: U.uRimDuro,
         },
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,

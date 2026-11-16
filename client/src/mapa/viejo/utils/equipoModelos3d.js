@@ -40,8 +40,8 @@
 // Por debajo de ese mínimo la pieza crece hasta él — de forma continua,
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
+import { vestir } from '../../estilo3d.js';
 import { GAMA } from '../../gama.js';
-import { lienzoDeSprite } from './spritesRiego';
 import { modeloBomba, modeloControlador, modeloEstructura, plantillaAspersor } from './equipoMallas';
 import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
@@ -98,20 +98,6 @@ const ESCALA_MAX = { bomba: 3.5, controlador: 3.5, estructura: 1 };
 
 // ── Texturas, una vez y compartidas ──────────────────────────────────────
 const texturas = new Map();
-function texturaDe(id) {
-    if (texturas.has(id)) return texturas.get(id);
-    const lienzo = lienzoDeSprite(id);
-    if (!lienzo) { texturas.set(id, null); return null; }
-    const t = new THREE.CanvasTexture(lienzo);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.magFilter = THREE.LinearFilter;
-    t.generateMipmaps = true;
-    t.anisotropy = 4;
-    const dato = { textura: t, ancho: lienzo.width, alto: lienzo.height };
-    texturas.set(id, dato);
-    return dato;
-}
 
 /**
  * El modelo de una pieza, a escala y con el origen en el suelo.
@@ -123,7 +109,8 @@ export function modeloDePieza(pieza, tema = 'natural') {
         // Modelos 3D de verdad (utils/equipoMallas.js); los carteles planos
         // de la bomba y el controlador eran lo que más delataba el prototipo.
         case 'estructura':
-            m = modeloEstructura(pieza.dim, pieza.n, pieza.inclinacion, tema, texturaDe('riego-cara-modulos-1')?.textura ?? null);
+            // La cara de los módulos la pinta equipoMallas.js (celdas propias y reflejo en el sombreador).
+            m = modeloEstructura(pieza.dim, pieza.n, pieza.inclinacion, tema);
             break;
         case 'bomba': m = modeloBomba(tema); m.userData.fijo = true; break;
         case 'controlador': m = modeloControlador(tema); m.userData.fijo = true; break;
@@ -150,7 +137,7 @@ export function modeloDePieza(pieza, tema = 'natural') {
 // Todo el movimiento se calcula en el shader con un solo uniforme de tiempo:
 // ni matrices por gota ni subir datos cada cuadro. Mil gotas cuestan lo mismo
 // que una.
-const GOTAS_POR_CHORRO = 30;
+const GOTAS_POR_CHORRO = 36; // con la cola corta, unas más para que el arco se lea entero
 export const VUELO_S = 1.15;            // lo que tarda una gota en caer
 export const GIRO_RAD_S = (Math.PI * 2) / 6;   // una vuelta cada 6 s (exagerado)
 
@@ -199,8 +186,14 @@ export function aspersores(lista, tema = 'natural') {
     // esperar al siguiente cuadro de animación).
     const angulos = lista.map((a) => [Math.PI / 2 - (a.fase ?? 0), 0]);
     let escala = 1;
+    // Aplastar y estirar por aspersor (al aparecer y al tocarlo, ver riegoCapa3d.js): [xz, y].
+    const deformes = lista.map(() => [1, 1]);
+    const indice = new Map(lista.map((a, i) => [a, i]));
 
-    const matrizBase = (a, out) => out.makeTranslation(a.x, a.y, a.z).multiply(T.makeScale(escala, escala, escala));
+    const matrizBase = (a, out) => {
+        const [dxz, dy] = deformes[indice.get(a)];
+        return out.makeTranslation(a.x, a.y, a.z).multiply(T.makeScale(escala * dxz, escala * dy, escala * dxz));
+    };
     const giro = new THREE.Matrix4();
     // Sin objetos nuevos: corre en cada cuadro con el agua latiendo.
     const colocarCabezas = () => {
@@ -218,10 +211,11 @@ export function aspersores(lista, tema = 'natural') {
             // Con trípode (tema industrial) todo arranca del SUELO: el trípode se apoya en él y el
             // elevador sube entre el cultivo (que lo tapa con la profundidad).
             const y0 = pies.length ? 0 : a.yDosel ?? Math.max(0, a.y - 0.5);
-            const alto = Math.max(0.05, a.y + P.elevador.topeM * escala - y0);
-            const r = P.elevador.radio * escala;
+            const [dxz, dy] = deformes[i];
+            const alto = Math.max(0.001, (a.y + P.elevador.topeM * escala - y0) * dy);
+            const r = P.elevador.radio * escala * dxz;
             elevador.setMatrixAt(i, T.makeTranslation(a.x, y0, a.z).multiply(R.makeScale(r, alto, r)));
-            if (pies.length) poner(pies, i, T.makeTranslation(a.x, y0, a.z).multiply(R.makeScale(escala, escala, escala)));
+            if (pies.length) poner(pies, i, T.makeTranslation(a.x, y0, a.z).multiply(R.makeScale(escala * dxz, escala * dy, escala * dxz)));
         });
         marcar(fijas); marcar(pies);
         elevador.instanceMatrix.needsUpdate = true;
@@ -243,6 +237,9 @@ export function aspersores(lista, tema = 'natural') {
     // su MARCA (`marcasAspersor`).
     g.userData.escalaMax = Math.min(10, Math.max(1, radioTipico / P.anchoM));
     g.userData.escala = () => escala;
+    // Deformar el aspersor `i` ([xz, y], 1 = su forma) y volver a colocar todo una vez por cuadro.
+    g.userData.deformar = (i, dxz, dy) => { deformes[i][0] = Math.max(1e-3, dxz); deformes[i][1] = Math.max(1e-3, dy); };
+    g.userData.recolocar = () => colocarTodo();
     g.userData.escalar = (s) => {
         if (s === escala) return;
         escala = s;
@@ -320,7 +317,9 @@ void main() {
     float ang = salida * ${GIRO_RAD_S.toFixed(5)} + aDatos.z + aGota.x * 3.14159265;
     float abre = (fract(azar * 7.31) - 0.5) * 0.16;
     vec4 cc = projectionMatrix * modelViewMatrix * vec4(enVuelo(s, ang, R, abre), 1.0);
-    vec4 ct = projectionMatrix * modelViewMatrix * vec4(enVuelo(max(0.0, s - 0.1 - 0.05 * azar), ang, R, abre), 1.0);
+    // Cola CORTA (era 0.1 a 0.15 del vuelo y las colas se fundían en un hilo): cada gota se lee como
+    // gota, en fila a lo largo del arco.
+    vec4 ct = projectionMatrix * modelViewMatrix * vec4(enVuelo(max(0.0, s - 0.065 - 0.03 * azar), ang, R, abre), 1.0);
     if (cc.w <= 0.0 || ct.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vec2 d = cc.xy / cc.w * uViewport - ct.xy / ct.w * uViewport;
     float L = length(d);
@@ -341,11 +340,13 @@ varying vec2 vUv;
 varying float vAlfa;
 varying float vRocio;
 void main() {
-    float lado = 1.0 - vUv.y * vUv.y;              // 0 en las orillas del trazo
-    float a = vAlfa * lado * sqrt(lado) * mix(0.06, 1.0, vUv.x * vUv.x) * mix(0.85, 0.3, vRocio);
+    // Una LÁGRIMA: la cabeza (vUv.x = 1) llena y redonda, la cola se afina y se apaga.
+    float ancho = mix(0.3, 1.0, smoothstep(0.0, 0.8, vUv.x));
+    float lado = 1.0 - smoothstep(ancho * 0.45, ancho, abs(vUv.y));
+    float a = vAlfa * lado * mix(0.12, 1.0, vUv.x * vUv.x) * mix(0.95, 0.35, vRocio);
     if (a < 0.008) discard;
-    // Núcleo claro hacia la punta: brilla como agua al sol, sin volverse una bola.
-    vec3 c = mix(uColor, vec3(1.0), 0.25 + 0.6 * lado * vUv.x * (1.0 - vRocio));
+    // El cuerpo en azul vivo y un brillo blanco en la cabeza: agua al sol, limpia.
+    vec3 c = mix(uColor, vec3(1.0), 0.1 + 0.75 * (1.0 - abs(vUv.y)) * smoothstep(0.55, 1.0, vUv.x) * (1.0 - vRocio));
     gl_FragColor = vec4(c, a);
 }`;
 
@@ -353,7 +354,7 @@ void main() {
  * Los chorros de todos los aspersores en UNA malla de trazos.
  * @param {Array<{x:number, z:number, yCabeza:number, ySuelo:number, radio:number}>} lista
  */
-export function chorros(lista) {
+export function chorros(lista, tema = 'natural') {
     const validos = lista.filter((a) => a.radio > 0);
     if (!validos.length) return null;
     const n = validos.length * 2 * GOTAS_POR_CHORRO;
@@ -398,7 +399,7 @@ export function chorros(lista) {
             uViewport: { value: new THREE.Vector2(1, 1) },
             uAlza: { value: 0 },
             uCaudal: { value: 1 },
-            uColor: { value: new THREE.Color(AGUA_CHORRO) },
+            uColor: { value: new THREE.Color(tema === 'endfield' ? AGUA_CHORRO_IND : AGUA_CHORRO) },
         },
         transparent: true,
         depthWrite: false,
@@ -409,8 +410,11 @@ export function chorros(lista) {
     malla.userData.tipo = 'chorro';
     return malla;
 }
-// Agua clara, apenas azulada: el celeste saturado de antes era lo que la hacía leer como disparo.
-const AGUA_CHORRO = '#CBEFFA';
+// SIMDES (client): azul vivo con brillo blanco en la cabeza de cada gota (pedido: «agua con un azul
+// vivo y transparencia limpia»). Lo que la hacía leer como disparo era el trazo largo y parejo, no el
+// color: ahora cada gota es una lágrima corta. Industrial: el cian de su tubería.
+const AGUA_CHORRO = '#8ED4FF';
+const AGUA_CHORRO_IND = '#5CC8FF';
 
 // ── La marca del aspersor, de lejos ──────────────────────────────────────
 //
@@ -645,7 +649,6 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
     const geoMancha = new THREE.CircleGeometry(1, 14);
     geoMancha.rotateX(-Math.PI / 2);
     geoMancha.setAttribute('aFase', new THREE.InstancedBufferAttribute(fases, 1));
-    const color = new THREE.Color(RIEGO_MOJADO);
     const matMancha = new THREE.ShaderMaterial({
         vertexShader: VERT_MANCHA, fragmentShader: FRAG_MANCHA,
         uniforms: { uTiempo: { value: 0 }, uCaudal: { value: 1 }, uR: { value: 0.15 }, uColor: { value: new THREE.Color('#3F6F86') } },
@@ -660,7 +663,8 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
     // Industrial: amarillo, como los acentos del tema. Un solo material: una llamada de dibujo.
     // Su tamaño y su altura (el eje de la cinta, que engorda con su mínimo en px) van en uniformes.
     const geoBoton = new THREE.SphereGeometry(1, 6, 3); // de pocos px: 6 lados bastan
-    const matBoton = new THREE.MeshLambertMaterial({ color: tema === 'endfield' ? '#E8D52A' : '#A9D3E6' });
+    // Natural: aguamarina clara sobre la cinta azul profundo (se lee el ritmo de gotas de cerca).
+    const matBoton = new THREE.MeshLambertMaterial({ color: tema === 'endfield' ? '#E8D52A' : '#3FC6F5', emissive: tema === 'endfield' ? '#000000' : '#0B4F72' });
     const uBoton = { value: new THREE.Vector4(0.02, 0.05, 0, 0) }; // radio, altura del eje
     matBoton.onBeforeCompile = (sh) => {
         sh.uniforms.uBoton = uBoton;
@@ -668,6 +672,7 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
             '#include <begin_vertex>\n\ttransformed = transformed * vec3(1.9, 1.0, 1.0) * uBoton.x + vec3(0.0, uBoton.y, 0.0);');
     };
     matBoton.customProgramCacheKey = () => 'gotero-boton';
+    vestir(matBoton, { clave: 'gotero' }); // el borde de luz común (mapa/estilo3d.js)
     const botones = new THREE.InstancedMesh(geoBoton, matBoton, n);
     const m = new THREE.Matrix4();
     for (let i = 0; i < n; i++) {
@@ -686,7 +691,7 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
         vertexShader: VERT_GOTA, fragmentShader: FRAG_GOTA,
         uniforms: {
             uTiempo: { value: 0 }, uCaudal: { value: 1 }, uPx: { value: 4 },
-            uCaida: { value: 0.05 }, uColor: { value: color },
+            uCaida: { value: 0.05 }, uColor: { value: new THREE.Color(tema === 'endfield' ? '#5CC8FF' : '#2FA8F0') },
         },
         transparent: true, depthWrite: false,
     });
@@ -832,18 +837,19 @@ function ajustarGoteros(p, mPorPx, m, razon = 1) {
     // eje y un 70 % más grueso que ella, así se lee como parte de la cinta a cualquier zoom.
     const cinta = p.userData.cinta;
     const rCinta = Math.max(cinta.radio, (cinta.minPx * mPorPx) / 2);
-    const rBoton = Math.min(sepVista * 0.3, Math.max(0.012, rCinta * 1.7, (MIN_PX.gotero * mPorPx) / 2));
+    // Más gordito que antes (×2.2 la cinta, 1.7 cm de radio): de cerca se lee la cuenta azul de cada gotero.
+    const rBoton = Math.min(sepVista * 0.3, Math.max(0.017, rCinta * 2.2, (MIN_PX.gotero * mPorPx) / 2));
     // La mancha húmeda con su tope de la separación REAL (no la diezmada): con la diezmada crecía con
     // la distancia y de lejos las manchas se fundían en una losa azul (reportado).
     const rMancha = Math.min(sep * 0.55, Math.max(0.15, (MIN_PX.mancha * mPorPx) / 2));
     const { manchas, botones, gotas, uBoton } = p.userData.partes;
     uBoton.value.set(rBoton, cinta.altura + rCinta, 0, 0);
     manchas.material.uniforms.uR.value = rMancha;
-    // La gota, de 5 px CSS (en el lienzo, por la razón del MAPA, que no es la de la pantalla: con
+    // La gota, de 7 px CSS (en el lienzo, por la razón del MAPA, que no es la de la pantalla: con
     // `devicePixelRatio` salía del doble) y cayendo desde un poco sobre el botón; de lejos no se
     // distingue y no se pinta.
-    gotas.material.uniforms.uPx.value = 5 * razon;
-    gotas.material.uniforms.uCaida.value = rBoton * 2.5 + rCinta;
+    gotas.material.uniforms.uPx.value = 7 * razon; // 7 px: la gota azul se reconoce de cerca
+    gotas.material.uniforms.uCaida.value = rBoton * 3 + rCinta + 0.02;
     gotas.visible = mPorPx < 0.12;
     // Solo los de este nivel (están al principio): nada se reescribe ni se sube.
     const n = cuantos[L];

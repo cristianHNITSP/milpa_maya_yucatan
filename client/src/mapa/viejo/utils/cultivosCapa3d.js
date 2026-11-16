@@ -32,6 +32,18 @@ import { modelosDePlanta, modelosSimplesDePlanta } from './cultivosModelos';
 import { PLANTAS_CERCA, PLANTAS_MEDIA } from './capacidadDispositivo';
 import { cultivoPorId, cultivoPorNombre, SIN_USAR } from './cultivos';
 import { perfEvento } from './perfLog';
+import { lucesDeEscena, vestir, ojoDe, DURACION_RESORTE_S } from '../../estilo3d.js';
+import { ambienteDelCuadro, pedirLatido, hayViento, VIENTO_CPS } from '../../latidoAmbiente.js';
+
+// El lenguaje común (mapa/estilo3d.js) en las matas: degradado de la base a la punta, borde de luz,
+// inercia y viento (más flexibles que un árbol) y, al aparecer la siembra, el resorte, cada mata un
+// poco después que la anterior (por su semilla) como una ola.
+const RETRASO_OLA_S = 0.18;
+const vestirMata = (material, clave) => vestir(material, {
+    altura: 'position.y', clave,
+    doblar: { h: 'mvPosition.y', alto: 'length(instanceMatrix[1].xyz)', fase: 'fract(dot(instanceMatrix[3].xz, vec2(0.37, 0.53)))', flex: '1.6' },
+    nacer: `uEdadCultivo - aSemilla * ${RETRASO_OLA_S.toFixed(2)}`, decl: 'uniform float uEdadCultivo;',
+});
 
 // Por debajo de este zoom un surco de 0.8 m no llega a un píxel: no se dibuja.
 export const ZOOM_MIN_CULTIVOS = 16.5;
@@ -249,7 +261,8 @@ void main() {
         float c = smoothstep(-0.6, 0.95, cresta);
         // La cara del camellón que mira al sol, un poco más clara.
         float ladera = 0.08 * sin(fract(vFila) * 6.2831853);
-        color = mix(vec3(0.33, 0.23, 0.15), vec3(0.55, 0.41, 0.27), c) * (1.0 + ladera);
+        // Tierra con vida (mapa/estilo3d.js): el surco más profundo y fresco, el camellón cálido.
+        color = mix(vec3(0.29, 0.2, 0.14), vec3(0.6, 0.44, 0.27), c) * (1.0 + ladera);
         // Grano de tierra: terrones de ~12 cm.
         color *= 0.9 + 0.2 * h(floor(vXZ * 8.0));
         color = mix(color, vTinte, 0.14);
@@ -307,12 +320,8 @@ export class CapaCultivos3D {
         // Misma luz que los árboles: clave desde el NO (como el sombreado del
         // relieve) y un relleno frío opuesto. Ejes locales: X este, Y arriba,
         // Z sur.
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.42));
-        const clave = new THREE.DirectionalLight(0xfff6e0, 1.45);
-        clave.position.set(-0.55, 0.63, -0.55).normalize();
-        const relleno = new THREE.DirectionalLight(0xcfe0ff, 0.35);
-        relleno.position.set(0.5, 0.35, 0.6).normalize();
-        this.scene.add(clave, relleno);
+        // La luz única de todo lo 3D (mapa/estilo3d.js).
+        for (const luz of lucesDeEscena()) this.scene.add(luz);
 
         this._geo = geometriaMata();
         this._atlas?.dispose();
@@ -352,11 +361,13 @@ varying vec3 vPunta;`)
 diffuseColor.rgb = mix(vHoja * (0.45 + 0.75 * atlas.r), vPunta, atlas.g);
 diffuseColor.a = atlas.a;`);
         };
-        this._uniformesLod = { uFoco: { value: new THREE.Vector2() }, uRadioLod: { value: 0 }, uTramos: { value: 1 } };
+        // uEdadCultivo: segundos desde que apareció la siembra (grande = ya crecida). Ver `render`.
+        this._uniformesLod = { uFoco: { value: new THREE.Vector2() }, uRadioLod: { value: 0 }, uTramos: { value: 1 }, uEdadCultivo: { value: 99 } };
         this._material.onBeforeCompile = ((previo) => (shader) => {
             Object.assign(shader.uniforms, this._uniformesLod);
             previo(shader);
         })(this._material.onBeforeCompile);
+        vestirMata(this._material, 'tramo');
 
         // Plantas con modelo: sin textura, color por instancia con la luz y la
         // máscara de punta de cada vértice (`aCanal`). Dos materiales que solo
@@ -389,7 +400,7 @@ varying vec3 vColorPlanta;`)
                     .replace('#include <map_fragment>', 'diffuseColor.rgb = vColorPlanta;');
             };
             mat.customProgramCacheKey = () => `planta-cultivo-${lejos}`;
-            return mat;
+            return vestirMata(mat, `planta-${lejos}`);
         };
         this._materialPlanta?.dispose();
         this._materialMedia?.dispose();
@@ -578,6 +589,8 @@ varying vec3 vColorPlanta;`)
         clearTimeout(this._espera);
         this._firma = firma;
         const t0 = performance.now();
+        // La siembra APARECE (no había nada): crece con el resorte. Repintar mecates no la rebota.
+        if (!this._malla) this._tNacio = t0;
         this._soltarMalla();
         const tramos = tramosDeSurcos(celdas, perfilDe);
         if (!tramos.length) { this.map?.triggerRepaint(); return; }
@@ -722,6 +735,13 @@ varying vec3 vColorPlanta;`)
         }
         for (const m of this._plantas) if (m) m.visible = conPlantas;
         proyectarCamara(this.camera, options.defaultProjectionData.mainMatrix, this._origen, esc);
+        // El estilo común: ojo (borde de luz), inercia y viento del cuadro; el resorte de la entrada.
+        ojoDe(this.camera);
+        ambienteDelCuadro(this.map);
+        const edad = (performance.now() - (this._tNacio ?? -1e9)) / 1000;
+        this._uniformesLod.uEdadCultivo.value = Math.min(99, edad);
+        if (edad < DURACION_RESORTE_S + RETRASO_OLA_S) this.map.triggerRepaint();
+        if (hayViento(this.map) && this.map.getBounds().contains(this._origen.toLngLat())) pedirLatido(this.map, 'viento-cultivos', VIENTO_CPS);
         // SIMDES (client): al MOVER la cámara se pinta pixelado a baja resolución, como los árboles
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).
         const v = this.map?.__velocidadPx ?? 0;

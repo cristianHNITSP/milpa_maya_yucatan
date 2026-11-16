@@ -18,6 +18,7 @@ import { MercatorCoordinate } from 'maplibre-gl';
 const PITCH_SIN_VOLUMEN = 10;
 const PITCH_VOLUMEN_PLENO = 30;
 import { construirPuente } from './puentesGeometria';
+import { SOL, vestir, ojoDe } from './estilo3d.js';
 // Sin estilo (contexto WebGL perdido) el mapa no se puede tocar.
 const mapaVivo = (map) => Boolean(map && map.style);
 
@@ -108,9 +109,12 @@ export class CapaPuentes3D {
         // reportado con captura). Estas suman ≈ π en la cara de arriba
         // (1.35 + 2.4·0.63 + 0.55·0.6): el tablero queda del color de la calle
         // y los costados en sombra. Aquí Y es arriba y Z el sur.
+        // SIMDES (client): el MISMO sol que todo lo 3D (mapa/estilo3d.js, más alto que el de antes),
+        // con su fuerza ajustada para que la suma en la cara de arriba siga ≈ π (1.35 + 1.85·0.8 +
+        // 0.55·0.6): el tablero sigue del color de la calle. Por eso aquí no va la luz común completa.
         this.scene.add(new THREE.AmbientLight(0xffffff, 1.35));
-        const sol = new THREE.DirectionalLight(0xfff6e0, 2.4);
-        sol.position.set(-0.55, 0.63, -0.55).normalize();
+        const sol = new THREE.DirectionalLight(0xfff6e0, 1.85);
+        sol.position.copy(SOL);
         const relleno = new THREE.DirectionalLight(0xcfe0ff, 0.55);
         relleno.position.set(0.5, 0.6, 0.35).normalize();
         this.scene.add(sol, relleno);
@@ -127,6 +131,9 @@ export class CapaPuentes3D {
         // es de decímetros y -2 no bastaba (seguía moteado en el arnés).
         this._materialTablero.polygonOffsetFactor = -4;
         this._materialTablero.polygonOffsetUnits = -24;
+        // El borde de luz común (sin degradado: el tablero debe seguir del color de la calle).
+        vestir(this._material, { clave: 'puente' });
+        vestir(this._materialTablero, { clave: 'puente-tablero' });
         this.renderer = rendererDe(this.map, gl, this); // uno por mapa, compartido (mapa/rendererCompartido.js)
     }
 
@@ -312,6 +319,7 @@ export class CapaPuentes3D {
             .multiply(new THREE.Matrix4().makeTranslation(this._origen.x, this._origen.y, this._origen.z))
             .multiply(new THREE.Matrix4().makeScale(esc, -esc, esc))
             .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+        ojoDe(this.camera); // para el borde de luz
         this.renderer.resetState();
         this.renderer.render(this.scene, this.camera);
     }

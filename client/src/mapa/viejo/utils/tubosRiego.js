@@ -19,23 +19,30 @@
 //     de la capa; con lluvia (`uCaudal` = 0) se detienen.
 import * as THREE from 'three';
 import { GAMA } from '../../gama.js';
+import { U, SOL } from '../../estilo3d.js';
 
 // radio y minPx (de DIÁMETRO, px CSS) por tipo; `flujo` = fuerza del pulso (0 = sin agua); `filo` =
 // el canto oscuro que recorta el tubo contra el suelo (el «filo» de la capa plana de la app anterior).
 // La tubería y la manguera, más gruesas que antes (3.6 y 2.6 px): «se notan muy poco» (reportado); la
 // capa plana anterior las dibujaba a 7.5 y 4.2 px con su filo. La cinta sigue fina: son cientos.
+//
+// SIMDES (client), rediseño «de juguete» (devl.dev): la tubería más gruesa (6 cm, 7.5 px) y con sus
+// UNIONES a la vista (`nudo`: el codo de cada vértice engorda ×`gordo` y se pinta del color de la
+// unión, y un cople cada `cople` metros a lo largo del tubo, solo de cerca); la manguera en otro tono
+// (verde azulado) para que no se confunda con la cinta, y la cinta en un azul más profundo.
 export const TUBOS = {
-    cinta: { radio: 0.008, minPx: 1.3, color: '#2E6E9C', brillo: '#CFF3FF', filo: '#2E6E9C', flujo: 0.35, paso: 1.1, vel: 0.9, altura: 0.02 },
-    manguera: { radio: 0.016, minPx: 3.8, color: '#4F9FD6', brillo: '#E8FBFF', filo: '#1D4F75', flujo: 0.75, paso: 1.6, vel: 1.5, altura: 0.03 },
-    tuberia: { radio: 0.05, minPx: 6.5, color: '#E2E4DE', brillo: '#7FD3F5', filo: '#4E534D', flujo: 0.6, paso: 2.4, vel: 2.0, altura: 0.04 },
-    tuberiaSupuesta: { radio: 0.05, minPx: 6, color: '#E2E4DE', brillo: '#7FD3F5', filo: '#4E534D', flujo: 0.6, paso: 2.4, vel: 2.0, altura: 0.04, guion: [2, 4] },
-    cable: { radio: 0.007, minPx: 1.8, color: '#3B3D3A', brillo: '#3B3D3A', filo: '#3B3D3A', flujo: 0, paso: 1, vel: 0, altura: 0.06 },
+    cinta: { radio: 0.008, minPx: 1.3, color: '#1F6FB2', brillo: '#CFF3FF', filo: '#174E80', flujo: 0.35, paso: 1.1, vel: 0.9, altura: 0.02 },
+    manguera: { radio: 0.018, minPx: 4.2, color: '#22A391', brillo: '#DBFFF7', filo: '#125E55', flujo: 0.75, paso: 1.6, vel: 1.5, altura: 0.03, nudo: '#157A6D', gordo: 1.35 },
+    tuberia: { radio: 0.06, minPx: 7.5, color: '#F2F3EE', brillo: '#7FD3F5', filo: '#5E6A72', flujo: 0.6, paso: 2.4, vel: 2.0, altura: 0.04, nudo: '#2F86D6', gordo: 1.4, cople: 6 },
+    tuberiaSupuesta: { radio: 0.06, minPx: 7, color: '#F2F3EE', brillo: '#7FD3F5', filo: '#5E6A72', flujo: 0.6, paso: 2.4, vel: 2.0, altura: 0.04, guion: [2, 4], nudo: '#2F86D6', gordo: 1.4 },
+    cable: { radio: 0.007, minPx: 1.8, color: '#3A4450', brillo: '#3A4450', filo: '#3A4450', flujo: 0, paso: 1, vel: 0, altura: 0.06 },
 };
 // Tema industrial: tubería de acero gris con el agua cian (la paleta de la rama feature/tuberias-3d).
+// Uniones en grafito, como bridas de máquina (acabado mecánico).
 const TUBOS_INDUSTRIAL = {
-    manguera: { color: '#727A84', brillo: '#8FE3FF', filo: '#1B1C1F' },
-    tuberia: { color: '#9AA2AC', brillo: '#5CC8FF', filo: '#1B1C1F' },
-    tuberiaSupuesta: { color: '#9AA2AC', brillo: '#5CC8FF', filo: '#1B1C1F' },
+    manguera: { color: '#727A84', brillo: '#8FE3FF', filo: '#1B1C1F', nudo: '#2B2D31' },
+    tuberia: { color: '#9AA2AC', brillo: '#5CC8FF', filo: '#1B1C1F', nudo: '#2B2D31' },
+    tuberiaSupuesta: { color: '#9AA2AC', brillo: '#5CC8FF', filo: '#1B1C1F', nudo: '#2B2D31' },
 };
 
 const VERT = /* glsl */ `
@@ -46,6 +53,7 @@ uniform float uMinM;       // radio mínimo en el centro de la vista (m)
 uniform float uWc;         // w de recorte del centro de la vista
 uniform float uAltura;     // aire bajo el tubo (m)
 uniform float uVer;        // 1 = entero; hacia 0 adelgaza hasta desaparecer (entrada por zoom)
+uniform float uGordo;      // el codo (esfera) engorda: la unión se ve; 1 en los tramos
 varying float vDist;
 varying vec3 vN;
 varying vec3 vP;
@@ -54,9 +62,9 @@ void main() {
     vec3 eje = (instanceMatrix * vec4(0.0, position.y * (1.0 - uForma.y), 0.0, 1.0)).xyz;
     float w = (projectionMatrix * modelViewMatrix * vec4(eje, 1.0)).w;
     float r = max(uRadio, uMinM * max(w, 0.0) / uWc) * uVer;
-    vec3 q = position * mix(vec3(1.0), vec3(r), uForma);
+    vec3 q = position * mix(vec3(1.0), vec3(r * uGordo), uForma);
     vec3 p = (instanceMatrix * vec4(q, 1.0)).xyz;
-    p.y += uAltura + r; // apoyado en el suelo, crezca lo que crezca
+    p.y += uAltura + r; // apoyado en el suelo, crezca lo que crezca (la unión, centrada en el eje)
     vN = normalize(mat3(instanceMatrix) * normal);
     vDist = aTramo.x + position.y * aTramo.y;
     vP = p;
@@ -74,6 +82,13 @@ uniform float uCaudal;
 uniform vec2 uGuion;       // (largo, periodo) en metros; periodo 0 = continuo
 uniform vec3 uFilo;
 uniform vec3 uOjo;         // la cámara, en las coordenadas de la escena
+uniform vec3 uNudo;        // color de las uniones
+uniform float uEsNudo;     // 1 en los codos
+uniform vec2 uCople;       // (periodo en m, 0..1 de cerca): un cople a lo largo del tubo
+// El lenguaje común (mapa/estilo3d.js): el mismo sol y el mismo borde de luz que todo lo 3D.
+uniform vec4 uRim;
+uniform float uRimExp;
+uniform float uRimDuro;
 varying float vDist;
 varying vec3 vN;
 varying vec3 vP;
@@ -83,16 +98,24 @@ void main() {
     // Lo que el tubo muestra de canto, hacia el filo: así se recorta contra el suelo claro y contra
     // el cultivo oscuro (antes, PVC claro sobre tierra clara «se notaba muy poco»).
     float canto = 1.0 - abs(dot(n, normalize(uOjo - vP)));
+    // La unión: el codo entero, o un anillo de 18 cm cada uCople.x metros (solo de cerca; de lejos
+    // mediría menos de un píxel y parpadearía). Sin seno: fract de la distancia.
+    float dCople = abs(fract(vDist / max(uCople.x, 0.01) + 0.5) - 0.5) * uCople.x;
+    float union_ = max(uEsNudo, uCople.y * step(0.01, uCople.x) * (1.0 - smoothstep(0.08, 0.1, dCople)));
+    vec3 base = mix(uColor, uNudo, union_);
     // Cielo arriba, rebote cálido abajo y el sol de la escena (misma receta que el equipo).
-    float dif = max(dot(n, normalize(vec3(-0.4, 0.8, 0.45))), 0.0);
-    vec3 c = uColor * (0.5 + 0.22 * (n.y * 0.5 + 0.5) + 0.42 * dif);
+    float dif = max(dot(n, vec3(${SOL.x.toFixed(4)}, ${SOL.y.toFixed(4)}, ${SOL.z.toFixed(4)})), 0.0);
+    vec3 c = base * (0.5 + 0.22 * (n.y * 0.5 + 0.5) + 0.42 * dif);
     // Un filo de luz a lo largo del lomo: es lo que hace leer «tubo» y no «barra».
     c += vec3(0.16) * pow(max(n.y, 0.0), 10.0);
     // El agua corriendo: un pulso por periodo, con la cola larga hacia atrás.
     float f = fract((vDist - uTiempo * uVel) / uPaso);
     float pulso = smoothstep(0.0, 0.18, f) * (1.0 - smoothstep(0.18, 0.75, f));
     c = mix(c, uBrillo, pulso * uFlujo * uCaudal * (0.55 + 0.45 * max(n.y, 0.0)));
-    c = mix(c, uFilo, smoothstep(0.62, 0.95, canto));
+    // Natural: borde de luz suave (el tubo se lee redondo y se despega del suelo) y el filo oscuro
+    // apenas; Industrial: el filo nítido de siempre.
+    c += mix(uRim.rgb, c * 1.6, 0.35) * uRim.a * pow(canto, uRimExp) * (1.0 - uRimDuro) * (0.6 + 0.4 * max(n.y, 0.0));
+    c = mix(c, uFilo, smoothstep(0.62, 0.95, canto) * mix(0.45, 1.0, uRimDuro));
     gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -119,10 +142,12 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
     // Geometría propia (unos KB): compartida, soltar una malla borraba los búferes de las demás.
     // Tubos de pocos píxeles: 6 a 8 lados bastan. El codo es media esfera de pocas caras (cientos de
     // cintas tienen dos puntas cada una: la esfera fina eran la mayoría de los triángulos).
-    const lados = GAMA.tactil ? 6 : 8;
+    // La tubería y la manguera, más redondas (se ven de cerca y son pocos tramos); cinta y cable igual.
+    const lados = (GAMA.tactil ? 6 : 8) + (T.nudo ? 2 : 0);
     const geoCilindro = new THREE.CylinderGeometry(1, 1, 1, lados, 1, true).translate(0, 0.5, 0);
     const geoEsfera = new THREE.SphereGeometry(1, lados, 4);
     const ojo = { value: new THREE.Vector3(0, 1e4, 0) }; // compartido por tubos y codos
+    const conNudo = Boolean(T.nudo);
     const material = (forma) => new THREE.ShaderMaterial({
         vertexShader: VERT,
         fragmentShader: FRAG,
@@ -143,6 +168,11 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
             uGuion: { value: new THREE.Vector2(...(T.guion ?? [0, 0])) },
             uFilo: { value: new THREE.Color(T.filo) },
             uOjo: ojo,
+            uRim: U.uRim, uRimExp: U.uRimExp, uRimDuro: U.uRimDuro,
+            uGordo: { value: conNudo && forma[1] ? T.gordo : 1 },
+            uNudo: { value: new THREE.Color(T.nudo ?? T.color) },
+            uEsNudo: { value: conNudo && forma[1] ? 1 : 0 },
+            uCople: { value: new THREE.Vector2(forma[1] ? 0 : T.cople ?? 0, 0) },
         },
     });
     const tubos = new THREE.InstancedMesh(geoCilindro, material([1, 0, 1]), tramos);
@@ -187,7 +217,10 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
     g.userData.conFlujo = T.flujo > 0;
     /** Metros por píxel CSS y `w` de recorte en el centro de la vista; `ver` 0..1 (entrada). */
     g.userData.ajustar = (mPorPx, wc, ver = 1, ojoCamara = null) => {
-        for (const m of mats) { m.uniforms.uMinM.value = (T.minPx * mPorPx) / 2; m.uniforms.uWc.value = wc; m.uniforms.uVer.value = ver; }
+        const minM = (T.minPx * mPorPx) / 2;
+        // Los coples solo cuando el tubo ya va a su grosor real (de cerca).
+        const cerca = Math.min(1, Math.max(0, (T.radio * 1.6 - minM) / (T.radio * 0.6)));
+        for (const m of mats) { m.uniforms.uMinM.value = minM; m.uniforms.uWc.value = wc; m.uniforms.uVer.value = ver; m.uniforms.uCople.value.y = cerca; }
         if (ojoCamara) ojo.value.copy(ojoCamara);
     };
     g.userData.animar = (tiempo, caudal = 1) => {

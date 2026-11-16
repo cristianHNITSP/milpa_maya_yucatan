@@ -25,6 +25,8 @@ import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modeloDePieza, discosMojados, goteros, chorros, marcasAspersor, barridosMojados, girarBarridos, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
 import { perfilDeCultivo } from './cultivosSurcos';
+import { lucesDeEscena, ojoDe, resorte, estirar, aplaston, DURACION_RESORTE_S } from '../../estilo3d.js';
+import { pedirLatido, ambienteDelCuadro } from '../../latidoAmbiente.js';
 
 // Lo transparente que no escribe profundidad (agua, discos mojados, manchas, marcas) va en la capa 1
 // de three: al moverse NO entra al búfer a baja resolución (mapa/dibujoABaja.js lo pegaría con
@@ -32,7 +34,6 @@ import { perfilDeCultivo } from './cultivosSurcos';
 // pinta después, a resolución completa y contra la profundidad ya escrita.
 const CAPA_TRANSPARENTE = 1;
 const _centro = new THREE.Vector3();
-const _inv = new THREE.Matrix4();
 const MOV_REDUCIDO = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
 
 // El agua SIEMPRE corre mientras haya aspersores en pantalla y de cerca (pedido: «que siempre esté
@@ -148,13 +149,13 @@ export class CapaRiego3D {
         for (const obj of this._piezas3d) {
             if (!obj.visible) continue;
             if (obj.userData?.lote) {
-                obj.userData.lote.forEach((a, i) => candidatos.push({ props: a.props, lngLat: a.lngLat, caja: (c) => obj.userData.cajaDe(i, c) }));
+                obj.userData.lote.forEach((a, i) => candidatos.push({ obj, i, props: a.props, lngLat: a.lngLat, caja: (c) => obj.userData.cajaDe(i, c) }));
                 continue;
             }
             if (!obj.userData?.props) continue;
-            candidatos.push({ props: obj.userData.props, lngLat: obj.userData.lngLat, caja: (c) => { obj.updateMatrixWorld(true); return c.setFromObject(obj); } });
+            candidatos.push({ obj, i: -1, props: obj.userData.props, lngLat: obj.userData.lngLat, caja: (c) => { obj.updateMatrixWorld(true); return c.setFromObject(obj); } });
         }
-        for (const { props, lngLat, caja: cajaDe } of candidatos) {
+        for (const { obj, i: indice, props, lngLat, caja: cajaDe } of candidatos) {
             cajaDe(caja);
             if (caja.isEmpty()) continue;
             let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity; let wMin = Infinity;
@@ -182,10 +183,42 @@ export class CapaRiego3D {
             const medio = Math.max(8, Math.hypot(x1 - x0, y1 - y0) / 2);
             const d = Math.hypot(punto.x - cx, punto.y - cy) / medio;
             if (!mejor || d < mejor.d - 0.05 || (Math.abs(d - mejor.d) <= 0.05 && wMin < mejor.w)) {
-                mejor = { d, w: wMin, props, lngLat };
+                mejor = { d, w: wMin, props, lngLat, obj, i: indice };
             }
         }
-        return mejor ? { props: mejor.props, lngLat: mejor.lngLat } : null;
+        return mejor ? { props: mejor.props, lngLat: mejor.lngLat, obj: mejor.obj, i: mejor.i } : null;
+    }
+
+    /** La pieza que se tocó (lo que devolvió `piezaEn`) da un aplastón y rebota (~0.45 s, el resorte
+     *  común: mapa/estilo3d.js). Solo los cuadros de esa animación. */
+    rebotar(pieza) {
+        if (!pieza?.obj) return;
+        this._anim = (this._anim ?? []).filter((a) => !(a.obj === pieza.obj && a.i === pieza.i));
+        this._anim.push({ obj: pieza.obj, i: pieza.i ?? -1, tipo: 'toque', t0: null, retraso: 0 });
+        this.map?.triggerRepaint();
+    }
+
+    /** Aplica las animaciones de resorte de este cuadro; devuelve cómo deshacer las escalas tras pintar. */
+    _animarPiezas() {
+        if (!this._anim?.length) return null;
+        const ahora = performance.now();
+        const deshacer = [];
+        let lote = null;
+        this._anim = this._anim.filter((a) => {
+            a.t0 ??= ahora;
+            const t = (ahora - a.t0) / 1000 - a.retraso;
+            const fin = t >= DURACION_RESORTE_S;
+            let [xz, y] = fin ? [1, 1] : a.tipo === 'toque' ? aplaston(t) : estirar(...resorte(t));
+            if (a.tipo === 'nacer' && t <= 0) { xz = 1e-3; y = 1e-3; }
+            if (a.i >= 0) { a.obj.userData.deformar?.(a.i, xz, y); lote = a.obj; } else if (!fin) {
+                deshacer.push([a.obj, a.obj.scale.x, a.obj.scale.y, a.obj.scale.z]);
+                a.obj.scale.set(a.obj.scale.x * Math.max(1e-3, xz), a.obj.scale.y * Math.max(1e-3, y), a.obj.scale.z * Math.max(1e-3, xz));
+            }
+            return !fin;
+        });
+        lote?.userData.recolocar?.();
+        if (this._anim.length) this.map.triggerRepaint();
+        return deshacer;
     }
 
     onAdd(map, gl) {
@@ -213,7 +246,7 @@ export class CapaRiego3D {
     }
 
     onRemove() {
-        clearTimeout(this._latido); this._latido = 0;
+        pedirLatido(this.map, 'agua', 0);
         this.map?.off('move', this._alMover);
         this._quitarEstilo?.();
         // Las texturas de los carteles se comparten entre piezas y sobreviven
@@ -243,11 +276,8 @@ export class CapaRiego3D {
         // lo que da a los modelos del equipo (utils/equipoMallas.js) el
         // modelado suave de un juego — la parte de arriba clara, los bajos
         // con el rebote ocre del terreno —, en lugar de caras planas.
-        this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-        this.scene.add(new THREE.HemisphereLight(0xeaf2ff, 0x9c8a62, 0.75));
-        const sol = new THREE.DirectionalLight(0xfff4e0, 0.9);
-        sol.position.set(-0.4, 0.8, 0.45).normalize();
-        this.scene.add(sol);
+        // La luz única de todo lo 3D (mapa/estilo3d.js): cielo, suelo y el sol del noroeste.
+        for (const luz of lucesDeEscena()) this.scene.add(luz);
         // La luz alumbra en las dos pasadas (three solo junta las luces de las capas que pinta).
         for (const o of this.scene.children) o.layers.enableAll();
         this.renderer = rendererDe(this.map, gl, this); // uno por mapa, compartido (mapa/rendererCompartido.js)
@@ -414,9 +444,31 @@ export class CapaRiego3D {
             this.scene.add(lote);
             this._piezas3d.push(lote);
         }
+        // ── Entrada con resorte (mapa/estilo3d.js) ───────────────────────
+        // Solo lo NUEVO (otra parcela que entra, un trazado recién calculado): cambiar de tema o volver
+        // a armar lo mismo no rebota nada. Cada pieza crece desde el suelo con su aplastar y estirar;
+        // los aspersores, en ola. Son pocos objetos: la escala va en su matriz, en la CPU.
+        const claves = new Set();
+        const previas = this._clavesPiezas ?? new Set();
+        const anim = [];
+        for (const obj of this._piezas3d) {
+            const t = obj.userData?.tipo;
+            if (t !== 'bomba' && t !== 'controlador' && t !== 'estructura' && t !== 'recinto') continue;
+            const pos = obj.userData.lngLat ?? [obj.position.x, obj.position.z];
+            const k = `${t}|${pos.join(',')}`;
+            claves.add(k);
+            if (!previas.has(k)) anim.push({ obj, i: -1, tipo: 'nacer', t0: null, retraso: anim.length * 0.06 });
+        }
+        aspersores.forEach((a, i) => {
+            const k = `aspersor|${a.lngLat.join(',')}`;
+            claves.add(k);
+            if (lote && !previas.has(k)) anim.push({ obj: lote, i, tipo: 'nacer', t0: null, retraso: Math.min(0.3, i * 0.025) });
+        });
+        this._clavesPiezas = claves;
+        this._anim = anim;
         // El agua sale de la punta de la boquilla (su altura la sabe el modelo).
         const conCabeza = aspersores.map((a) => ({ ...a, yCabeza: a.y + (lote?.userData.altoCabezalM ?? 0.4) }));
-        const agua = chorros(conCabeza);
+        const agua = chorros(conCabeza, estiloVisual());
         // De lejos, donde el modelo ya no puede crecer más, queda una marca fija en píxeles.
         this._marcas = marcasAspersor(conCabeza);
         if (this._marcas) { this.scene.add(this._marcas); this._piezas3d.push(this._marcas); }
@@ -486,8 +538,9 @@ export class CapaRiego3D {
         // utils/equipoModelos3d.js::ajustarAlZoom.
         if (this._piezas3d?.length) {
             // El ojo: la columna z de la inversa de la proyección (sin crear objetos por cuadro).
-            const ie = _inv.copy(this.camera.projectionMatrix).invert().elements;
-            if (Math.abs(ie[11]) > 1e-12) this._ojo.set(ie[8] / ie[11], ie[9] / ie[11], ie[10] / ie[11]);
+            // El ojo, también para el borde de luz común (mapa/estilo3d.js); y la inercia del cuadro.
+            this._ojo.copy(ojoDe(this.camera));
+            ambienteDelCuadro(this.map);
             const lat = this.map.getCenter().lat;
             // Metros por píxel CSS, no por píxel del lienzo: `MIN_PX` es un
             // tamaño que se toca con el dedo, y un dedo mide lo mismo en
@@ -574,7 +627,8 @@ export class CapaRiego3D {
             u.uCaudal.value = encendido;
             // De lejos (bajo z16) el agua no se distingue: quedan el disco y la franja que moja.
             this._chorros.visible = this._chorros.visible && encendido > 0.001 && zoom >= 16;
-            u.uPx.value = Math.max(1.2, Math.min(2.6, (zoom - 15) * 0.6)) * razon;
+            // Más ancho de cerca (hasta 3.4 px): con la cola corta, cada gota se lee como lágrima.
+            u.uPx.value = Math.max(1.2, Math.min(3.4, (zoom - 15) * 0.65)) * razon;
             u.uViewport.value.set(gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2);
             u.uAlza.value = alza;
             const b = this._barridos;
@@ -604,14 +658,15 @@ export class CapaRiego3D {
             // Ritmo según cuánto lleva quieto el mapa (ver AGUA_EN_REPOSO_MS): 30, luego 12 sin fin. Con
             // lluvia o el interruptor apagado la rampa lo lleva a 0 y el latido se apaga solo (0 cuadros).
             const reciente = performance.now() - (this._movido ?? 0) < AGUA_EN_REPOSO_MS;
-            if (encendido > 0.001 && zoom >= 17 && conAgua && !quieto && !this._latido) {
-                this._latido = setTimeout(() => { this._latido = 0; this.map?.triggerRepaint(); }, 1000 / aguaCps(zoom, reciente));
-            }
+            // UN latido compartido (mapa/latidoAmbiente.js): se pide por un latido y se vuelve a pedir en
+            // cada cuadro mientras haga falta; manda la frecuencia mayor de todo el mapa.
+            pedirLatido(this.map, 'agua', encendido > 0.001 && zoom >= 17 && conAgua && !quieto ? aguaCps(zoom, reciente) : 0);
         }
         // SIMDES (client): al MOVER la cámara se pinta pixelado a baja resolución, como los árboles
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).
         // Solo lo OPACO (capa 0): lo transparente no escribe profundidad y el pegado lo pondría
         // encima de todo; va después, nítido y contra la profundidad del mapa (CAPA_TRANSPARENTE).
+        const deshacer = this._animarPiezas();
         const v = this.map?.__velocidadPx ?? 0;
         this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5);
         if (this._aBaja) {
@@ -628,5 +683,6 @@ export class CapaRiego3D {
             // Solo tras rehacer las piezas: recorrer la escena en cada cuadro quieto era trabajo de más.
             if (v < 0.3 && this._porCompilar) { precompilarABaja(this.renderer, gl, this.scene, this.camera); this._porCompilar = enMovimiento.escala >= 1; }
         }
+        if (deshacer) for (const [o, x, y, z] of deshacer) o.scale.set(x, y, z);
     }
 }

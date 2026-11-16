@@ -26,17 +26,22 @@
 // el render de la capa, así que en reposo (sin latido) no gasta nada.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GAMA } from '../../gama.js';
+import { vestir } from '../../estilo3d.js';
 const TACTIL = GAMA.tactil;
 
 // ── Paletas ─────────────────────────────────────────────────────────────
 const PALETAS = {
+    // SIMDES (client): colores con vida, de juguete (como Hojita y devl.dev): azul vivo del motor,
+    // amarillo de los bronces, coral del volante, crema de los gabinetes y el verde lima de la marca
+    // como acento (la gorra del controlador, los aros del motor, las bolitas de la cerca).
     natural: {
-        concreto: '#C2BDB2', agua: '#1E4A63', acero: '#A9B1B7', aceroOscuro: '#5E666C',
-        motor: '#2F6E9E', laton: '#B08A3E', volante: '#B3312A', esfera: '#F2F2EE',
-        gabinete: '#D5D9DC', visera: '#BEC3C7', pantalla: '#3FB6D9', ledVerde: '#3BD16F', ledAmbar: '#F2A33A',
-        marco: '#C9D0D4', patas: '#8A9398', zapata: '#B4AFA5', grava: '#C4BBA8', cerca: '#7D858A', alambre: '#9AA2A7',
-        acento: '#2F6E9E', franjaA: '#F2C230', franjaB: '#2B2D30',
+        concreto: '#E2D9C6', agua: '#2E9BE6', acero: '#CBD5DC', aceroOscuro: '#3E5C76',
+        motor: '#2F7FE0', laton: '#F2B33D', volante: '#EF5A45', esfera: '#FFFFFF',
+        gabinete: '#F4F1E8', visera: '#9CCB3B', pantalla: '#5EE0FF', ledVerde: '#55E07A', ledAmbar: '#FFB547',
+        marco: '#F3F5F2', patas: '#6E8296', zapata: '#D8CFBC', grava: '#D9CEB6', cerca: '#7F95A8', alambre: '#C3CDD4',
+        acento: '#9CCB3B', franjaA: '#F2C230', franjaB: '#2B2D30',
     },
     endfield: {
         concreto: '#8E9095', agua: '#15303D', acero: '#E6E4DC', aceroOscuro: '#2A2C30',
@@ -85,8 +90,39 @@ function mat(tema, clave, { emisivo = false, brillo = 30, mapa = null } = {}) {
             ? new THREE.MeshLambertMaterial({ color, map: mapa })
             : new THREE.MeshPhongMaterial({ color, shininess: brillo, specular: '#3a3a3a', map: mapa });
     }
+    vestirEquipo(m, tema);
+    // Industrial: las luces amarillas siguen el acento del tema del mapa (ver ACENTO_IND).
+    if (tema === 'endfield' && emisivo && !mapa && color === '#FFE600') { acentosInd.add(m); m.color.copy(ACENTO_IND); }
     cacheMat.set(k, m);
     return m;
+}
+
+// SIMDES (client): el acento del tema industrial, como --ind-acento de index.css: naranja sobre el
+// mapa claro, amarillo sobre el oscuro (antes, amarillo siempre: sobre el suelo blanco casi no se
+// leía). Cambia el color de los materiales que ya hay, sin reconstruir nada ni gastar por cuadro.
+const ACENTO_IND = new THREE.Color('#FFE600');
+const acentosInd = new Set();
+function aplicarAcentoInd() {
+    const oscuro = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+    ACENTO_IND.set(oscuro ? '#FFE600' : '#F26B1D');
+    for (const m of acentosInd) m.color.copy(ACENTO_IND);
+}
+aplicarAcentoInd();
+if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    new MutationObserver(aplicarAcentoInd).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+}
+
+// SIMDES (client): el lenguaje común de todo lo 3D (mapa/estilo3d.js) en TODO el equipo, desde aquí
+// (todos sus materiales salen de `mat`): la oclusión de contacto en el primer metro (la pieza se
+// asienta en el suelo), el borde de luz (difuso en Natural, nítido en Industrial) y la inercia de la
+// cámara en lo alto (aspersores, poste del controlador), SIN viento: el equipo no se mece.
+const DOBLEZ_EQUIPO = { h: 'mvPosition.y', alto: '3.0', fase: '0.0', flex: '0.7', viento: '0.0' };
+function vestirEquipo(m, tema) {
+    const iluminado = !m.isMeshBasicMaterial;
+    return vestir(m, {
+        altura: iluminado ? { mundo: 1.1, desde: tema === 'endfield' ? 0.55 : 0.4 } : null,
+        luz: iluminado, doblar: DOBLEZ_EQUIPO, clave: `equipo-${tema}`,
+    });
 }
 
 // ── Texturas de lienzo, una vez ─────────────────────────────────────────
@@ -134,7 +170,7 @@ function texSuelo(tema) {
         for (let i = 0; i < 2200; i++) {
             const t = azar();
             // Contraste BAJO: la losa es fondo, no protagonista.
-            c.fillStyle = t < 0.33 ? '#B3AA97' : t < 0.66 ? '#D2CAB8' : '#A69D8A';
+            c.fillStyle = t < 0.33 ? '#C9BEA6' : t < 0.66 ? '#E6DDCB' : '#BDB199';
             c.fillRect(azar() * w, azar() * h, 1 + azar() * 2.5, 1 + azar() * 2.5);
         }
     });
@@ -158,10 +194,31 @@ function cil(r, h, material, seg = 16, r2 = r) { return new THREE.Mesh(new THREE
 const en = (m, x, y, z) => { m.position.set(x, y, z); return m; };
 
 /** Tubo recto entre dos puntos. */
-function tubo(a, b, r, material) {
+function tubo(a, b, r, material, lados = 12) {
     const va = new THREE.Vector3(...a); const vb = new THREE.Vector3(...b);
     const largo = va.distanceTo(vb);
-    const m = cil(r, largo, material, 12);
+    const m = cil(r, largo, material, lados);
+    m.position.copy(va).add(vb).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
+    return m;
+}
+
+// ── Formas de juguete (natural) ─────────────────────────────────────────
+// Cantos redondos de un solo segmento de bisel con normales suaves: se leen gorditas y amables sin
+// pagar la geometría de una esfera. Todo se hornea igual (una llamada por material).
+/** Caja de cantos redondeados (108 triángulos). */
+function cajaR(w, h, d, material, r = Math.min(w, h, d) * 0.3) {
+    return new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 1, Math.min(r, Math.min(w, h, d) / 2 - 1e-4)), material);
+}
+/** Cápsula sobre el eje Y, de largo TOTAL `largo` (puntas incluidas). */
+function capsula(r, largo, material, lados = 10, tapa = 2) {
+    return new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(1e-3, largo - 2 * r), tapa, lados), material);
+}
+function bola(r, material, ancho = 10, alto = 7) { return new THREE.Mesh(new THREE.SphereGeometry(r, ancho, alto), material); }
+/** Tubo de puntas redondas entre dos puntos (los extremos quedan dentro de los codos de bola). */
+function tuboR(a, b, r, material, lados = 10) {
+    const va = new THREE.Vector3(...a); const vb = new THREE.Vector3(...b);
+    const m = capsula(r, va.distanceTo(vb) + 2 * r * 0.6, material, lados, 2);
     m.position.copy(va).add(vb).multiplyScalar(0.5);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
     return m;
@@ -175,7 +232,8 @@ function tubo(a, b, r, material) {
  */
 function conContorno(grupo, tema) {
     if (tema !== 'endfield') return grupo;
-    const negro = new THREE.MeshBasicMaterial({ color: CONTORNO, side: THREE.BackSide });
+    // El casco se dobla igual que la pieza (si no, el contorno se despegaría al inclinarse).
+    const negro = vestirEquipo(new THREE.MeshBasicMaterial({ color: CONTORNO, side: THREE.BackSide }), tema);
     const cascos = [];
     grupo.traverse((o) => {
         if (!o.isMesh || o.userData.sinContorno) return;
@@ -237,14 +295,24 @@ function hornear(grupo) {
     return grupo;
 }
 
-/** Sombra suave en el suelo: sin ella la pieza flota. */
+/**
+ * Sombra de contacto en el suelo: sin ella la pieza flota. Un degradado radial (64 px, una vez) en
+ * vez del disco plano de borde duro: oscura al pie y difuminada hacia fuera, como la de un juguete
+ * sobre la mesa. Un solo material para todas (el horneado la junta con lo demás).
+ */
+let matSombra = null;
 function sombra(ancho, fondo, z = 0) {
-    const m = new THREE.Mesh(
-        new THREE.CircleGeometry(1, 28),
-        new THREE.MeshBasicMaterial({ color: '#0B1216', transparent: true, opacity: 0.24, depthWrite: false }),
-    );
+    matSombra ??= new THREE.MeshBasicMaterial({
+        map: lienzoTex('sombra', 64, 64, (c, w, h) => {
+            const gr = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+            gr.addColorStop(0, 'rgba(12,22,30,0.55)'); gr.addColorStop(0.45, 'rgba(12,22,30,0.36)'); gr.addColorStop(1, 'rgba(12,22,30,0)');
+            c.fillStyle = gr; c.fillRect(0, 0, w, h);
+        }, false),
+        transparent: true, depthWrite: false,
+    });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), matSombra);
     m.rotation.x = -Math.PI / 2;
-    m.scale.set(ancho / 2, fondo / 2, 1);
+    m.scale.set(ancho * 0.6, fondo * 0.6, 1);
     m.position.set(0, 0.02, z);
     m.userData.sinContorno = true;
     return m;
@@ -268,78 +336,83 @@ function holograma(radio, altura) {
 
 // ── La bomba: superficial, en el brocal del pozo ────────────────────────
 /**
- * Brocal de concreto con el agua dentro y su tapa, patín de acero, motor
- * horizontal con aletas y caja de conexiones, voluta, tubo de descarga con
- * bridas, válvula de compuerta con volante y manómetro. ~1.2 × 1.2 m.
+ * SIMDES (client): rediseño «de juguete» (pedido: que el equipo se vea vivo y amable, como devl.dev y
+ * Hojita, y no solo los árboles). Las mismas piezas de una bomba superficial de pozo, ahora con
+ * formas gorditas de cantos redondos y colores con vida: brocal de labio redondo con el agua azul
+ * viva, motor como cápsula azul con dos aros verdes, voluta redonda, tubería con codos de bola y
+ * bridas amarillas, válvula amarilla con volante coral y su manómetro. Mismo presupuesto de
+ * triángulos (~2 800) y mismas llamadas de dibujo (una por material al hornear). ~1.2 × 1.2 m.
  */
 export function modeloBomba(tema = 'natural') {
     if (tema === 'endfield') return bombaIndustrial();
     const g = new THREE.Group();
     const M = (k, o) => mat(tema, k, o);
-    // Pozo, atrás.
-    const brocal = en(cil(0.42, 0.34, M('concreto', { brillo: 5 }), 28, 0.45), 0, 0.17, -0.3);
-    const agua = en(new THREE.Mesh(new THREE.CircleGeometry(0.34, 28), M('agua', { brillo: 90 })), 0, 0.345, -0.3);
+    const concreto = M('concreto', { brillo: 8 });
+    const azul = M('motor', { brillo: 60 });
+    const tubos = M('acero', { brillo: 70 });
+    const oscuro = M('aceroOscuro', { brillo: 30 });
+    const amarillo = M('laton', { brillo: 60 });
+    const acento = M('acento', { brillo: 30 });
+    const coral = M('volante', { brillo: 40 });
+    // El pozo: brocal de torno con el labio redondeado, y el agua a la vista.
+    const perfil = [[0.47, 0], [0.47, 0.25], [0.455, 0.31], [0.42, 0.345], [0.385, 0.335], [0.37, 0.3], [0.37, 0.22]]
+        .map(([r, y]) => new THREE.Vector2(r, y));
+    const brocal = en(new THREE.Mesh(new THREE.LatheGeometry(perfil, 20), concreto), 0, 0, -0.3);
+    const agua = en(new THREE.Mesh(new THREE.CircleGeometry(0.375, 20), M('agua', { brillo: 90 })), 0, 0.27, -0.3);
     agua.rotation.x = -Math.PI / 2;
-    const tapa = en(caja(0.36, 0.025, 0.7, M('aceroOscuro', { brillo: 60 })), 0.17, 0.355, -0.3);
-    const bajada = tubo([0, 0.2, -0.3], [0, 0.62, -0.3], 0.045, M('acero', { brillo: 80 }));
-    const codoPozo = en(new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), M('acero', { brillo: 80 })), 0, 0.62, -0.3);
-    const alPozo = tubo([0, 0.62, -0.3], [0, 0.62, -0.02], 0.045, M('acero', { brillo: 80 }));
-    const bajaBomba = tubo([0, 0.62, -0.02], [0, 0.3, 0.06], 0.045, M('acero', { brillo: 80 }));
-    // Patín (en endfield, franjas de peligro en el canto).
-    const skid = en(caja(0.95, 0.08, 0.46, tema === 'endfield' ? mat(tema, 'franjas', { mapa: texFranjas(tema) }) : M('aceroOscuro', { brillo: 40 })), 0, 0.04, 0.3);
-    // Motor: cilindro horizontal con aletas.
-    const motor = en(cil(0.15, 0.44, M('motor', { brillo: 70 }), 24), -0.14, 0.27, 0.3);
+    // La tubería del pozo a la bomba, con codos de bola.
+    const bajada = tuboR([0, 0.2, -0.3], [0, 0.62, -0.3], 0.05, tubos);
+    const codoPozo = en(bola(0.068, tubos), 0, 0.62, -0.3);
+    const alPozo = tuboR([0, 0.62, -0.3], [0, 0.62, -0.02], 0.05, tubos);
+    const codoBaja = en(bola(0.064, tubos), 0, 0.62, -0.02);
+    const bajaBomba = tuboR([0, 0.62, -0.02], [0, 0.3, 0.06], 0.05, tubos);
+    // Patín redondeado.
+    const skid = en(cajaR(0.95, 0.09, 0.48, oscuro, 0.04), 0, 0.045, 0.3);
+    // Motor: una cápsula azul (las aletas eran rayas que de lejos ensuciaban), con dos aros verdes.
+    const motor = en(capsula(0.15, 0.5, azul, 16, 3), -0.14, 0.27, 0.3);
     motor.rotation.z = Math.PI / 2;
-    const aletas = [];
-    for (let i = 0; i < 6; i++) {
-        const a = en(cil(0.162, 0.014, M('motor', { brillo: 70 }), 24), -0.3 + i * 0.058, 0.27, 0.3);
-        a.rotation.z = Math.PI / 2; aletas.push(a);
-    }
-    const tapaVentilador = en(cil(0.14, 0.07, M('aceroOscuro', { brillo: 30 }), 24), -0.4, 0.27, 0.3);
-    tapaVentilador.rotation.z = Math.PI / 2;
-    // El ventilador, a la vista por la rejilla: aspas que giran.
+    const aros = [-0.27, -0.03].map((x) => {
+        const a = en(new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.014, 4, 14), acento), x, 0.27, 0.3);
+        a.rotation.y = Math.PI / 2;
+        return a;
+    });
+    // El ventilador asoma por la punta de la cápsula: aspas que giran.
     const ventilador = new THREE.Group();
     for (let i = 0; i < 4; i++) {
-        const aspa = caja(0.012, 0.2, 0.05, M('acero', { brillo: 60 }));
+        const aspa = caja(0.02, 0.2, 0.06, tubos);
         aspa.rotation.x = (i * Math.PI) / 4;
         ventilador.add(aspa);
     }
-    ventilador.position.set(-0.44, 0.27, 0.3);
+    ventilador.position.set(-0.43, 0.27, 0.3);
     hornear(ventilador); // las cuatro aspas en una llamada (gira entero)
     ventilador.userData.animado = true;
-    const cajaCon = en(caja(0.12, 0.09, 0.11, M('aceroOscuro', { brillo: 40 })), -0.1, 0.46, 0.3);
-    const patas = [-0.3, 0.02].map((x) => en(caja(0.06, 0.1, 0.28, M('aceroOscuro', { brillo: 40 })), x, 0.13, 0.3));
-    // Voluta y descarga.
-    const voluta = en(cil(0.18, 0.13, M('motor', { brillo: 70 }), 28), 0.16, 0.27, 0.3);
-    voluta.rotation.z = Math.PI / 2;
+    const cajaCon = en(cajaR(0.15, 0.11, 0.13, acento, 0.035), -0.1, 0.46, 0.3);
+    const patas = [-0.3, 0.02].map((x) => en(cajaR(0.07, 0.11, 0.3, oscuro, 0.03), x, 0.13, 0.3));
+    // Voluta redonda y la descarga.
+    const voluta = en(new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 9), azul), 0.16, 0.27, 0.3);
+    voluta.scale.set(0.8, 1, 1);
     const brida = (x, y, z, eje) => {
-        const b = en(cil(0.085, 0.022, M('acero', { brillo: 80 }), 20), x, y, z);
+        const b = en(cil(0.09, 0.032, amarillo, 14), x, y, z);
         if (eje === 'z') b.rotation.x = Math.PI / 2;
         return b;
     };
-    const descargaV = tubo([0.16, 0.42, 0.3], [0.16, 0.82, 0.3], 0.05, M('acero', { brillo: 80 }));
-    const valvula = en(caja(0.13, 0.13, 0.13, M('laton', { brillo: 90 })), 0.16, 0.6, 0.3);
-    const vastago = tubo([0.16, 0.66, 0.3], [0.16, 0.74, 0.3], 0.012, M('acero', { brillo: 80 }));
-    const volante = en(new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 8, 24), M('volante', { brillo: 50 })), 0.16, 0.75, 0.3);
+    const descargaV = tuboR([0.16, 0.42, 0.3], [0.16, 0.84, 0.3], 0.055, tubos);
+    const valvula = en(cajaR(0.15, 0.14, 0.15, amarillo, 0.045), 0.16, 0.6, 0.3);
+    const vastago = tubo([0.16, 0.66, 0.3], [0.16, 0.74, 0.3], 0.014, tubos);
+    const volante = en(new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.019, 6, 16), coral), 0.16, 0.75, 0.3);
     volante.rotation.x = Math.PI / 2;
-    const codo = en(new THREE.Mesh(new THREE.SphereGeometry(0.062, 16, 12), M('acero', { brillo: 80 })), 0.16, 0.84, 0.3);
-    const descargaH = tubo([0.16, 0.84, 0.3], [0.16, 0.84, 0.62], 0.05, M('acero', { brillo: 80 }));
-    const manometro = en(cil(0.052, 0.03, M('esfera', { brillo: 90 }), 20), 0.16, 0.95, 0.3);
+    const codo = en(bola(0.07, tubos), 0.16, 0.84, 0.3);
+    const descargaH = tuboR([0.16, 0.84, 0.3], [0.16, 0.84, 0.64], 0.055, tubos);
+    // Manómetro: carátula blanca con bisel coral.
+    const manometro = en(cil(0.058, 0.035, M('esfera', { brillo: 90 }), 14), 0.16, 0.96, 0.3);
     manometro.rotation.x = Math.PI / 2;
-    const cuelloMano = tubo([0.16, 0.88, 0.3], [0.16, 0.92, 0.3], 0.01, M('laton', { brillo: 90 }));
-    g.add(brocal, agua, tapa, bajada, codoPozo, alPozo, bajaBomba, skid, motor, ...aletas, tapaVentilador, ventilador,
-        cajaCon, ...patas, voluta, descargaV, valvula, vastago, volante, codo, descargaH, manometro, cuelloMano,
-        brida(0.16, 0.45, 0.3), brida(0.16, 0.53, 0.3), brida(0.16, 0.84, 0.56, 'z'));
-    if (tema === 'endfield') {
-        const placa = en(caja(0.3, 0.075, 0.005, mat(tema, 'placa-bomba', { emisivo: true, mapa: texPlaca(tema, 'PS-01 PUMP') })), -0.14, 0.27, 0.46);
-        placa.userData.sinContorno = true;
-        g.add(placa);
-    }
-    conContorno(g, tema);
-    g.add(sombra(1.3, 1.25, 0));
+    const bisel = en(new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.013, 4, 14), coral), 0.16, 0.96, 0.3);
+    const cuelloMano = tubo([0.16, 0.88, 0.3], [0.16, 0.92, 0.3], 0.012, amarillo);
+    g.add(brocal, agua, bajada, codoPozo, alPozo, codoBaja, bajaBomba, skid, motor, ...aros, ventilador,
+        cajaCon, ...patas, voluta, descargaV, valvula, vastago, volante, codo, descargaH, manometro, bisel, cuelloMano,
+        brida(0.16, 0.45, 0.3), brida(0.16, 0.53, 0.3), brida(0.16, 0.84, 0.58, 'z'));
+    g.add(sombra(1.4, 1.35, 0));
     hornear(g);
-    const holo = tema === 'endfield' ? holograma(0.7, 1.25) : null;
-    if (holo) g.add(holo);
     g.userData.anchoM = 1.0;
     // `encendido` 0..1: con la lluvia el riego se pausa y el motor FRENA
     // hasta parar (no se congela de golpe). Por eso el giro se acumula en
@@ -349,44 +422,38 @@ export function modeloBomba(tema = 'natural') {
         if (tAntes !== null) giro += Math.max(0, Math.min(0.1, t - tAntes)) * 22 * encendido;
         tAntes = t;
         ventilador.rotation.x = giro;   // gira rápido: el motor está en marcha
-        holo?.userData.giro(t);
     };
     return g;
 }
 
 // ── El controlador (inversor de bombeo solar), en su poste ─────────────
+/**
+ * SIMDES (client): gabinete crema de cantos redondos con su gorra verde (el acento del tema), poste
+ * gordito, la pantallita que brilla suave (un degradado con una curva, sin texto) y tres LEDs.
+ */
 export function modeloControlador(tema = 'natural') {
     if (tema === 'endfield') return controladorIndustrial();
     const g = new THREE.Group();
     const M = (k, o) => mat(tema, k, o);
-    const base = en(caja(0.26, 0.03, 0.26, M('zapata', { brillo: 5 })), 0, 0.015, 0);
-    const poste = en(caja(0.06, 1.35, 0.06, M('patas', { brillo: 60 })), 0, 0.69, -0.02);
-    const soporte = en(caja(0.3, 0.05, 0.06, M('patas', { brillo: 60 })), 0, 1.02, 0.03);
-    const gabinete = en(caja(0.42, 0.54, 0.2, M('gabinete', { brillo: 40 })), 0, 1.05, 0.14);
-    const visera = en(caja(0.5, 0.025, 0.3, M('visera', { brillo: 40 })), 0, 1.345, 0.16);
-    visera.rotation.x = 0.2;
-    const junta = en(caja(0.004, 0.5, 0.005, M('aceroOscuro')), 0.12, 1.05, 0.242);
-    const pantalla = en(caja(0.2, 0.1, 0.006, M('pantalla', { emisivo: true })), -0.05, 1.16, 0.243);
+    const oscuro = M('aceroOscuro', { brillo: 30 });
+    const base = en(cajaR(0.32, 0.05, 0.32, M('zapata', { brillo: 5 }), 0.022), 0, 0.025, 0);
+    const poste = en(capsula(0.045, 1.4, M('patas', { brillo: 50 }), 10, 2), 0, 0.68, -0.02);
+    const soporte = en(cajaR(0.3, 0.06, 0.07, M('patas', { brillo: 50 }), 0.025), 0, 1.02, 0.03);
+    const gabinete = en(cajaR(0.44, 0.56, 0.22, M('gabinete', { brillo: 30 }), 0.06), 0, 1.05, 0.14);
+    const visera = en(cajaR(0.52, 0.055, 0.31, M('acento', { brillo: 30 }), 0.026), 0, 1.35, 0.16);
+    visera.rotation.x = 0.18;
+    const pantalla = en(cajaR(0.22, 0.12, 0.02, mat(tema, 'pantalla-nat', { emisivo: true, mapa: texPantalla() }), 0.008), -0.05, 1.16, 0.25);
     pantalla.userData.sinContorno = true;
     const leds = ['ledVerde', 'ledVerde', 'ledAmbar'].map((c, i) => {
-        const l = en(new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 8), M(c, { emisivo: true })), -0.12 + i * 0.05, 1.05, 0.245);
+        const l = en(new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 6), M(c, { emisivo: true })), -0.12 + i * 0.05, 1.04, 0.255);
         l.userData.sinContorno = true;
         return l;
     });
-    const glandulas = [-0.1, 0, 0.1].map((x) => en(cil(0.016, 0.04, M('aceroOscuro'), 10), x, 0.765, 0.14));
-    const conduit = tubo([0.1, 0.75, 0.14], [0.1, 0.05, 0.14], 0.018, M('aceroOscuro', { brillo: 40 }));
-    const conduit2 = tubo([0.1, 0.05, 0.14], [0.1, 0.03, 0.45], 0.018, M('aceroOscuro', { brillo: 40 }));
-    g.add(base, poste, soporte, gabinete, visera, junta, pantalla, ...leds, ...glandulas, conduit, conduit2);
-    if (tema === 'endfield') {
-        const franja = en(caja(0.422, 0.05, 0.202, mat(tema, 'franjas', { mapa: texFranjas(tema) })), 0, 0.81, 0.14);
-        const placa = en(caja(0.3, 0.075, 0.005, mat(tema, 'placa-ctrl', { emisivo: true, mapa: texPlaca(tema, 'INV-01 CTRL') })), -0.02, 0.93, 0.243);
-        placa.userData.sinContorno = true;
-        g.add(franja, placa);
-    }
-    conContorno(g, tema);
-    g.add(sombra(0.6, 0.6, 0.08));
-    const holo = tema === 'endfield' ? holograma(0.42, 1.6) : null;
-    if (holo) g.add(holo);
+    const glandulas = [-0.1, 0, 0.1].map((x) => en(cil(0.018, 0.04, oscuro, 8), x, 0.755, 0.14));
+    const conduit = tuboR([0.1, 0.75, 0.14], [0.1, 0.05, 0.14], 0.02, oscuro, 6);
+    const conduit2 = tuboR([0.1, 0.05, 0.14], [0.1, 0.03, 0.45], 0.02, oscuro, 6);
+    g.add(base, poste, soporte, gabinete, visera, pantalla, ...leds, ...glandulas, conduit, conduit2);
+    g.add(sombra(0.7, 0.7, 0.08));
     g.userData.anchoM = 0.5;
     // LEDs: el verde late (hay comunicación). Su material es PROPIO —una
     // copia al crear, no por cuadro—: el de la caché lo comparten todas las
@@ -401,7 +468,6 @@ export function modeloControlador(tema = 'natural') {
     g.userData.animar = (t, encendido = 1) => {
         const latido = 0.55 + 0.45 * Math.sin(t * 5.5);
         leds[0].material.color.copy(colorLed).multiplyScalar(0.3 + (latido - 0.3) * encendido);
-        holo?.userData.giro(t);
     };
     return g;
 }
@@ -412,20 +478,78 @@ const cacheCara = new Map();
 function matCaraModulos(tema, textura) {
     const k = `${tema}|${textura.uuid}`;
     if (!cacheCara.has(k)) {
-        cacheCara.set(k, tema === 'endfield'
+        // Con el borde de luz común (mapa/estilo3d.js): de canto, el panel brilla como vidrio.
+        const m = vestirEquipo(tema === 'endfield'
             ? new THREE.MeshToonMaterial({ map: textura, gradientMap: rampa() })
-            : TACTIL ? new THREE.MeshLambertMaterial({ map: textura }) : new THREE.MeshPhongMaterial({ map: textura, shininess: 120, specular: '#6f7f8f' }));
+            : TACTIL ? new THREE.MeshLambertMaterial({ map: textura }) : new THREE.MeshPhongMaterial({ map: textura, shininess: 80, specular: '#5f7896' }), tema);
+        cacheCara.set(k, tema === 'endfield' ? m : conReflejo(m));
     }
     return cacheCara.get(k);
+}
+
+/**
+ * El reflejo del cielo que CORRE por el vidrio al mover la cámara (natural): una franja ancha y una
+ * fina, en diagonal, según hacia dónde rebota la vista en la placa. Unas sumas en el sombreador que
+ * ya hay (sin texturas ni llamadas de más); sin seno: gaussianas de argumentos chicos.
+ */
+function conReflejo(m) {
+    const previo = m.onBeforeCompile;
+    const previaClave = m.customProgramCacheKey.bind(m);
+    m.onBeforeCompile = (sh, r) => {
+        previo.call(m, sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{
+    vec3 vReflejo = reflect(-normalize(uOjo + vViewPosition), normalize(normal));
+    float sReflejo = dot(vReflejo.xz, vec2(0.6, 0.8)) + (vMapUv.x - vMapUv.y) * 0.55;
+    float qa = (sReflejo - 0.08) * 5.0, qb = (sReflejo - 0.42) * 14.0;
+    outgoingLight += vec3(0.74, 0.88, 1.0) * (exp(-qa * qa) * 0.42 + exp(-qb * qb) * 0.3);
+}
+#include <opaque_fragment>`);
+    };
+    m.customProgramCacheKey = () => `${previaClave()}|reflejo`;
+    m.needsUpdate = true;
+    return m;
+}
+
+/** Celdas del módulo (natural): azul profundo en degradado, celdas de esquinas suaves, sin reflejo
+ *  pintado (el reflejo lo pone el sombreador y se mueve con la cámara). 64 × 128 px. */
+function texCeldaNat() {
+    return lienzoTex('celda-nat', 64, 128, (c, w, h) => {
+        const gr = c.createLinearGradient(0, 0, 0, h);
+        gr.addColorStop(0, '#4A8EDB'); gr.addColorStop(0.5, '#2560B4'); gr.addColorStop(1, '#173F86');
+        c.fillStyle = '#E9EEF2'; c.fillRect(0, 0, w, h);
+        const cols = 2, filas = 6, m = 2, gx = (w - m * 2) / cols, gy = (h - m * 2) / filas;
+        for (let i = 0; i < cols; i++) {
+            for (let j = 0; j < filas; j++) {
+                c.fillStyle = gr;
+                c.beginPath();
+                c.roundRect(m + i * gx + 1, m + j * gy + 1, gx - 2, gy - 2, 3);
+                c.fill();
+            }
+        }
+    }, false);
+}
+
+/** La pantallita del controlador: brilla suave, con una curva de bombeo (sin texto). 64 × 32 px. */
+function texPantalla() {
+    return lienzoTex('pantalla-nat', 64, 32, (c, w, h) => {
+        const gr = c.createRadialGradient(w * 0.4, h * 0.35, 2, w * 0.5, h * 0.5, w * 0.6);
+        gr.addColorStop(0, '#C9FBFF'); gr.addColorStop(0.55, '#4FD3F0'); gr.addColorStop(1, '#1E7FA8');
+        c.fillStyle = gr; c.fillRect(0, 0, w, h);
+        c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 2.2; c.lineCap = 'round'; c.lineJoin = 'round';
+        c.beginPath(); c.moveTo(6, 22);
+        for (const [x, y] of [[16, 20], [24, 12], [32, 15], [42, 8], [52, 10], [58, 6]]) c.lineTo(x, y);
+        c.stroke();
+    }, false);
 }
 
 // ── La fila de módulos sobre su caballete ───────────────────────────────
 /**
  * `dim` = [ancho de la fila, largo del módulo, alto]; `n` módulos; inclinación
- * en grados (la latitud). Cada módulo con su marco de aluminio; patas de
- * perfil cuadrado sobre zapatas, arriostrado diagonal y riel delantero.
+ * en grados (la latitud). SIMDES (client), natural: cada módulo es una losa blanca de esquinas
+ * redondas con su vidrio azul profundo encima (reflejo que corre con la cámara), sobre patas
+ * gorditas con pies de domo. Mismos triángulos por módulo que el marco de cuatro listones de antes.
  */
-export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural', caraModulo = null) {
+export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural') {
     if (tema === 'endfield') return estructuraIndustrial(dim, n, inclinacion);
     const [anchoFila, largo, alto] = dim;
     const g = new THREE.Group();
@@ -435,52 +559,46 @@ export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural',
     const subida = largo * Math.sin(tilt);
     const yCentro = alturaFrente + subida / 2;
     const fondo = (largo / 2) * Math.cos(tilt);
+    const marco = M('marco', { brillo: 60 });
+    const patas = M('patas', { brillo: 50 });
 
-    // Los módulos, cada uno con su celda y su marco, en un grupo inclinado.
     const placa = new THREE.Group();
     placa.position.y = yCentro;
     placa.rotation.x = -tilt;
     const anchoModulo = anchoFila / n;
-    const matCara = caraModulo ? matCaraModulos(tema, caraModulo) : M('#1F3F66', { brillo: 120 });
+    const matCara = matCaraModulos(tema, texCeldaNat());
     for (let i = 0; i < n; i++) {
         const x = -anchoFila / 2 + anchoModulo * (i + 0.5);
-        // La placa con UN material (marco) y la cara de celdas como plano encima: con seis
-        // materiales por caja no se horneaba y cada módulo costaba seis llamadas de dibujo.
-        const cara = en(caja(anchoModulo - 0.03, 0.03, largo - 0.03, M('marco', { brillo: 90 })), x, 0, 0);
-        const celdas = en(new THREE.Mesh(new THREE.PlaneGeometry(anchoModulo - 0.03, largo - 0.03), matCara), x, 0.0155, 0);
+        placa.add(en(losaRedonda(anchoModulo - 0.03, largo - 0.03, 0.05, 0.07, marco, 3), x, -0.03, 0));
+        const celdas = en(new THREE.Mesh(new THREE.PlaneGeometry(anchoModulo - 0.11, largo - 0.11), matCara), x, 0.022, 0);
         celdas.rotation.x = -Math.PI / 2;
         celdas.userData.sinContorno = true;
         placa.add(celdas);
-        const bordes = [
-            en(caja(anchoModulo, 0.045, 0.035, M('marco', { brillo: 90 })), x, 0.005, largo / 2 - 0.0175),
-            en(caja(anchoModulo, 0.045, 0.035, M('marco', { brillo: 90 })), x, 0.005, -largo / 2 + 0.0175),
-            en(caja(0.035, 0.045, largo, M('marco', { brillo: 90 })), x - anchoModulo / 2 + 0.0175, 0.005, 0),
-            en(caja(0.035, 0.045, largo, M('marco', { brillo: 90 })), x + anchoModulo / 2 - 0.0175, 0.005, 0),
-        ];
-        placa.add(cara, ...bordes);
     }
     // Largueros bajo los módulos.
-    for (const z of [-largo * 0.3, largo * 0.3]) placa.add(en(caja(anchoFila, 0.05, 0.05, M('patas', { brillo: 60 })), 0, -0.05, z));
+    for (const z of [-largo * 0.3, largo * 0.3]) placa.add(en(caja(anchoFila, 0.05, 0.05, patas), 0, -0.06, z));
     g.add(placa);
 
-    // Patas, zapatas y arriostrado, en cada extremo y en las juntas.
+    // Patas redondas sobre pies de domo, y el arriostrado.
     const xs = [-anchoFila / 2 + 0.1, anchoFila / 2 - 0.1];
     if (n > 2) for (let i = 1; i < n; i += 1) xs.push(-anchoFila / 2 + (i * anchoFila) / n);
     const hTras = alturaFrente + subida;
+    const pie = M('zapata', { brillo: 5 });
+    const domo = (x, z) => {
+        const d = en(new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), pie), x, 0, z);
+        d.scale.y = 0.7;
+        return d;
+    };
     for (const x of xs) {
-        const tras = en(caja(0.06, hTras, 0.06, M('patas', { brillo: 60 })), x, hTras / 2, -fondo * 0.9);
-        const del = en(caja(0.06, alturaFrente, 0.06, M('patas', { brillo: 60 })), x, alturaFrente / 2, fondo * 0.9);
-        const zt = en(caja(0.2, 0.12, 0.2, M('zapata', { brillo: 5 })), x, 0.06, -fondo * 0.9);
-        const zd = en(caja(0.2, 0.12, 0.2, M('zapata', { brillo: 5 })), x, 0.06, fondo * 0.9);
-        const diag = tubo([x, 0.12, fondo * 0.9], [x, hTras * 0.85, -fondo * 0.9], 0.02, M('patas', { brillo: 60 }));
-        g.add(tras, del, zt, zd, diag);
+        g.add(
+            en(cil(0.038, hTras, patas, 8), x, hTras / 2, -fondo * 0.9),
+            en(cil(0.038, alturaFrente, patas, 8), x, alturaFrente / 2, fondo * 0.9),
+            domo(x, -fondo * 0.9), domo(x, fondo * 0.9),
+            tubo([x, 0.12, fondo * 0.9], [x, hTras * 0.85, -fondo * 0.9], 0.022, patas),
+        );
     }
-    g.add(en(caja(anchoFila, 0.05, 0.05, M('patas', { brillo: 60 })), 0, alturaFrente * 0.5, fondo * 0.9));
-    if (tema === 'endfield') {
-        g.add(en(caja(anchoFila + 0.1, 0.035, 0.07, mat(tema, 'franjas', { mapa: texFranjas(tema) })), 0, 0.14, fondo * 0.9 + 0.08));
-    }
-    conContorno(g, tema);
-    g.add(sombra(anchoFila + 0.4, fondo * 2 + 0.6, 0.1));
+    g.add(tubo([-anchoFila / 2, alturaFrente * 0.5, fondo * 0.9], [anchoFila / 2, alturaFrente * 0.5, fondo * 0.9], 0.028, patas));
+    g.add(sombra(anchoFila + 0.5, fondo * 2 + 0.7, 0.1));
     hornear(g);
     g.userData.fijo = true;
     g.userData.anchoM = anchoFila;
@@ -490,8 +608,8 @@ export function modeloEstructura(dim, n = 1, inclinacion = 21, tema = 'natural',
 // ── El recinto del equipo: plataforma y cerca ──────────────────────────
 /**
  * `anillo`: vértices del recinto en coordenadas LOCALES [x, z] (metros).
- * Una losa de grava (o de concreto técnico en endfield) apenas elevada, y una
- * cerca de postes con dos hilos — en endfield, barrera baja con franjas.
+ * Natural: una losa de grava clara de canto redondeado, y una cerca de postes gorditos con su bolita
+ * verde en la punta y dos hilos. En endfield, barrera baja con franjas.
  */
 export function modeloRecinto(anillo, tema = 'natural') {
     const g = new THREE.Group();
@@ -499,17 +617,21 @@ export function modeloRecinto(anillo, tema = 'natural') {
     if (tema === 'endfield') return recintoIndustrial(anillo);
     const forma = new THREE.Shape(anillo.map(([x, z]) => new THREE.Vector2(x, -z)));
     const losa = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(forma, { depth: 0.06, bevelEnabled: false }),
+        new THREE.ExtrudeGeometry(forma, { depth: 0.01, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.06, bevelSegments: 1 }),
         mat(tema, 'losa', { mapa: texSuelo(tema) }),
     );
     // Las UV de ExtrudeGeometry van en metros: una baldosa de textura cada 4 m.
     const uv = losa.geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 4, uv.getY(i) / 4);
     losa.rotation.x = -Math.PI / 2;
+    losa.position.y = 0.025; // la cara de arriba a 6 cm, como antes: los cables van encima
     losa.userData.sinContorno = true;
     g.add(losa);
 
     const M = (k, o) => mat(tema, k, o);
+    const poste = M('cerca', { brillo: 40 });
+    const punta = M('acento', { brillo: 30 });
+    const hilo = M('alambre', { brillo: 60 });
     const cerrado = [...anillo, anillo[0]];
     for (let i = 0; i + 1 < cerrado.length; i++) {
         const [ax, az] = cerrado[i];
@@ -520,16 +642,11 @@ export function modeloRecinto(anillo, tema = 'natural') {
             const f = k / pasos;
             const x = ax + (bx - ax) * f;
             const z = az + (bz - az) * f;
-            g.add(en(tema === 'endfield' ? caja(0.08, 0.7, 0.08, M('cerca')) : cil(0.035, 1.3, M('cerca', { brillo: 40 }), 8), x, tema === 'endfield' ? 0.35 : 0.65, z));
+            g.add(en(cil(0.045, 1.2, poste, 8), x, 0.6, z));
+            g.add(en(new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 4), punta), x, 1.22, z));
         }
-        if (tema === 'endfield') {
-            const barrera = tubo([ax, 0.55, az], [bx, 0.55, bz], 0.035, M('franjas', { mapa: texFranjas(tema) }));
-            g.add(barrera);
-        } else {
-            for (const h of [0.55, 1.1]) g.add(tubo([ax, h, az], [bx, h, bz], 0.008, M('alambre', { brillo: 60 })));
-        }
+        for (const h of [0.5, 1.0]) g.add(tubo([ax, h, az], [bx, h, bz], 0.012, hilo, 6));
     }
-    conContorno(g, tema);
     return hornear(g);
 }
 
@@ -629,13 +746,14 @@ export function modeloCaminante(tema = 'natural') {
 export function plantillaAspersor(tema = 'natural') {
     if (tema === 'endfield') return plantillaAspersorIndustrial();
     const M = (k, o) => mat(tema, k, o);
-    const galv = M('acero', { brillo: 80 });
-    const laton = M('laton', { brillo: 95 });
-    const oscuro = M('aceroOscuro', { brillo: 50 });
-    // Proporciones de un aspersor de impacto de 3/4", ENGROSADAS ~1.6× en
-    // tubos y brazo: a escala real son varillas de 1-2 cm y a la distancia de
-    // la cámara se leían como un alambre con un punto (medido con captura a
-    // z22). Mismo criterio que la bomba: reconocible antes que milimétrico.
+    const galv = M('acero', { brillo: 70 });
+    const amarillo = M('laton', { brillo: 60 });
+    const azul = M('aceroOscuro', { brillo: 40 });
+    const verde = M('acento', { brillo: 30 });
+    // SIMDES (client): el aspersor de impacto «de juguete»: cuerpo amarillo redondo como una gota,
+    // boquilla con su punta verde, yugo en arco, brazo azul de puntas redondas con su contrapeso de
+    // bola. Engrosado como antes (reconocible antes que milimétrico) y con MENOS triángulos que el
+    // de piezas rectas (~840 contra 968: se instancia decenas de veces).
     const ALTO_CABEZA = 0.29;
     const PIVOTE_BRAZO = 0.13;
     const subida = Math.tan((25 * Math.PI) / 180);
@@ -645,38 +763,33 @@ export function plantillaAspersor(tema = 'natural') {
     // tubo se estire hacia arriba y no se hunda bajo el suelo.
     const base = new THREE.Group();
     base.add(
-        en(cil(0.036, 0.04, galv, 16), 0, 0.15, 0),                // rosca
-        en(cil(0.046, 0.07, laton, 20), 0, 0.2, 0),                // cople
-        en(cil(0.036, 0.06, laton, 20), 0, 0.26, 0),               // cojinete
+        en(cil(0.04, 0.04, galv, 10), 0, 0.15, 0),                 // rosca
+        en(cil(0.052, 0.07, amarillo, 12), 0, 0.2, 0),             // cople
+        en(cil(0.04, 0.06, amarillo, 12), 0, 0.26, 0),             // cojinete
     );
-    if (tema === 'endfield') {
-        // Collarín con franjas de peligro donde el elevador sale del cultivo.
-        base.add(en(cil(0.05, 0.05, mat(tema, 'franjas', { mapa: texFranjas(tema) }), 20), 0, 0.08, 0));
-    }
 
     const cabeza = new THREE.Group();
-    const punta = en(cil(0.022, 0.035, oscuro, 14), 0, 0.045 + 0.2 * subida, 0.21);
-    punta.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, subida, 1).normalize());
-    const resorte = en(new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.007, 8, 18), galv), 0, 0.165, 0);
+    const cuerpo = en(new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 8), amarillo), 0, 0.05, 0);
+    cuerpo.scale.set(1, 1.18, 1);
+    const yugo = en(new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.012, 5, 10, Math.PI), amarillo), 0, 0.11, 0);
+    const resorte = en(new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.009, 5, 12), galv), 0, 0.165, 0);
     resorte.rotation.x = Math.PI / 2;
     cabeza.add(
-        en(cil(0.042, 0.08, laton, 20), 0, 0.04, 0),               // cuerpo
-        tubo([0, 0.05, 0.02], [0, 0.045 + 0.19 * subida, 0.2], 0.018, laton), // boquilla
-        punta,
-        tubo([-0.034, 0.07, 0], [-0.034, 0.15, 0], 0.01, laton),   // yugo
-        tubo([0.034, 0.07, 0], [0.034, 0.15, 0], 0.01, laton),
-        tubo([-0.034, 0.15, 0], [0.034, 0.15, 0], 0.01, laton),
+        cuerpo,
+        tubo([0, 0.05, 0.03], [0, 0.045 + 0.19 * subida, 0.2], 0.022, amarillo, 10), // boquilla
+        en(bola(0.03, verde, 8, 6), 0, 0.045 + 0.2 * subida, 0.21),                  // su punta
+        yugo,
         resorte,
     );
 
     const brazo = new THREE.Group();
-    const cuchara = en(caja(0.05, 0.045, 0.02, laton), 0, -0.018, 0.2);
+    const varilla = en(capsula(0.016, 0.42, azul, 6, 2), 0, 0, 0);
+    varilla.rotation.x = Math.PI / 2;
+    const cuchara = en(caja(0.055, 0.05, 0.024, verde), 0, -0.02, 0.2);
     cuchara.rotation.x = -0.5;
-    const contrapeso = en(cil(0.032, 0.055, oscuro, 14), 0, 0, -0.19);
-    contrapeso.rotation.x = Math.PI / 2;
-    brazo.add(en(caja(0.022, 0.022, 0.4, oscuro), 0, 0, 0), cuchara, contrapeso);
+    brazo.add(varilla, cuchara, en(bola(0.036, azul, 8, 6), 0, 0, -0.19));
 
-    for (const parte of [base, cabeza, brazo]) hornear(conContorno(parte, tema));
+    for (const parte of [base, cabeza, brazo]) hornear(parte);
     return {
         base, cabeza, brazo,
         altoCabeza: ALTO_CABEZA,
@@ -686,7 +799,7 @@ export function plantillaAspersor(tema = 'natural') {
         altoCabezalM: ALTO_CABEZA + 0.045 + 0.2 * subida,
         altoM: ALTO_CABEZA + 0.19,
         // Del elevador: radio, material y hasta dónde llega (sin escalar).
-        elevador: { radio: 0.03, material: galv, topeM: 0.17 },
+        elevador: { radio: 0.034, material: galv, topeM: 0.17 },
     };
 }
 
@@ -728,7 +841,7 @@ function zocalo(ancho, fondo, alto, chaflan, material) {
 function anilloLuz(r, grosor, color, y, animado = false) {
     const m = new THREE.Mesh(
         new THREE.RingGeometry(r - grosor, r, 48),
-        animado ? new THREE.MeshBasicMaterial({ color, toneMapped: false }) : mI(color, { emisivo: true }),
+        animado ? vestirEquipo(new THREE.MeshBasicMaterial({ color, toneMapped: false }), 'endfield') : mI(color, { emisivo: true }),
     );
     m.rotation.x = -Math.PI / 2;
     m.position.y = y;
@@ -738,7 +851,7 @@ function anilloLuz(r, grosor, color, y, animado = false) {
 }
 
 /** Losa redondeada (panel solar, tapas): ExtrudeGeometry con bisel. */
-function losaRedonda(ancho, fondo, grueso, radio, material) {
+function losaRedonda(ancho, fondo, grueso, radio, material, segs = 6) {
     const w = ancho / 2 - radio; const d = fondo / 2 - radio;
     const forma = new THREE.Shape();
     forma.moveTo(-w, -d - radio);
@@ -746,7 +859,7 @@ function losaRedonda(ancho, fondo, grueso, radio, material) {
     forma.lineTo(w + radio, d); forma.absarc(w, d, radio, 0, Math.PI / 2, false);
     forma.lineTo(-w, d + radio); forma.absarc(-w, d, radio, Math.PI / 2, Math.PI, false);
     forma.lineTo(-w - radio, -d); forma.absarc(-w, -d, radio, Math.PI, Math.PI * 1.5, false);
-    const geo = new THREE.ExtrudeGeometry(forma, { depth: grueso, bevelEnabled: false, curveSegments: 6 });
+    const geo = new THREE.ExtrudeGeometry(forma, { depth: grueso, bevelEnabled: false, curveSegments: segs });
     geo.rotateX(-Math.PI / 2);
     return new THREE.Mesh(geo, material);
 }
@@ -777,7 +890,7 @@ function texPlataformaInd() {
 }
 
 /** Material propio (no de la caché) para lo que late: cada pieza el suyo. */
-const luzPropia = (color) => new THREE.MeshBasicMaterial({ color, toneMapped: false });
+const luzPropia = (color) => vestirEquipo(new THREE.MeshBasicMaterial({ color, toneMapped: false }), 'endfield');
 
 // ── «Fluid Supply Unit»: la bomba ───────────────────────────────────────
 function bombaIndustrial() {
@@ -817,11 +930,10 @@ function bombaIndustrial() {
     g.add(sombra(1.6, 1.6, 0));
     hornear(g);
     g.userData.anchoM = 1.36;
-    const base = new THREE.Color(IND.amarillo);
     const naranja = new THREE.Color(IND.naranja);
     g.userData.animar = (t, encendido = 1) => {
-        // El anillo late; los acoples parpadean en secuencia (el agua pasa).
-        anillo.material.color.copy(base).multiplyScalar(0.55 + 0.45 * encendido * (0.6 + 0.4 * Math.sin(t * 3)));
+        // El anillo late (con el acento del tema); los acoples parpadean en secuencia (el agua pasa).
+        anillo.material.color.copy(ACENTO_IND).multiplyScalar(0.55 + 0.45 * encendido * (0.6 + 0.4 * Math.sin(t * 3)));
         acoples.forEach((a, i) => a.material.color.copy(naranja)
             .multiplyScalar(0.35 + 0.65 * encendido * (0.5 + 0.5 * Math.sin(t * 6 - i * 1.4))));
     };
@@ -859,12 +971,11 @@ function controladorIndustrial() {
     hornear(g);
     g.userData.anchoM = 0.6;
     const naranja = new THREE.Color(IND.naranja);
-    const amarillo = new THREE.Color(IND.amarillo);
     g.userData.animar = (t, encendido = 1) => {
         // La rejilla respira como un intercambiador de calor, el piloto late.
         const k = 0.45 + 0.55 * encendido * (0.75 + 0.25 * Math.sin(t * 1.6));
         luzLamas.color.copy(naranja).multiplyScalar(k);
-        piloto.material.color.copy(amarillo).multiplyScalar(0.3 + 0.7 * encendido * (0.5 + 0.5 * Math.sin(t * 5)));
+        piloto.material.color.copy(ACENTO_IND).multiplyScalar(0.3 + 0.7 * encendido * (0.5 + 0.5 * Math.sin(t * 5)));
     };
     return g;
 }
