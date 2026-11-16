@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DibujoTierra, IconoCultivo } from '@/simdes/dibujosCampo'
 import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
 import { useTierras } from '@/lib/tierras'
@@ -7,7 +7,7 @@ import { Marcado } from '@/simdes/Marcado'
 import { avisosDelCalculo } from '@/lib/propuesta'
 import { cloneElement } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
-import { BookOpenIcon, CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LayersIcon, SprayCanIcon, SunIcon } from 'lucide-react'
+import { CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, SprayCanIcon, SunIcon } from 'lucide-react'
 import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon, BoxIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CompassIcon, EraserIcon, InfoIcon, LocateFixedIcon, MapPinIcon, MinusIcon, PaintRollerIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, ScissorsIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidProgress } from '@/components/devl/liquid-progress'
@@ -30,12 +30,13 @@ import { useDatos } from '@/lib/panel'
 import { cn } from '@/lib/utils'
 import { buscarLugares } from '@/mapa/Buscador'
 import { MapaVivo } from '@/mapa/MapaVivo'
+import { HAY_WEBGL } from '@/mapa/webgl'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
 import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
-import { Leyenda, deLugar, deParcela } from '@/vistas/Mapa'
+import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
 import { BASES, guardarVista, leerVista } from '@/mapa/vista'
 import { usePreferencias } from '@/lib/preferencias'
 import { pointInFeature, pointInRing, recortePoligono } from '@/mapa/geo'
@@ -93,6 +94,18 @@ function bordeMasCercano(vertices, punto) {
   })
   return mejor
 }
+/** Tocar el mapa en el paso 1: las esquinas con la nueva, o null si el toque cayó dentro de la parcela ya
+ *  cerrada (ahí tocar es agarrarla, no otra esquina). Ya cerrada, la nueva entra en la orilla más
+ *  cercana (antes iba al final y la orilla de cierre cruzaba la parcela). Lo usan los dos lienzos. */
+function esquinaNueva(vs, ll) {
+  if (vs.length < 3) return [...vs, ll]
+  if (pointInRing(ll[0], ll[1], vs)) return null
+  const { i } = bordeMasCercano(vs, ll)
+  return [...vs.slice(0, i + 1), ll, ...vs.slice(i + 1)]
+}
+// Sin WebGL, el trazado va sobre el mapa básico en 2D (Leaflet): solo lo descarga quien lo necesita.
+const LienzoBasicoPerezoso = lazy(() => import('@/vistas/asistente/LienzoBasico'))
+const LienzoBasico = (props) => <Suspense fallback={null}><LienzoBasicoPerezoso {...props} /></Suspense>
 /** El pozo a `metros` de la orilla, hacia el rumbo dado (grados, 0 = norte). */
 /** Los mecates de un trazo: los de 20 × 20 y los pedacitos del borde (igual que el asistente viejo). */
 // La rejilla va ALINEADA a los lados de la parcela (`anguloDominante`, el «ajustar rejilla» del
@@ -503,6 +516,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
     setVertices(rectanguloDesdeCentro(ll, t.cols * 20, t.filas * 20)); setCeldas({}); setColocando(null)
     const m = mapaRef.current?.mapa()
     if (m && m.getZoom() < 16.5) m.easeTo({ center: ll, zoom: 17.5, duration: 700 })
+    else if (!m) mapaRef.current?.centrar?.(ll, 17.5) // el mapa básico
   }
   useEffect(() => { if (paso !== 1) setColocando(null) }, [paso])
   const ponerPorDistancia = (metros, rumbo) => {
@@ -606,13 +620,28 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
     5: nombre.trim().length > 1 ? ['feliz', 'Todo listo. **Guarda** para quedarte con tu parcela.'] : ['pensativo', '**Ponle un nombre** a tu parcela (por ejemplo, «Milpa del norte») para poder guardarla.'],
   }[paso]
 
+  const ElLienzo = HAY_WEBGL ? Lienzo : LienzoBasico
   const mapa = (
-    <Lienzo mapaRef={mapaRef} paso={paso} vertices={vertices} setVertices={setVertices} rejilla={rejilla} porClave={porClave} vigentes={vigentes} setCeldas={setCeldas}
+    <ElLienzo esquinaNueva={esquinaNueva} mapaRef={mapaRef} paso={paso} vertices={vertices} setVertices={setVertices} rejilla={rejilla} porClave={porClave} vigentes={vigentes} setCeldas={setCeldas}
       cultivo={cultivo} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} onPozo={zonas.ajustando ? zonas.tocarMecate : quitandoTubo ? alternarTubo : intentarPozo} parcelas={mis?.parcelas} sinTuberia={paso === 4 ? sinTuberia : null}
       base={base} grupos={grupos} industrial={industrial} movil={movil} tapadoAbajo={tapadoAbajo} cultivos={cultivos}
       expandidas={expandidas} partir={partir} unir={unir} zonasConflicto={zonasConflicto}
       colocando={colocando} onColocar={colocarEn} onCancelarColocar={() => setColocando(null)} setCultivo={setCultivo} cuantos={cuantos} anguloRejilla={anguloRejilla} red={red} equipo={equipo} onOrientar={reacomodo.elegir} orientacion={orientacion} errorTrazo={paso === 1 ? errorTrazo : null} />
   )
+  const [guiando, setGuiando] = useState(false)
+  // El mensaje del pie, cuando no cabe y la tarjeta de Hojita está guardada, sale entero en un globo
+  // (GloboPie). `consejoAbierto` lo informa ConsejoFlotante; `pedirConsejo` le pide que se abra.
+  const [consejoAbierto, setConsejoAbierto] = useState(true)
+  const [pedirConsejo, setPedirConsejo] = useState(0)
+  const [globoVisto, setGloboVisto] = useState(null) // el mensaje cuyo globo se cerró con ×
+  const estadoPie = useRef(null)
+  const [pieCortado, setPieCortado] = useState(null) // px desde la orilla del pie donde empieza el mensaje, si no cabe
+  useLayoutEffect(() => {
+    const e = estadoPie.current
+    const x = e && e.scrollWidth > e.clientWidth + 1 ? e.offsetLeft : null
+    if (x !== pieCortado) setPieCortado(x)
+  })
+  const mensajePie = !puede && falta
   const contenido = guardada ? <Resultado p={guardada} area={area} usados={usados} cuantos={cuantos} cultivoDe={cultivoDe} tubo={tubo} vertices={vertices} rejilla={rejilla} vigentes={vigentes} pozo={pozo} otra={reiniciar} onCerrar={onCerrar} ver={() => { onCerrar(); guardada.id && verParcela?.(guardada.id) }} /> : (
     <>
       <Stepper paso={paso} ir={ir} puedeSeguir={puede && paso < 5 && !guardando} />
@@ -643,7 +672,9 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           </motion.div>
         </AnimatePresence>
       </div>
-      <footer className="flex items-center gap-2 border-t bg-background/95 px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <footer className="relative flex items-center gap-2 border-t bg-background/95 px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <GloboPie texto={!movil && mensajePie && pieCortado != null && !consejoAbierto && !guiando && globoVisto !== mensajePie ? mensajePie : null} x={pieCortado ?? 0}
+          aviso={consejo[0] === 'preocupado'} onAbrir={() => setPedirConsejo((n) => n + 1)} onCerrar={() => setGloboVisto(mensajePie)} />
         {paso > 1 && <DropletButton tone="neutral" disabled={guardando} onClick={() => ir(paso - 1)} aria-label="Paso anterior"><ArrowLeftIcon /><span className="max-sm:hidden">Atrás</span></DropletButton>}
         {/* Las herramientas del trazo, a la mano junto a «Continuar» (antes rompían el panel). */}
         {paso === 1 && vertices.length > 0 && (
@@ -652,7 +683,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
             <DropletButton tone="destructive" size="sm" onClick={() => { setVertices([]); setCeldas({}); setExpandidas({}); setPozo(null) }} aria-label="Borrar el trazo"><Trash2Icon /><span className="max-sm:hidden">Borrar</span></DropletButton>
           </>
         )}
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs" role="status">{!puede && falta}</span>
+        {/* En el teléfono el mensaje lo dice Hojita (ConsejoFlotante): aquí queda solo el hueco. */}
+        <span ref={estadoPie} className="min-w-0 flex-1 truncate text-muted-foreground text-xs" role={movil ? undefined : 'status'}>{!movil && mensajePie}</span>
         {guardando && <LiquidProgress value={null} size="sm" className="w-24" aria-label="Guardando la parcela" />}
         <DropletButton data-guia="continuar" disabled={!puede || guardando} onClick={() => (paso < 5 ? ir(paso + 1) : guardar())}>
           {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
@@ -670,7 +702,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const alElegir = (item) => {
     if (!item) return
     if (item.tipo === 'parcela') mapaRef.current?.irA(item.datos)
-    else mapaRef.current?.mapa()?.flyTo({ center: [item.datos.lng, item.datos.lat], zoom: Math.max(item.datos.zoom ?? 15, 16.5), duration: 1100 })
+    else if (mapaRef.current?.mapa()) mapaRef.current.mapa().flyTo({ center: [item.datos.lng, item.datos.lat], zoom: Math.max(item.datos.zoom ?? 15, 16.5), duration: 1100 })
+    else mapaRef.current?.centrar?.([item.datos.lng, item.datos.lat], Math.max(item.datos.zoom ?? 15, 16.5)) // el mapa básico
     setCajon(false)
   }
   const [cajon, setCajon] = useState(false)
@@ -678,13 +711,12 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const panel = { pestana, setPestana, base, cambiarBase, grupos, setGrupos, industrial, buscar, alElegir }
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
   // desde el consejo de Hojita. Cada paso del asistente trae los suyos y avanzan HACIENDO lo que piden.
-  const [guiando, setGuiando] = useState(false)
   useEffect(() => { if (abierta && !editar && mis && !mis.parcelas?.length && !guiaVista('asistente')) setGuiando(true) }, [abierta, Boolean(mis)]) // eslint-disable-line react-hooks/exhaustive-deps
   const terminarGuia = (completo) => { if (completo && paso < 5) return; setGuiando(false); marcarGuiaVista('asistente') }
   const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil })
     // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba.
     .map((g) => (!movil || g.objetivo === 'continuar' ? g : { ...g, alEntrar: () => (g.objetivo === 'lienzo' ? setPlegar((n) => n + 1) : setSubir((n) => n + 1)) }))
-  const hojita = !guardada && <ConsejoFlotante key={paso} paso={paso} animo={consejo[0]} texto={consejo[1]} tono={consejo[2]} movil={movil} oculto={guiando} onGuia={guiando ? null : () => setGuiando(true)} />
+  const hojita = !guardada && <ConsejoFlotante key={paso} paso={paso} animo={consejo[0]} texto={consejo[1]} tono={consejo[2]} movil={movil} oculto={guiando} onGuia={guiando ? null : () => setGuiando(true)} onAbierto={setConsejoAbierto} pedir={pedirConsejo} mensaje={guiando ? null : mensajePie || null} />
 
   return (
     <AnimatePresence>
@@ -777,7 +809,9 @@ function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso,
     <div ref={caja} className="relative h-full overflow-hidden [--alto-dock:0px]">
       <CajonMapa abierto={cajon} setAbierto={setCajon} titulo="Panel del mapa" cabecera={<PestanasPanel {...panel} />} panel={<CuerpoPanel {...panel} />}>
         <div className="absolute inset-0">{cloneElement(mapa, { yHoja: y, arribaHoja: ALTURAS.arriba })}</div>
-        <div className="absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-30 flex items-start gap-2">
+        {/* Sin atrapar toques entre los botones: la fila cubría la pastilla del panel de rendimiento
+            (que va en ella, ver index.css) y tocarla no hacía nada. */}
+        <div className="pointer-events-none absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-30 flex items-start gap-2 *:pointer-events-auto">
           <button type="button" onClick={onCerrar} aria-label="Salir del trazado" className="np-vidrio grid size-10 shrink-0 place-items-center rounded-full"><XIcon className="size-5" /></button>
           <button type="button" aria-label="Abrir el panel del mapa: parcelas, capas y leyenda" aria-expanded={cajon} onClick={() => abrirEn(panel.pestana === 'lugares' ? 'capas' : panel.pestana)}
             className="np-vidrio grid size-10 shrink-0 place-items-center rounded-full [-webkit-tap-highlight-color:transparent]"><PanelLeftOpenIcon className="size-[18px]" /></button>
@@ -814,9 +848,11 @@ function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso,
   )
 }
 
-const PESTANAS_PANEL = [{ value: 'lugares', label: <><MapPinIcon className="size-3.5" />Parcelas y lugares</> }, { value: 'capas', label: <><LayersIcon className="size-3.5" />Capas</> }, { value: 'leyenda', label: <><BookOpenIcon className="size-3.5" />Leyenda</> }]
+// Las del mapa grande, con «lugares» en vez de «buscar»; se compactan igual si no caben (ventana angosta, teléfono).
+const PESTANAS_PANEL = PESTANAS_NIVELES.map((n) => n.map((o) => (o.value === 'buscar' ? { ...o, value: 'lugares' } : o)))
 function PestanasPanel({ pestana, setPestana, onElegir }) {
-  return <LiquidSegments size="sm" fullWidth aria-label="Qué ver en el panel" value={pestana} onValueChange={(v) => { setPestana(v); onElegir?.() }} options={PESTANAS_PANEL} />
+  const [caja, opciones] = usePestanasQueQuepan(PESTANAS_PANEL)
+  return <div ref={caja} className="min-w-0 flex-1"><LiquidSegments size="sm" fullWidth aria-label="Qué ver en el panel" value={pestana} onValueChange={(v) => { setPestana(v); onElegir?.() }} options={opciones} /></div>
 }
 /** Lo de adentro del panel del mapa: lugares (el buscador de devl), capas y leyenda. */
 function CuerpoPanel({ pestana, base, cambiarBase, grupos, setGrupos, industrial, buscar, alElegir }) {
@@ -947,7 +983,9 @@ function useApartarPanelRendimiento(raiz, abierta) {
         const arriba = deLado ? Math.round(Math.max(r.bottom, t) - base + 8) : null
         const propio = parseFloat(panel.dataset.topPropio) || 0
         panel.style.top = arriba == null || arriba <= propio ? panel.dataset.topPropio : `${arriba}px`
-        panel.style.maxHeight = arriba == null || arriba <= propio ? panel.dataset.altoPropio : `calc(100% - ${arriba + 96}px)`
+        // Bajado, su alto sigue dejando libre lo de abajo: en escritorio la columna de botones (antes llegaba
+        // hasta 96 px del fondo y la tapaba); en el teléfono, acotado como al abrirse.
+        panel.style.maxHeight = arriba == null || arriba <= propio ? panel.dataset.altoPropio : innerWidth < 640 ? `min(55%, calc(100% - ${arriba + 118}px))` : `max(120px, calc(100% - ${arriba + 338}px))`
       })
     }
     // Aparecen y se van por el DOM (el panel lo monta el mapa; la tarjeta abre y cierra).
@@ -959,7 +997,42 @@ function useApartarPanelRendimiento(raiz, abierta) {
   }, [raiz, abierta])
 }
 
-function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGuia }) {
+/**
+ * El mensaje del pie entero (al lado de «Continuar» solo cabe cortado), en un globo que brota del pie
+ * con dos gotas hacia el mensaje, como la punta de las tarjetas del mapa. Crece el GLOBO (recorte),
+ * no su texto. Tocarlo abre la tarjeta de Hojita; × lo guarda hasta que cambie el mensaje.
+ */
+function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
+  const Icono = aviso ? AlertTriangleIcon : InfoIcon
+  // Las gotas bajo el principio del mensaje (sin salirse del globo).
+  const gota = Math.max(12, x - 12)
+  return (
+    <AnimatePresence>
+      {texto && (
+        <div key="globo" data-globo-pie="" className="pointer-events-none absolute right-4 bottom-[calc(100%+6px)] left-4 z-30 drop-shadow-[0_10px_16px_rgb(0_0_0/0.18)] max-sm:right-16 max-sm:bottom-[calc(100%+24px)] dark:drop-shadow-[0_10px_16px_rgb(0_0_0/0.55)]">
+          <motion.div className="relative pb-4"
+            initial={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
+            animate={{ opacity: 1, clipPath: 'inset(0px 0px 0px 0px round 16px)' }}
+            exit={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
+            transition={{ clipPath: { type: 'spring', stiffness: 380, damping: 30 }, opacity: { duration: 0.15 } }}>
+            <div role="status" aria-live="polite" className="pointer-events-auto flex items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
+              <button type="button" data-abre-consejo="" onClick={onAbrir} className="flex min-w-0 flex-1 items-start gap-2 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+                <Icono className={cn('mt-0.5 size-4 shrink-0', aviso ? 'text-warning-foreground' : 'text-primary')} />
+                <span className="min-w-0 text-pretty"><span className="block">{texto}</span><span className="mt-0.5 block font-medium text-primary text-xs">Toca para ver el consejo de Hojita</span></span>
+              </button>
+              <button type="button" onClick={onCerrar} aria-label="Cerrar el mensaje" className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><XIcon className="size-3.5" /></button>
+            </div>
+            {/* Sin borde: la primera tapa el filo del globo y se funden (la sombra las rodea a las tres). */}
+            <span aria-hidden className="absolute bottom-[5px] size-3.5 rounded-full bg-popover" style={{ left: gota }} />
+            <span aria-hidden className="absolute bottom-0 size-2 rounded-full bg-popover" style={{ left: gota + 6 }} />
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  )
+}
+
+function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGuia, onAbierto, pedir = 0, mensaje = null }) {
   // Con la guía abierta el globo es de ella: Hojita solo interrumpe para una advertencia.
   const [abierto, setAbierto] = useState(() => !oculto || animo === 'preocupado')
   // Un AVISO (algo mal, algo que impide seguir) Hojita lo DICE: se abre sola aunque se haya cerrado
@@ -968,14 +1041,36 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGu
   const alerta = animo === 'preocupado'
   useEffect(() => { if (alerta) setAbierto(true) }, [alerta, texto])
   useEffect(() => { if (oculto && !alerta) setAbierto(false) }, [oculto]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onAbierto?.(abierto) }, [abierto]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Lo pide el globo del pie (cada toque sube `pedir`; el valor con que se monta no cuenta).
+  const pedido = useRef(pedir)
+  useEffect(() => { if (pedir !== pedido.current) { pedido.current = pedir; setAbierto(true) } }, [pedir])
+  // Teléfono: abajo no se pone NADA (el mensaje del pie chocaba con la escala del mapa, pedido): con la
+  // tarjeta guardada, un mensaje NUEVO lo dice Hojita en un globito corto que se va solo (o al tocarlo,
+  // que abre la tarjeta). Lo pasajero («Revisando…») no se dice: solo parpadearía.
+  const [dicho, setDicho] = useState(null)
+  const ultimo = useRef(mensaje)
+  useEffect(() => {
+    if (mensaje === ultimo.current) return undefined
+    ultimo.current = mensaje
+    if (!movil || abierto || !mensaje || mensaje.endsWith('…')) { setDicho(null); return undefined }
+    setDicho(mensaje)
+    const t = setTimeout(() => setDicho(null), Math.max(4500, mensaje.length * 75))
+    return () => clearTimeout(t)
+  }, [mensaje]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (abierto) setDicho(null) }, [abierto])
   const tarjeta = (
     <AnimatePresence>
       {abierto && (
         <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }} animate={{ opacity: 1, scale: 1, x: 0, y: 0 }} exit={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }}
           transition={{ type: 'spring', stiffness: 380, damping: 24, mass: 0.8 }} style={{ transformOrigin: movil ? 'calc(100% - 20px) 0%' : '100% 20px' }}
-          // Escritorio: con física (se avienta a un lado para guardarlo; si no, regresa con resorte). En
-          // el teléfono no: el arrastre lateral peleaba con el toque y en Safari la deformaba.
-          drag={movil ? false : 'x'} dragConstraints={{ left: 0, right: 0 }} dragElastic={0.5} onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 70 || Math.abs(i.velocity.x) > 500) setAbierto(false) }}
+          // Escritorio: con física (se avienta a un lado para guardarlo; si no, regresa con resorte).
+          // Teléfono: se desliza hacia ARRIBA, hacia Hojita (de lado no: peleaba con el toque y en Safari la
+          // deformaba). Sigue al dedo con resistencia; pasado el umbral se recoge en Hojita (su salida) y
+          // si no, regresa con resorte. Un toque corto sigue siendo toque («Guíame», ×).
+          drag={movil ? 'y' : 'x'} dragSnapToOrigin whileDrag={movil ? { scale: 0.97 } : undefined}
+          dragConstraints={movil ? { top: 0, bottom: 0 } : { left: 0, right: 0 }} dragElastic={movil ? { top: 0.7, bottom: 0.08 } : 0.5}
+          onDragEnd={(_, i) => { if (movil ? i.offset.y < -48 || i.velocity.y < -450 : Math.abs(i.offset.x) > 70 || Math.abs(i.velocity.x) > 500) setAbierto(false) }}
           className={cn('absolute z-10 rounded-2xl p-2.5 pe-8 text-sm', movil ? 'np-vidrio np-vidrio--desenfoque' : 'border bg-popover shadow-lg/10', movil ? 'top-12 right-0 w-[calc(100vw-24px)] max-w-[420px]' : 'top-1 right-[60px] w-[min(350px,calc(100vw-160px))] cursor-grab active:cursor-grabbing')}>
           <button type="button" onClick={() => setAbierto(false)} aria-label="Esconder el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           {/* Un dibujo de lo que pide el paso, junto al texto: se entiende sin leerlo todo. */}
@@ -990,8 +1085,24 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGu
       )}
     </AnimatePresence>
   )
-  const hoja = <Hojita tam={movil ? 40 : 48} animo={abierto ? animo : 'contento'} onClick={() => setAbierto((a) => !a)} className="drop-shadow-sm" />
-  if (movil) return <div data-hojita-consejo="" className="pointer-events-auto relative shrink-0">{hoja}{tarjeta}</div>
+  // Su cara dice cómo va el paso aunque la tarjeta esté guardada (preocupada si algo lo impide).
+  const hoja = <Hojita tam={movil ? 40 : 48} animo={animo} onClick={() => setAbierto((a) => !a)} className="drop-shadow-sm" />
+  // El globito brota de Hojita (arriba a la derecha) hacia abajo, bajo la fila de botones; el recorte
+  // crece desde la esquina de Hojita y el texto no se escala. Angosto: no llega a la columna de la derecha.
+  const globito = (
+    <AnimatePresence>
+      {dicho && !abierto && (
+        <motion.button key="dicho" type="button" data-dicho-hojita="" role="status" aria-live="polite" onClick={() => { setDicho(null); setAbierto(true) }}
+          initial={{ opacity: 0, clipPath: 'inset(0px 0px calc(100% - 16px) calc(100% - 16px) round 12px)' }} animate={{ opacity: 1, clipPath: 'inset(0px 0px 0px 0px round 16px)' }}
+          exit={{ opacity: 0, clipPath: 'inset(0px 0px calc(100% - 16px) calc(100% - 16px) round 12px)' }} transition={{ clipPath: { type: 'spring', stiffness: 420, damping: 32 }, opacity: { duration: 0.14 } }}
+          className="np-vidrio np-vidrio--desenfoque absolute top-[52px] right-0 z-10 flex w-max max-w-[min(17rem,calc(100vw-88px))] items-start gap-2 rounded-2xl rounded-tr-md px-3 py-2 text-left text-sm">
+          {alerta ? <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" /> : <InfoIcon className="mt-0.5 size-4 shrink-0 text-primary" />}
+          <span className="min-w-0 text-pretty">{dicho}<span className="mt-0.5 block font-medium text-primary text-xs">Toca para ver mi consejo</span></span>
+        </motion.button>
+      )}
+    </AnimatePresence>
+  )
+  if (movil) return <div data-hojita-consejo="" className="pointer-events-auto relative shrink-0">{hoja}{tarjeta}{globito}</div>
   // Escritorio: líquido. Hojita es la FUENTE escondida: el consejo brota de ella y queda unido por un
   // cuello de agua, como el globo de diálogo del mapa grande.
   return (
@@ -1046,6 +1157,21 @@ function Stepper({ paso, ir, puedeSeguir = false }) {
 const NO_AL_TRAZAR = ['negocios', 'cielo', 'riego', 'equipo', 'mecates']
 // El pincel de «Sin usar»: borra lo pintado (lo que no se pinta se guarda como sin usar).
 const SIN_USAR = 'sin-usar'
+// La cifra viva del arrastre (np-cifra) va arriba en el teléfono, justo donde abre la tarjeta de Hojita:
+// se encimaba (reportado). Al empezar cada arrastre se mide y, si la pisa (o al panel de rendimiento
+// abierto), baja hasta debajo de ella. Una vez por arrastre, no por cuadro.
+function apartarCifra(cifra) {
+  const caja = cifra.parentElement
+  caja.style.top = ''; caja.style.bottom = ''
+  const estorban = [...(cifra.closest('[role=dialog]')?.querySelectorAll('[data-hojita-consejo] [data-tarjeta-hud], .lil-gui.root:not(.closed)') ?? [])]
+    .map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+  // Recién mostrada está a media animación (escalada) y aún sin texto: se mide su sitio, con un ancho de pastilla llena.
+  const r = cifra.getBoundingClientRect(), w = Math.max(cifra.offsetWidth, 240), izq = r.left + r.width / 2 - w / 2
+  let dy = 0
+  for (const b of estorban) if (izq < b.right && izq + w > b.left && r.top + dy < b.bottom && r.top + dy + cifra.offsetHeight > b.top) dy = b.bottom + 8 - r.top
+  if (dy) { caja.style.top = `${caja.offsetTop + dy}px`; caja.style.bottom = 'auto' }
+}
+
 const BOTON = 'np-vidrio grid size-10 place-items-center rounded-full'
 
 function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, industrial, movil, tapadoAbajo, yHoja, arribaHoja = 64, cultivos = [], expandidas = {}, partir, unir, zonasConflicto = null, colocando = null, onColocar, onCancelarColocar, setCultivo, cuantos, anguloRejilla = 0, red = null, equipo = null, onOrientar, orientacion = null, sinTuberia = null, errorTrazo = null }) {
@@ -1181,7 +1307,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
     map.setPaintProperty('np-borde', 'line-width', vivo ? 3.2 : 2.5)
   }, [map])
   const previa = useCallback((vs, grados = null, forma = true) => {
-    if (!enVivo.current) { if (cifraCaja.current) cifraCaja.current.hidden = false; latido(true) }
+    if (!enVivo.current) { if (cifraCaja.current) { cifraCaja.current.hidden = false; apartarCifra(cifraCaja.current) } latido(true) }
     enVivo.current = { vs, grados }
     pintarYa(vs, { forma })
     if (!cuadroVivo.current) cuadroVivo.current = requestAnimationFrame(pintarVivo)
@@ -1296,20 +1422,18 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       const g = t
       if (!g || g.id !== e.pointerId) return
       t = null
-      if (e.type === 'pointerup' && e.timeStamp - g.t0 < 600 && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= g.tol) toque(g.ll)
+      // Después del `touchend`/`mouseup` (un turno): MapLibre procesa ese fin de gesto y DETIENE la
+      // cámara en curso; con el toque en el mismo `pointerup`, el vuelo al ras de lejos (flyTo a z17.5)
+      // nacía y moría en el teléfono («tocar el mapa ya no acerca», desde el toque propio).
+      if (e.type === 'pointerup' && e.timeStamp - g.t0 < 600 && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= g.tol) setTimeout(() => { if (!map._removed) toque(g.ll) })
     }
     const toque = (ll) => {
       const { paso: p, onPozo: poner } = vivo.current
       if (p === 1) {
         if (vivo.current.colocando) { vivo.current.onColocar?.(ll); return }
         if (map.getZoom() < ZOOM_TRAZO) { map.flyTo({ center: ll, zoom: 17.5, duration: 900 }); return }
-        // Dentro de la parcela ya cerrada, tocar es AGARRARLA (para moverla), no otra esquina.
-        const vs = vivo.current.vertices
-        if (vs.length >= 3 && pointInRing(ll[0], ll[1], vs)) return
-        // Ya cerrada, la esquina nueva entra en la orilla más cercana (antes iba al final y la orilla
-        // de cierre cruzaba la parcela).
-        if (vs.length >= 3) { const { i } = bordeMasCercano(vs, ll); setVertices((v) => [...v.slice(0, i + 1), ll, ...v.slice(i + 1)]); return }
-        setVertices((v) => [...v, ll])
+        const n = esquinaNueva(vivo.current.vertices, ll)
+        if (n) setVertices(n)
       } else if (p === 4) poner(ll)
     }
     caja.addEventListener('pointerdown', bajar, true)

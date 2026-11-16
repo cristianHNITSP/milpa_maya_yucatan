@@ -45,6 +45,10 @@ export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLay
 
   const empezar = (e) => {
     if (e.pointerType === 'mouse' || !e.isPrimary || usaArrastreLateral(e.target, e.currentTarget)) return
+    // A media entrada o salida (x ≠ 0) no se arrastra: el arrastre detenía esa animación y, si el
+    // navegador se quedaba el gesto para desplazar (pointercancel), la sección quedaba corrida 40 px
+    // y desbordaba a lo ancho, o la que salía no terminaba de irse (reportado en el panel del mapa).
+    if (new DOMMatrix(getComputedStyle(e.currentTarget).transform).m41 !== 0) return
     controles.start(e)
   }
   const soltar = (_, i) => {

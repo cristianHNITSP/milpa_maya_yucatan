@@ -299,7 +299,7 @@ export function MetricCard({
                 key={range.id}
                 transition={{ duration: reduce || scrubbing ? 0 : 0.15, ease: "easeOut" }}
               >
-                {active === null ? (foco != null ? `${points[focusIndex].label} · ${range.caption ?? range.label}` : (range.caption ?? range.label)) : conDelta ? `${points[active].label} contra ${points[0].label}` : `${points[active].label} · ${range.caption ?? range.label}`}
+                {active === null ? (foco != null ? `${points[focusIndex].label}, ${range.caption ?? range.label}` : (range.caption ?? range.label)) : conDelta ? `${points[active].label} contra ${points[0].label}` : `${points[active].label}, ${range.caption ?? range.label}`}
               </motion.span>
             </AnimatePresence>
           </div>

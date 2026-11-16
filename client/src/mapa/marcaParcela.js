@@ -73,7 +73,7 @@ export function svgPozo(c, ancho = W * ESCALA) {
 // dos temas: con el color de la tarjeta, en oscuro eran gotas negras (reportado: «está todo negro»).
 const CUERPO_CLARO = 'color-mix(in srgb, var(--card) 8%, white)'
 const FILO_CLARO = 'color-mix(in srgb, black 16%, white)'
-const paletaPozo = () => ({ cuerpo: colorDe(CUERPO_CLARO), filo: colorDe(FILO_CLARO), sombra: 'rgb(0, 0, 0)', agua: colorDe('var(--agua)') })
+export const paletaPozo = () => ({ cuerpo: colorDe(CUERPO_CLARO), filo: colorDe(FILO_CLARO), sombra: 'rgb(0, 0, 0)', agua: colorDe('var(--agua)') })
 /** El pozo del asistente: el elemento para un maplibregl.Marker con `anchor: 'bottom'`. */
 export function chinchetaPozo() {
   const el = document.createElement('div')
@@ -184,7 +184,7 @@ export function marcaFaltante(map, id) {
 /** Pone en el estilo `marca-0` … `marca-4` (al cargar el mapa y al cambiar de tema). Cuerpo y discos CLAROS
  *  en los dos temas (van sobre la foto): con el color de la tarjeta, en oscuro salían gotas negras
  *  (reportado: «las chinchetas no deben ponerse oscuras»). */
-const paletaMarcas = () => ({
+export const paletaMarcas = () => ({
     cuerpo: colorDe(CUERPO_CLARO),
     filo: colorDe(FILO_CLARO),
     sombra: 'rgb(0, 0, 0)',
@@ -230,8 +230,12 @@ export function cargarMarcas(map) {
   traerColores()
   // Al cambiar de tema, las de cada cultivo que ya estaban también se redibujan.
   // Las chinchetas de cultivo ya pedidas, también con el tema nuevo.
-  traerColores().then(() => (map.listImages?.() ?? []).filter((id) => /^cultivo-\w+$/.test(id)).forEach((id) => { const k = id.slice(8); cargarImagen(map, id, svgCultivo(nombresCultivo.get(k) ?? '', coloresCultivo?.get(k) ?? null, c, W * ESCALA, `m${k}`), W) }))
-  const conCultivo = (map.listImages?.() ?? []).filter((id) => /^marca-\d-\w+$/.test(id))
+  // `listImages` lee `map.style`, que ya no existe si el mapa se retiró mientras llegaban los colores
+  // (en desarrollo StrictMode crea un mapa y lo destruye; también al salir rápido del asistente):
+  // tronaba «Cannot read properties of undefined (reading 'listImages')». Retirado, no hay qué repintar.
+  const imagenes = () => (map.style ? map.listImages() : [])
+  traerColores().then(() => imagenes().filter((id) => /^cultivo-\w+$/.test(id)).forEach((id) => { const k = id.slice(8); cargarImagen(map, id, svgCultivo(nombresCultivo.get(k) ?? '', coloresCultivo?.get(k) ?? null, c, W * ESCALA, `m${k}`), W) }))
+  const conCultivo = imagenes().filter((id) => /^marca-\d-\w+$/.test(id))
   traerColores().then(() => conCultivo.forEach((id) => { const [, e, k] = /^marca-(\d)-(\w+)$/.exec(id); cargarImagen(map, id, svg(Number(e), c, coloresCultivo?.get(k) ?? null), W) }))
   cargarImagen(map, 'marca-grupo', svgGrupo(c), W + 8)
   cargarImagen(map, 'marca-pozo', svgPozo(paletaPozo()), W)

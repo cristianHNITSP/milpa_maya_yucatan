@@ -16,15 +16,85 @@ export function montarPanelRendimiento(map) {
   const caja = map.getContainer()
   const gui = new GUI({ container: caja, title: 'Rendimiento (beta)' })
   vestir(gui.domElement)
+  // Minimizado es una PASTILLA (ícono y cuadros por segundo del mapa), no una barra de 18rem: el
+  // título lleva las dos cosas y el CSS de abajo esconde el nombre cuando está cerrado.
+  const cps = Object.assign(document.createElement('span'), { className: 'gui-cps', textContent: '0' })
+  // La carga del equipo (Compute Pressure API: Chrome, Edge y Brave de escritorio y Android; no iOS).
+  // Los navegadores NO dan la temperatura: esto es lo más cercano, y sin la API no se muestra nada.
+  const punto = Object.assign(document.createElement('span'), { className: 'gui-carga-punto', hidden: true })
+  gui.$title.replaceChildren(ICONO.content.cloneNode(true), Object.assign(document.createElement('span'), { className: 'gui-nombre', textContent: 'Rendimiento (beta)' }), cps, punto)
+  const carga = Object.assign(document.createElement('p'), { className: 'gui-carga', hidden: true })
+  const rotular = () => gui.$title.setAttribute('aria-label', `Rendimiento del mapa: ${cps.textContent} cuadros por segundo${carga.hidden ? '' : `. ${carga.textContent}`}. ${gui._closed ? 'Abrir' : 'Minimizar'}`)
+  let presion = null
+  if (typeof window.PressureObserver === 'function') {
+    try {
+      presion = new window.PressureObserver((registros) => {
+        const estado = registros.at(-1)?.state
+        if (!NIVEL_CARGA[estado]) return
+        carga.textContent = `Carga del equipo: ${NIVEL_CARGA[estado]}`
+        carga.dataset.estado = punto.dataset.estado = estado
+        carga.hidden = punto.hidden = false
+        punto.title = carga.textContent
+        rotular()
+      })
+      presion.observe('cpu', { sampleInterval: 2000 }).catch(() => { presion = null }) // sin permiso (iframe) o sin sensor
+    } catch { presion = null }
+  }
+  rotular()
   // Se recuerda si quedó minimizado (antes se volvía a abrir cada vez que aparecía el mapa).
   const CLAVE_ABIERTO = 'simdes:panel-rendimiento-abierto'
   try { if (localStorage.getItem(CLAVE_ABIERTO) === '0') gui.close() } catch { /* sin almacenamiento */ }
-  gui.$title.addEventListener('click', () => { setTimeout(() => { try { localStorage.setItem(CLAVE_ABIERTO, gui._closed ? '0' : '1') } catch { /* sin almacenamiento */ } }, 0) })
+  // En el teléfono, abierto es una hoja ACOTADA (con scroll) y se cierra tocando fuera: este fondo
+  // transparente atrapa ese toque (si no, el toque también marcaba una esquina en el asistente).
+  const fondo = Object.assign(document.createElement('div'), { className: 'gui-fondo', hidden: true })
+  fondo.addEventListener('click', () => alternar(false))
+  caja.append(fondo)
+  // Abrir y plegar es LÍQUIDO desde la pastilla: el menú nace del sitio y del tamaño de la pastilla
+  // (un recorte que crece, con el resorte de la app) y al plegarse vuelve a ella. Se toma el clic
+  // antes que lil-gui (captura) para que su despliegue seco no compita.
+  // Asistente en el teléfono: la hoja del paso (z 20, en la misma capa transformada que el mapa) tapaba
+  // el menú abierto. Abierto sube a la raíz del asistente (encima de la hoja); minimizado vuelve al mapa.
+  // Las coordenadas no cambian: en el teléfono el mapa del asistente ocupa toda la pantalla.
+  const dialogo = caja.closest('[role="dialog"][aria-label="Nueva parcela"]')
+  const subir = () => { if (telefono && dialogo && gui.domElement.parentElement !== dialogo) dialogo.append(gui.domElement) }
+  const bajar = () => { if (gui.domElement.parentElement !== caja) caja.append(gui.domElement) }
+  let anim = null, quiere = !gui._closed // a dónde va (abierto o no), aunque la animación siga en curso
+  const quieto = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('sin-movimiento')
+  const alternar = (abrir = !quiere) => {
+    if (abrir === quiere) return
+    quiere = abrir
+    anim?.cancel(); anim = null
+    const el = gui.domElement
+    const antes = el.getBoundingClientRect()
+    if (abrir) subir()
+    gui.open(abrir)
+    fondo.hidden = !(abrir && telefono)
+    rotular()
+    try { localStorage.setItem(CLAVE_ABIERTO, abrir ? '1' : '0') } catch { /* sin almacenamiento */ }
+    if (quieto()) { if (!abrir) bajar(); return }
+    const despues = el.getBoundingClientRect()
+    const pastilla = abrir ? antes : despues, menu = abrir ? despues : antes
+    if (!abrir) gui.open(true) // se queda abierto mientras se recoge
+    const L = Math.min(Math.max(pastilla.left - menu.left, 0), Math.max(0, menu.width - pastilla.width))
+    const enPastilla = { transform: `translate(${pastilla.left - menu.left - L}px, ${pastilla.top - menu.top}px)`, clipPath: `inset(0px ${Math.max(0, menu.width - pastilla.width - L)}px ${Math.max(0, menu.height - pastilla.height)}px ${L}px round ${pastilla.height / 2}px)` }
+    const entero = { transform: 'none', clipPath: 'inset(0px 0px 0px 0px round 16px)' }
+    anim = el.animate(abrir ? [enPastilla, entero] : [entero, enPastilla], abrir
+      ? { duration: 560, easing: getComputedStyle(document.documentElement).getPropertyValue('--resorte').trim() || 'ease-out' }
+      : { duration: 260, easing: 'cubic-bezier(0.5, 0, 0.75, 0)' })
+    anim.onfinish = () => { anim = null; if (!abrir) { gui.close(); bajar(); rotular() } }
+    // Solo el CONTENEDOR crece (como gota, desde la pastilla); lo de adentro no se escala: aparece con
+    // un fundido corto cuando el contenedor ya casi llegó, y al plegarse se va primero.
+    gui.$children.animate(abrir ? [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0, offset: 0.45 }, { opacity: 0 }], { duration: abrir ? 560 : 260, easing: 'ease-out' })
+  }
+  gui.domElement.addEventListener('click', (e) => { if (gui.$title.contains(e.target)) { e.stopPropagation(); alternar() } }, true)
+  // Tocar FUERA lo cierra en el teléfono, también sobre lo que no es el mapa (la hoja del asistente).
+  const tocarFuera = (e) => { if (telefono && quiere && !gui.domElement.contains(e.target)) alternar(false) }
+  document.addEventListener('pointerdown', tocarFuera, true)
   // Sin tapar los botones del mapa (columna derecha) ni la barra de abajo del teléfono: en escritorio
   // arriba a la derecha; en teléfono a la izquierda, bajo el botón del panel. Lo que no quepa, con scroll.
   // Se decide de nuevo al cambiar el tamaño (antes solo al montar: al angostar la ventana se quedaba
   // en su lugar de escritorio, encima de la columna de botones; reportado).
-  const TELEFONO = { left: '12px', right: '', top: '72px', width: 'min(245px, calc(100% - 96px))', maxHeight: 'calc(100% - 190px)' }
+  const TELEFONO = { left: '12px', right: '', top: '72px', width: 'min(280px, calc(100% - 96px))', maxHeight: 'min(55%, calc(100% - 190px))' }
   // Escritorio: arriba a la derecha (ahí lo quiere el usuario), y su alto termina ANTES de la columna
   // de botones (~330 px de abajo): en ventanas bajas o con F12 abierto se encimaba con ella.
   const ESCRITORIO = { left: '', right: '12px', top: '12px', width: '18rem', maxHeight: 'max(120px, calc(100% - 350px))' }
@@ -32,9 +102,10 @@ export function montarPanelRendimiento(map) {
   let telefono = null
   const acomodar = () => {
     const t = caja.clientWidth < 640
-    if (t !== telefono) { telefono = t; Object.assign(gui.domElement.style, t ? TELEFONO : ESCRITORIO) }
+    if (t !== telefono) { telefono = t; Object.assign(gui.domElement.style, t ? TELEFONO : ESCRITORIO); gui.domElement.classList.toggle('gui-telefono', t); fondo.hidden = !(t && !gui._closed) }
   }
   acomodar()
+  if (!gui._closed) subir()
   const alCambiarTamano = new ResizeObserver(acomodar)
   alCambiarTamano.observe(caja)
   // Sin `minHeight`: minimizado queda solo su barra de título (con 120 px quedaba una caja vacía).
@@ -42,6 +113,7 @@ export function montarPanelRendimiento(map) {
   const stats = new Stats()
   Object.assign(stats.dom.style, { position: 'relative', top: 'auto', left: 'auto', margin: '6px 8px', cursor: 'pointer' })
   gui.$children.prepend(stats.dom)
+  stats.dom.after(carga)
   // Cuadros del mapa en el último segundo, medidos cada medio segundo: quieto marca 0 (el de FPS solo
   // se actualiza cuando hay cuadro, y en reposo se quedaba congelado en el último valor).
   const panelMapa = stats.addPanel(new Stats.Panel('MAPA', colorDe('var(--primary)'), colorDe('color-mix(in srgb, var(--foreground) 6%, var(--popover))')))
@@ -56,6 +128,7 @@ export function montarPanelRendimiento(map) {
     const ahora = performance.now()
     while (cuadros.length && ahora - cuadros[0] > 1000) cuadros.shift()
     panelMapa.update(cuadros.length, 130)
+    if (cps.textContent !== String(cuadros.length)) { cps.textContent = cuadros.length; rotular() }
     lee.estado = cuadros.length ? 'Moviéndose' : 'Quieto (no dibuja)'
     // Lo que decidió el gobernador (gobernador.js), sin pedir cuadros: se lee cada medio segundo.
     if (dice.textContent !== gobierno.decision) dice.textContent = gobierno.decision
@@ -175,6 +248,10 @@ export function montarPanelRendimiento(map) {
 
   return () => {
     alCambiarTamano.disconnect()
+    presion?.disconnect()
+    document.removeEventListener('pointerdown', tocarFuera, true)
+    anim?.cancel()
+    fondo.remove()
     quitarRestablecer()
     map.off('render', alDibujar)
     clearInterval(reloj)
@@ -204,7 +281,45 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema .gui-restablecer button { background: color-mix(in srgb, var(--primary) 14%, var(--popover)); color: var(--primary); font-weight: 500; }
 .lil-gui.gui-tema input:disabled { opacity: 1; color: var(--muted-foreground); }
 .lil-gui.gui-tema .controller.disabled { opacity: 1; }
-.lil-gui.gui-tema .controller.disabled .name { color: var(--muted-foreground); }`
+.lil-gui.gui-tema .controller.disabled .name { color: var(--muted-foreground); }
+/* Minimizado: una pastilla con el ícono y los cuadros por segundo; el nombre y la flecha, solo abierto.
+   De la familia de los botones redondos de al lado: 40 px de alto, su fondo, filo y sombra. */
+.lil-gui.gui-tema.root > .title { display: flex; align-items: center; gap: 0.375rem; }
+.lil-gui.gui-tema.root > .title::before { display: none; }
+.lil-gui.gui-tema .gui-icono { width: 0.875rem; height: 0.875rem; flex-shrink: 0; color: var(--primary); }
+.lil-gui.gui-tema .gui-nombre { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lil-gui.gui-tema .gui-cps { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lil-gui.gui-tema .gui-cps::after { content: ' c/s'; font-weight: 400; color: var(--muted-foreground); }
+.lil-gui.gui-tema.root.closed { width: auto !important; max-height: none !important; overflow: hidden; border-radius: 999px;
+  background: var(--card); border-color: var(--border); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+.lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); line-height: var(--title-height); padding: 0 0.875rem 0 0.75rem; background: transparent; font-size: 0.8125rem; }
+.lil-gui.gui-tema.root.closed > .title:hover { background: var(--accent); opacity: 1; }
+.lil-gui.gui-tema.root.closed .gui-nombre { display: none; }
+/* En el asistente los botones son de vidrio (np-vidrio, index.css): la pastilla también. */
+/* Mapa grande en el teléfono: minimizada va EN la fila de arriba, junto al botón del panel lateral
+   (20 + 44 + 8 px), con su misma altura (44). El asistente la pone en su propia fila (index.css). */
+.lil-gui.gui-tema.root.closed.gui-telefono { left: 72px !important; top: 12px !important; }
+.lil-gui.gui-tema.root.closed.gui-telefono > .title { --title-height: calc(2.75rem - 2px); }
+[aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); }
+[aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed { background: var(--np-vidrio); border-color: var(--np-vidrio-filo);
+  box-shadow: inset 0 1px 0 var(--np-vidrio-luz), 0 8px 20px -10px rgb(0 0 0 / 0.45); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+[aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed > .title:hover { background: var(--np-vidrio-hover); }
+/* La carga del equipo: un punto de color en la pastilla y una línea en el menú. */
+.lil-gui.gui-tema .gui-carga-punto { width: 0.5rem; height: 0.5rem; border-radius: 999px; flex-shrink: 0; background: var(--carga); }
+.lil-gui.gui-tema .gui-carga { display: flex; align-items: center; gap: 0.375rem; margin: 0 var(--padding) 4px; padding: 0.25rem 0.5rem; border-radius: 0.5rem; font-size: 0.75rem;
+  background: color-mix(in srgb, var(--carga) 14%, transparent); color: var(--foreground); }
+.lil-gui.gui-tema .gui-carga::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--carga); }
+.lil-gui.gui-tema .gui-carga[hidden], .lil-gui.gui-tema .gui-carga-punto[hidden] { display: none; }
+.lil-gui.gui-tema [data-estado='nominal'] { --carga: var(--success); }
+.lil-gui.gui-tema [data-estado='fair'] { --carga: color-mix(in srgb, var(--success) 50%, var(--warning)); }
+.lil-gui.gui-tema [data-estado='serious'] { --carga: var(--warning); }
+.lil-gui.gui-tema [data-estado='critical'] { --carga: var(--destructive); }
+.gui-fondo { position: absolute; inset: 0; z-index: 4; }
+.gui-fondo[hidden] { display: none; }`
+// Los estados de la Compute Pressure API, como los lee la persona.
+const NIVEL_CARGA = { nominal: 'normal', fair: 'media', serious: 'alta', critical: 'crítica' }
+// El ícono de «velocímetro» (lucide gauge), en el color primario.
+const ICONO = Object.assign(document.createElement('template'), { innerHTML: '<svg class="gui-icono" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>' })
 function vestir(el) {
   if (!document.getElementById('gui-tema')) document.head.append(Object.assign(document.createElement('style'), { id: 'gui-tema', textContent: TEMA }))
   el.classList.add('gui-tema')

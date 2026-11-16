@@ -40,7 +40,8 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
           <div className="min-w-0 flex-1">{cabecera}</div>
           <button type="button" onClick={cerrar} aria-label="Cerrar el panel" className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent"><XIcon className="size-4" /></button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">{panel}</div>
+        {/* Solo vertical: lo que entra o se arrastra de lado (SeccionesDeslizables) no abre scroll a lo ancho. */}
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-4">{panel}</div>
       </motion.aside>
 
       <motion.div style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '0% 50%' }} className="absolute inset-0">

@@ -1,5 +1,5 @@
 import { CableIcon, CpuIcon, LayoutGridIcon, DropletsIcon, GaugeIcon, MapPinIcon, SproutIcon, SunIcon, WavesIcon, XIcon } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import { Odometer } from '@/components/devl/odometer'
 import { colorEn } from './clima'
 import { FranjaDelDia, RiegoMesAMes, useRiegoDeParcela } from './RiegoDelDia'
@@ -59,7 +59,6 @@ const NOMBRE = { bomba: 'Tu pozo y tu bomba', controlador: 'Controlador', panel:
 export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem,calc(100vw-48px))]', extendida = false }) {
   // El cálculo guardado de su parcela (una vez por parcela y zona): para qué mes, turnos, kWp…
   const r = useRiegoDeParcela(t && t.tipo !== 'clima' ? parcela : null, t?.datos?.zona ?? 1)
-  const reduce = useReducedMotion()
   const [prefs, fijarPref] = usePreferencias()
   if (!t) return null
   const cerrar = t.fija && (
@@ -112,10 +111,11 @@ export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem
   const cifras = cifrasDe(tipo, r).filter(([, v]) => v != null && v !== '')
   const tonoCifra = AGUA_T.has(tipo) || tipo === 'bomba' ? 'text-info-foreground' : ENERGIA_T.has(tipo) ? 'text-warning-foreground' : tipo === 'cultivo' ? 'text-success-foreground' : ''
   const conRiego = r && (AGUA_T.has(tipo) || ENERGIA_T.has(tipo) || tipo === 'bomba' || tipo === 'cultivo')
-  // UNA entrada escalonada (no un efecto por parte): primero lo de la pieza, luego su riego.
-  const hijo = { hidden: { opacity: 0, y: 6 }, visto: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 380, damping: 30 } } }
+  // El contenido NO entra por partes (pedido: se animaba el contenido y no el contenedor): entra y
+  // crece el globo que lo lleva (popup-entra y crecerConResorte); aquí todo nace quieto en su lugar.
+  const hijo = {}
   return (
-    <motion.div className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 ${ancho}`} initial={reduce ? false : 'hidden'} animate="visto" variants={{ visto: { transition: { staggerChildren: 0.045 } } }}>
+    <motion.div className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 ${ancho}`} initial={false}>
       <motion.div variants={hijo} className="flex items-start gap-2.5">
         <span className={`grid size-9 shrink-0 place-items-center rounded-xl shadow-xs/5 ${TONO[tipo] ?? 'bg-muted text-muted-foreground'}`}><I className="size-[18px]" /></span>
         <div className="min-w-0 flex-1">

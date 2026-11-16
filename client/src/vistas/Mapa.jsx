@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
 import { AnimatePresence, motion, useMotionValue } from 'motion/react'
@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { ArrowRightIcon, BookOpenIcon, BoxIcon, BuildingIcon, ChevronRightIcon, CopyrightIcon, CrosshairIcon, DropletsIcon, LayersIcon, LeafIcon, LocateFixedIcon, MapPinIcon, MinusIcon, PanelLeftOpenIcon, PlusIcon, RulerIcon, SearchIcon, SproutIcon, StoreIcon, TreesIcon, WavesIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/coss/button'
+import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/coss/tooltip'
 import { ConnectorSearch } from '@/components/devl/connector-search'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
@@ -16,6 +17,7 @@ import { useMisParcelas } from '@/lib/misParcelas'
 import { usePreferencias } from '@/lib/preferencias'
 import { Hojita } from '@/simdes/Hojita'
 import { MapaVivo } from '@/mapa/MapaVivo'
+import { HAY_WEBGL } from '@/mapa/webgl'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
 import { BASES, guardarVista, leerVista } from '@/mapa/vista'
@@ -28,6 +30,10 @@ import { CajonMapa } from '@/mapa/CajonMapa'
 import { QueVer } from '@/mapa/QueVer'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { Creditos } from '@/mapa/Creditos'
+
+// Sin WebGL, el mapa básico en 2D (Leaflet): solo lo descarga quien lo necesita.
+const MapaBasico = lazy(() => import('@/mapa/MapaBasico'))
+const ElMapa = HAY_WEBGL ? MapaVivo : MapaBasico
 
 // Los consejos del mapa (los de la gota de ayuda de la app).
 const CONSEJOS = [
@@ -58,21 +64,45 @@ function seEnciman() {
 }
 const DIM_CLIMA = ['et0', 'precipitacion', 'irradiacion', 'evaporacion', 'aptitud']
 const PESTANAS = [{ value: 'buscar', label: <><MapPinIcon className="size-3.5" />Parcelas y lugares</> }, { value: 'capas', label: <><LayersIcon className="size-3.5" />Capas</> }, { value: 'leyenda', label: <><BookOpenIcon className="size-3.5" />Leyenda</> }]
-// En el teléfono no cabían las tres (la Leyenda se salía). Se compactan por pasos SOLO si hace falta
-// (con letra grande hace falta más): 0 = Leyenda solo ícono; 1 = las otras sin ícono; 2 = «Buscar» en
-// vez de «Parcelas y lugares»; 3 = las tres solo ícono. El nombre queda para el lector de pantalla.
-const soloIcono = (Icono, nombre) => <><Icono className="size-4" /><span className="sr-only">{nombre}</span></>
-const PESTANAS_MOVIL = [
+// Cuando no caben las tres (teléfono, ventana angosta o letra grande; la Leyenda se salía) se compactan
+// por pasos SOLO si hace falta, midiendo el ancho real (usePestanasQueQuepan): 0 = completas; 1 = Leyenda
+// solo ícono; 2 = las otras sin ícono; 3 = «Buscar» en vez de «Parcelas y lugares»; 4 = las tres solo
+// ícono. El nombre queda para el lector de pantalla y, con cursor, en un globo al pasar encima.
+const soloIcono = (Icono, nombre) => (
+  <Tooltip>
+    <TooltipTrigger render={<span className="-mx-3 grid h-7 place-items-center px-3" />}><Icono className="size-4" /><span className="sr-only">{nombre}</span></TooltipTrigger>
+    <TooltipPopup sideOffset={8}>{nombre}</TooltipPopup>
+  </Tooltip>
+)
+export const PESTANAS_NIVELES = [PESTANAS, ...[
   [{ value: 'buscar', label: <><MapPinIcon className="size-3.5" />Parcelas y lugares</> }, { value: 'capas', label: <><LayersIcon className="size-3.5" />Capas</> }],
   [{ value: 'buscar', label: 'Parcelas y lugares' }, { value: 'capas', label: 'Capas' }],
   [{ value: 'buscar', label: <><MapPinIcon className="size-3.5" />Buscar</> }, { value: 'capas', label: 'Capas' }],
   [{ value: 'buscar', label: soloIcono(MapPinIcon, 'Parcelas y lugares') }, { value: 'capas', label: soloIcono(LayersIcon, 'Capas') }],
-].map((dos) => [...dos, { value: 'leyenda', label: soloIcono(BookOpenIcon, 'Leyenda') }])
+].map((dos) => [...dos, { value: 'leyenda', label: soloIcono(BookOpenIcon, 'Leyenda') }])]
+/** Las opciones de PESTANAS_NIVELES que caben en la barra (`ref` va en su caja); mide el ancho real, no la ventana. */
+export function usePestanasQueQuepan(niveles = PESTANAS_NIVELES) {
+  const [caja, ref] = useState(null)
+  const [nivel, setNivel] = useState(0)
+  useLayoutEffect(() => {
+    const g = caja?.querySelector('[role=radiogroup]')
+    if (g && g.clientWidth > 0 && g.scrollWidth > g.clientWidth + 1 && nivel < niveles.length - 1) setNivel(nivel + 1)
+  })
+  // Si la barra cambia de ancho (ventana, panel, giro), se vuelve a empezar desde la más amplia.
+  useEffect(() => {
+    if (!caja) return undefined
+    let ancho = caja.clientWidth
+    const ro = new ResizeObserver(() => { if (Math.abs(caja.clientWidth - ancho) > 2) { ancho = caja.clientWidth; setNivel(0) } })
+    ro.observe(caja)
+    return () => ro.disconnect()
+  }, [caja])
+  return [ref, niveles[nivel]]
+}
 
 // Del mundo de SIMDES a lo que entiende el buscador de devl (connector-search).
 export const deParcela = (p) => ({
   id: `p:${p.id}`, tipo: 'parcela', name: p.nombre, icon: SproutIcon, tone: p.cifras ? 'success' : 'warning', datos: p,
-  category: [p.municipio, p.areaM2 ? `${num(p.areaM2 / 10000, 2)} ha` : null, p.estado].filter(Boolean).join(' · '),
+  category: [p.municipio, p.areaM2 ? `${num(p.areaM2 / 10000, 2)} ha` : null, p.estado].filter(Boolean).join(', '),
 })
 export const deLugar = (x, k) => ({
   id: `l:${k}:${x.lat}:${x.lng}`, tipo: x.clase === 'negocio' ? 'negocio' : 'lugar', name: x.nombre, category: x.sub ?? '',
@@ -158,22 +188,8 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const [cajon, setCajon] = useState(false)
   const [creditos, setCreditos] = useState(false)
   const abrirCajon = (tab) => { if (tab) setPestana(tab); setCajon(true) }
-  // Cuánto se compactan las pestañas en el teléfono (PESTANAS_MOVIL): se mide si se desbordan y se
-  // sube un paso; si el panel crece (o cambia la letra), se vuelve a empezar desde el más amplio.
-  const [nivelPestanas, setNivelPestanas] = useState(0)
-  const cajaPestanas = useRef(null)
-  useLayoutEffect(() => {
-    const g = cajaPestanas.current?.querySelector('[role=radiogroup]')
-    if (movil && g && g.clientWidth > 0 && g.scrollWidth > g.clientWidth + 1 && nivelPestanas < PESTANAS_MOVIL.length - 1) setNivelPestanas((n) => n + 1)
-  })
-  useEffect(() => {
-    const el = cajaPestanas.current
-    if (!movil || !el) return undefined
-    let ancho = el.clientWidth
-    const ro = new ResizeObserver(() => { if (Math.abs(el.clientWidth - ancho) > 2) { ancho = el.clientWidth; setNivelPestanas(0) } })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [movil, cajon])
+  // Cuánto se compactan las pestañas (teléfono y computadora): las que caben en el ancho real.
+  const [cajaPestanas, opcionesPestanas] = usePestanasQueQuepan()
   // Lo que se escribe para buscar: UNO para la barra de arriba (teléfono) y el campo del panel.
   const [consulta, setConsulta] = useState('')
   const [altoMapa, setAltoMapa] = useState(800)
@@ -187,6 +203,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   // La columna de controles (derecha) también tapa: lo flotante del mapa (banderitas) no se mete debajo.
   const tapadoEn = (e) => (movil ? { bottom: Math.round(dockPx() + 8), right: 60 } : { left: e === 'asomada' ? 0 : Math.round(Math.min(Math.max(innerWidth * 0.3, 360), 440) + 16), right: 64 })
   useEffect(() => { mapa.current?.tapado(tapadoEn(escalon)) }, [escalon, movil, altoMapa, vivo]) // eslint-disable-line react-hooks/exhaustive-deps
+  // El mapa básico llega tarde (carga perezosa): lo tapado se le da en cuanto existe.
+  const tapadoAhora = useRef(null)
+  tapadoAhora.current = tapadoEn(escalon)
+  const ponerMapa = useCallback((m) => { mapa.current = m; m?.tapado(tapadoAhora.current) }, [])
   // La bienvenida (como Bienvenida.jsx de la app anterior): la 1a vez que se abre el mapa, cuando ya se ve.
   const [guia, setGuia] = useState(false)
   useEffect(() => { if (guiaVista('bienvenida')) return undefined; const t = setTimeout(() => setGuia(true), 1500); return () => clearTimeout(t) }, [])
@@ -239,6 +259,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
       {ayuda && (
         <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
           transition={{ type: 'spring', stiffness: 420, damping: 30 }} style={{ transformOrigin: movil ? '100% 20px' : '0% 20px' }}
+          // Teléfono: deslizarlo hacia ARRIBA lo guarda en Hojita (como el consejo del asistente); sigue al
+          // dedo y regresa con resorte si no llega. De lado sigue pasando de consejo (el bloque de adentro).
+          drag={movil ? 'y' : false} dragDirectionLock dragSnapToOrigin dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0.7, bottom: 0.08 }}
+          whileDrag={{ scale: 0.97 }} onDragEnd={(_, i) => { if (i.offset.y < -48 || i.velocity.y < -450) setAyuda(false) }}
           // Teléfono: Hojita a la derecha, el consejo a su izquierda. Computadora: Hojita junto al panel, el consejo hacia el mapa.
           // Brota de Hojita (su gota escondida) y se queda unido a ella por un cuello, como un globo
           // de diálogo; sin tocar el botón del panel.
@@ -246,7 +270,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
           <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={consejo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}
-              drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={0.3} onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 50) setConsejo((c) => (c + (i.offset.x < 0 ? 1 : CONSEJOS.length - 1)) % CONSEJOS.length) }}>
+              drag="x" dragDirectionLock dragConstraints={{ left: 0, right: 0 }} dragElastic={0.3} onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 50) setConsejo((c) => (c + (i.offset.x < 0 ? 1 : CONSEJOS.length - 1)) % CONSEJOS.length) }}>
               <p className="pe-6 font-medium">{CONSEJOS[consejo][0]}</p>
               <p className="mt-0.5 text-muted-foreground"><Marcado texto={CONSEJOS[consejo][1]} tono="bien" /></p>
             </motion.div>
@@ -269,7 +293,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const pestanas = (
     <div ref={cajaPestanas} className="min-w-0">
       <LiquidSegments size={movil ? 'sm' : 'default'} aria-label="Qué ver en el panel" value={pestana} fullWidth
-        onValueChange={(v) => { setPestana(v); if (!movil) setEscalon((e) => (e === 'asomada' ? 'media' : e)) }} options={movil ? PESTANAS_MOVIL[nivelPestanas] : PESTANAS} />
+        onValueChange={(v) => { setPestana(v); if (!movil) setEscalon((e) => (e === 'asomada' ? 'media' : e)) }} options={opcionesPestanas} />
     </div>
   )
   const cuerpo = (
@@ -293,8 +317,8 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
                   ))}
                 </div>
                 {/* Datos del estado: VARIOS a la vez y sobre cualquier base. El primero que se elige
-                    se pinta (1); los demás se leen en la tarjeta del punto. */}
-                <div className="grid gap-2 border-t pt-2.5">
+                    se pinta (1); los demás se leen en la tarjeta del punto. El mapa básico no los pinta. */}
+                {HAY_WEBGL && <div className="grid gap-2 border-t pt-2.5">
                   <div className="flex items-baseline justify-between gap-2"><span className="text-muted-foreground text-xs">Datos del estado</span>
                     {datos.length > 0 && <button type="button" onClick={() => setDatos([])} className="text-primary text-xs hover:underline">Quitar todos</button>}</div>
                   {[['Clima', DIMENSIONES.filter((d) => DIM_CLIMA.includes(d.id))], ['Suelo y agua', DIMENSIONES.filter((d) => !DIM_CLIMA.includes(d.id))]].map(([titulo, lista]) => (
@@ -317,20 +341,20 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
                     </div>
                   ))}
                   {datos.length > 1 && <p className="text-[11px] text-muted-foreground">En el mapa se pinta el 1; toca un punto para leer los {datos.length}.</p>}
-                </div>
-                <QueVer capa={capa} grupos={grupos} setGrupos={setGrupos} />
+                </div>}
+                {HAY_WEBGL && <QueVer capa={capa} grupos={grupos} setGrupos={setGrupos} />}
               </div>
             )}
             {pestana === 'leyenda' && <Leyenda capa={capa} grupos={grupos} clima={clima} datos={datos} industrial={industrial} onCreditos={() => setCreditos(true)} />}
         </SeccionesDeslizables>
   )
   const mapaVivo = (<>
-    {vivo && <MapaVivo ref={mapa} tarjetaInicial={tarjetaGuardada.current} className="absolute inset-0" base={capa} grupos={grupos} datos={datos} parcelas={parcelas} selId={selId}
+    {vivo && <Suspense fallback={null}><ElMapa ref={ponerMapa} acercarAlTocar tarjetaInicial={tarjetaGuardada.current} className="absolute inset-0" base={capa} grupos={grupos} datos={datos} parcelas={parcelas} selId={selId}
       industrial={industrial} onSel={alTocarParcela} onClima={setClima} onInclinado={setEn3d} onRumbo={(b) => rumbo.set(b)} onInclinacion={(x) => inclinacion.set(x)}
       // Se revisa varias veces: la tarjeta entra con resorte y crece (y se reacomoda) cuando llegan los
       // datos de su riego, así que a los 80 ms todavía no se sabe dónde va a quedar.
       onTarjeta={() => [80, 450, 1000].forEach((ms) => setTimeout(() => { if (seEnciman()) setAyuda(false) }, ms))}
-      renderParcela={(p, { fija, cerrar }) => p && <TarjetaParcela p={p} fija={fija} cerrar={cerrar} detalle={() => { cerrar(); alTocarParcela(p.id) }} abrir={() => abrirParcela(p.id)} />} />}
+      renderParcela={(p, { fija, cerrar }) => p && <TarjetaParcela p={p} fija={fija} cerrar={cerrar} detalle={() => { cerrar(); alTocarParcela(p.id) }} abrir={() => abrirParcela(p.id)} />} /></Suspense>}
     {/* La foto va sobre el lienzo y bajo la bruma, las tarjetas y los controles; no atrapa toques. */}
     <AnimatePresence>
       {(foto || !vivo) && <motion.div key="foto" aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 bg-muted" ref={(el) => { if (el && foto && el.firstChild !== foto) el.replaceChildren(foto) }}
@@ -338,7 +362,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
     </AnimatePresence>
   </>)
   // Al girar o inclinar: cuántos grados y hacia dónde (pedido), arriba al centro del mapa.
-  const indicadorGiro = vivo && <IndicadorGiro mapa={dameMapa} className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 max-sm:bottom-[calc(var(--alto-dock,92px)+16px)]" />
+  const indicadorGiro = vivo && HAY_WEBGL && <IndicadorGiro mapa={dameMapa} className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 max-sm:bottom-[calc(var(--alto-dock,92px)+16px)]" />
   // La columna de controles (la misma en el teléfono y en la computadora), fundida en líquido.
   // + y −: un toque da un paso; dejarlos presionados acerca o aleja sin parar.
   const activa = (tab) => (movil ? cajon && pestana === tab : pestana === tab && escalon !== 'asomada')
@@ -364,14 +388,14 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
         {conHojita && hojita}
         <BotonMantener aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapa.current?.acercar()} seguido={() => mapa.current?.zoomSeguido(1) ?? (() => {})} className={boton(false)}><PlusIcon className="size-4" /></BotonMantener>
         <BotonMantener aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapa.current?.alejar()} seguido={() => mapa.current?.zoomSeguido(-1) ?? (() => {})} className={boton(false)}><MinusIcon className="size-4" /></BotonMantener>
-        <Brujula rumbo={rumbo} inclinacion={inclinacion} orientar={(r, i) => mapa.current?.orientar(r, i)} alNorte={() => mapa.current?.alNorte()} />
+        {HAY_WEBGL && <Brujula rumbo={rumbo} inclinacion={inclinacion} orientar={(r, i) => mapa.current?.orientar(r, i)} alNorte={() => mapa.current?.alNorte()} />}
         <BotonMapa aria-label="Mi ubicación" onClick={() => mapa.current?.ubicar().catch((e) => avisoError(e.message))} className={boton(false)}><LocateFixedIcon className="size-4" /></BotonMapa>
         <BotonMapa aria-label="Capas del mapa" aria-pressed={activa('capas')} onClick={() => abrirTab('capas')} className={boton(activa('capas'))}><LayersIcon className="size-4" /></BotonMapa>
         <BotonMapa aria-label="Leyenda del mapa" aria-pressed={activa('leyenda')} onClick={() => abrirTab('leyenda')} className={boton(activa('leyenda'))}><BookOpenIcon className="size-4" /></BotonMapa>
         {/* Plano o en 3D: inclinado se levantan edificios y puentes (y gasta más batería). */}
-        <BotonMapa aria-pressed={en3d} aria-label={en3d ? 'Ver plano' : 'Ver en 3D'} onClick={() => mapa.current?.inclinar()} className={boton(en3d)}>
+        {HAY_WEBGL && <BotonMapa aria-pressed={en3d} aria-label={en3d ? 'Ver plano' : 'Ver en 3D'} onClick={() => mapa.current?.inclinar()} className={boton(en3d)}>
           {en3d ? <b className="font-semibold text-[11px]">2D</b> : <BoxIcon className="size-4" />}
-        </BotonMapa>
+        </BotonMapa>}
       </Pieza>
     </HudLiquido>
   )
@@ -459,7 +483,7 @@ function TarjetaParcela({ p, fija, cerrar, detalle, abrir }) {
         <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl shadow-xs/5', p.cifras ? 'bg-success/14 text-success-foreground' : 'bg-warning/16 text-warning-foreground')}><SproutIcon className="size-[18px]" /></span>
         <div className="min-w-0 flex-1">
           <b className="block truncate font-medium text-sm leading-snug">{p.nombre}</b>
-          <small className="block truncate text-muted-foreground text-xs">{[p.municipio, p.areaM2 ? `${num(p.areaM2 / 10000, 2)} ha` : null].filter(Boolean).join(' · ')}</small>
+          <small className="block truncate text-muted-foreground text-xs">{[p.municipio, p.areaM2 ? `${num(p.areaM2 / 10000, 2)} ha` : null].filter(Boolean).join(', ')}</small>
         </div>
         {fija && <button type="button" onClick={cerrar} aria-label="Cerrar" className="-me-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"><XIcon className="size-3.5" /></button>}
       </div>
@@ -493,7 +517,7 @@ function DetalleParcela({ p, abrir, ver }) {
         <span className={cn('grid size-11 shrink-0 place-items-center rounded-2xl shadow-xs/5', p.cifras ? 'bg-success/14 text-success-foreground' : 'bg-warning/16 text-warning-foreground')}><SproutIcon className="size-5" /></span>
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-semibold text-base leading-tight tracking-tight">{p.nombre}</h3>
-          <p className="truncate text-muted-foreground text-xs">{[p.municipio, p.cultivo].filter(Boolean).join(' · ')}</p>
+          <p className="truncate text-muted-foreground text-xs">{[p.municipio, p.cultivo].filter(Boolean).join(', ')}</p>
         </div>
       </div>
       {/* En qué va: el estado con lo que sigue, tintado como su tono */}
@@ -596,9 +620,9 @@ export function Leyenda({ capa, grupos, clima, datos, industrial, onCreditos }) 
       {ve('vegetacion') && (
         <section className="grid gap-2 rounded-2xl border bg-background p-3.5 dark:bg-input/16">
           <header className="flex items-center gap-2"><span className={cn('grid size-7 place-items-center rounded-lg', TONO.success)}><TreesIcon className="size-3.5" /></span>
-            <span className="min-w-0 flex-1"><b className="block font-semibold text-[13px]">Vegetación</b><small className="text-muted-foreground">Altura de las copas · árboles en 3D de cerca</small></span></header>
+            <span className="min-w-0 flex-1"><b className="block font-semibold text-[13px]">Vegetación</b><small className="text-muted-foreground">Altura de las copas, árboles en 3D de cerca</small></span></header>
           <span className="block h-3 rounded-full" style={{ background: 'linear-gradient(to right, color-mix(in srgb, var(--success) 40%, var(--card)), color-mix(in srgb, var(--success) 65%, var(--card)), color-mix(in srgb, var(--success) 85%, black), color-mix(in srgb, var(--success) 65%, black))' }} />
-          <span className="flex justify-between text-muted-foreground tabular-nums"><span>3 m · matorral</span><span>25 m · selva alta</span></span>
+          <span className="flex justify-between text-muted-foreground tabular-nums"><span>3 m, matorral</span><span>25 m, selva alta</span></span>
         </section>
       )}
       {secciones.map(([I, titulo, nota, tono, items]) => (

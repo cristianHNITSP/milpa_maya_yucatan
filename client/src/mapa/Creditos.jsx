@@ -39,6 +39,7 @@ const CREDITOS = [
   ] },
   { grupo: 'Software libre', items: [
     { nombre: 'MapLibre GL JS', detalle: 'Motor de mapas, licencia BSD-3', url: 'https://maplibre.org/' },
+    { nombre: 'Leaflet', detalle: 'El mapa básico, para navegadores sin aceleración gráfica. Licencia BSD-2', url: 'https://leafletjs.com/' },
     { nombre: 'PMTiles', detalle: 'Teselas en un solo archivo, para uso sin conexión', url: 'https://docs.protomaps.com/pmtiles/' },
     { nombre: 'three.js', detalle: 'Los puentes en 3D, licencia MIT', url: 'https://threejs.org/' },
   ] },

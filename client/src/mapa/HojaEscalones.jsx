@@ -78,7 +78,7 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
           {escalon !== 'asomada' && (
             <motion.div key="cuerpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
               transition={{ height: RESORTE, opacity: { duration: 0.18 } }} className="flex min-h-0 flex-col overflow-hidden">
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">{children}</div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -101,7 +101,7 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
           className="block w-full py-3"><span className="mx-auto block h-1.5 w-10 rounded-full bg-foreground/20" /></button>
         {cabecera}
       </div>
-      <div onPointerDownCapture={desdeCuerpo} className={cn('min-h-0 flex-1 overscroll-contain', escalon === 'completa' ? 'overflow-y-auto' : 'touch-none overflow-hidden')}>{children}</div>
+      <div onPointerDownCapture={desdeCuerpo} className={cn('min-h-0 flex-1 overflow-x-hidden overscroll-contain', escalon === 'completa' ? 'overflow-y-auto' : 'touch-none overflow-hidden')}>{children}</div>
     </motion.section>
     </div>
   )

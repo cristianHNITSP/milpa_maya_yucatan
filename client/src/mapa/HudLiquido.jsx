@@ -105,6 +105,7 @@ export function HudLiquido({ className, children }) {
           vivas.set(n, f)
         }
         f.grupo = grupo; f.gota = gota
+        if (gota) { for (let a = 0; a < 5; a++) f[a] = m[a]; continue } // la fuente va donde está Hojita, sin resorte
         for (let a = 0; a < 5; a++) { const d = m[a] - f[a]; if (Math.abs(d) > 0.3) { f[a] += d * k; moviendo = true } else f[a] = m[a] }
       }
       for (const n of [...vivas.keys()]) if (!metas.some(([x]) => x === n)) vivas.delete(n)
@@ -132,9 +133,14 @@ export function HudLiquido({ className, children }) {
       }
       return gotas
     }
-    const pintar = (fs) => {
+    const pintar = (todas) => {
       const c = capa.current
       if (!c) return
+      // La gota escondida (Hojita) SOLO se pinta mientras algo brota de ella (su consejo abierto). Sola
+      // no va: se veía como un círculo blanco suelto junto a Hojita al abrir el mapa (su posición se
+      // quedaba vieja: lo que pasa dentro de Hojita, que respira y entra animada, no despierta al
+      // líquido) y desaparecía al abrir y cerrar el consejo. Sigue viva para que el consejo brote de ahí.
+      const fs = todas.filter((f) => !f.gota || todas.some((g) => !g.gota && g.grupo === f.grupo))
       const rs = [...fs, ...cuellos(fs)]
       let propias = [...c.children].filter((x) => x.dataset.forma != null)
       while (propias.length < rs.length) { const sp = document.createElement('span'); sp.dataset.forma = ''; c.prepend(sp); propias = [...c.children].filter((x) => x.dataset.forma != null) }

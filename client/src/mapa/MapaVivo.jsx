@@ -11,6 +11,7 @@ import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIc
 import { DIMENSIONES, capaClima, valorEn } from './clima'
 import { FUENTES_RIEGO, geoRiego } from './riego'
 import { mecatesPintados } from './rejillaMecates'
+import { crecerConResorte } from './crecerConResorte'
 import { TarjetaMapa } from './TarjetaMapa'
 import { HojaMapa } from './HojaMapa'
 import { Banderitas } from './Banderitas'
@@ -416,7 +417,7 @@ const traerMunicipios = () => (municipios ??= apiFetch('/api/gis/municipios').th
 ))
 // Sin respuesta (null) o con error: colores por omisión ahora y se vuelve a pedir la próxima vez.
 // id → color; con `.nombres` (id → nombre) para las chinchetas de cultivo.
-const traerCultivos = () => (cultivos ??= apiFetch('/api/parcelas/cultivos').then((d) => { if (!d?.cultivos) cultivos = null; const m = new Map((d?.cultivos ?? []).map((c) => [c.id, c.color])); m.nombres = new Map((d?.cultivos ?? []).map((c) => [c.id, c.nombre])); return m }, () => { cultivos = null; const m = new Map(); m.nombres = new Map(); return m }))
+export const traerCultivos = () => (cultivos ??= apiFetch('/api/parcelas/cultivos').then((d) => { if (!d?.cultivos) cultivos = null; const m = new Map((d?.cultivos ?? []).map((c) => [c.id, c.color])); m.nombres = new Map((d?.cultivos ?? []).map((c) => [c.id, c.nombre])); return m }, () => { cultivos = null; const m = new Map(); m.nombres = new Map(); return m }))
 
 /**
  * El mapa de verdad (MapLibre). Un solo lienzo por pantalla; se monta una vez y lo demás
@@ -431,7 +432,10 @@ const traerCultivos = () => (cultivos ??= apiFetch('/api/parcelas/cultivos').the
  *   renderParcela(parcela, { fija, cerrar }): la tarjeta de una parcela en su popup
  *   ref: { acercar, alejar, zoomSeguido, girar, orientar, alNorte, ubicar, inclinar, irA }
  */
-export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos = GRUPOS_POR_DEFECTO, parcelas, selId, onSel, datos = [], onClima, onInclinado, onRumbo, onInclinacion, renderParcela, onTarjeta, industrial = false, tarjetaInicial = null, className }, ref) {
+// Hasta dónde acerca tocar un punto vacío del mapa grande (`acercarAlTocar`): se ven las calles y las casas.
+export const ZOOM_CALLE = 17.5
+
+export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos = GRUPOS_POR_DEFECTO, parcelas, selId, onSel, datos = [], onClima, onInclinado, onRumbo, onInclinacion, renderParcela, onTarjeta, industrial = false, tarjetaInicial = null, acercarAlTocar = false, className }, ref) {
   const caja = useRef(null)
   const mapa = useRef(null)
   const listo = useRef(false)
@@ -465,7 +469,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const valoresEn = (ll) => clima.current.map((k) => valorEn(k.capa, ll.lng, ll.lat))
   const volumen = useRef(null)
   const centros = useRef(new Map()) // id de parcela → su centro (para anclar su tarjeta)
-  props.current = { onSel, onClima, onInclinado, onRumbo, onInclinacion, onTarjeta, base, grupos, parcelas, industrial, selId, tarjeta }
+  props.current = { onSel, onClima, onInclinado, onRumbo, onInclinacion, onTarjeta, base, grupos, parcelas, industrial, selId, tarjeta, acercarAlTocar }
 
   // ── Montar una vez ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -482,6 +486,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     volumen.current = aplanarDesdeArriba(map, ['edificios-3d', 'c-muelles', 'riego-equipo'], () => props.current.base === 'ciudad')
     if (import.meta.env.DEV) window.__mapa = map // solo en desarrollo: para medirlo desde el arnés
     popup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: 'popup-simdes', maxWidth: '300px' }).setDOMContent(nodo)
+    const soltarCrecer = crecerConResorte(nodo.parentElement, nodo) // otro contenido: crece la tarjeta, no su texto
     // Una chincheta pedida antes de que su dibujo esté listo: un hueco transparente ya (sin el error
     // de MapLibre); cargarMarcas la reemplaza por la planta en cuanto se rasteriza.
     map.on('styleimagemissing', (e) => {
@@ -498,6 +503,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       // WebKit): ese toque se ignora en vez de tumbar el mapa.
       // Primero los modelos 3D del riego (se pregunta a lo que se dibuja: la caja de cada modelo).
       const p3d = riegoCapa.current?.piezaEn?.(e.point, GAMA.tactil ? 10 : 5)
+      if (p3d) riegoCapa.current.rebotar?.(p3d) // la pieza tocada da un aplastón y rebota (mapa/estilo3d.js)
       if (p3d) { setTarjeta(tarjetaDePieza({ ...p3d.props, parcela: p3d.props?.parcela ?? riegoIds.current[0] }, p3d.lngLat ? { lng: p3d.lngLat[0] ?? p3d.lngLat.lng, lat: p3d.lngLat[1] ?? p3d.lngLat.lat } : e.lngLat)); return }
       let f
       try { f = map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: visibles() })[0] } catch { return }
@@ -530,8 +536,13 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         return
       }
       // En Clima, tocar el mapa deja una banderita con el valor de ese punto (hasta 5).
+      const habia = props.current.tarjeta?.fija
       setTarjeta(null)
-      if (clima.current.length) banderas.current?.fijar(e.lngLat, valoresEn(e.lngLat))
+      if (clima.current.length) { banderas.current?.fijar(e.lngLat, valoresEn(e.lngLat)); return }
+      // Mapa grande: tocar un punto vacío ACERCA, con un vuelo suave, hasta ver las calles. No si el toque
+      // solo cerraba una tarjeta, ni si ya se ven (de cerca, tocar no mueve nada). MapLibre no da `click`
+      // tras un arrastre, y las parcelas y piezas ya salieron arriba con su tarjeta.
+      if (props.current.acercarAlTocar && !habia && map.getZoom() < ZOOM_CALLE - 0.5) map.flyTo({ center: e.lngLat, zoom: ZOOM_CALLE, duration: 1100, padding: relleno.current })
     })
     if (!GAMA.tactil) {
       let cuadro = 0
@@ -658,7 +669,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // MapLibre quita las capas propias (los puentes 3D) al perder el lienzo: se rehacen al volver.
     map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
     map.on('moveend', () => revisarRiego3d())
-    return () => { obs.disconnect(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
+    return () => { obs.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cuandoListo = (fn) => { const map = mapa.current; if (!map) return; if (listo.current) fn(map); else map.once('simdes:listo', () => fn(map)) }

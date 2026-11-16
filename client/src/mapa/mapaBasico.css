@@ -1,0 +1,40 @@
+/* El mapa básico (Leaflet, MapaBasico.jsx): con los colores del tema, como el mapa normal. */
+/* isolate: las capas de Leaflet (z 400 a 1000) se quedan DENTRO del mapa; si no, tapaban el panel y los botones. */
+.mapa-basico.leaflet-container { isolation: isolate; z-index: 0; background: var(--muted); font: inherit; outline: none; }
+.mapa-basico .leaflet-tile-pane { filter: saturate(0.92); }
+
+/* Parcelas: borde y relleno del color de su estado (estilo.js: propuesta = chart-1, borrador = chart-3). */
+.mb-parcela { stroke: var(--chart-1); fill: var(--chart-1); transition: stroke-width 0.2s ease, fill-opacity 0.2s ease; }
+.mb-parcela--borrador { stroke: var(--chart-3); fill: var(--chart-3); }
+/* El agua con un halo claro, como la red del asistente: sobre la foto no se pierde. */
+.mb-tuberia { stroke: var(--agua); filter: drop-shadow(0 0 1.2px rgb(255 255 255 / 0.95)); }
+
+/* Las chinchetas: el SVG de marcaParcela.js a la medida del ícono, sin el cuadro blanco de Leaflet. */
+.mb-marca { background: none; border: 0; }
+.mb-marca svg { display: block; width: 100%; height: 100%; }
+
+/* La tarjeta (computadora): la misma de popup-simdes (index.css), flotando sobre su punto, encima del panel. */
+.mb-flota { position: absolute; top: 0; left: 0; z-index: 12; width: 0; height: 0; transition: opacity 0.15s ease;
+  --popup-filo: color-mix(in oklab, var(--foreground) 22%, transparent); --popup-sombra: color-mix(in oklab, black 18%, transparent);
+  filter: drop-shadow(0 0 0.5px var(--popup-filo)) drop-shadow(0 10px 16px var(--popup-sombra)); }
+.dark .mb-flota { --popup-filo: color-mix(in oklab, white 26%, transparent); --popup-sombra: color-mix(in oklab, black 55%, transparent); }
+.mb-tarjeta { position: absolute; top: 0; left: 0; width: max-content; max-width: min(30rem, calc(100vw - 32px)); padding: 0.875rem;
+  border-radius: calc(var(--radius) * 1.6); background: var(--popover); color: var(--popover-foreground); user-select: none; -webkit-user-select: none; }
+/* Entra la TARJETA (un recorte que nace como gota junto a su punto y crece), no su contenido: antes se
+   animaba `.mb-tarjeta > *` y el texto escalaba dentro de una caja ya completa. --punta-x la pone MapaBasico. */
+.mb-tarjeta { --desde-popup: inset(calc(100% - 18px) calc(100% - var(--punta-x, 50%) - 9px) 0 calc(var(--punta-x, 50%) - 9px) round 9px);
+  clip-path: inset(0 round calc(var(--radius) * 1.6)); animation: popup-entra 0.62s var(--resorte); }
+.mb-flota[data-lado='abajo'] .mb-tarjeta { --desde-popup: inset(0 calc(100% - var(--punta-x, 50%) - 9px) calc(100% - 18px) calc(var(--punta-x, 50%) - 9px) round 9px); }
+/* La gota que une la tarjeta con su punto (la punta de popup-simdes). */
+.mb-tarjeta__gota { position: absolute; left: -8px; top: -22px; width: 16px; height: 16px; border-radius: 999px; background: var(--popover); }
+.mb-flota[data-lado='abajo'] .mb-tarjeta__gota { top: 6px; }
+.mb-flota--asomada { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .mb-tarjeta { animation: none; } }
+
+/* El trazado del asistente en el mapa básico (vistas/asistente/LienzoBasico.jsx): los colores del Lienzo normal. */
+.mb-trazo { stroke: var(--oro); fill: var(--oro); stroke-linejoin: round; stroke-linecap: round; }
+.mb-trazo--error { stroke: var(--destructive); fill: var(--destructive); }
+.mb-mecate { stroke: white; stroke-opacity: 0.55; }
+.mb-equipo { stroke: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill-opacity: 0.55; }
+.mb-equipo--recinto { fill-opacity: 0.1; stroke-dasharray: 6 4; }
+.mb-equipo--linea { stroke-dasharray: 2 4; }
