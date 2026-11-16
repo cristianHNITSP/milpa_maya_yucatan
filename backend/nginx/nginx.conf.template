@@ -239,6 +239,7 @@ http {
         # al API: son procesos distintos a propósito.
         location /ws {
             proxy_pass         http://simdes-hub:8765;
+            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
 
             # Las tres líneas que convierten la petición en un WebSocket. Sin
             # `Upgrade`/`Connection` el servidor recibe un GET normal y el
@@ -280,6 +281,7 @@ http {
         # dosel_canopy.py, osm_calles.py, denue_pmtiles.py, ...).
         location /api/relieve/ {
             alias /var/www/relieve/;
+            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
 
             # CORS + Range: el frontend (Vite dev server / la app empaquetada
             # con Capacitor) puede vivir en otro origen que la API. Range
@@ -325,6 +327,7 @@ http {
             # viejo. Una hora y revalidación con ETag (304 sin cuerpo).
             location ~ ^/api/relieve/(?<archivo_pmtiles>.+\.pmtiles)$ {
                 alias /var/www/relieve/$archivo_pmtiles;
+                add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
                 add_header Access-Control-Allow-Origin  "*" always;
                 add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
                 add_header Access-Control-Allow-Headers "Range" always;
@@ -355,6 +358,7 @@ http {
         # scripts/deploy.sh, el `nginx -s reload` que se agregó por eso). Con
         # la variable, se re-resuelve cada vez que expira el TTL.
         location /teselas/relieve/ {
+            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
             resolver 127.0.0.11 valid=300s;
             resolver_timeout 5s;
             set $terrarium_host "elevation-tiles-prod.s3.amazonaws.com";
@@ -370,6 +374,7 @@ http {
             proxy_pass       http://simdes-api:5000/api/health;
             proxy_set_header Host $host;
             access_log       off;    # no registrar en access.log (evita ruido)
+            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
         }
 
         # ── Métricas Prometheus — FCAPS-P Desempeño ────────────────────────────
