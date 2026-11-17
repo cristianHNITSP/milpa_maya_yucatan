@@ -461,6 +461,13 @@ html.alto-contraste { --muted-foreground: var(--foreground); --border: color-mix
 html.negrita body { font-weight: 500; }
 html.negrita :is(b, strong, h1, h2, h3, .font-medium) { font-weight: 650; }
 html.sin-movimiento *, html.sin-movimiento *::before, html.sin-movimiento *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+/* Sin GPU (lib/sinGpu.js): fuera lo que más cuesta pintar por software. El vidrio esmerilado queda
+   liso (su fondo ya es casi opaco), los filtros SVG (el líquido de las gotas) y los halos difuminados
+   decorativos no se pintan. */
+html.sin-gpu *, html.sin-gpu *::before, html.sin-gpu *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html.sin-gpu [style*="filter: url"] { filter: none !important; }
+html.sin-gpu .np-vidrio--desenfoque { background: var(--card); }
+html.sin-gpu [aria-hidden="true"]:is(.blur-xl, .blur-2xl, .blur-3xl) { display: none; }
 
 /* Las opciones líquidas (liquid-segments) nunca se salen de su caja: si con letra
    grande no caben, se deslizan de lado (la gota va dentro y se mueve con ellas). */

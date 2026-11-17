@@ -466,7 +466,10 @@ function Detalle({ p, onCerrar, movil, onEliminar, alCambiar, onEditar }) {
   const contenido = (
     <motion.div className={cn('pointer-events-auto inset-0 z-30', capa ? 'absolute' : 'fixed')} initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
       <motion.div className="absolute inset-0 bg-black/20" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onCerrar} />
-      <motion.article layoutId={`parcela-${p.id}`} style={{ borderRadius: movil ? 0 : 20 }}
+      {/* `layoutDependency`: la animación compartida (tarjeta → hoja) se mide al abrir y al cerrar, no en cada
+            render. Antes cada dato que llegaba (el cálculo, la lista que se recarga) la volvía a disparar
+            y el croquis y la cabecera daban un salto: «no aparece debidamente». */}
+      <motion.article layoutId={`parcela-${p.id}`} layoutDependency={p.id} style={{ borderRadius: movil ? 0 : 20 }}
         drag={movil ? 'y' : false} dragListener={false} dragControls={arrastre} dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 0.6 }}
         onDragEnd={(_, i) => { if (i.offset.y > 120 || i.velocity.y > 600) onCerrar() }}
         // En el teléfono SIN recorte: en iOS, `overflow: hidden` + esquinas sobre un elemento que se

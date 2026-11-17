@@ -99,7 +99,7 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
     <>
       <Recorrido pasos={guiaDetalle(p, Boolean(z))} activo={guia} onTerminar={terminarGuia} etiqueta="Tu parcela" />
       <div data-guia="det-croquis" className="relative h-44 border-b bg-[color-mix(in_srgb,var(--success)_9%,var(--background))] surcos @3xl:h-56">
-        <motion.div layoutId={`croquis-${p.id}`} className="absolute inset-y-6 left-1/2 aspect-square -translate-x-1/2"><Croquis p={p} /></motion.div>
+        <motion.div layoutId={`croquis-${p.id}`} layoutDependency={p.id} className="absolute inset-y-6 left-1/2 aspect-square -translate-x-1/2"><Croquis p={p} /></motion.div>
         <div className="absolute inset-x-3 top-3 flex items-center gap-2">
           <DropletButton tone="neutral" size="sm" onClick={onCerrar} aria-label="Volver a Mis parcelas"><ArrowLeftIcon /><span className="@max-xl:hidden">Mis parcelas</span></DropletButton>
           <span className="ms-auto flex gap-2">

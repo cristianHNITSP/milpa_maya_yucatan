@@ -7,6 +7,7 @@ import './index.css'
 // Antes de pintar nada: aplica tema, paleta y accesibilidad guardados en <html>.
 import './lib/preferencias'
 import { instalarVida } from './lib/vida'
+import { SIN_GPU } from './lib/sinGpu'
 
 instalarVida()
 import App from './App.jsx'
@@ -21,7 +22,8 @@ import { VersionNueva } from '@/simdes/VersionNueva'
 // Todo lo demás es devl.dev.
 setupIonicReact({ mode: 'ios' })
 
-/** "Reducir movimiento" de Preferencias (clase en <html>) también calma a motion. */
+/** "Reducir movimiento" de Preferencias (clase en <html>) también calma a motion. Sin GPU (lib/sinGpu.js),
+ *  igual: motion deja los fundidos y se salta movimientos y resortes, que por software se arrastran. */
 function Raiz() {
   const [quieto, setQuieto] = useState(false)
   useEffect(() => {
@@ -29,7 +31,7 @@ function Raiz() {
     o.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     return () => o.disconnect()
   }, [])
-  return <MotionConfig reducedMotion={quieto ? 'always' : 'user'}><IonApp><AuthProvider><App /><AvisosRaiz /><ConfirmarRaiz /><DocumentoRaiz /><Mantenimiento /><VersionNueva /></AuthProvider></IonApp></MotionConfig>
+  return <MotionConfig reducedMotion={quieto || SIN_GPU ? 'always' : 'user'}><IonApp><AuthProvider><App /><AvisosRaiz /><ConfirmarRaiz /><DocumentoRaiz /><Mantenimiento /><VersionNueva /></AuthProvider></IonApp></MotionConfig>
 }
 
 createRoot(document.getElementById('root')).render(<StrictMode><Raiz /></StrictMode>)
