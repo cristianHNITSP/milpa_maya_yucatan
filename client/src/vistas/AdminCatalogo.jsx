@@ -431,7 +431,9 @@ export function Candidatos({ movil }) {
   }
 
   const cola = datos?.candidatos ?? []
-  const sel = cola.find((c) => c.id === selId) ?? cola[0]
+  // En el teléfono NO se elige nadie solo: la ficha se abre en una hoja al tocar, y
+  // abrirla sola al entrar taparía la lista. En pantalla ancha sí, que ahí conviven.
+  const sel = cola.find((c) => c.id === selId) ?? (movil ? null : cola[0])
   const quitar = (c) => {
     const i = cola.findIndex((x) => x.id === c.id)
     setDatos((d) => ({ ...d, candidatos: d.candidatos.filter((x) => x.id !== c.id), meta: { ...d.meta, total: Math.max(0, (d.meta?.total ?? 1) - 1) } }))
@@ -509,13 +511,20 @@ export function Candidatos({ movil }) {
           <span className="font-semibold text-[40px] text-warning-foreground leading-none tracking-tight tabular-nums"><Odometer value={meta?.total ?? 0} locale="es-MX" /></span>
           <span className="text-sm">por revisar<small className="block text-muted-foreground text-xs">{meta?.listos != null ? `${meta.listos} ya traen todos sus datos` : 'los trajo el asistente de tiendas en línea'}</small></span>
         </div>
-        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] @4xl:justify-end">
-          {[['', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => (
-            <button key={t || 'todos'} type="button" className={chip(filtro.tipo === t)} onClick={() => { setFiltro((f) => ({ ...f, tipo: t })); setPagina(1) }}>{l}</button>
-          ))}
-          <span className="mx-1 w-px shrink-0 bg-border" />
-          <button type="button" className={chip(filtro.peninsula)} onClick={() => { setFiltro((f) => ({ ...f, peninsula: !f.peninsula })); setPagina(1) }}><MapPinIcon className="size-3.5" />Península</button>
-          <button type="button" className={chip(filtro.completo)} onClick={() => { setFiltro((f) => ({ ...f, completo: !f.completo })); setPagina(1) }}><CheckIcon className="size-3.5" />Con todos sus datos</button>
+        {/* En el teléfono, dos renglones: los tipos se desplazan de lado, pero «Península» y
+            «Con todos sus datos» quedan SIEMPRE a la vista. Antes iban todos en una sola
+            tira con desplazamiento y había que llegar hasta el final para alcanzarlos. */}
+        <div className="grid gap-2 @4xl:flex @4xl:items-center @4xl:justify-end">
+          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] @4xl:pb-0">
+            {[['', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => (
+              <button key={t || 'todos'} type="button" className={chip(filtro.tipo === t)} onClick={() => { setFiltro((f) => ({ ...f, tipo: t })); setPagina(1) }}>{l}</button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mx-1 hidden h-5 w-px shrink-0 bg-border @4xl:block" />
+            <button type="button" className={chip(filtro.peninsula)} onClick={() => { setFiltro((f) => ({ ...f, peninsula: !f.peninsula })); setPagina(1) }}><MapPinIcon className="size-3.5" />Península</button>
+            <button type="button" className={chip(filtro.completo)} onClick={() => { setFiltro((f) => ({ ...f, completo: !f.completo })); setPagina(1) }}><CheckIcon className="size-3.5" />Con todos sus datos</button>
+          </div>
         </div>
       </motion.section>
 
@@ -561,16 +570,32 @@ export function Candidatos({ movil }) {
             {(meta?.paginas ?? 1) > 1 && <div className="border-t py-2"><Paginador pagina={pagina} paginas={meta.paginas} onCambio={(p) => { setPagina(p); setSelId(null) }} /></div>}
           </motion.section>
 
-          <div className="@4xl:col-span-7">
-            <AnimatePresence mode="wait">
-              {sel ? <FichaCandidato key={sel.id} c={sel} movil={movil} catalogo={listas?.[RECURSO_DE_TIPO[sel.tipo_producto]] ?? []} onAprobar={(corregidos) => pedirAprobar(sel, corregidos)} onDescartar={() => descartar(sel)} onCorregido={corregido} /> : (
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid h-full place-items-center rounded-2xl border bg-card p-6">
-                  <Consejo animo="feliz" titulo="Revisaste esta página">Pasa a la siguiente o cambia los filtros.</Consejo>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          {/* Teléfono: la ficha se abre en una hoja encima de la lista. Antes vivía debajo,
+              así que tocar un candidato obligaba a bajar hasta el final de la lista para
+              verlo, y al volver se perdía el sitio. Pantalla ancha: a la derecha, como estaba. */}
+          {!movil && (
+            <div className="@4xl:col-span-7">
+              <AnimatePresence mode="wait">
+                {sel ? <FichaCandidato key={sel.id} c={sel} movil={false} catalogo={listas?.[RECURSO_DE_TIPO[sel.tipo_producto]] ?? []} onAprobar={(corregidos) => pedirAprobar(sel, corregidos)} onDescartar={() => descartar(sel)} onCorregido={corregido} /> : (
+                  <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid h-full place-items-center rounded-2xl border bg-card p-6">
+                    <Consejo animo="feliz" titulo="Revisaste esta página">Pasa a la siguiente o cambia los filtros.</Consejo>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
         </>
+      )}
+
+      {/* La ficha del candidato en el teléfono. `movil={false}` dentro: la hoja ya se
+          arrastra para cerrarse, y dos arrastres anidados se pelean; aquí se aprueba y
+          se descarta con los botones del pie de la ficha. */}
+      {movil && (
+        <Hoja abierta={Boolean(sel)} onCerrar={() => setSelId(null)} titulo={sel ? nombreCand(sel) : ''}
+          nota={sel ? 'Revisa lo que trajo la tienda, corrige y aprueba o descarta.' : undefined}>
+          {sel && <FichaCandidato key={sel.id} c={sel} movil={false} enHoja catalogo={listas?.[RECURSO_DE_TIPO[sel.tipo_producto]] ?? []}
+            onAprobar={(corregidos) => pedirAprobar(sel, corregidos)} onDescartar={() => descartar(sel)} onCorregido={corregido} />}
+        </Hoja>
       )}
 
       <Hoja abierta={Boolean(aprobando)} onCerrar={() => setAprobando(null)}
@@ -637,12 +662,16 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
         {filas.length > 1 && <DropletButton size="sm" disabled={buscando} onClick={buscar}><SearchIcon />{buscando ? 'Buscando…' : 'Buscar en más tiendas'}</DropletButton>}
       </div>
       {/* Con una sola tienda, buscar en otras es lo siguiente que hay que hacer: va al frente, no escondido. */}
+      {/* Rejilla y no flex: con `flex-1` el texto se encogía hasta su palabra más larga y
+          salía UNA palabra por renglón con el botón encima, en cuanto la tarjeta se
+          estrechaba. Aquí el texto siempre ocupa su columna entera, y en pantalla
+          angosta el botón baja a su propio renglón. */}
       {filas.length === 1 && !buscando && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/25 bg-primary/6 p-3">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-xl border border-primary/25 bg-primary/6 p-3 @md:grid-cols-[auto_minmax(0,1fr)_auto] @md:items-center">
           <SearchIcon className="size-5 shrink-0 text-primary" />
-          <p className="min-w-0 flex-1 text-sm"><b className="font-medium">Solo se conoce en esta tienda.</b> <span className="text-muted-foreground">Búscalo en otras para comparar precio y datos, y quedarte con lo mejor de cada una.</span></p>
+          <p className="min-w-0 text-sm"><b className="font-medium">Solo se conoce en esta tienda.</b> <span className="text-muted-foreground">Búscalo en otras para comparar precio y datos, y quedarte con lo mejor de cada una.</span></p>
           {/* Con letra grande no cabe en una línea: puede partirse y crecer (no salirse). */}
-          <DropletButton disabled={buscando} onClick={buscar} className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-center"><SearchIcon />Buscar en más tiendas</DropletButton>
+          <DropletButton disabled={buscando} onClick={buscar} className="col-span-2 h-auto min-h-9 w-full whitespace-normal py-1.5 text-center @md:col-span-1 @md:w-auto"><SearchIcon />Buscar en más tiendas</DropletButton>
         </div>
       )}
       {/* La búsqueda en una línea (status-pill de devl); el relé completo, solo si lo quieres ver. */}
@@ -725,7 +754,7 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
 const EDITABLES_CAND = ['marca', 'modelo', 'precio_mxn', 'tienda']
 const NO_SPECS = new Set(['activo', ...EDITABLES_CAND])
 
-function FichaCandidato({ c, movil, catalogo, onAprobar, onDescartar, onCorregido }) {
+function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, onCorregido }) {
   const x = useMotionValue(0)
   const giro = useTransform(x, [-220, 220], [-6, 6])
   const si = useTransform(x, [20, 110], [0, 1])
@@ -763,7 +792,9 @@ function FichaCandidato({ c, movil, catalogo, onAprobar, onDescartar, onCorregid
     <motion.article initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
       style={movil ? { x, rotate: giro } : undefined} drag={movil ? 'x' : false} dragDirectionLock dragControls={arrastre} dragListener={false}
       onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 110) (i.offset.x > 0 ? () => onAprobar(corregidos) : onDescartar)(); animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 }) }}
-      className="@container relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5">
+      className={cn('@container relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden',
+        // Dentro de la hoja no lleva marco propio ni repite el nombre: ya los pone la hoja.
+        enHoja ? 'pb-2' : 'rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5')}>
       {movil && <>
         <motion.span style={{ opacity: si }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-success bg-card px-2 py-0.5 font-semibold text-success-foreground text-sm">Aprobar</motion.span>
         <motion.span style={{ opacity: no }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-destructive bg-card px-2 py-0.5 font-semibold text-destructive-foreground text-sm">Descartar</motion.span>
@@ -771,7 +802,7 @@ function FichaCandidato({ c, movil, catalogo, onAprobar, onDescartar, onCorregid
       {/* En el teléfono se desliza desde la cabecera: abajo hay campos que se tocan. */}
       <header className="grid gap-1" onPointerDown={movil ? (e) => arrastre.start(e) : undefined}>
         <span className="text-muted-foreground text-xs">{NOMBRE_TIPO_CAND[c.tipo_producto] ?? c.tipo_producto}{c.marca ? `, marca ${c.marca}` : ', sin marca detectada'}</span>
-        <h2 className="font-semibold text-xl leading-snug tracking-tight">{nombreCand(c)}</h2>
+        {!enHoja && <h2 className="font-semibold text-xl leading-snug tracking-tight">{nombreCand(c)}</h2>}
         <a href={c.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 self-start text-primary text-sm hover:underline">{c.tienda}<ExternalLinkIcon className="size-3.5" /></a>
       </header>
 
@@ -829,8 +860,10 @@ function FichaCandidato({ c, movil, catalogo, onAprobar, onDescartar, onCorregid
         )}
       </AnimatePresence>
 
-      <footer className="flex flex-wrap items-center gap-3 border-t pt-4">
-        <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>
+      <footer className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+        {/* En la hoja del teléfono no hay teclado que explicar ni cabecera que deslizar:
+            el consejo se partía en tres renglones y no decía nada útil. */}
+        {!enHoja && <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>}
         <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
         <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
       </footer>
