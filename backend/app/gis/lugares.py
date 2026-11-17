@@ -52,6 +52,17 @@ _candado = threading.Lock()
 _indice = {"mtime": None, "lugares": []}
 
 
+def _candado_nuevo():
+    # Con preload, un hilo `calentar` vivo en el master al hacer fork deja este candado TOMADO en cada worker y sin
+    # nadie que lo suelte (los hilos no cruzan el fork): el buscador se colgaba para siempre. El hijo estrena el suyo;
+    # si el índice quedó a medias, `mtime` sigue en None y el worker lo arma de nuevo.
+    global _candado
+    _candado = threading.Lock()
+
+
+os.register_at_fork(after_in_child=_candado_nuevo)
+
+
 def normalizar(texto):
     """Sin acentos, en minúsculas y con los espacios colapsados."""
     t = unicodedata.normalize("NFD", texto or "")

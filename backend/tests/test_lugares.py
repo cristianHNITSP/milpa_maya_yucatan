@@ -95,3 +95,16 @@ def test_principales_para_rotular_el_mapa_de_lejos(app, client):
     rangos = [{"city": 0, "town": 1, "village": 2}[x["clase"]] for x in lista]
     assert rangos == sorted(rangos)
     assert set(lista[0]) == {"nombre", "clase", "poblacion", "lng", "lat"}
+
+
+def test_el_candado_no_cruza_el_fork_tomado():
+    """gunicorn con preload: si el master tenía el candado del índice (hilo `calentar`) al hacer fork, el worker
+    nacía con él tomado y el buscador se colgaba para siempre."""
+    from app.gis import lugares
+
+    with lugares._candado:
+        pid = os.fork()
+        if pid == 0:  # hijo
+            os._exit(0 if lugares._candado.acquire(timeout=2) else 1)
+    _, estado = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(estado) == 0
