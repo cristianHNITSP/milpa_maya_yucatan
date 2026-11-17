@@ -515,13 +515,16 @@ export function Candidatos({ movil }) {
             «Con todos sus datos» quedan SIEMPRE a la vista. Antes iban todos en una sola
             tira con desplazamiento y había que llegar hasta el final para alcanzarlos. */}
         <div className="grid gap-2 @4xl:flex @4xl:items-center @4xl:justify-end">
-          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] @4xl:pb-0">
+          {/* Cada grupo dice qué es: en dos renglones y sin rótulo parecían la misma tira de
+              opciones, y no lo son: el tipo es uno solo y estos dos se suman a lo que elijas. */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] @4xl:pb-0">
+            <span className="shrink-0 text-muted-foreground text-xs">Tipo</span>
             {[['', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => (
               <button key={t || 'todos'} type="button" className={chip(filtro.tipo === t)} onClick={() => { setFiltro((f) => ({ ...f, tipo: t })); setPagina(1) }}>{l}</button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mx-1 hidden h-5 w-px shrink-0 bg-border @4xl:block" />
+          <div className="flex flex-wrap items-center gap-2 @4xl:ms-3">
+            <span className="shrink-0 text-muted-foreground text-xs">Solo</span>
             <button type="button" className={chip(filtro.peninsula)} onClick={() => { setFiltro((f) => ({ ...f, peninsula: !f.peninsula })); setPagina(1) }}><MapPinIcon className="size-3.5" />Península</button>
             <button type="button" className={chip(filtro.completo)} onClick={() => { setFiltro((f) => ({ ...f, completo: !f.completo })); setPagina(1) }}><CheckIcon className="size-3.5" />Con todos sus datos</button>
           </div>
@@ -792,9 +795,11 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
     <motion.article initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
       style={movil ? { x, rotate: giro } : undefined} drag={movil ? 'x' : false} dragDirectionLock dragControls={arrastre} dragListener={false}
       onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 110) (i.offset.x > 0 ? () => onAprobar(corregidos) : onDescartar)(); animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 }) }}
-      className={cn('@container relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden',
+      className={cn('@container relative grid grid-cols-[minmax(0,1fr)] gap-4',
         // Dentro de la hoja no lleva marco propio ni repite el nombre: ya los pone la hoja.
-        enHoja ? 'pb-2' : 'rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5')}>
+        // Y SIN `overflow-hidden`: dentro de la hoja recortaba la ficha a la altura de la
+        // caja (535 px de 1751), así que el contenido se cortaba y no había nada que rodar.
+        enHoja ? 'pb-2' : 'overflow-hidden rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5')}>
       {movil && <>
         <motion.span style={{ opacity: si }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-success bg-card px-2 py-0.5 font-semibold text-success-foreground text-sm">Aprobar</motion.span>
         <motion.span style={{ opacity: no }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-destructive bg-card px-2 py-0.5 font-semibold text-destructive-foreground text-sm">Descartar</motion.span>
