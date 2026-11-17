@@ -106,10 +106,11 @@ export function montarPanelRendimiento(map) {
   // arriba a la derecha; en teléfono a la izquierda, bajo el botón del panel. Lo que no quepa, con scroll.
   // Se decide de nuevo al cambiar el tamaño (antes solo al montar: al angostar la ventana se quedaba
   // en su lugar de escritorio, encima de la columna de botones; reportado).
-  const TELEFONO = { left: '12px', right: '', top: '72px', width: 'min(280px, calc(100% - 96px))', maxHeight: 'min(55%, calc(100% - 190px))' }
-  // Escritorio: arriba a la derecha (ahí lo quiere el usuario), y su alto termina ANTES de la columna
-  // de botones (~330 px de abajo): en ventanas bajas o con F12 abierto se encimaba con ella.
-  const ESCRITORIO = { left: '', right: '12px', top: '12px', width: '18rem', maxHeight: 'max(120px, calc(100% - 350px))' }
+  const TELEFONO = { left: '12px', right: '', top: '72px', bottom: '', width: 'min(280px, calc(100% - 96px))', maxHeight: 'min(55%, calc(100% - 190px))' }
+  // Escritorio: ABAJO a la izquierda, sobre «Créditos» y «Cada cuadro», y abre hacia arriba. Antes iba
+  // arriba a la derecha, donde vive Hojita: el asistente lo bajaba debajo de su consejo cada vez que
+  // cambiaba y se movía a cada rato (reportado: «es incómodo ver cómo se mueve»). Ahí no estorba nada.
+  const ESCRITORIO = { left: '12px', right: '', top: '', bottom: '56px', width: '18rem', maxHeight: 'min(60%, calc(100% - 140px))' }
   Object.assign(gui.domElement.style, { position: 'absolute', overflowY: 'auto', zIndex: 5 })
   let telefono = null
   const acomodar = () => {
@@ -295,7 +296,7 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
   --widget-height: 1.6rem; --title-height: 1.9rem; --padding: 0.4rem; --spacing: 0.3rem;
   --widget-border-radius: 0.5rem; --name-width: 44%; --slider-knob-width: 3px; --checkbox-size: 1.1rem;
 }
-.lil-gui.gui-tema.root { scrollbar-gutter: stable; scrollbar-width: thin; border-radius: 1rem; border: 1px solid var(--border); overflow-x: hidden;
+.lil-gui.gui-tema.root { scrollbar-gutter: stable; border-radius: 1rem; border: 1px solid var(--border); overflow-x: hidden;
   box-shadow: 0 8px 24px -12px color-mix(in srgb, var(--foreground) 30%, transparent); }
 .lil-gui.gui-tema .title { font-weight: 500; }
 .lil-gui.gui-tema .gui-restablecer button { background: color-mix(in srgb, var(--primary) 14%, var(--popover)); color: var(--primary); font-weight: 500; }

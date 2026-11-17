@@ -262,7 +262,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const consejoUI = (
     <AnimatePresence>
       {ayuda && (
-        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={salidaConsejo ?? { opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
+        // `data-sin-liquido`: el consejo es UNA tarjeta sólida. En el líquido (HudLiquido) su fondo era una forma
+        // aparte que lo seguía con resorte y se quedaba a medio crecer (medido: 197×115 bajo una tarjeta de
+        // 290×165) o atrás al arrastrarla: se veían dos contenedores y una estela (reportado).
+        <motion.div role="status" data-tarjeta-hud="" data-sin-liquido="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={salidaConsejo ?? { opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
           transition={{ type: 'spring', stiffness: 420, damping: 30 }} style={{ transformOrigin: movil ? '100% 20px' : '0% 20px' }}
           // Lanzarlo hacia cualquier lado lo guarda en Hojita: el mismo gesto que cierra los avisos (lib/gestoCerrar.js).
           {...gestoConsejo}

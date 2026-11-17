@@ -368,7 +368,8 @@ export function ResumenZonas({ zonas, agregado }) {
   return (
     <section className="rounded-2xl border bg-card p-3.5" aria-label="Cada zona">
       <b className="mb-2 block font-medium text-sm">Cada zona, con su bomba y sus paneles</b>
-      <Table variant="card">
+      {/* Compacta: en la hoja angosta (teléfono) la tabla se pasaba unos px y se desplazaba de lado (reportado). */}
+      <Table variant="card" className="text-[13px] [&_td]:px-2 [&_th]:px-2 [&_th]:whitespace-normal [&_th]:leading-tight">
         <TableHeader><TableRow><TableHead>Zona</TableHead><TableHead className="text-right">Agua al día</TableHead><TableHead className="text-right">Paneles</TableHead><TableHead className="text-right">Costo</TableHead></TableRow></TableHeader>
         <TableBody>
           {zonas.map((z) => (

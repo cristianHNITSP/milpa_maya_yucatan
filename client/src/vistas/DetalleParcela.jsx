@@ -517,7 +517,8 @@ function Todas({ zonas, proyecto, pestana, setPestana, verZona }) {
             </div>
             <p className="text-[15px] leading-relaxed">Con esto compras <b className="font-semibold">{n} bombas</b> con su controlador y <b className="font-semibold">{num(t.kwp)} kWp de paneles</b> en total. Entre todas reparten <b className="font-semibold">{num(t.agua)} m³ de agua al día</b> en el mes más seco.</p>
           </div>
-          <Table variant="card" aria-label="Cada zona">
+          {/* Compacta: en el teléfono «Costo» se salía y la tabla se desplazaba de lado. */}
+          <Table variant="card" aria-label="Cada zona" className="text-[13px] [&_td]:px-2 [&_th]:px-2 [&_th]:whitespace-normal [&_th]:leading-tight">
             <TableHeader><TableRow><TableHead>Zona</TableHead><TableHead>Bomba</TableHead><TableHead className="text-right">Paneles</TableHead><TableHead className="text-right max-sm:hidden">Agua al día</TableHead><TableHead className="text-right">Costo</TableHead></TableRow></TableHeader>
             <TableBody>
               {zonas.map(({ numero, p: pr }) => (

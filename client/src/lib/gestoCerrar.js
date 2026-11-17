@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
 
 /**
@@ -25,6 +25,18 @@ export const salidaDeslizada = (d, y0 = 0) => {
   return { x: x * 420, y: y0 + y * 420, rotate: x * 14, opacity: 0, transition: { type: 'spring', stiffness: 420, damping: 40 } }
 }
 
+// Una pieza del HUD líquido (mapa/HudLiquido.jsx) es transparente y su fondo es una forma con goo que la
+// SIGUE con un resorte: al arrastrarla, el texto iba al dedo y el fondo llegaba tarde, y se veían dos
+// contenedores y una estela (reportado). Mientras se arrastra (y si sale volando) deja el líquido y es UNA
+// tarjeta sólida; si vuelve a su lugar, vuelve a ser líquida.
+const soltarDelLiquido = (e) => {
+  const el = e?.target?.closest?.('[data-cuerpo-liquido]')
+  if (!el) return null
+  el.dataset.sinLiquido = ''
+  delete el.dataset.cuerpoLiquido
+  return el
+}
+
 /**
  * `const { gesto, salida } = useGestoCerrar(cerrar)`: `{...gesto}` va en el `motion.*` de la tarjeta y, si hay
  * `AnimatePresence`, `exit={salida ?? suSalida}`. Con «reducir movimiento» o sin `cerrar` no hay arrastre.
@@ -33,11 +45,17 @@ export const salidaDeslizada = (d, y0 = 0) => {
 export function useGestoCerrar(onCerrar, activo = true) {
   const reducir = useReducedMotion()
   const [dir, setDir] = useState(null)
+  const sacada = useRef(null)
   const on = Boolean(onCerrar) && activo && !reducir
   return {
     gesto: {
       drag: on, dragSnapToOrigin: true, dragElastic: 0.6, whileDrag: { scale: 1.02 },
-      onDragEnd: (_, info) => { if (pasaElUmbral(info)) { setDir(direccion(info)); onCerrar() } },
+      onDragStart: (e) => { sacada.current = soltarDelLiquido(e) },
+      onDragEnd: (_, info) => {
+        if (pasaElUmbral(info)) { setDir(direccion(info)); onCerrar(); return }
+        if (sacada.current) delete sacada.current.dataset.sinLiquido
+        sacada.current = null
+      },
     },
     salida: dir ? salidaDeslizada(dir) : null,
   }

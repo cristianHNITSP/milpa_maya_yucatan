@@ -613,6 +613,13 @@ html.sin-movimiento [data-slot="button"]:active { scale: 1; }
   ::-webkit-scrollbar-corner, ::-webkit-scrollbar-button { display: none; background: transparent; }
   [class*="scrollbar-width:none"]::-webkit-scrollbar { display: none; }
 }
+/* `[scrollbar-width:thin]` (15 contenedores, de devl y nuestros) apagaba el diseño de arriba en Chrome, Edge
+   y Safari: con esa propiedad ignoran ::-webkit-scrollbar y pintan la barra del sistema, con flechas en
+   Windows (reportado: «en unos se aplica nuestro diseño y en otros no»). Fuera de Firefox vuelve a `auto`.
+   Lo oculto a propósito (`scrollbar-width:none`) no se toca. Sin capa y con !important: le gana a la utilidad. */
+@supports not (-moz-appearance: none) {
+  [class*="scrollbar-width:thin"] { scrollbar-width: auto !important; }
+}
 
 /* Las confirmaciones van SIEMPRE encima de las hojas (simdes/Ficha.jsx, z-70): si no, quedaban detrás. */
 [data-slot="alert-dialog-backdrop"], [data-slot="alert-dialog-viewport"] { z-index: 80; }
@@ -634,7 +641,7 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 /* Al arrastrar el mapa (o desde la tarjeta) no se selecciona su texto en azul; las cifras que valen
    la pena copiar llevan select-text (doble clic). Alto tope: el que le deja el acomodo (MapaVivo). */
 .popup-simdes .maplibregl-popup-content { padding: 0.875rem; border-radius: calc(var(--radius) * 1.6); background: var(--popover); color: var(--popover-foreground); box-shadow: none; font: inherit;
-  user-select: none; -webkit-user-select: none; cursor: default; max-height: var(--popup-alto-max, none); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  user-select: none; -webkit-user-select: none; cursor: default; max-height: var(--popup-alto-max, none); overflow-y: auto; overscroll-behavior: contain;
   --radio-popup: calc(var(--radius) * 1.6); clip-path: inset(0 round var(--radio-popup)); animation: popup-entra 0.62s var(--resorte); }
 /* Entra el CONTENEDOR, no su contenido: un recorte que nace como gota en la punta (junto a su punto) y
    crece hasta la tarjeta; el texto queda quieto y nítido (antes escalaba de 0.6 con todo y letras).
@@ -747,7 +754,9 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 
 /* HudLiquido: el cuerpo de cada pieza ES el líquido (su forma con goo detrás). Sin fondo, borde ni
    sombra propios; el apretado (aria-pressed) y el cursor encima sí pintan su color. */
-.hud-liquido [data-cuerpo-liquido]:not([aria-pressed="true"]):not(:hover) { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+/* El color al pasar el cursor es solo de los BOTONES: en una tarjeta (el consejo de Hojita) su propio fondo
+   aparecía encima de la forma líquida, que la sigue con resorte: dos contenedores (reportado). */
+.hud-liquido [data-cuerpo-liquido]:not([aria-pressed="true"]):not(:is(button, [role="button"]):hover) { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 .hud-liquido [data-cuerpo-liquido][aria-pressed="true"], .hud-liquido [data-cuerpo-liquido]:hover { box-shadow: none !important; }
 
 

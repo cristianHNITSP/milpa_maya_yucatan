@@ -49,6 +49,7 @@ export function HudLiquido({ className, children }) {
   const nodos = useRef(new Set())
   const despertar = useRef(() => {})
   const capa = useRef(null) // las formas se escriben aquí directo (sin React: nada de un render por cuadro)
+  const filtro = useRef(null)
   const id = `goo-${useId().replace(/:/g, '')}`
   const registro = useRef({
     poner: (n) => { nodos.current.add(n); despertar.current() },
@@ -142,6 +143,15 @@ export function HudLiquido({ className, children }) {
       // líquido) y desaparecía al abrir y cerrar el consejo. Sigue viva para que el consejo brote de ahí.
       const fs = todas.filter((f) => !f.gota || todas.some((g) => !g.gota && g.grupo === f.grupo))
       const rs = [...fs, ...cuellos(fs)]
+      // La región del goo: la caja de todas las formas, con margen para el desenfoque (y su sombra).
+      const fl = filtro.current
+      if (fl && rs.length) {
+        const M = 24
+        const x0 = Math.min(...rs.map((f) => f[0])) - M, y0 = Math.min(...rs.map((f) => f[1])) - M
+        const x1 = Math.max(...rs.map((f) => f[0] + f[2])) + M, y1 = Math.max(...rs.map((f) => f[1] + f[3])) + M
+        const caja = `${x0.toFixed(0)} ${y0.toFixed(0)} ${(x1 - x0).toFixed(0)} ${(y1 - y0).toFixed(0)}`
+        if (fl.__caja !== caja) { fl.__caja = caja; const [x, y, w, h] = caja.split(' '); fl.setAttribute('x', x); fl.setAttribute('y', y); fl.setAttribute('width', w); fl.setAttribute('height', h) }
+      }
       let propias = [...c.children].filter((x) => x.dataset.forma != null)
       while (propias.length < rs.length) { const sp = document.createElement('span'); sp.dataset.forma = ''; c.prepend(sp); propias = [...c.children].filter((x) => x.dataset.forma != null) }
       propias.forEach((sp, k) => {
@@ -196,7 +206,10 @@ export function HudLiquido({ className, children }) {
       {activo && (
         <>
           <svg aria-hidden className="absolute size-0">
-            <filter colorInterpolationFilters="sRGB" id={id} x="-10%" y="-10%" width="120%" height="120%">
+            {/* La región del filtro va en px y la ajusta `pintar` a la caja de las formas. Era -10 %…120 % de ESTA
+                capa, que mide lo que su pieza (Hojita): el consejo, mucho más ancho, salía recortado (el fondo
+                no cubría la tarjeta, la ✕ quedaba fuera; reportado como «doble contenedor»). */}
+            <filter ref={filtro} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB" id={id} x="0" y="0" width="0" height="0">
               <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="desenfoque" />
               <feColorMatrix in="desenfoque" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
             </filter>

@@ -973,7 +973,9 @@ function useApartarPanelRendimiento(raiz, abierta) {
       cancelAnimationFrame(cuadro)
       cuadro = requestAnimationFrame(() => {
         const panel = caja.querySelector('.lil-gui.root'), hojita = caja.querySelector('[data-hojita-consejo]')
-        if (!panel || !hojita || !panel.offsetParent) return
+        // En la computadora el panel vive abajo a la izquierda (panelRendimiento.js): no comparte nada con
+        // Hojita y no se mueve. Esto queda para el teléfono, donde van uno sobre otro.
+        if (!panel || !hojita || !panel.offsetParent || !panel.classList.contains('gui-telefono')) return
         const r = hojita.getBoundingClientRect(), p = panel.getBoundingClientRect()
         const tarjeta = hojita.querySelector('[data-tarjeta-hud]')
         // Medida de MAQUETA (offset*), no la caja girada/escalada de su animación de entrada.
@@ -1068,7 +1070,9 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGu
   const tarjeta = (
     <AnimatePresence>
       {abierto && (
-        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }} animate={{ opacity: 1, scale: 1, x: 0, y: 0 }} exit={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }}
+        // Tarjeta sólida (`data-sin-liquido`): en el líquido su fondo se quedaba a medio crecer y atrás al
+        // arrastrarla, y se veían dos contenedores y una estela (reportado; ver Mapa.jsx).
+        <motion.div role="status" data-tarjeta-hud="" data-sin-liquido="" initial={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }} animate={{ opacity: 1, scale: 1, x: 0, y: 0 }} exit={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }}
           transition={{ type: 'spring', stiffness: 380, damping: 24, mass: 0.8 }} style={{ transformOrigin: movil ? 'calc(100% - 20px) 0%' : '100% 20px' }}
           // Escritorio: con física (se avienta a un lado para guardarlo; si no, regresa con resorte).
           // Teléfono: se desliza hacia ARRIBA, hacia Hojita (de lado no: peleaba con el toque y en Safari la
