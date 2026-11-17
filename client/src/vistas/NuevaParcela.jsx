@@ -12,7 +12,6 @@ import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon,
 import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidProgress } from '@/components/devl/liquid-progress'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
-import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { Odometer } from '@/components/devl/odometer'
 import { ConnectorSearch } from '@/components/devl/connector-search'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
@@ -35,9 +34,9 @@ import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
 import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
-import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
 import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
-import { BASES, guardarVista, leerVista } from '@/mapa/vista'
+import { useVista } from '@/mapa/vista'
+import { PanelCapas } from '@/mapa/PanelCapas'
 import { usePreferencias } from '@/lib/preferencias'
 import { pointInFeature, pointInRing, recortePoligono } from '@/mapa/geo'
 import fronteraYucatan from '@/mapa/yucatan-frontera.json'
@@ -222,21 +221,12 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const mapaRef = useRef(null)
   const raizRef = useRef(null)
   useApartarPanelRendimiento(raizRef, abierta)
-  // Lo que se ve del mapa: lo mismo que el mapa grande (base, capas, tema) menos lo que estorba.
-  const [vistaInicial] = useState(leerVista)
-  const [base, setBase] = useState(vistaInicial.capa)
-  const [grupos, setGrupos] = useState(() => vistaInicial.grupos.filter((g) => !NO_AL_TRAZAR.includes(g)))
-  // Al ABRIR se vuelve a leer lo del mapa grande: el asistente se precarga al iniciar y se queda
-  // montado, así que se quedaba con la base de ese momento (reportado: «en Calles, Nueva parcela
-  // abre en satélite»).
-  useEffect(() => {
-    if (!abierta) return
-    const v = leerVista()
-    setBase(v.capa)
-    setGrupos(v.grupos.filter((g) => !NO_AL_TRAZAR.includes(g)))
-  }, [abierta])
-  // Cambiar la base aquí la cambia también en el mapa grande: es el mismo mapa.
-  const cambiarBase = (b) => { setBase(b); guardarVista({ ...leerVista(), capa: b }) }
+  // Lo que se ve del mapa: la MISMA vista viva del mapa grande (mapa/vista.js), menos lo que estorba al
+  // trazar. Cambiar la base o las capas aquí las cambia allá al instante, y al revés.
+  const [vistaMapa] = useVista()
+  const base = vistaMapa.capa
+  const datosMapa = vistaMapa.datos
+  const grupos = useMemo(() => vistaMapa.grupos.filter((g) => !NO_AL_TRAZAR.includes(g)), [vistaMapa.grupos])
   const [{ mapaIndustrial: industrial }] = usePreferencias()
   const [tapadoAbajo, setTapadoAbajo] = useState(16) // px que tapa la hoja del teléfono (para la regla)
 
@@ -708,7 +698,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   }
   const [cajon, setCajon] = useState(false)
   const [pestana, setPestana] = useState('lugares')
-  const panel = { pestana, setPestana, base, cambiarBase, grupos, setGrupos, industrial, buscar, alElegir }
+  const panel = { pestana, setPestana, base, grupos, datos: datosMapa, industrial, buscar, alElegir }
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
   // desde el consejo de Hojita. Cada paso del asistente trae los suyos y avanzan HACIENDO lo que piden.
   useEffect(() => { if (abierta && !editar && mis && !mis.parcelas?.length && !guiaVista('asistente')) setGuiando(true) }, [abierta, Boolean(mis)]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -855,7 +845,7 @@ function PestanasPanel({ pestana, setPestana, onElegir }) {
   return <div ref={caja} className="min-w-0 flex-1"><LiquidSegments size="sm" fullWidth aria-label="Qué ver en el panel" value={pestana} onValueChange={(v) => { setPestana(v); onElegir?.() }} options={opciones} /></div>
 }
 /** Lo de adentro del panel del mapa: lugares (el buscador de devl), capas y leyenda. */
-function CuerpoPanel({ pestana, base, cambiarBase, grupos, setGrupos, industrial, buscar, alElegir }) {
+function CuerpoPanel({ pestana, base, grupos, datos, industrial, buscar, alElegir }) {
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div key={pestana} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
@@ -866,28 +856,8 @@ function CuerpoPanel({ pestana, base, cambiarBase, grupos, setGrupos, industrial
             renderDetalle={(item) => <p className="flex items-center gap-2 p-3 text-muted-foreground text-sm"><MapPinIcon className="size-4 shrink-0 text-primary" />Ya estás en {item.name}. Toca el mapa en las esquinas de tu terreno.</p>}
             textos={{ raiz: 'Mapa', buscar: 'Buscar un pueblo, rancho o negocio', vacio: (q) => `No encontré «${q}»`, vacioNota: 'Escribe el pueblo o el rancho donde está tu terreno.', contador: (n) => `${n} ${n === 1 ? 'resultado' : 'resultados'}` }} />
         )}
-        {pestana === 'capas' && (
-          <div className="grid gap-3 p-3">
-            <div role="radiogroup" aria-label="Mapa base" className="grid grid-cols-3 gap-1.5">
-              {BASES.map((b) => (
-                <button key={b.value} type="button" role="radio" aria-checked={base === b.value} onClick={() => cambiarBase(b.value)}
-                  className={cn('grid gap-1 rounded-xl border p-1.5 text-left transition-[border-color,box-shadow]', base === b.value ? 'border-primary ring-2 ring-primary/20' : 'hover:border-foreground/20')}>
-                  <span className="block aspect-[2/1] rounded-lg" style={{ background: b.muestra }} />
-                  <span className="px-0.5 font-medium text-xs">{b.label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="grid gap-0.5 border-t pt-2">
-              <span className="mb-1 text-muted-foreground text-xs">Qué ver</span>
-              {GRUPOS.filter((g) => !NO_AL_TRAZAR.includes(g.id)).map((g) => (
-                <LiquidSwitch key={g.id} size="sm" label={grupoEnBase(g, base) ? g.label : `${g.label} (${g.nota})`}
-                  disabled={!grupoEnBase(g, base)} checked={grupos.includes(g.id) && grupoEnBase(g, base)}
-                  onCheckedChange={(v) => setGrupos(v ? [...grupos, g.id] : grupos.filter((x) => x !== g.id))} className="justify-between py-1" />
-              ))}
-            </div>
-          </div>
-        )}
-        {pestana === 'leyenda' && <Leyenda capa={base} grupos={grupos} clima={null} datos={[]} industrial={industrial} onCreditos={() => {}} />}
+        {pestana === 'capas' && <PanelCapas ocultar={NO_AL_TRAZAR} />}
+        {pestana === 'leyenda' && <Leyenda capa={base} grupos={grupos} clima={null} datos={datos} industrial={industrial} onCreditos={() => {}} />}
       </motion.div>
     </AnimatePresence>
   )
@@ -1971,7 +1941,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
         </>
       )}
       {/* `isolate`: lo que va DENTRO del mapa (chinchetas, asa) apila solo ahí y nunca sube sobre la hoja. */}
-      {montarMapa && <MapaVivo ref={mapaRef} className="absolute inset-0 isolate" base={base} grupos={grupos} parcelas={parcelas} industrial={industrial}
+      {montarMapa && <MapaVivo ref={mapaRef} className="absolute inset-0 isolate" base={base} grupos={grupos} datos={datosMapa} parcelas={parcelas} industrial={industrial}
         onRumbo={(b) => rumbo.set(b)} onInclinacion={(x) => inclinacion.set(x)} onInclinado={setEn3d} />}
       {/* Abajo a la izquierda: cuánto mide cada cuadro (cambia sola con el zoom) y, al pintar, la nota
           del mecate. En el teléfono va justo encima de la hoja y la sigue. */}

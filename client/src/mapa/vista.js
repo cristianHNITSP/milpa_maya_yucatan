@@ -1,6 +1,7 @@
 // Lo que se ve en el mapa (base, datos del clima, «Qué ver») y dónde estaba la cámara: se
 // recuerda en este aparato y lo comparten el mapa grande y el asistente de la parcela nueva,
 // para que pasar de uno a otro no cambie de lugar ni de aspecto.
+import { useSyncExternalStore } from 'react'
 import { DIMENSIONES } from './clima'
 import { GRUPOS_POR_DEFECTO } from './estilo'
 
@@ -58,3 +59,26 @@ export function guardarCamara(map) {
     localStorage.setItem(CAMARA, JSON.stringify({ center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() }))
   } catch { /* sin almacenamiento: solo esta visita */ }
 }
+
+// ── El estado compartido ────────────────────────────────────────────────────
+// Una sola copia VIVA de «qué se ve» (base, datos del estado y «Qué ver»): el mapa grande y el asistente
+// de la parcela nueva leen y escriben aquí, así que cambiar algo en uno se ve en el otro al instante,
+// aunque los dos estén montados a la vez (antes cada uno tenía su copia y solo se leía al abrir).
+let actual = leerVista()
+const oyentes = new Set()
+const suscribir = (f) => { oyentes.add(f); return () => oyentes.delete(f) }
+export const obtenerVista = () => actual
+
+/** Cambia parte de la vista (acepta valores o funciones del valor anterior): se guarda y se avisa a todos. */
+export function fijarVista(cambios) {
+  const nuevo = { ...actual }
+  for (const [k, v] of Object.entries(cambios)) nuevo[k] = typeof v === 'function' ? v(actual[k]) : v
+  actual = nuevo
+  guardarVista(actual)
+  oyentes.forEach((f) => f())
+}
+// Otra pestaña del mismo navegador cambió la vista.
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === VISTA) { actual = leerVista(); oyentes.forEach((f) => f()) } })
+
+/** `[{ capa, datos, grupos }, fijarVista]`, reactivo. */
+export const useVista = () => [useSyncExternalStore(suscribir, obtenerVista), fijarVista]

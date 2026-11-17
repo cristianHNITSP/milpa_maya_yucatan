@@ -20,14 +20,14 @@ import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
-import { BASES, guardarVista, leerVista } from '@/mapa/vista'
+import { useVista } from '@/mapa/vista'
+import { PanelCapas } from '@/mapa/PanelCapas'
 import { DIMENSIONES } from '@/mapa/clima'
-import { GRUPOS, GRUPOS_POR_DEFECTO, grupoEnBase } from '@/mapa/estilo'
+import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
 import { ZOOM, buscarLugares } from '@/mapa/Buscador'
 import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
 import { HojaEscalones } from '@/mapa/HojaEscalones'
 import { CajonMapa } from '@/mapa/CajonMapa'
-import { QueVer } from '@/mapa/QueVer'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { Creditos } from '@/mapa/Creditos'
 
@@ -62,7 +62,6 @@ function seEnciman() {
   const a = caja('[data-tarjeta-hud]'), b = caja('.popup-simdes:not(.popup-tapada) .maplibregl-popup-content')
   return Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
 }
-const DIM_CLIMA = ['et0', 'precipitacion', 'irradiacion', 'evaporacion', 'aptitud']
 const PESTANAS = [{ value: 'buscar', label: <><MapPinIcon className="size-3.5" />Parcelas y lugares</> }, { value: 'capas', label: <><LayersIcon className="size-3.5" />Capas</> }, { value: 'leyenda', label: <><BookOpenIcon className="size-3.5" />Leyenda</> }]
 // Cuando no caben las tres (teléfono, ventana angosta o letra grande; la Leyenda se salía) se compactan
 // por pasos SOLO si hace falta, midiendo el ancho real (usePestanasQueQuepan): 0 = completas; 1 = Leyenda
@@ -130,15 +129,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
     elegidaDeRuta.current = parcelaInicial
     setSelId(p.id)
   }, [parcelaInicial, parcelas])
-  const [inicial] = useState(leerVista)
-  const [capa, setCapa] = useState(inicial.capa)
-  // Los datos de clima y suelo elegidos, en orden: el primero se pinta, las tarjetas dicen todos.
-  const [datos, setDatos] = useState(inicial.datos)
-  const alternarDato = (id) => setDatos((ds) => (ds.includes(id) ? ds.filter((x) => x !== id) : [...ds, id]))
+  // Base, datos del estado y «Qué ver»: la vista COMPARTIDA con el asistente de la parcela nueva (mapa/vista.js).
+  const [{ capa, datos, grupos }] = useVista()
   const [clima, setClima] = useState(null)
   const [en3d, setEn3d] = useState(false)
-  const [grupos, setGrupos] = useState(inicial.grupos)
-  useEffect(() => { guardarVista({ capa, datos, grupos }) }, [capa, datos, grupos])
   // El tema industrial vive en Preferencias (lib/preferencias.js), no en el panel del mapa.
   const [{ mapaIndustrial: industrial }] = usePreferencias()
   const [pestana, setPestana] = useState('buscar')
@@ -305,45 +299,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
                 textos={{ raiz: 'Mapa', buscar: movil ? 'Parcela, pueblo o negocio' : 'Buscar una parcela, un pueblo o un negocio', vacio: (q) => `No encontré «${q}»`, vacioNota: 'Escribe el nombre de una parcela, un pueblo o un negocio.', contador: (n) => `${n} ${n === 1 ? 'resultado' : 'resultados'}` }} />
             )}
             {pestana === 'capas' && (
-              <div className="grid gap-3 p-3">
-                <div role="radiogroup" aria-label="Mapa base" className="grid grid-cols-3 gap-1.5">
-                  {BASES.map((b) => (
-                    <button key={b.value} type="button" role="radio" aria-checked={capa === b.value} onClick={() => setCapa(b.value)}
-                      className={cn('grid gap-1 rounded-xl border p-1.5 text-left transition-[border-color,box-shadow]', capa === b.value ? 'border-primary ring-2 ring-primary/20' : 'hover:border-foreground/20')}>
-                      <span className="block aspect-[2/1] rounded-lg" style={{ background: b.muestra }} />
-                      <span className="px-0.5 font-medium text-xs">{b.label}</span>
-                      <span className="px-0.5 text-[10.5px] text-muted-foreground leading-tight">{b.nota}</span>
-                    </button>
-                  ))}
-                </div>
-                {/* Datos del estado: VARIOS a la vez y sobre cualquier base. El primero que se elige
-                    se pinta (1); los demás se leen en la tarjeta del punto. El mapa básico no los pinta. */}
-                {HAY_WEBGL && <div className="grid gap-2 border-t pt-2.5">
-                  <div className="flex items-baseline justify-between gap-2"><span className="text-muted-foreground text-xs">Datos del estado</span>
-                    {datos.length > 0 && <button type="button" onClick={() => setDatos([])} className="text-primary text-xs hover:underline">Quitar todos</button>}</div>
-                  {[['Clima', DIMENSIONES.filter((d) => DIM_CLIMA.includes(d.id))], ['Suelo y agua', DIMENSIONES.filter((d) => !DIM_CLIMA.includes(d.id))]].map(([titulo, lista]) => (
-                    <div key={titulo} className="grid gap-1">
-                      <span className="text-[11px] text-muted-foreground">{titulo}</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {lista.map((d) => {
-                          const k = datos.indexOf(d.id)
-                          return (
-                            <motion.button key={d.id} type="button" aria-pressed={k >= 0} onClick={() => alternarDato(d.id)} whileTap={{ scale: 0.92 }} transition={{ type: 'spring', stiffness: 700, damping: 30 }}
-                              title={k === 0 ? 'Este se pinta en el mapa' : k > 0 ? 'Se lee en la tarjeta del punto' : undefined}
-                              className={cn('flex h-8 items-center gap-1.5 rounded-full px-3 font-medium text-xs transition-colors', k === 0 ? 'bg-primary text-primary-foreground' : k > 0 ? 'bg-primary/14 text-primary ring-1 ring-primary/30' : 'bg-muted text-muted-foreground hover:bg-accent hover:text-foreground')}>
-                              <span className="size-2 shrink-0 rounded-full" style={{ background: `linear-gradient(90deg, ${d.stops[1]}, ${d.stops[3]})` }} />
-                              {d.corto}
-                              {k >= 0 && <span className={cn('grid size-4 place-items-center rounded-full text-[10px] tabular-nums', k === 0 ? 'bg-primary-foreground/20' : 'bg-primary/15')}>{k + 1}</span>}
-                            </motion.button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                  {datos.length > 1 && <p className="text-[11px] text-muted-foreground">En el mapa se pinta el 1; toca un punto para leer los {datos.length}.</p>}
-                </div>}
-                {HAY_WEBGL && <QueVer capa={capa} grupos={grupos} setGrupos={setGrupos} />}
-              </div>
+              <PanelCapas />
             )}
             {pestana === 'leyenda' && <Leyenda capa={capa} grupos={grupos} clima={clima} datos={datos} industrial={industrial} onCreditos={() => setCreditos(true)} />}
         </SeccionesDeslizables>

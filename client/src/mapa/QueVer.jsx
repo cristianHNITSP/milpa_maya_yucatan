@@ -34,12 +34,13 @@ const mayuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1)
  * renglón entero se toca (no solo el interruptor), con una muestra del color de la capa que se apaga
  * en gris cuando no se ve. Lo que esta base no deja ver queda deshabilitado y dice por qué.
  */
-export function QueVer({ capa, grupos, setGrupos }) {
+export function QueVer({ capa, grupos, setGrupos, ocultar = [] }) {
   const poner = (id, v) => setGrupos(v ? [...grupos, id] : grupos.filter((x) => x !== id))
   return (
     <div className="grid gap-4 border-t pt-3">
       {SECCIONES.map(([titulo, ids, pie]) => {
-        const lista = ids.map((id) => GRUPOS.find((g) => g.id === id)).filter(Boolean)
+        const lista = ids.filter((id) => !ocultar.includes(id)).map((id) => GRUPOS.find((g) => g.id === id)).filter(Boolean)
+        if (!lista.length) return null
         const posibles = lista.filter((g) => grupoEnBase(g, capa))
         const prendidos = posibles.filter((g) => grupos.includes(g.id)).length
         return (
