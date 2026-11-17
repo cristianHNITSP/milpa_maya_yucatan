@@ -389,7 +389,6 @@ http {
             proxy_cache_lock       on;            # 50 personas pidiendo la misma tesela nueva = UN viaje a AWS
             proxy_cache_use_stale  error timeout updating http_500 http_502 http_503 http_504;
             add_header X-Cache-Status $upstream_cache_status always;
-            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
         }
 
         # ── Health check — FCAPS-F Fallos ─────────────────────────────────────
