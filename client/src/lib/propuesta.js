@@ -349,3 +349,10 @@ export function avisosDelCalculo(r) {
   }
   return lista.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === 'alta' ? -1 : 1))
 }
+
+/** El desglose del costo partida por partida (la mediana de cada categoría), como `_costos_por_partida` del API. */
+export function costosPorPartida(resultado) {
+  const e = resultado?.propuesta?.costo_estimado
+  if (!e) return undefined
+  return { ...Object.fromEntries((e.categorias ?? []).map((c) => [c.etiqueta, c.mediana_mxn])), total_mxn: e.total_mxn }
+}

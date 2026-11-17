@@ -10,7 +10,10 @@ import { asignarZonas, sincronizarZonas } from '@/lib/zonas'
 import { pointInRing } from '@/mapa/geo'
 import { chinchetaPozo } from '@/mapa/marcaParcela'
 import { RUMBOS_POZO, rumbosLibres } from '@/mapa/planPozo'
-import { maplibregl } from '@/mapa/motor'
+import { colorDe, maplibregl } from '@/mapa/motor'
+import { createPortal } from 'react-dom'
+import { DropletRing } from '@/components/devl/droplet-ring'
+import { colorDeZona } from '@/lib/zonaColor'
 
 /**
  * Las zonas de riego en el asistente (paso 4 de NuevaParcelaModal.jsx en la app anterior): «Anexar
@@ -98,13 +101,22 @@ export function useZonas({ abierta, editar, paso, rejilla, sembradas, pozo, setP
     return salida
   }, [rejilla, manual, pozosClave]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // «Ajustar mecates»: tocar uno lo manda a la bomba activa; tocarlo otra vez lo devuelve al reparto.
+  // «Ajustar mecates»: tocar uno abre el anillo de gotas (DropletRing) sobre él, con una ficha por zona en su
+  // color y el reparto automático al centro: se elige a qué bomba va, sin tener que cambiar de zona antes
+  // (pedido: «al seleccionar si un mecate va a una zona u otra», con el menú de gotas de devl).
+  const [eligiendo, setEligiendo] = useState(null) // { clave, ll } del mecate tocado
   const tocarMecate = (ll) => {
     const c = rejilla.find((x) => pointInRing(ll[0], ll[1], x.esquinas))
     if (!c) { avisoInfo('Ahí no hay ningún mecate. Toca uno de los cuadros del trazo.'); return }
-    setManual((m) => { const n = { ...m }; if (n[c.clave] === activa) delete n[c.clave]; else n[c.clave] = activa; return n })
     navigator.vibrate?.(8)
+    setEligiendo({ clave: c.clave, ll })
   }
+  /** Manda un mecate a la zona `n`, o lo devuelve al reparto automático con `null`. */
+  const asignar = (clave, n) => {
+    setManual((m) => { const x = { ...m }; if (n == null) delete x[clave]; else x[clave] = n; return x })
+    setEligiendo(null)
+  }
+  useEffect(() => { if (!ajustando) setEligiendo(null) }, [ajustando])
 
   const sinPozo = numeros.length > 1 ? numeros.find((n) => !datosDe(n).pozo) : undefined
   const sembradosDe = (n) => [...sembradas].filter((k) => zonaDeCelda[k] === n).length
@@ -128,6 +140,7 @@ export function useZonas({ abierta, editar, paso, rejilla, sembradas, pozo, setP
 
   return {
     activa, numeros, zonaDeCelda, ajustando, setAjustando, activar, anexar, quitar, reiniciar, tocarMecate, sincronizar, sembradosDe, datosDe,
+    eligiendo, setEligiendo, asignar, manualDe: (k) => (numeros.includes(manual[k]) ? manual[k] : null),
     manuales: Object.values(manual).filter((n) => numeros.includes(n)).length,
     volverAlReparto: () => setManual({}),
     falta: sinPozo != null ? `Falta el pozo de la Zona ${sinPozo}` : null,
@@ -224,7 +237,7 @@ export function PanelZonas({ z }) {
       {varias && (
         <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none]">
           <LiquidSegments size="sm" aria-label="Zona que editas" value={z.activa} onValueChange={z.activar} className="touch-pan-x"
-            options={z.numeros.map((n) => ({ value: n, label: `Zona ${n}`, count: z.sembradosDe(n) }))} />
+            options={z.numeros.map((n) => ({ value: n, label: <><span aria-hidden className="size-2.5 shrink-0 rounded-full ring-1 ring-white/70" style={{ background: colorDeZona(n) }} />Zona {n}</>, count: z.sembradosDe(n) }))} />
         </div>
       )}
       {varias && <p className="text-muted-foreground text-xs">{z.datosDe(z.activa).pozo ? `La Zona ${z.activa} riega ${z.sembradosDe(z.activa) === 1 ? 'un mecate sembrado' : `${z.sembradosDe(z.activa)} mecates sembrados`}. Los de las otras zonas se ven más oscuros.` : `Toca el mapa donde está el pozo de la Zona ${z.activa}.`}</p>}
@@ -233,7 +246,7 @@ export function PanelZonas({ z }) {
         {varias && <DropletButton size="sm" tone={z.ajustando ? 'primary' : 'neutral'} aria-pressed={z.ajustando} onClick={() => z.setAjustando(!z.ajustando)}><MousePointerClickIcon />{z.ajustando ? 'Listo' : 'Ajustar mecates'}</DropletButton>}
         {z.activa > 1 && <DropletButton size="sm" tone="destructive" onClick={() => z.quitar(z.activa)}><Trash2Icon />Quitar Zona {z.activa}</DropletButton>}
       </div>
-      {z.ajustando && <p className="rounded-xl bg-info/10 px-3 py-2 text-info-foreground text-sm">Toca un mecate para que lo riegue la bomba de la Zona {z.activa}. Tócalo otra vez para devolverlo al reparto automático.</p>}
+      {z.ajustando && <p className="rounded-xl bg-info/10 px-3 py-2 text-info-foreground text-sm">Toca un mecate y elige en el anillo qué zona lo riega. Al centro, el reparto automático: lo riega el pozo más cercano.</p>}
       {varias && z.manuales > 0 && (
         <p className="flex flex-wrap items-center gap-2 text-sm"><span className="flex-1">{z.manuales === 1 ? 'Un mecate movido' : `${z.manuales} mecates movidos`} a mano.</span>
           <button type="button" onClick={z.volverAlReparto} className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-primary text-xs hover:bg-primary/8"><RotateCcwIcon className="size-3.5" />Volver al reparto automático</button></p>
@@ -291,7 +304,61 @@ export function ZonasEnMapa({ mapaRef, paso, rejilla, z }) {
     })
     return () => marcas.forEach((m) => m.remove())
   }, [map, clave])
-  return null
+
+  // El borde de cada mecate sembrado, del color de su zona (el mismo del anillo y del croquis).
+  const bordes = useMemo(() => {
+    const tinta = {} // colorDe toca el DOM: una vez por zona, no por mecate
+    const de = (n) => (tinta[n] ??= colorDe(colorDeZona(n)))
+    return ({ type: 'FeatureCollection', features: ver ? rejilla.filter((c) => z.zonaDeCelda[c.clave] != null).map((c) => ({ type: 'Feature', properties: { color: de(z.zonaDeCelda[c.clave]) }, geometry: { type: 'Polygon', coordinates: [[...c.esquinas, c.esquinas[0]]] } })) : [] })
+  }, [ver, rejilla, z.zonaDeCelda])
+  const ultimosBordes = useRef(bordes)
+  ultimosBordes.current = bordes
+  useEffect(() => {
+    if (!map) return undefined
+    const poner = () => {
+      if (map._removed || !map.getSource('np-celdas')) return
+      if (!map.getSource('zn-bordes')) {
+        map.addSource('zn-bordes', { type: 'geojson', data: ultimosBordes.current })
+        map.addLayer({ id: 'zn-bordes', type: 'line', source: 'zn-bordes', paint: { 'line-color': ['get', 'color'], 'line-width': 2.4, 'line-opacity': 0.95 } })
+      } else map.getSource('zn-bordes').setData(ultimosBordes.current)
+    }
+    poner()
+    map.on('styledata', poner)
+    return () => map.off('styledata', poner)
+  }, [map, bordes])
+
+  // El anillo de gotas sobre el mecate tocado: sigue al mapa si se mueve; tocar fuera lo cierra.
+  const [pos, setPos] = useState(null)
+  const ll = z.eligiendo?.ll
+  useEffect(() => {
+    if (!map || !ll) { setPos(null); return undefined }
+    const mover = () => { const q = map.project(ll); setPos({ x: q.x, y: q.y }) }
+    mover()
+    map.on('move', mover)
+    return () => map.off('move', mover)
+  }, [map, ll])
+  const abierto = Boolean(z.eligiendo && pos)
+  const anillo = useRef({ pos: { x: -999, y: -999 }, clave: null })
+  if (abierto) anillo.current = { pos, clave: z.eligiendo.clave }
+  if (!map) return null
+  const actual = anillo.current.clave ? (z.manualDe(anillo.current.clave) ?? null) : null
+  const tam = 196
+  const opciones = z.numeros.map((n, i) => ({
+    clave: `z${n}`, n, angulo: (360 / z.numeros.length) * i, color: colorDeZona(n), activa: actual === n,
+    etiqueta: <b className="text-sm tabular-nums">{n}</b>, titulo: `Lo riega la Zona ${n}`,
+  }))
+  return createPortal(
+    <>
+      {abierto && <button type="button" aria-label="Cerrar el menú del mecate" onPointerDown={() => z.setEligiendo(null)} className="absolute inset-0 z-[18] cursor-default" />}
+      <div className="pointer-events-none absolute z-[19] -translate-x-1/2 -translate-y-1/2" style={{ left: anillo.current.pos.x, top: anillo.current.pos.y }}>
+        <DropletRing abierto={abierto} label="Qué zona riega este mecate" tam={tam} opciones={opciones}
+          centro={<span className="grid place-items-center text-center font-semibold text-[10px] text-primary-foreground leading-tight">Auto</span>}
+          centroActivo={actual == null} tituloCentro="Reparto automático: lo riega el pozo más cercano"
+          onElegir={(o) => z.asignar(anillo.current.clave, o.n)} onCentro={() => z.asignar(anillo.current.clave, null)} />
+      </div>
+    </>,
+    map.getContainer(),
+  )
 }
 
 /** Al calcular con varias zonas: cada una con lo suyo, y el total de lo que se suma. */

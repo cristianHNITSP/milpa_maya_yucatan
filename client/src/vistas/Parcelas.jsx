@@ -1,4 +1,5 @@
 import { navegar } from '@/lib/ruta'
+import { colorDeZona, pozosDeParcela } from '@/lib/zonaColor'
 import { camaraEnParcela } from '@/mapa/vista'
 import { useAuth } from '@/lib/sesion'
 import { useEffect, useMemo, useState } from 'react'
@@ -17,7 +18,7 @@ import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { croquisSvg, useMisParcelas, useParcelasFiltradas } from '@/lib/misParcelas'
+import { croquisSvg, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
 import { PasosMini } from '@/simdes/PasosMini'
 import { QuotaRing } from '@/components/devl/quota-ring'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
@@ -42,7 +43,10 @@ const num = (n, d = 2) => Number(n).toLocaleString('es-MX', { maximumFractionDig
  * dentro (se corren un poco al pasar el cursor) y el pozo latiendo donde está.
  */
 export function Croquis({ p }) {
-  const { d, punto, tubo } = croquisSvg(p.vertices, p.punto_equipo)
+  // Con varias zonas: el pozo de cada una, con su número y su color (antes solo salía el de la Zona 1).
+  const otrosPozos = pozosDeParcela(p).filter(([n]) => n !== 1)
+  const { d, punto, tubo, otros } = croquisSvg(p.vertices, p.punto_equipo, 6, otrosPozos)
+  const varias = otrosPozos.length > 0
   const id = `cq-${p.id}`
   const color = p.conPropuesta ? 'var(--chart-1)' : 'var(--chart-3)'
   return (
@@ -56,11 +60,17 @@ export function Croquis({ p }) {
           {Array.from({ length: 16 }, (_, k) => <path key={k} d={`M-20 ${k * 8} L130 ${k * 8 - 22}`} stroke="color-mix(in srgb, var(--chart-1) 40%, transparent)" strokeWidth="0.8" className="transition-transform duration-1000 group-hover/pc:translate-x-1.5" />)}
         </g>
       </>}
-      {tubo && <>
+      {!varias && tubo && <>
         <line x1={tubo.desde[0]} y1={tubo.desde[1]} x2={tubo.hasta[0]} y2={tubo.hasta[1]} stroke="var(--agua)" strokeWidth="1.4" strokeDasharray="2.5 2" strokeLinecap="round" />
         <text x={(tubo.desde[0] + tubo.hasta[0]) / 2} y={(tubo.desde[1] + tubo.hasta[1]) / 2 - 3} textAnchor="middle" className="fill-muted-foreground text-[7px] tabular-nums" paintOrder="stroke" stroke="var(--card)" strokeWidth="2.4">{tubo.metros} m</text>
       </>}
-      {punto && <>
+      {varias && [[1, punto], ...(otros ?? [])].filter(([, q]) => q).map(([n, q]) => (
+        <g key={n}>
+          <circle cx={q[0]} cy={q[1]} r="4.6" fill={colorDeZona(n)} stroke="var(--card)" strokeWidth="1.2" />
+          <text x={q[0]} y={q[1] + 1.9} textAnchor="middle" className="fill-[var(--card)] font-semibold text-[5.4px] tabular-nums">{n}</text>
+        </g>
+      ))}
+      {!varias && punto && <>
         <circle cx={punto[0]} cy={punto[1]} r="3.6" fill="var(--agua)" stroke="var(--card)" strokeWidth="1.2" />
         <circle cx={punto[0]} cy={punto[1]} r="3.6" fill="none" stroke="var(--agua)" strokeWidth="1.4" className="animate-ping motion-reduce:animate-none" style={{ transformOrigin: `${punto[0]}px ${punto[1]}px`, transformBox: 'view-box' }} />
       </>}
@@ -98,7 +108,8 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
 
   if (!datos) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tus parcelas" /></div> : <Carga texto="Trayendo tus parcelas" />
   const { parcelas, limite } = datos
-  const alCambiar = () => { recargar({ silencioso: true }); recargarConteos() }
+  // recargar: la lista al instante; parcelasCambiaron: las demás copias (Mi resumen) también se enteran.
+  const alCambiar = () => { recargar({ silencioso: true }); parcelasCambiaron(); recargarConteos() }
   const listas = parcelas.filter((p) => p.conPropuesta)
   // Las pestañas y la búsqueda las resuelve el servidor (?con_propuesta, ?q): ver useParcelasFiltradas.
   const lista = filtradas.lista
@@ -471,9 +482,12 @@ function Detalle({ p, onCerrar, movil, onEliminar, alCambiar, onEditar }) {
         {/* El scroll va en un hijo SIN transformación: el artículo lleva la de la animación y la del
             arrastre, y en WebKit (iPhone) un elemento transformado que además desplaza movía su barra
             pero no repintaba el contenido (reportado: «hace scroll pero no se mueve el contenido»). */}
-        <div data-scroll-detalle="" className={cn('@container absolute inset-0 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain', movil && 'pb-28')}>
+        {/* `layoutScroll`: adentro hay piezas con animación compartida (el croquis viene de su tarjeta). Sin él, motion
+            no descuenta el desplazamiento al medirlas y, si el contenido cambia de alto mientras bajas (llega el
+            cálculo), las recolocaba fuera de su sitio: la parte de arriba se quedaba en blanco al volver a subir. */}
+        <motion.div layoutScroll data-scroll-detalle="" className={cn('@container absolute inset-0 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain', movil && 'pb-28')}>
           <CuerpoDetalle p={p} Croquis={Croquis} onCerrar={onCerrar} irMapa={() => ubicar(p)} onEliminar={onEliminar} alCambiar={alCambiar} onEditar={onEditar} />
-        </div>
+        </motion.div>
       </motion.article>
     </motion.div>
   )

@@ -45,10 +45,19 @@ export function DocumentoRaiz() {
 
   const cerrar = (hecho) => { pedido?.resolver(hecho); setPedido(null) }
   const generar = async () => {
-    const { proyectoId, nombre, zonas = 1, alCambiar } = pedido
+    const { nombre, zonas = 1, alCambiar, parcelaId } = pedido
+    let { proyectoId } = pedido
     const cuerpo = { tipo: tecnico ? 'tecnico' : 'propuesta', escenario }
     setEnviando(true)
     try {
+      // Sin propuesta guardada (lo calculado sin guardar; el invitado no puede guardar): primero se escribe el
+      // cálculo como proyecto —el invitado en modo «solo documento», que el servidor sí le permite— y de ahí
+      // sale el PDF con las mismas opciones de siempre.
+      if (!proyectoId && parcelaId) {
+        const g = await apiFetch('/api/calculos/proyectos/guardar', { method: 'POST', body: JSON.stringify({ parcela_id: parcelaId, resultado: { zonas: true }, ...(esInvitado ? { solo_documento: true } : {}) }) })
+        proyectoId = g?.proyecto_id
+        if (!proyectoId) throw new Error('No se pudo preparar el cálculo para el documento.')
+      }
       if (recordar && !esInvitado) {
         apiFetch('/api/auth/me', { method: 'PATCH', body: JSON.stringify({ incluir_detalle_calculo: tecnico }) })
           .then(({ user }) => user && actualizarPerfil(user)).catch((err) => avisoError(err, 'No se pudo guardar la preferencia.'))

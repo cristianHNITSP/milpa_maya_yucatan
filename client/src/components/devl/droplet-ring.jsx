@@ -18,7 +18,7 @@ const CLARO = 'color-mix(in srgb, var(--card) 8%, white)'
 const TINTA = 'color-mix(in srgb, black 82%, white)'
 
 /**
- * `opciones`: [{ clave, etiqueta, angulo, activa, titulo }]; `centro`: lo que va en el disco (también
+ * `opciones`: [{ clave, etiqueta, angulo, activa, titulo, color? }]; `centro`: lo que va en el disco (también
  * es una opción: `onCentro`). `tam`: lado del escenario en px.
  */
 export function DropletRing({ abierto, opciones, centro, onElegir, onCentro, centroActivo = false, tituloCentro = 'Que lo elija Hojita', tam = 208, label = 'Menú', className }) {
@@ -72,8 +72,10 @@ export function DropletRing({ abierto, opciones, centro, onElegir, onCentro, cen
             <motion.span animate={calma || !abierto ? { y: 0 } : { y: [0, -3, 0, 2, 0] }}
               transition={calma || !abierto ? { duration: 0.2 } : { delay: 0.8 + i * 0.2, duration: 4 + (i % 3) * 0.7, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
               className={cn('grid size-full place-items-center rounded-[inherit] font-semibold text-xs shadow-md shadow-black/20 transition-[background-color,transform] duration-150 active:scale-90',
-                o.activa ? 'bg-primary text-primary-foreground ring-2 ring-primary-foreground/70' : 'ring-1 ring-black/10')}
-              style={o.activa ? undefined : { background: CLARO, color: TINTA }}>
+                o.color ? (o.activa ? 'ring-[3px] ring-white outline-2 outline-black/25' : 'ring-1 ring-black/15')
+                  : o.activa ? 'bg-primary text-primary-foreground ring-2 ring-primary-foreground/70' : 'ring-1 ring-black/10')}
+              // `color`: la ficha va de ese color (p. ej. el de cada zona de riego); la activa lleva un aro blanco.
+              style={o.color ? { background: o.color, color: 'white' } : o.activa ? undefined : { background: CLARO, color: TINTA }}>
               {o.etiqueta}
             </motion.span>
           </motion.button>

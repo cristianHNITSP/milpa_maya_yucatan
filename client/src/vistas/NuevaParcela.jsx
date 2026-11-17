@@ -4,7 +4,7 @@ import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
 import { useTierras } from '@/lib/tierras'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
-import { avisosDelCalculo } from '@/lib/propuesta'
+import { avisosDelCalculo, costosPorPartida } from '@/lib/propuesta'
 import { cloneElement } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
 import { CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, SprayCanIcon, SunIcon } from 'lucide-react'
@@ -24,7 +24,7 @@ import { CreditGauge } from '@/components/devl/credit-gauge'
 import { Energia } from '@/vistas/DetalleParcela'
 import { confirmar } from '@/lib/confirmar'
 import { avisarLocal } from '@/lib/hub'
-import { guardarPropuesta, useMisParcelas } from '@/lib/misParcelas'
+import { calcularParcela, guardarPropuesta, useMisParcelas } from '@/lib/misParcelas'
 import { useDatos } from '@/lib/panel'
 import { cn } from '@/lib/utils'
 import { buscarLugares } from '@/mapa/Buscador'
@@ -36,6 +36,7 @@ import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
 import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
 import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
 import { useVista } from '@/mapa/vista'
+import { colorDeZona, pozosDeParcela, zonaDeCeldas } from '@/lib/zonaColor'
 import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
 import { usePreferencias } from '@/lib/preferencias'
@@ -379,7 +380,9 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
     if (veniaDeEditar.current) { veniaDeEditar.current = false; reiniciar() }
   }, [abierta, editar]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const reiniciar = () => { zonas.reiniciar(); setSinTuberia(new Set()); setQuitandoTubo(false); setTierra('auto'); setPaso(1); setVertices([]); setCeldas({}); setExpandidas({}); setRiego({}); setPozo(null); setDistancia(null); setNombre(''); setTemporada(null); setGuardada(null); setGuardando(false) }
+  // Cerrado DESPUÉS de guardar: la próxima vez abre vacío (antes volvía a «Parcela guardada», reportado).
+  useEffect(() => { if (!abierta && guardada && !editar?.p) reiniciar() }, [abierta]) // eslint-disable-line react-hooks/exhaustive-deps
+  const reiniciar = () => { zonas.reiniciar(); setSinTuberia(new Set()); setQuitandoTubo(false); setTierra('auto'); setPaso(1); setVertices([]); setCeldas({}); setExpandidas({}); setRiego({}); setPozo(null); setOrientacion(null); setDistancia(null); setNombre(''); setTemporada(null); setGuardada(null); setGuardando(false) }
   const hayTrabajo = vertices.length > 0 && !guardada
   const salir = async () => {
     if (guardando) return
@@ -572,13 +575,19 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
         if (JSON.stringify(vertices) === JSON.stringify(vsAntes)) delete cambios.geometry
         if (!cambios.geometry && JSON.stringify([vigentes, expandidas]) === JSON.stringify([pintadasAntes, expAntes]) && !zonas.cambioManual) { delete cambios.celdas; delete cambios.expandidas; delete cambios.angulo }
         const r = await apiFetch(`/api/gis/parcelas/${editar.p.id}`, { method: 'PATCH', body: JSON.stringify(cambios) })
-        if (!(await zonas.sincronizar(editar.p.id))) avisoInfo('Se guardó la parcela, pero no los otros pozos. Vuelve a abrirla y márcalos.')
-        avisarLocal('PARCELA_GUARDADA', r.parcela ?? { id: editar.p.id })
+        const sync = await zonas.sincronizar(editar.p.id)
+        if (!sync) avisoInfo('Se guardó la parcela, pero no los otros pozos. Vuelve a abrirla y márcalos.')
+        // La parcela como quedó DESPUÉS de las zonas (con sus pozos): la del PATCH aún no las traía.
+        const final = typeof sync === 'object' ? sync : r.parcela
+        avisarLocal('PARCELA_GUARDADA', final ?? { id: editar.p.id })
         avisoOk(`Guardaste los cambios de «${cuerpo.nombre}».`)
-        setGuardada({ ...(r.parcela ?? {}), id: editar.p.id, nombre: cuerpo.nombre })
+        setGuardada({ ...(final ?? {}), id: editar.p.id, nombre: cuerpo.nombre })
       } else {
         const r = await apiFetch('/api/gis/parcelas', { method: 'POST', body: JSON.stringify(cuerpo) })
-        if (r.parcela?.id && !(await zonas.sincronizar(r.parcela.id))) avisoInfo('Se guardó la parcela, pero no los otros pozos. Ábrela y vuelve a marcarlos.')
+        const sync = r.parcela?.id ? await zonas.sincronizar(r.parcela.id) : true
+        if (!sync) avisoInfo('Se guardó la parcela, pero no los otros pozos. Ábrela y vuelve a marcarlos.')
+        // La del alta solo traía la Zona 1; la del reparto, todas (reportado: «hice las zonas y no se guardó»).
+        if (typeof sync === 'object') r.parcela = { ...r.parcela, ...sync }
         // El alta no recibe la tierra (solo el PATCH la valida): se guarda enseguida si se eligió.
         if (cuerpo.textura_suelo_id && r.parcela?.id) await apiFetch(`/api/gis/parcelas/${r.parcela.id}`, { method: 'PATCH', body: JSON.stringify({ textura_suelo_id: cuerpo.textura_suelo_id }) }).catch((err) => avisoError(err, 'La parcela quedó, pero no su tipo de tierra: cámbialo desde su detalle.'))
         avisarLocal('PARCELA_GUARDADA', r.parcela)
@@ -657,7 +666,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
                   tubo={pozo && sembradas.size ? { quitando: quitandoTubo, setQuitando: (v) => { setQuitandoTubo(v); if (v) zonas.setAjustando(false) }, cuantos: [...sinTuberia].filter((k) => sembradas.has(k)).length, devolver: () => { setSinTuberia(new Set()); setQuitandoTubo(false) } } : null} />}
                 {paso === 5 && <Paso5 nombre={nombre} setNombre={setNombre} municipio={municipio} temporadas={cat.datos?.temporadas ?? []} temporada={temporada} setTemporada={setTemporada}
                   vertices={vertices} rejilla={rejilla} vigentes={vigentes} pozo={pozo}
-                  usados={usados} cuantos={cuantos} cultivoDe={cultivoDe} metodoDe={metodoDe} riego={riego} tubo={tubo} area={area} />}
+                  usados={usados} cuantos={cuantos} cultivoDe={cultivoDe} metodoDe={metodoDe} riego={riego} tubo={tubo} area={area}  pozos={zonas.numeros.map((n) => [n, zonas.datosDe(n).pozo])} zonaDe={zonas.zonaDeCelda} />}
               </>
             )}
           </motion.div>
@@ -726,7 +735,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           {/* Las zonas de riego en el mapa (capas propias; no pinta DOM aquí). Fuera de `mapa`: Movil lo clona. */}
           <ZonasEnMapa mapaRef={mapaRef} paso={paso} rejilla={rejilla} z={zonas} />
           <Recorrido key={paso} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} etiqueta={`Guía del paso ${paso}`} />
-          {movil ? <Movil mapa={mapa} panel={panel} hojita={hojita} cajon={cajon} setCajon={setCajon} onCerrar={salir} paso={paso} plegar={plegar} subir={subir} onTapado={setTapadoAbajo}>{contenido}</Movil> : (
+          {movil ? <Movil mapa={mapa} panel={panel} hojita={hojita} cajon={cajon} setCajon={setCajon} onCerrar={salir} paso={paso} pantalla={guardada ? `guardada-${guardada.id ?? ""}` : "pasos"} plegar={plegar} subir={subir} onTapado={setTapadoAbajo}>{contenido}</Movil> : (
             <div className="grid h-full grid-cols-[minmax(0,1fr)_440px]">
               <div className="relative min-w-0">
                 {mapa}
@@ -755,7 +764,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
  * hoja sube tanto que no caben, se hace a un lado (no se aplasta). El panel del mapa (lugares,
  * capas y leyenda) es el cajón lateral del mapa grande: lo abren su botón o el buscador.
  */
-function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso, plegar = 0, subir = 0, onTapado }) {
+function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso, pantalla = '', plegar = 0, subir = 0, onTapado }) {
   // El alto de lo que DE VERDAD se ve (en el iPhone, la ventana incluye la barra del navegador y
   // la hoja plegada dejaba una franja vacía), y el del pie, para que plegada sea SOLO el pie.
   const caja = useRef(null), hoja = useRef(null)
@@ -777,9 +786,19 @@ function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso,
   const [nivel, setNivel] = useState('arriba')
   const controles = useDragControls()
   const altoHoja = useTransform(y, (v) => alto - v)
-  const ir = (n) => { setNivel(n); animate(y, ALTURAS[n], { type: 'spring', stiffness: 380, damping: 38 }); onTapado?.(alto - ALTURAS[n] + 12) }
-  // Cada paso abre la hoja COMPLETA (pedido: «al continuar me abre la sección a la mitad y no toda»).
-  useEffect(() => { ir('arriba') }, [paso]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Plegada queda SOLO el pie: si lo que se enseña no tiene pie (el resumen de «Parcela guardada»), plegarla
+  // escondía todo y la hoja quedaba en blanco (reportado con capturas). Ahí se queda a la mitad, y el alto del pie
+  // se mide en el momento (el guardado era el del paso anterior).
+  const ir = (pedido) => {
+    const pie = hoja.current?.querySelector('footer')
+    const n = pedido === 'abajo' && !pie ? 'medio' : pedido
+    const altos = pie ? { ...ALTURAS, abajo: alto - pie.offsetHeight } : ALTURAS
+    if (pie && pie.offsetHeight !== altoPie) setAltoPie(pie.offsetHeight)
+    setNivel(n); animate(y, altos[n], { type: 'spring', stiffness: 380, damping: 38 }); onTapado?.(alto - altos[n] + 12)
+  }
+  // Cada paso abre la hoja COMPLETA (pedido: «al continuar me abre la sección a la mitad y no toda»), y también
+  // cada pantalla nueva dentro del mismo paso (`pantalla`: el resumen al guardar).
+  useEffect(() => { ir('arriba') }, [paso, pantalla]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (plegar) ir('abajo') }, [plegar]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (subir) ir('arriba') }, [subir]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { animate(y, ALTURAS[nivel], { type: 'spring', stiffness: 380, damping: 38 }) }, [alto, altoPie]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -2283,22 +2302,37 @@ function proyector(puntos, margen = 9) {
   return (ll) => { const [x, y] = L.a(ll); return [dx + (x - x0) * k, dy + (y1 - y) * k] }
 }
 /** El croquis de lo que se está trazando: su forma, sus mecates (pintados con su cultivo) y el pozo. */
-function CroquisTrazo({ vertices, rejilla, vigentes, cultivoDe, pozo, tubo, className }) {
-  const a = useMemo(() => proyector(pozo ? [...vertices, pozo] : vertices), [vertices, pozo])
+function CroquisTrazo({ vertices, rejilla, vigentes, cultivoDe, pozo, tubo, className, pozos = null, zonaDe = null }) {
+  // Con varias zonas: cada mecate bordeado del color de su zona y cada pozo con su número.
+  const varias = pozos?.length > 1
+  const todos = varias ? pozos.map(([, q]) => q).filter(Boolean) : pozo ? [pozo] : []
+  const a = useMemo(() => proyector([...vertices, ...todos]), [vertices, JSON.stringify(todos)]) // eslint-disable-line react-hooks/exhaustive-deps
   const pts = (anillo) => anillo.map((q) => a(q).map((n) => n.toFixed(1)).join(',')).join(' ')
   const conRejilla = rejilla.length <= 900 // más que eso son puntitos: solo lo pintado
   return (
-    <svg viewBox="0 0 100 100" className={className} role="img" aria-label="Croquis de tu parcela con sus mecates">
+    <svg viewBox="0 0 100 100" className={className} role="img" aria-label={varias ? `Croquis de tu parcela con sus ${pozos.length} zonas de riego` : 'Croquis de tu parcela con sus mecates'}>
       <motion.polygon key={vertices.length} points={pts(vertices)} fill="color-mix(in srgb, var(--success) 14%, var(--card))" initial={{ opacity: 0 }} animate={{ opacity: 1 }} />
       {rejilla.map((c) => {
         const v = vigentes?.[c.clave]
         if (!v && !conRejilla) return null
-        return <polygon key={c.clave} points={pts(c.esquinas)} fill={v ? cultivoDe(v)?.color ?? 'var(--success)' : 'none'} fillOpacity={v ? 0.85 : 0} stroke="color-mix(in srgb, var(--foreground) 22%, transparent)" strokeWidth="0.3" />
+        const zc = varias && v ? colorDeZona(zonaDe?.[c.clave] ?? 1) : null
+        return <polygon key={c.clave} points={pts(c.esquinas)} fill={v ? cultivoDe(v)?.color ?? 'var(--success)' : 'none'} fillOpacity={v ? 0.85 : 0}
+          stroke={zc ?? 'color-mix(in srgb, var(--foreground) 25%, transparent)'} strokeWidth={zc ? 1.6 : 0.3} strokeLinejoin="round" />
       })}
       <polygon points={pts(vertices)} fill="none" stroke="var(--oro)" strokeWidth="1.5" strokeLinejoin="round" />
       {vertices.map((q, i) => { const [x, y] = a(q); return <circle key={i} cx={x} cy={y} r="1.8" fill="var(--background)" stroke="var(--oro)" strokeWidth="1" /> })}
-      {pozo && tubo?.d > 0 && (() => { const [x1, y1] = a(pozo), [x2, y2] = a(tubo.q); return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--agua)" strokeWidth="1.2" strokeDasharray="2.5 1.8" /> })()}
-      {pozo && (() => { const [x, y] = a(pozo); return <><circle cx={x} cy={y} r="2.6" fill="var(--agua)" stroke="var(--background)" strokeWidth="1" /><circle cx={x} cy={y} r="2.6" fill="none" stroke="var(--agua)" className="origin-center animate-ping [transform-box:fill-box]" /></> })()}
+      {!varias && pozo && tubo?.d > 0 && (() => { const [x1, y1] = a(pozo), [x2, y2] = a(tubo.q); return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--agua)" strokeWidth="1.2" strokeDasharray="2.5 1.8" strokeLinecap="round" /> })()}
+      {!varias && pozo && (() => { const [x, y] = a(pozo); return <><circle cx={x} cy={y} r="2.6" fill="var(--agua)" stroke="var(--background)" strokeWidth="1" /><circle cx={x} cy={y} r="2.6" fill="none" stroke="var(--agua)" strokeWidth="1" className="animate-ping motion-reduce:animate-none" style={{ transformOrigin: `${x}px ${y}px` }} /></> })()}
+      {varias && pozos.map(([n, q]) => {
+        if (!q) return null
+        const [x, y] = a(q)
+        return (
+          <g key={n}>
+            <circle cx={x} cy={y} r="4.4" fill={colorDeZona(n)} stroke="var(--background)" strokeWidth="1.2" />
+            <text x={x} y={y + 1.9} textAnchor="middle" className="fill-[var(--background)] font-semibold text-[5.4px] tabular-nums">{n}</text>
+          </g>
+        )
+      })}
     </svg>
   )
 }
@@ -2529,13 +2563,13 @@ const ICONO_TEMPORADA = { temporal: CloudRainIcon, otono_invierno: SunIcon }
  * El último paso es la FICHA de la parcela que se está creando: su croquis con lo sembrado y el
  * pozo, el nombre grande (se escribe ahí mismo), dónde queda, qué lleva y cuándo se siembra.
  */
-function Paso5({ nombre, setNombre, municipio, temporadas, temporada, setTemporada, usados, cuantos, cultivoDe, metodoDe, riego, tubo, area, vertices, rejilla, vigentes, pozo }) {
+function Paso5({ nombre, setNombre, municipio, temporadas, temporada, setTemporada, usados, cuantos, cultivoDe, metodoDe, riego, tubo, area, vertices, rejilla, vigentes, pozo, pozos = null, zonaDe = null }) {
   return (
     <>
       <section className="overflow-hidden rounded-2xl border bg-card">
         <div className="grid grid-cols-[112px_minmax(0,1fr)] items-center gap-3 p-3">
           <div className="aspect-square rounded-xl bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-1">
-            <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} className="size-full" />
+            <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} pozos={pozos} zonaDe={zonaDe} className="size-full" />
           </div>
           <div className="grid min-w-0 gap-1">
             <label className="sr-only" htmlFor="np-nombre">Nombre de la parcela</label>
@@ -2657,12 +2691,22 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
   // Un invitado calcula, pero GUARDAR la propuesta pide cuenta (el servidor responde 409
   // `necesita_cuenta`): el botón lo dice y abre el registro; su trabajo pasa a la cuenta.
   const { esInvitado, pedirRegistro } = useAuth()
+  const pozosP = pozosDeParcela(p)
   const calcular = async () => {
     setCalc({ estado: 'calculando' })
     try {
-      const r = await apiFetch(`/api/calculos/parcelas/${p.id}/zonas/dimensionar?detalle=1`)
-      const avisos = avisosDelCalculo(r)
-      setCalc({ estado: 'listo', a: r.agregado ?? {}, zonas: r.zonas ?? [], avisos })
+      // Se calcula y QUEDA como precálculo en el servidor (antes se calculaba al vuelo y se perdía: la lista
+      // seguía en «Falta calcular» y el invitado no veía el detalle). Luego, el detalle de cada zona.
+      const res = await calcularParcela(p.id)
+      const zonasR = await Promise.all((res.zonas ?? []).map(async (z) => {
+        const e = z.escenarios?.neutro ?? Object.values(z.escenarios ?? {})[0] ?? {}
+        const d = z.vacia || z.incompleta ? null : await apiFetch(`/api/calculos/parcelas/${p.id}/calculo/zonas/${z.numero}`).catch(() => null)
+        return { numero: z.numero, vacia: z.vacia, incompleta: z.incompleta, ...e, costos: costosPorPartida(d?.resultado), resultado: d?.resultado ?? null }
+      }))
+      const sum = (k) => zonasR.reduce((t, z) => t + (Number(z[k]) || 0), 0)
+      const a = { deficit_m3_dia: sum('deficit_m3_dia'), potencia_fv_kwp: sum('potencia_fv_kwp'), costo_total_mxn: sum('costo_total_mxn'), cdt_m: Math.max(0, ...zonasR.map((z) => Number(z.cdt_m) || 0)) }
+      const avisos = avisosDelCalculo({ zonas: zonasR })
+      setCalc({ estado: 'listo', a, zonas: zonasR, avisos })
       // Ya NO sigue solo (antes guardaba y llevaba a Mis parcelas a los 1.4 s): reportado como «de la
       // nada envía a Mis parcelas en vez de ser opcional, y no salen mensajes». Guardar es un botón.
     } catch (err) {
@@ -2691,14 +2735,14 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
     }
   }
   const mx = (n, d = 0) => (n == null ? '—' : Number(n).toLocaleString('es-MX', { maximumFractionDigits: d }))
-  const cifras = [['Área', textoArea(area)], ['Sembrado', mecatesHumano(usados.reduce((a, u) => a + cuantos(u), 0) * 400)], ['Cultivos', usados.map((u) => cultivoDe(u)?.nombre).join(', ')], ['Pozo', tubo?.d ? `a ${Math.round(tubo.d)} m de la orilla` : 'dentro de la parcela']]
+  const cifras = [['Área', textoArea(area)], ['Sembrado', mecatesHumano(usados.reduce((a, u) => a + cuantos(u), 0) * 400)], ['Cultivos', usados.map((u) => cultivoDe(u)?.nombre).join(', ')], ['Pozo', pozosP.length > 1 ? `${pozosP.length} pozos, uno por zona` : tubo?.d ? `a ${Math.round(tubo.d)} m de la orilla` : 'dentro de la parcela']]
   return (
     // `*:shrink-0`: en la columna flexible nada se encoge (la tabla de cifras se comía su última fila).
     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 *:shrink-0">
       <div className="flex items-center gap-3"><Hojita animo="feliz" tam={56} /><div className="min-w-0"><p className="text-muted-foreground text-sm">Parcela guardada</p><h2 className="truncate font-semibold text-2xl tracking-tight">{p.nombre}</h2></div></div>
       {vertices.length >= 3 && (
         <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="mx-auto aspect-square w-full max-w-60 rounded-2xl border bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-2">
-          <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} className="size-full" />
+          <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} pozos={pozosP} zonaDe={zonaDeCeldas(p)} className="size-full" />
         </motion.div>
       )}
       {/* Las cifras: «Cultivos» (lo de más texto) a todo lo ancho; sin bordes sobrantes en la orilla. */}

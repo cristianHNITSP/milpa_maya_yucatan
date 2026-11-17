@@ -1,8 +1,7 @@
 import { pointInRing } from '@/mapa/geo'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { apiFetch } from './apiCliente'
 import { RECONECTADO, avisarLocal, suscribir } from './hub'
-import { useDatos } from './panel'
 import { conEstado, docsPorProyecto } from './estadoParcela'
 import { resultadoAPropuesta } from './propuesta'
 
@@ -31,16 +30,66 @@ async function cargar() {
   }
 }
 
+// ── UNA sola lista para toda la app ──────────────────────────────────────────
+// Antes cada pantalla (Mis parcelas, el mapa, el asistente, Mi resumen) tenía su propia copia y solo se
+// refrescaba la que hacía el cambio: una parcela borrada seguía viva en el asistente, y lo calculado no se
+// veía en la lista (reportado con capturas). Ahora es un almacén: cualquiera recarga y lo ven todos.
+let tienda = { datos: null, error: null, cargando: true }
+const oyentes = new Set()
+const poner = (nuevo) => { tienda = nuevo; oyentes.forEach((f) => f()) }
+let turno = 0
+export async function recargarMisParcelas({ silencioso = false } = {}) {
+  const mio = ++turno
+  if (!silencioso) poner({ ...tienda, cargando: true })
+  try {
+    const datos = await cargar()
+    if (mio === turno) poner({ datos, error: null, cargando: false })
+  } catch (error) {
+    if (mio === turno) poner({ ...tienda, error, cargando: false })
+  }
+}
+/** Al cambiar de cuenta (salir, entrar): la lista de la anterior no se le enseña a la nueva. */
+export function olvidarMisParcelas() {
+  turno++
+  poner({ datos: null, error: null, cargando: true })
+  if (oyentes.size) recargarMisParcelas() // alguien la está mirando: la de la cuenta nueva
+}
+let espera = 0
+const pronto = () => { clearTimeout(espera); espera = setTimeout(() => recargarMisParcelas({ silencioso: true }), 400) }
+// Lo que cambia la lista, venga del servidor (hub) o de este aparato (avisarLocal).
+let enEscucha = null
+function escuchar() {
+  if (enEscucha) return
+  enEscucha = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', 'PARCELAS_CAMBIARON', RECONECTADO].map((e) => suscribir(e, pronto))
+}
+const suscribirse = (f) => {
+  oyentes.add(f)
+  escuchar()
+  return () => {
+    oyentes.delete(f)
+    if (!oyentes.size && enEscucha) { enEscucha.forEach((q) => q()); enEscucha = null }
+  }
+}
+
 export function useMisParcelas() {
-  const estado = useDatos(cargar, [])
-  useEffect(() => {
-    let t = 0
-    const pronto = () => { clearTimeout(t); t = setTimeout(() => estado.recargar({ silencioso: true }), 400) }
-    // REPORTE_PROGRESO: el avance de un documento en preparación (etapas en el detalle).
-    const quitar = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', RECONECTADO].map((e) => suscribir(e, pronto))
-    return () => { clearTimeout(t); quitar.forEach((q) => q()) }
-  }, [estado.recargar]) // eslint-disable-line react-hooks/exhaustive-deps
-  return estado
+  const estado = useSyncExternalStore(suscribirse, () => tienda)
+  // Quien monta pide la versión fresca (en silencio si ya hay algo que enseñar).
+  useEffect(() => { recargarMisParcelas({ silencioso: tienda.datos != null }) }, [])
+  return { ...estado, recargar: recargarMisParcelas }
+}
+
+/** Avisa a toda la app que la lista cambió (borrar, restaurar, calcular…). */
+export const parcelasCambiaron = () => avisarLocal('PARCELAS_CAMBIARON', {})
+
+/**
+ * Calcula el riego de una parcela y lo deja como PRECÁLCULO en el servidor (POST /calculo): la lista lo
+ * ve («Calculado sin guardar», con sus cifras) y el detalle lo abre entero, también para el invitado, que
+ * no puede guardar la propuesta. Devuelve el resumen (`zonas` con sus escenarios).
+ */
+export async function calcularParcela(parcelaId) {
+  const r = await apiFetch(`/api/calculos/parcelas/${parcelaId}/calculo`, { method: 'POST' })
+  parcelasCambiaron()
+  return r
 }
 
 /**
@@ -49,7 +98,8 @@ export function useMisParcelas() {
  * latitud en Yucatán). El norte arriba.
  */
 /** El croquis entero: la forma (`d`) y dónde cae un punto (el pozo) en las mismas coordenadas. */
-export function croquisSvg(vertices, punto, margen = 6) {
+/** `otros`: los pozos de las demás zonas (`[[n, [lng, lat]], …]`): entran al encuadre y se devuelven proyectados. */
+export function croquisSvg(vertices, punto, margen = 6, otros = []) {
   const v = (vertices ?? []).map((p) => (Array.isArray(p) ? p : [p.lng, p.lat])).filter((p) => p.length === 2)
   if (v.length < 3) return { d: null, punto: null }
   const lat0 = (v.reduce((a, p) => a + p[1], 0) / v.length) * (Math.PI / 180)
@@ -58,7 +108,8 @@ export function croquisSvg(vertices, punto, margen = 6) {
   // El POZO entra en el encuadre, a escala (antes se pegaba a la orilla del cuadro y parecía estar en
   // la esquina aunque estuviera a 30 m): así se lee qué tan lejos queda.
   const pozo = Array.isArray(punto) ? aXY(punto) : null
-  const todos = pozo ? [...xy, pozo] : xy
+  const extra = otros.filter(([, q]) => Array.isArray(q)).map(([n, q]) => [n, aXY(q)])
+  const todos = [...xy, ...(pozo ? [pozo] : []), ...extra.map(([, q]) => q)]
   const xs = todos.map((p) => p[0]), ys = todos.map((p) => p[1])
   const [x0, y0] = [Math.min(...xs), Math.min(...ys)]
   const ancho = Math.max(...xs) - x0 || 1e-9, alto = Math.max(...ys) - y0 || 1e-9
@@ -80,7 +131,7 @@ export function croquisSvg(vertices, punto, margen = 6) {
     const metros = Math.round(mejor.dd * 111320)
     if (metros >= 3) tubo = { desde: pt, hasta: a(mejor.c), metros }
   }
-  return { d, punto: pt, tubo }
+  return { d, punto: pt, tubo, otros: extra.map(([n, q]) => [n, a(q)]) }
 }
 
 export function formaSvg(vertices, margen = 6) {
@@ -108,20 +159,24 @@ export function formaSvg(vertices, margen = 6) {
  * (lib/propuesta.js, copia de la app).
  *   { estado: 'cargando' | 'listo' | 'error', zonas: [{ numero, resultado, memoria, horario, p }] }
  */
-export function useDetalleCalculo(proyecto, zonas) {
+export function useDetalleCalculo(proyecto, zonas, parcela = null) {
   const [res, setRes] = useState({ estado: 'cargando', zonas: [] })
   const numeros = (zonas?.length ? zonas.map((z) => z.numero) : [1]).join(',')
+  // Sin propuesta guardada pero con PRECÁLCULO (lo calculado sin guardar; el invitado no puede guardar):
+  // el mismo detalle, leído de /calculo/zonas/<n>. La firma lo vuelve a pedir si se recalcula.
+  const pre = !proyecto && parcela?.precalculo ? `${parcela.id}|${parcela.precalculo_en ?? ''}` : null
   useEffect(() => {
-    if (!proyecto) { setRes({ estado: 'listo', zonas: [] }); return undefined }
+    if (!proyecto && !pre) { setRes({ estado: 'listo', zonas: [] }); return undefined }
+    const ruta = proyecto ? `/api/calculos/proyectos/${proyecto.id}/zonas` : `/api/calculos/parcelas/${pre.split('|')[0]}/calculo/zonas`
     let vivo = true
     setRes({ estado: 'cargando', zonas: [] })
-    Promise.all(numeros.split(',').map((n) => apiFetch(`/api/calculos/proyectos/${proyecto.id}/zonas/${n}`).catch(() => null))).then((rs) => {
+    Promise.all(numeros.split(',').map((n) => apiFetch(`${ruta}/${n}`).catch(() => null))).then((rs) => {
       if (!vivo) return
       const zs = rs.filter((r) => r?.resultado).map((r) => ({ numero: r.numero, escenario: r.escenario, resultado: r.resultado, memoria: r.memoria ?? null, horario: r.horario ?? null, p: resultadoAPropuesta(r.resultado) }))
       setRes({ estado: zs.length ? 'listo' : 'error', zonas: zs })
     })
     return () => { vivo = false }
-  }, [proyecto, numeros])
+  }, [proyecto, numeros, pre])
   return res
 }
 

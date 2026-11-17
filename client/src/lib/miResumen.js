@@ -34,7 +34,7 @@ export function useMiResumen(perfil) {
   useEffect(() => {
     let t = 0
     const pronto = () => { clearTimeout(t); t = setTimeout(() => estado.recargar({ silencioso: true }), 500) }
-    const quitar = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', RECONECTADO].map((e) => suscribir(e, pronto))
+    const quitar = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', 'PARCELAS_CAMBIARON', RECONECTADO].map((e) => suscribir(e, pronto))
     return () => { clearTimeout(t); quitar.forEach((q) => q()) }
   }, [estado.recargar]) // eslint-disable-line react-hooks/exhaustive-deps
 

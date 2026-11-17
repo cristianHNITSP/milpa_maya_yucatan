@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { navegar } from '@/lib/ruta'
+import { olvidarMisParcelas } from '@/lib/misParcelas'
 import { alTerminarSesion, apiFetch, reanudarInvitado, sesionRecuperada } from './apiCliente'
 import { avisoError, avisoInfo, avisoOk } from './avisos'
 import { confirmar } from './confirmar'
@@ -110,6 +111,12 @@ export function AuthProvider({ children }) {
     window.addEventListener('focus', revisar)
     return () => { document.removeEventListener('visibilitychange', revisar); window.removeEventListener('focus', revisar) }
   }, [])
+
+  // Cambió QUIÉN está dentro (entró, salió, otra cuenta, el invitado se volvió cuenta): «Mis parcelas» es una
+  // sola lista para toda la app (lib/misParcelas.js) y la de la sesión anterior no se le enseña a esta.
+  const quien = sesion ? `${sesion.tipo}:${sesion.perfil?.id ?? ''}` : null
+  const quienAntes = useRef(quien)
+  useEffect(() => { if (quienAntes.current !== quien) { quienAntes.current = quien; olvidarMisParcelas() } }, [quien])
 
   // Mi perfil guarda y el servidor devuelve el usuario ya actualizado.
   const actualizarPerfil = useCallback((user) => setSesion((s) => (s ? { ...s, perfil: user } : s)), [])

@@ -286,6 +286,9 @@ export async function sincronizarZonas(parcelaId, extras, existentes = [], manua
   } catch { return false }
   const fijar = Object.entries(manual).map(([clave, n]) => ({ clave, zona_numero: n === 1 ? 1 : real[n] })).filter((f) => f.zona_numero)
   // El reparto automático es una comodidad: si falla, las zonas y sus pozos ya quedaron.
-  try { await apiFetch(`${base}/reasignar`, { method: 'POST', body: JSON.stringify(fijar.length ? { fijar } : {}) }) } catch { /* se reparte al volver a guardar */ }
-  return true
+  // Devuelve la parcela COMO QUEDÓ (con todas sus zonas y el reparto): el resumen del asistente la enseña.
+  try {
+    const r = await apiFetch(`${base}/reasignar`, { method: 'POST', body: JSON.stringify(fijar.length ? { fijar } : {}) })
+    return r?.parcela ?? true
+  } catch { return true /* se reparte al volver a guardar */ }
 }

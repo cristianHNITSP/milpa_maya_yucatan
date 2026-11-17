@@ -9,6 +9,7 @@ import { YAxis } from '@/components/charts/y-axis'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { EmptyBag } from '@/components/devl/empty-bag'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
+import { colorDeZona } from '@/lib/zonaColor'
 import { SeccionesDeslizables } from '@/simdes/SeccionesDeslizables'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { cn } from '@/lib/utils'
@@ -17,8 +18,8 @@ import { avisoError, avisoOk, mensajeDeError } from '@/lib/avisos'
 import { useAuth } from '@/lib/sesion'
 import { confirmar } from '@/lib/confirmar'
 import { descargarReporte } from '@/lib/miResumen'
-import { guardarPropuesta, useDetalleCalculo } from '@/lib/misParcelas'
-import { CATEGORIAS, avisosDelCalculo, riegoDeZona } from '@/lib/propuesta'
+import { calcularParcela, guardarPropuesta, useDetalleCalculo } from '@/lib/misParcelas'
+import { CATEGORIAS, riegoDeZona } from '@/lib/propuesta'
 import { caminoTracker } from '@/lib/estadoParcela'
 import { useTierras } from '@/lib/tierras'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
@@ -30,8 +31,6 @@ import { pedirDocumento } from '@/lib/documento'
 import { DocumentosEnCurso } from '@/simdes/DocumentosEnCurso'
 import { EsperaCalculo } from '@/simdes/EsperaCalculo'
 import { Hoja } from '@/simdes/Ficha'
-import { Cifras } from '@/simdes/Cifras'
-import { Marcado } from '@/simdes/Marcado'
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/coss/menu'
 import { AvisoCuenta } from '@/simdes/AvisoCuenta'
 import { Odometer } from '@/components/devl/odometer'
@@ -77,7 +76,7 @@ function Tarjeta({ titulo, nota, extra, className, children }) {
  * cálculo anterior, avisándolo.
  */
 export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCambiar, onEditar }) {
-  const calc = useDetalleCalculo(p.proyecto, p.zonas)
+  const calc = useDetalleCalculo(p.proyecto, p.zonas, p)
   // Con varias zonas se abre en «Todas» (lo de todas sumado y comparado); cada zona, a un toque.
   const [zona, setZona] = useState('todas')
   const [pestana, setPestana] = useState('resumen')
@@ -92,7 +91,8 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
   const pdf = async () => {
     if (p.doc) { try { await descargarReporte(p.doc.id, `Propuesta ${p.nombre}`) } catch (err) { avisoError(err, 'No se pudo descargar.') } return }
     setPidiendo(true)
-    try { await pedirDocumento({ proyectoId: p.propuesta.proyecto_id, nombre: p.nombre, zonas: calc.zonas.length || 1, alCambiar }) } finally { setPidiendo(false) }
+    // Sin propuesta guardada (el invitado no puede guardarla) va `parcelaId`: el documento sale del precálculo.
+    try { await pedirDocumento({ proyectoId: p.propuesta?.proyecto_id, parcelaId: p.id, nombre: p.nombre, zonas: calc.zonas.length || 1, alCambiar }) } finally { setPidiendo(false) }
   }
 
   return (
@@ -105,7 +105,7 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
           <span className="ms-auto flex gap-2">
             <DropletButton tone="neutral" size="sm" aria-label="Ver en el mapa" onClick={irMapa}><MapIcon /><span className="@max-xl:hidden">Ver en el mapa</span></DropletButton>
             <DropletButton tone="neutral" size="sm" aria-label="Guíame por esta pantalla" onClick={() => setGuia(true)}><HelpCircleIcon /><span className="@max-xl:hidden">Guíame</span></DropletButton>
-            {p.conPropuesta && (p.doc || !SOLO_LECTURA) && <DropletButton data-guia="det-pdf" size="sm" disabled={pidiendo} onClick={pdf}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton>}
+            {(p.conPropuesta || (p.precalculo && !p.proyecto)) && (p.doc || !SOLO_LECTURA) && <DropletButton data-guia="det-pdf" size="sm" disabled={pidiendo} onClick={pdf}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton>}
             {onEliminar && <DropletButton tone="neutral" size="sm" aria-label="Mandar a la papelera" onClick={onEliminar}><Trash2Icon /></DropletButton>}
           </span>
         </div>
@@ -130,14 +130,21 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
           </div>
         )}
 
-        {!p.proyecto ? <SinCalculo p={p} irMapa={irMapa} onEditar={onEditar} alCambiar={alCambiar} /> : calc.estado === 'cargando' ? <Esqueleto /> : !z ? (
+        {!p.proyecto && p.precalculo && !SOLO_LECTURA && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-info/10 p-4 text-sm @3xl:col-span-12">
+            <Hojita animo="feliz" tam={40} sombra={false} />
+            <p className="min-w-[min(100%,16rem)] flex-1"><b className="font-medium">Calculada, sin guardar.</b> <span className="text-muted-foreground">Abajo está todo lo que necesita. Guárdala para que quede como su propuesta, o saca su PDF ya.</span></p>
+            <CalcularYGuardar p={p} alCambiar={alCambiar} etiqueta="Guardar la propuesta" />
+          </div>
+        )}
+        {!p.proyecto && !p.precalculo ? <SinCalculo p={p} irMapa={irMapa} onEditar={onEditar} alCambiar={alCambiar} /> : calc.estado === 'cargando' ? <Esqueleto /> : !z ? (
           <p className="rounded-2xl border border-dashed p-4 text-muted-foreground text-sm @3xl:col-span-12">No se pudo traer el desglose de este cálculo. Vuelve a abrir la parcela en un momento.</p>
         ) : (
           <>
             {calc.zonas.length > 1 && (
               <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none] @3xl:col-span-12">
                 <LiquidSegments size="sm" aria-label="Qué zona se ve" value={todas ? 'todas' : z.numero} onValueChange={setZona} className="touch-pan-x"
-                  options={[{ value: 'todas', label: `Todas (${calc.zonas.length})` }, ...calc.zonas.map((x) => ({ value: x.numero, label: `Zona ${x.numero}` }))]} />
+                  options={[{ value: 'todas', label: `Todas (${calc.zonas.length})` }, ...calc.zonas.map((x) => ({ value: x.numero, label: <><span aria-hidden className="size-2.5 shrink-0 rounded-full ring-1 ring-white/70" style={{ background: colorDeZona(x.numero) }} />Zona {x.numero}</> }))]} />
               </div>
             )}
             {todas
@@ -261,7 +268,7 @@ function TuParcela({ p, onEditar, supuestos }) {
     <div data-guia="det-tu-parcela" className="grid gap-2.5">
       <ul aria-label="Lo que capturaste" className="flex flex-wrap gap-1.5">
         {chips.map((c) => <li key={c} className="rounded-full bg-primary/8 px-2.5 py-1 font-medium text-[13px] text-foreground/85">{c}</li>)}
-        <li className={cn('rounded-full px-2.5 py-1 font-medium text-[13px]', pozo?.falta ? 'bg-warning/14 text-warning-foreground' : 'bg-info/10 text-info-foreground')}>{pozo?.falta ? 'Falta el pozo' : 'Pozo marcado'}</li>
+        <li className={cn('rounded-full px-2.5 py-1 font-medium text-[13px]', pozo?.falta ? 'bg-warning/14 text-warning-foreground' : 'bg-info/10 text-info-foreground')}>{pozo?.falta ? 'Falta el pozo' : zonas ? `${zonas.length} pozos, uno por zona` : 'Pozo marcado'}</li>
       </ul>
       {!SOLO_LECTURA && <DropletButton size="sm" tone="neutral" className="justify-self-start" onClick={() => setAbierta(true)}><PencilIcon />Editar datos</DropletButton>}
       <Hoja abierta={abierta} onCerrar={() => setAbierta(false)} titulo="Editar datos" nota="Toca un dato y te llevo al paso donde se captura.">
@@ -295,59 +302,36 @@ function TuParcela({ p, onEditar, supuestos }) {
   )
 }
 
-// La PREVIA del cálculo (al vuelo, no guarda nada): lo que saldría si se guarda la propuesta, con lo
-// que Hojita tiene que decir. Pedido: «no sale previa de los datos».
-function PreviaCalculo({ p, alCambiar }) {
-  const [r, setR] = useState({ estado: 'cargando' })
+// Con pozo y sin cálculo: se calcula SOLO al abrir y queda como precálculo (lib/misParcelas.js); la lista se
+// refresca y el detalle se abre entero, también para el invitado. Antes era una «previa» al vuelo que no se
+// guardaba en ningún lado: la lista seguía diciendo «Falta calcular» y no salían horas, sol ni equipo.
+function CalculoAlAbrir({ p }) {
+  const [fallo, setFallo] = useState(null)
+  const [vuelta, setVuelta] = useState(0)
   useEffect(() => {
     let vivo = true
-    apiFetch(`/api/calculos/parcelas/${p.id}/zonas/dimensionar?detalle=1`)
-      .then((x) => {
-        if (!vivo) return
-        // Mes por mes, sumando las zonas (lo mismo que enseña la propuesta guardada en «Energía y costo»).
-        const porMes = new Map()
-        for (const z of x.zonas ?? []) for (const m of z.resultado?.agronomia?.desglose_mensual ?? []) {
-          const a = porMes.get(m.mes) ?? { mes: m.mes, deficit_m3: 0, requerida_kwh: 0, disponible_kwh: 0 }
-          a.deficit_m3 += m.demanda_m3_mes ?? 0; a.requerida_kwh += m.energia_requerida_kwh ?? 0; a.disponible_kwh += m.energia_disponible_kwh ?? 0
-          porMes.set(m.mes, a)
-        }
-        setR({ estado: 'listo', a: x.agregado ?? {}, avisos: avisosDelCalculo(x), meses: [...porMes.values()].sort((m1, m2) => m1.mes - m2.mes) })
-      })
-      .catch((err) => vivo && setR({ estado: 'fallo', texto: mensajeDeError(err, 'No pude calcular la previa.') }))
+    setFallo(null)
+    calcularParcela(p.id).catch((err) => {
+      if (!vivo) return
+      const d = err?.data ?? {}
+      setFallo(d.faltantes?.length ? `Todavía no puedo calcularla: al sistema le faltan datos (${d.faltantes.slice(0, 3).join(', ')}). Avísale a un técnico.`
+        : d.falta === 'metodo_riego' ? 'Falta decir con qué se riega cada cultivo. Elígelo en «Cómo riegas».'
+          : d.falta === 'cultivo' ? 'Todavía no tiene nada sembrado. Dile qué siembras en «Qué siembras».'
+            : mensajeDeError(err, 'No pude calcularla. Intenta de nuevo.'))
+    })
     return () => { vivo = false }
-  }, [p.id, p.updated_at])
-  const mx = (n, d = 0) => (n == null ? '—' : Number(n).toLocaleString('es-MX', { maximumFractionDigits: d }))
-  if (r.estado === 'cargando') return <SkeletonSweep className="grid grid-cols-2 gap-2 @xl:grid-cols-4" aria-label="Calculando la previa">{[0, 1, 2, 3].map((k) => <SkeletonSweepBlock key={k} className="h-20 rounded-2xl" />)}</SkeletonSweep>
-  if (r.estado === 'fallo') return (
-    <div role="alert" className="flex items-start gap-3 rounded-2xl border border-destructive/25 bg-destructive/5 p-4 text-sm">
-      <Hojita animo="triste" tam={44} sombra={false} /><p className="min-w-0 flex-1">{r.texto}</p>
+  }, [p.id, p.updated_at, vuelta])
+  if (fallo) return (
+    <div role="alert" className="flex flex-wrap items-start gap-3 rounded-2xl border border-destructive/25 bg-destructive/5 p-4 text-sm @3xl:col-span-12">
+      <Hojita animo="triste" tam={44} sombra={false} /><p className="min-w-0 flex-1">{fallo}</p>
+      <DropletButton size="sm" tone="neutral" onClick={() => setVuelta((v) => v + 1)}>Intentar de nuevo</DropletButton>
     </div>
   )
   return (
-    <div className="grid gap-3">
-      <div className="flex items-baseline justify-between gap-2"><b className="font-medium text-sm">Así quedaría</b><small className="text-muted-foreground text-xs">Previa: todavía no se guarda</small></div>
-      {/* Las cifras con la gota líquida de devl (se recorren con el puntero) y el número que rueda. */}
-      <Cifras cifras={[
-        { etiqueta: 'Agua al día', valor: r.a.deficit_m3_dia ?? 0, unidad: 'm³', decimales: 1, color: 'var(--agua)', nota: 'En el mes más seco' },
-        { etiqueta: 'Paneles', valor: r.a.potencia_fv_kwp ?? 0, unidad: 'kWp', decimales: 2, color: 'var(--oro)', nota: 'Para mover la bomba con el sol' },
-        { etiqueta: 'Carga total', valor: r.a.cdt_m ?? 0, unidad: 'm', decimales: 1, color: 'var(--chart-2)', nota: 'Lo que empuja la bomba' },
-        { etiqueta: 'Costo estimado', valor: r.a.costo_total_mxn ?? 0, prefijo: '$', color: 'var(--primary)', nota: 'Equipo, tubería y riego' },
-      ]} />
-      {r.meses?.length > 0 && <div className="rounded-2xl border bg-card p-4"><Energia meses={r.meses} /></div>}
-      {r.avisos.length > 0 && (
-        <ul className="grid gap-1.5" aria-label="Lo que conviene revisar">
-          {r.avisos.map((a, k) => (
-            <li key={a.texto} className={cn('flex items-start gap-2.5 rounded-xl border p-2.5 text-sm', a.nivel === 'alta' ? 'border-warning/40 bg-warning/8' : 'bg-card')}>
-              {k === 0 ? <Hojita animo="preocupado" tam={28} sombra={false} /> : <AlertTriangleIcon className={cn('mt-0.5 size-4 shrink-0', a.nivel === 'alta' ? 'text-warning-foreground' : 'text-muted-foreground')} />}
-              <span className="min-w-0">{a.texto}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-primary/8 p-4">
-        <p className="min-w-[min(100%,16rem)] flex-1 text-sm"><Marcado texto="Si te gusta, **guárdala**: queda como la propuesta de esta parcela y ya puedes sacar su **PDF**." tono="bien" /></p>
-        <CalcularYGuardar p={p} alCambiar={alCambiar} etiqueta="Guardar la propuesta" grande />
-      </div>
+    <div className="grid gap-3 @3xl:col-span-12">
+      <p className="flex items-center gap-2 text-muted-foreground text-sm"><GaugeIcon className="size-4 text-primary" />Calculando su riego: cuánta agua pide, los paneles, la bomba y su costo…</p>
+      <EsperaCalculo activo />
+      <Esqueleto />
     </div>
   )
 }
@@ -362,7 +346,7 @@ function SinCalculo({ p, irMapa, onEditar, alCambiar }) {
     )
   }
   // Con pozo: la previa del cálculo, de una vez. Sin pozo: no hay de dónde calcular; a marcarlo.
-  if (p.punto_equipo) return <div className="grid gap-4 @3xl:col-span-12"><PreviaCalculo p={p} alCambiar={alCambiar} /></div>
+  if (p.punto_equipo) return <CalculoAlAbrir p={p} />
   return (
     <div className="grid gap-4 @3xl:col-span-7">
       <EmptyBag hue="emerald" className="max-w-none" count={0} onAdd={() => onEditar?.(p, 4)} price="0 kWp"
