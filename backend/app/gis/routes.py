@@ -641,9 +641,18 @@ def listar_parcelas():
         # Sus cifras y su dibujo: la tarjeta y el mapa grande enseñan el
         # cálculo MÁS NUEVO, como ya hace el detalle. Un precálculo vigente
         # siempre es más nuevo que lo guardado: guardar lo descarta.
-        d["precalculo"] = resumen_para_lista(pre) if pre else None
+        resumen_pre = resumen_para_lista(pre) if pre else None
+        # El dibujo (equipo, tubería y emisores de TODAS sus zonas) va en `trazado`, no repetido dentro
+        # de `precalculo`. Antes solo había dibujo con la propuesta GUARDADA: lo calculado por un
+        # invitado (que no guarda) nunca salía en el mapa grande (reportado con capturas).
+        trazado_pre = resumen_pre.pop("trazado", None) if resumen_pre else None
+        d["precalculo"] = resumen_pre
         pr = proyectos.get(p.id)
-        d["trazado"] = (pr.trazado or _trazado_de_zonas(pr)) if pr else None
+        trazado_pr = None
+        if pr:
+            # Con varias zonas, el de cada pozo: el trazado propio del proyecto es el de UNA bomba.
+            trazado_pr = (_trazado_de_zonas(pr) if len(pr.zonas or []) > 1 else None) or pr.trazado or _trazado_de_zonas(pr)
+        d["trazado"] = trazado_pre or trazado_pr
         # `None` cuando no se ha dimensionado nunca. La pantalla distingue
         # eso de `estado == 'obsoleto'`, que es "se dimensionó y dejó de
         # valer" — son situaciones distintas y piden mensajes distintos.
@@ -777,9 +786,10 @@ def _trazado_de_zonas(proyecto) -> dict | None:
     Con varias zonas el proyecto no tiene un trazado propio (no hay una
     bomba de la parcela): la miniatura y el mapa enseñan el de cada pozo."""
     capas = {"equipo": [], "emisores": []}
+    from app.calculos.por_zona import con_zona
     for zf in sorted(proyecto.zonas, key=lambda z: z.numero):
         for nombre in capas:
-            capas[nombre].extend(((zf.trazado or {}).get(nombre) or {}).get("features") or [])
+            capas[nombre].extend(con_zona(((zf.trazado or {}).get(nombre) or {}).get("features"), zf.numero))
     if not capas["equipo"] and not capas["emisores"]:
         return None
     return {nombre: {"type": "FeatureCollection", "features": feats}

@@ -207,8 +207,11 @@ function huecosDeParcelas(parcelas) {
       const xs = v.map((q) => q[0]), ys = v.map((q) => q[1])
       huecos.push({ caja: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], anillo: v })
     }
-    const claro = Array.isArray(p.punto_equipo) && v.length >= 3 ? equipoGeo(v, p.punto_equipo, p.orientacion_equipo_grados ?? null)?.claro : null
-    if (claro) {
+    // El claro del equipo de CADA zona (antes solo el de la zona 1: los árboles se comían el de la 2).
+    const zs = p.zonas?.length ? p.zonas : [{ punto_equipo: p.punto_equipo, orientacion_equipo_grados: p.orientacion_equipo_grados }]
+    for (const z of zs) {
+      const claro = Array.isArray(z.punto_equipo) && v.length >= 3 ? equipoGeo(v, z.punto_equipo, z.orientacion_equipo_grados ?? null)?.claro : null
+      if (!claro) continue
       const [lng, lat] = claro.centro, rLat = claro.radioM / 110540, rLng = claro.radioM / (111320 * Math.cos((lat * Math.PI) / 180))
       huecos.push({ caja: [lng - rLng, lat - rLat, lng + rLng, lat + rLat], circulo: { lng, lat, rLng, rLat } })
     }
@@ -263,7 +266,9 @@ function cajaDeParcela(p) {
   return r
 }
 // ── Lo que el riego despeja del bosque (capa de árboles: `aplastarDentroDe`) ───────────────────
-const zonaEquipo = (p) => p.trazado?.equipo?.features?.find((f) => f.properties?.tipo === 'zona_equipo' && f.geometry?.type === 'Polygon')?.geometry.coordinates[0]
+// Los recintos del equipo de todas sus zonas (uno por pozo); el primero es el de la zona 1.
+const zonasEquipo = (p) => (p.trazado?.equipo?.features ?? []).filter((f) => f.properties?.tipo === 'zona_equipo' && f.geometry?.type === 'Polygon').map((f) => f.geometry.coordinates[0])
+const zonaEquipo = (p) => zonasEquipo(p)[0]
 // El claro del equipo: el disco que cubre su recinto (`zona_equipo`, paneles, bomba y controlador) con
 // 2 m de holgura; sin recinto, 14 m alrededor del pozo, como antes.
 function claroDeEquipo(p) {
@@ -361,8 +366,10 @@ function corredoresDeRiego(parcelas) {
   const grupos = parcelas.map((q, i) => {
     const t = (q.trazado?.equipo?.features ?? []).filter((f) => f.properties?.tipo === 'tuberia').flatMap((f) => lineas(f.geometry))
     const ls = t.length ? t : (q.red_conduccion?.tramos ?? [])
-    const z = i > 0 ? zonaEquipo(q) : null
-    return z?.length > 4 ? [...ls, [z[0], z[2]], [z[1], z[3]]] : ls
+    // La capa de árboles abre UN claro redondo (el equipo de la zona 1 de la principal); los demás recintos,
+    // de las vecinas y de las otras zonas de la principal, se despejan con sus diagonales como corredores.
+    const recintos = zonasEquipo(q).slice(i > 0 ? 0 : 1).filter((z) => z?.length > 4)
+    return [...ls, ...recintos.flatMap((z) => [[z[0], z[2]], [z[1], z[3]]])]
   })
   for (let tol = 0.5; tol < 200; tol *= 2) {
     const out = []

@@ -3,6 +3,7 @@ import frontera from './yucatan-frontera.json'
 import { colorDe } from './motor'
 import { capasPorClase, expresionAnchoVia, idsPorClase } from './anchoVias'
 import { conCercania, lejano } from './cercania'
+import { pozosDeParcela } from '@/lib/zonaColor'
 import { GIROS_POI, GIRO_POR_CATEGORIA, GRUPOS_CON_ICONO, FAMILIA_DE_GIRO } from './viejo/utils/poiIconos'
 
 // El SOL de todo lo 3D (x este, y arriba, z sur; mapa/estilo3d.js lo usa en árboles, cultivos, equipo,
@@ -451,8 +452,10 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       {
         // La chincheta del pozo (marcaParcela.js, svgPozo), la misma gota que la de cada parcela.
         id: 'pozos', type: 'symbol', source: 'pozos', minzoom: 12,
-        layout: { 'icon-image': 'marca-pozo', 'icon-anchor': 'bottom', 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.55, 17, 0.85], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
-        paint: { 'icon-opacity': SI_TAPADO },
+        // Con varias zonas, uno por pozo y con su número encima (como en el croquis y el asistente).
+        layout: { 'icon-image': 'marca-pozo', 'icon-anchor': 'bottom', 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.55, 17, 0.85], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+          'text-field': ['case', ['>', ['get', 'zonas'], 1], ['to-string', ['get', 'numero']], ''], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-anchor': 'bottom', 'text-offset': [0, -2.6], 'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'icon-opacity': SI_TAPADO, 'text-color': 'white', 'text-halo-color': c.agua, 'text-halo-width': 2.2, 'text-opacity': SI_TAPADO },
       },
     ]))),
   }
@@ -523,7 +526,9 @@ export function geoParcelas(parcelas) {
     pol.push({ type: 'Feature', id: p.id, properties: { id: p.id, estado: p.conPropuesta || p.cifras ? 'propuesta' : 'borrador' }, geometry: { type: 'Polygon', coordinates: [anillo] } })
     const centro = Array.isArray(p.centroide) ? p.centroide : [v.reduce((s, q) => s + q[0], 0) / v.length, v.reduce((s, q) => s + q[1], 0) / v.length]
     puntos.push({ type: 'Feature', id: p.id, properties: { id: p.id, estado: p.conPropuesta || p.cifras ? 'propuesta' : 'borrador', etapa: p.etapa ?? (p.cifras ? 3 : p.punto_equipo ? 1 : 0), cultivo_id: p.cultivo_id ?? null }, geometry: { type: 'Point', coordinates: centro } })
-    if (Array.isArray(p.punto_equipo)) pozos.push({ type: 'Feature', properties: { id: p.id }, geometry: { type: 'Point', coordinates: p.punto_equipo } })
+    // Un pozo por ZONA (antes solo el de la zona 1: con dos infraestructuras, la segunda no salía).
+    const zs = pozosDeParcela(p)
+    for (const [numero, q] of zs) if (q) pozos.push({ type: 'Feature', properties: { id: p.id, numero, zonas: zs.length }, geometry: { type: 'Point', coordinates: q } })
   }
   return { parcelas: { type: 'FeatureCollection', features: pol }, pozos: { type: 'FeatureCollection', features: pozos }, puntos: { type: 'FeatureCollection', features: puntos } }
 }

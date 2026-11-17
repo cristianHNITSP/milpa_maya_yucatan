@@ -371,8 +371,16 @@ export class CapaRiego3D {
         // salen los cables) apunta al pozo, que es la dirección en la que
         // el backend tendió el circuito (`_direccion_hacia_fuera`). Fijo en
         // el terreno: al rodearlo se ve el canto y la espalda.
-        const bomba = piezas.find((p) => p.tipo === 'bomba');
-        const bombaXZ = bomba ? local(bomba.lngLat) : null;
+        // SIMDES (client): cada arreglo mira a la bomba de SU parcela y SU zona. Antes todos miraban a la
+        // PRIMERA bomba de la lista: con dos zonas (o dos parcelas) el de la segunda quedaba de espaldas.
+        const bombas = piezas.filter((p) => p.tipo === 'bomba').map((b) => ({ xz: local(b.lngLat), parcela: b.props?.parcela, zona: b.props?.zona_numero ?? 1 }));
+        const bombaDe = (pieza, x, z) => {
+            const suyas = bombas.filter((b) => b.parcela === pieza.props?.parcela && b.zona === (pieza.props?.zona_numero ?? 1));
+            const lista = suyas.length ? suyas : bombas;
+            let mejor = null, d = Infinity;
+            for (const b of lista) { const e = Math.hypot(b.xz[0] - x, b.xz[1] - z); if (e < d) { d = e; mejor = b.xz; } }
+            return mejor;
+        };
         const aspersores = [];
         const discos = [];
         const barridos = [];
@@ -423,7 +431,8 @@ export class CapaRiego3D {
             const modelo = modeloDePieza(pieza, estiloVisual());
             if (!modelo) continue;
             modelo.position.set(x, yBase, z);
-            if (modelo.userData.fijo && bombaXZ) {
+            const bombaXZ = modelo.userData.fijo ? bombaDe(pieza, x, z) : null;
+            if (bombaXZ) {
                 // Girar +Z local (el frente) hacia el pozo.
                 modelo.rotation.y = Math.atan2(bombaXZ[0] - x, bombaXZ[1] - z);
             }

@@ -39,11 +39,13 @@ export function geoRiego(parcelas, colorCultivo = () => null, nombreCultivo = ()
     }
     for (const seg of segmentosRejilla(v, v[0], angulo)) rejilla.push(linea(seg, { parcela: p.id }))
 
-    const giro = p.zonas?.[0]?.orientacion_equipo_grados ?? p.orientacion_equipo_grados ?? 0
+    // El rumbo del equipo de CADA zona (la pieza dice su `zona_numero`): antes todas giraban con el de la zona 1.
+    const giroDe = (n) => p.zonas?.find((z) => z.numero === (n ?? 1))?.orientacion_equipo_grados ?? (n == null || n === 1 ? p.orientacion_equipo_grados : null) ?? 0
     for (const f of p.trazado?.equipo?.features ?? []) {
+      const giro = giroDe(f.properties?.zona_numero)
       const t = f.properties?.tipo, g = f.geometry
       const d = f.properties?.dim_m
-      const props = { parcela: p.id, tipo: t, etiqueta: f.properties?.etiqueta ?? '', detalle: f.properties?.detalle ?? '',
+      const props = { parcela: p.id, zona: f.properties?.zona_numero ?? 1, tipo: t, etiqueta: f.properties?.etiqueta ?? '', detalle: f.properties?.detalle ?? '',
         // Su medida real (largo × ancho × alto), para la tarjeta.
         medida: Array.isArray(d) ? `${d.map((v) => Number(v).toLocaleString('es-MX', { maximumFractionDigits: 2 })).join(' × ')} m` : '' }
       if (t === 'zona_equipo' && g.type === 'Polygon') zonas.push({ type: 'Feature', properties: props, geometry: g })

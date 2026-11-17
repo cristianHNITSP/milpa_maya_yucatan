@@ -750,6 +750,13 @@ def borrar_precalculo(parcela_id: int) -> None:
         log.debug("No se pudo borrar el precálculo", exc_info=True)
 
 
+def con_zona(features, numero) -> list:
+    """Las piezas de UNA zona, marcadas con su `zona_numero` (copias: el cálculo no se toca). Al juntar
+    varias zonas en un solo dibujo, el mapa necesita saber de qué pozo es cada una para girarla con el
+    rumbo de SU equipo (antes todas salían con el de la zona 1)."""
+    return [{**f, "properties": {**(f.get("properties") or {}), "zona_numero": numero}} for f in (features or [])]
+
+
 def resumen_para_lista(calculo: dict) -> dict:
     """Lo que la LISTA de parcelas necesita de un precálculo: sus cifras
     (escenario prudente, sumadas entre zonas) y el dibujo del equipo.
@@ -778,7 +785,7 @@ def resumen_para_lista(calculo: dict) -> dict:
             deficit += r["deficit_m3_dia"]
             hay_deficit = True
         for nombre in capas:
-            capas[nombre].extend(((res.get("trazado") or {}).get(nombre) or {}).get("features") or [])
+            capas[nombre].extend(con_zona(((res.get("trazado") or {}).get(nombre) or {}).get("features"), z.get("numero")))
     return {
         "calculado_en": calculo.get("calculado_en"),
         "costo_total_mxn": round(costo, 2) if hay_costo else None,
