@@ -11,6 +11,9 @@ export function LiquidSegments(
     onValueChange,
     size = "default",
     fullWidth = false,
+    // SIMDES: solo el icono (la etiqueta queda para lectores de pantalla y como título al pasar el dedo): con texto
+    // grande o poco ancho las etiquetas no caben y desbordaban; el icono siempre cabe.
+    iconOnly = false,
     className,
     "aria-label": ariaLabel = "Options"
   }
@@ -173,13 +176,13 @@ export function LiquidSegments(
 
   const segmentClass = cn(
     "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
-    size === "sm" ? "h-7 px-3 text-xs" : "h-8 px-3.5 text-sm",
+    iconOnly ? (size === "sm" ? "h-8 min-w-0 px-0" : "h-9 min-w-0 px-0") : size === "sm" ? "h-7 px-3 text-xs" : "h-8 px-3.5 text-sm",
     fullWidth && "flex-1",
   );
   const content = (option, selected) => (
     <>
       {option.icon}
-      <span className={cn("inline-flex items-center gap-1.5", fullWidth && option.icon && "@max-sm:sr-only")}>{option.label}</span>
+      <span className={cn("inline-flex items-center gap-1.5", (iconOnly && option.icon) ? "sr-only" : fullWidth && option.icon && "@max-sm:sr-only")}>{option.label}</span>
       {option.count !== undefined && (
         <span
           className={cn(
@@ -240,6 +243,8 @@ export function LiquidSegments(
             )}
             disabled={option.disabled}
             key={option.value}
+            title={iconOnly ? String(option.label) : undefined}
+            aria-label={iconOnly ? String(option.label) : undefined}
             onClick={() => {
               if (suppressClick.current) {
                 suppressClick.current = false;

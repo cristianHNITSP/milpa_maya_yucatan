@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/coss/collapsible'
-import { ChevronDownIcon, InfoIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SunIcon } from 'lucide-react'
+import { BellRingIcon, ChevronDownIcon, InfoIcon, MapIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SunIcon, SwatchBookIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from '@/components/coss/alert-dialog'
 import { Badge } from '@/components/coss/badge'
@@ -115,9 +115,13 @@ export default function Preferencias({ tema }) {
   const ver = (k) => seccion === k
   return (
     <div className="whitespace-normal">
-      <div className="sticky top-0 z-10 bg-background/95 px-1 pt-1 pb-2">
-        <LiquidSegments fullWidth size="sm" aria-label="Sección de preferencias" value={seccion} onValueChange={setSeccion}
-          options={[{ value: 'pantalla', label: 'Pantalla' }, { value: 'mapa', label: 'Mapa' }, { value: 'otros', label: 'Avisos y ayuda' }]} />
+      {/* Tres iconos (Pantalla, Mapa, Avisos y ayuda): con texto grande las etiquetas no cabían. Sin franja con
+          fondo propio detrás: era un rectángulo de esquinas cuadradas que desentonaba; la pastilla se pega arriba
+          con un degradado del mismo color del panel (se funde en vez de cortar). */}
+      <div className="sticky top-0 z-10 -mx-3 bg-gradient-to-b from-sidebar from-70% to-transparent px-4 pt-1 pb-3">
+        <LiquidSegments fullWidth iconOnly size="sm" aria-label="Sección de preferencias" value={seccion} onValueChange={setSeccion}
+          options={[{ value: 'pantalla', label: 'Pantalla', icon: <SwatchBookIcon /> }, { value: 'mapa', label: 'Mapa', icon: <MapIcon /> }, { value: 'otros', label: 'Avisos y ayuda', icon: <BellRingIcon /> }]} />
+        <p aria-live="polite" className="mt-1.5 text-center font-medium text-muted-foreground text-xs">{{ pantalla: 'Pantalla', mapa: 'Mapa', otros: 'Avisos y ayuda' }[seccion]}</p>
       </div>
       {ver('pantalla') && <>
       <Grupo titulo="Apariencia" pie={paleta?.oscura
