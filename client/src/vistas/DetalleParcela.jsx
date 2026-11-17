@@ -89,6 +89,8 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
   const [guia, setGuia] = useState(false)
   useEffect(() => { if (!z || guiaVista('detalle')) return undefined; const t = setTimeout(() => setGuia(true), 900); return () => clearTimeout(t) }, [Boolean(z)]) // eslint-disable-line react-hooks/exhaustive-deps
   const terminarGuia = () => { setGuia(false); marcarGuiaVista('detalle') }
+  const [llamarGuia, setLlamarGuia] = useState(0) // «Guíame» con la guía minimizada: la retoma en su paso
+  const conPdf = Boolean((p.conPropuesta || (p.precalculo && !p.proyecto)) && (p.doc || !SOLO_LECTURA))
   const pdf = async () => {
     if (p.doc) { try { await descargarReporte(p.doc.id, `Propuesta ${p.nombre}`) } catch (err) { avisoError(err, 'No se pudo descargar.') } return }
     setPidiendo(true)
@@ -98,15 +100,16 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
 
   return (
     <>
-      <Recorrido pasos={guiaDetalle(p, Boolean(z))} activo={guia} onTerminar={terminarGuia} etiqueta="Tu parcela" />
+      <Recorrido pasos={guiaDetalle({ calculada: Boolean(z), editable: Boolean(onEditar), conPdf, verResumen: () => setPestana('resumen') })}
+        activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Tu parcela" />
       <div data-guia="det-croquis" className="relative h-44 border-b bg-[color-mix(in_srgb,var(--success)_9%,var(--background))] surcos @3xl:h-56">
         <motion.div layoutId={`croquis-${p.id}`} layoutDependency={p.id} className="absolute inset-y-6 left-1/2 aspect-square -translate-x-1/2"><Croquis p={p} /></motion.div>
         <div className="absolute inset-x-3 top-3 flex items-center gap-2">
           <DropletButton tone="neutral" size="sm" onClick={onCerrar} aria-label="Volver a Mis parcelas"><ArrowLeftIcon /><span className="@max-xl:hidden">Mis parcelas</span></DropletButton>
           <span className="ms-auto flex gap-2">
             <DropletButton tone="neutral" size="sm" aria-label="Ver en el mapa" onClick={irMapa}><MapIcon /><span className="@max-xl:hidden">Ver en el mapa</span></DropletButton>
-            <DropletButton tone="neutral" size="sm" aria-label="Guíame por esta pantalla" onClick={() => setGuia(true)}><HelpCircleIcon /><span className="@max-xl:hidden">Guíame</span></DropletButton>
-            {(p.conPropuesta || (p.precalculo && !p.proyecto)) && (p.doc || !SOLO_LECTURA) && <DropletButton data-guia="det-pdf" size="sm" disabled={pidiendo} onClick={pdf}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton>}
+            <DropletButton tone="neutral" size="sm" aria-label="Guíame por esta pantalla" onClick={() => { setGuia(true); setLlamarGuia((n) => n + 1) }}><HelpCircleIcon /><span className="@max-xl:hidden">Guíame</span></DropletButton>
+            {conPdf && <DropletButton data-guia="det-pdf" size="sm" disabled={pidiendo} onClick={pdf} aria-label={p.doc ? 'Descargar PDF' : 'Preparar PDF'}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton>}
             {onEliminar && <DropletButton tone="neutral" size="sm" aria-label="Mandar a la papelera" onClick={onEliminar}><Trash2Icon /></DropletButton>}
           </span>
         </div>
@@ -162,17 +165,21 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
   )
 }
 
-/** Los pasos de la guía del detalle (los temas de GuiaDetalle.jsx, sobre las piezas de esta pantalla). */
-function guiaDetalle(p, calculada) {
+/**
+ * Los pasos de la guía del detalle (los temas de GuiaDetalle.jsx, sobre las piezas de esta pantalla).
+ * Cada uno señala algo que DE VERDAD está: «Lo que capturaste» solo si se puede editar; el costo y las
+ * pestañas abren «Resumen» (en otra pestaña no existían); el PDF con la misma condición que su botón.
+ */
+function guiaDetalle({ calculada, editable, conPdf, verResumen }) {
   return [
     { titulo: '¡Esta es tu parcela!', animo: 'saludo', tono: 'bien', texto: 'Arriba su dibujo; abajo **lo que capturaste** y, ya calculada, **la propuesta**: cuánta agua, qué bomba y cuántos paneles. Te enseño cada parte.' },
     { objetivo: 'det-croquis', titulo: 'El dibujo de tu riego', texto: 'Tus mecates de colores, **uno por cultivo**, y el pozo de donde sale el agua.' },
-    { objetivo: 'det-tu-parcela', titulo: 'Lo que capturaste', texto: 'Lo esencial de lo que capturaste, siempre a la vista. Con **Editar datos** cambias cualquier cosa: te llevo al paso donde se captura, también el **tipo de tierra**.' },
+    ...(editable ? [{ objetivo: 'det-tu-parcela', titulo: 'Lo que capturaste', texto: 'Lo esencial de lo que capturaste, siempre a la vista. Toca **Editar datos** para cambiar cualquier cosa: te llevo al paso donde se captura, también el **tipo de tierra**.' }] : []),
     ...(calculada ? [
-      { objetivo: 'det-costo', titulo: 'Lo que cuesta', animo: 'feliz', tono: 'bien', texto: 'El **costo del sistema** y lo que compras con él: **los paneles y la bomba**, con el agua que reparte al día en el mes más seco.' },
-      { objetivo: 'det-pestanas', titulo: 'Lo demás, por partes', tono: 'info', texto: '**Materiales**: lo que hay que comprar. **Equipos**: los que cumplen. **Cuándo regar**: el horario de cada mes. **Cómo se calculó**: de dónde sale cada número.' },
+      { objetivo: 'det-costo', alEntrar: verResumen, titulo: 'Lo que cuesta', animo: 'feliz', tono: 'bien', texto: 'El **costo del sistema** y lo que compras con él: **los paneles y la bomba**, con el agua que reparte al día en el mes más seco.' },
+      { objetivo: 'det-pestanas', alEntrar: verResumen, titulo: 'Lo demás, por partes', tono: 'info', texto: 'Toca una pestaña para verla. **Materiales**: lo que hay que comprar. **Equipos**: los que cumplen. **Cuándo regar**: el horario de cada mes. **Cómo se calculó**: de dónde sale cada número.' },
     ] : []),
-    ...(p.conPropuesta ? [{ objetivo: 'det-pdf', titulo: 'Tu documento', animo: 'festejando', tono: 'bien', texto: 'Un **PDF con todo**, para llevar a cotizar, al banco o a la reunión del ejido.' }] : []),
+    ...(conPdf ? [{ objetivo: 'det-pdf', titulo: 'Tu documento', animo: 'festejando', tono: 'bien', texto: 'Toca **este botón** para preparar o bajar **un PDF con todo**, para llevar a cotizar, al banco o a la reunión del ejido.' }] : []),
   ]
 }
 

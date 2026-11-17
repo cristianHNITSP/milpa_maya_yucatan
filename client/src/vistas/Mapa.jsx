@@ -45,13 +45,19 @@ const CONSEJOS = [
   ['El punto azul', 'Es el pozo. Si falta, la parcela **queda en borrador** hasta que lo marques.'],
 ]
 // La bienvenida (la de la app anterior, Bienvenida.jsx): qué es SIMDES y dónde está cada cosa.
-const BIENVENIDA = [
+// Cada paso que habla de una herramienta la SEÑALA y dice en una frase cómo se usa (reportado: el de
+// «Busca» no enseñaba el buscador ni el botón de «mi ubicación»). `abrirBuscar`: en la computadora el
+// buscador vive en el panel, que puede estar plegado o en otra pestaña.
+const bienvenida = (movil, abrirBuscar) => [
   { titulo: '¡Hola! Bienvenido a SIMDES', animo: 'saludo', tono: 'bien', texto: 'Aquí **planeas el riego solar** de tu milpa: dibujas tu parcela, dices qué siembras y te digo **qué bomba y cuántos paneles** necesita, y cuánto cuesta.' },
-  { objetivo: ['#cabecera-mapa', 'input[placeholder^="Buscar"]'], bloquear: false, titulo: 'Busca tu terreno', texto: 'Escribe **un pueblo, una comisaría o un negocio** cercano y el mapa te lleva. Tus parcelas también salen aquí.' },
-  { objetivo: '[aria-label="Capas del mapa"]', titulo: 'Las capas', texto: 'Cambia a **Satélite** para reconocer tu terreno, o mira el **relieve, la lluvia y el sol** de cada lugar.' },
-  { objetivo: 'nav-parcelas', titulo: 'Mis parcelas', texto: 'Lo que trazas **se queda guardado** aquí: su propuesta, su pozo y lo que le falta.' },
-  { objetivo: 'nav-resumen', titulo: 'Mi resumen', texto: 'Lo que le falta a cada parcela, sus propuestas y **los PDF** para llevar al banco o a la reunión del ejido.' },
-  { objetivo: 'hojita', titulo: 'Si te atoras, tócame', animo: 'feliz', tono: 'bien', texto: 'Te doy **consejos de lo que estás viendo** y desde ahí repites esta guía.' },
+  { objetivo: movil ? '#cabecera-mapa' : 'input[placeholder^="Buscar"]', bloquear: false, alTocar: 'minimizar', alEntrar: movil ? undefined : abrirBuscar, titulo: 'Busca tu terreno',
+    texto: 'Toca **este buscador** y escribe el nombre de **tu pueblo, tu comisaría o un negocio** cercano. Elige uno de la lista y el mapa te lleva; mientras buscas me hago a un lado. Tus parcelas también salen aquí.' },
+  { objetivo: '[aria-label="Mi ubicación"]', tocable: true, titulo: 'O ve a donde estás', tono: 'info',
+    texto: 'Toca **este botón** y el mapa se va a donde estás (sirve si estás en tu terreno). El navegador te pedirá **permiso para ver tu ubicación**: elige **Permitir**.' },
+  { objetivo: '[aria-label="Capas del mapa"]', titulo: 'Las capas', texto: 'Con **este botón** cambias a **Satélite** para reconocer tu terreno, o ves **el relieve, la lluvia y el sol** de cada lugar.' },
+  { objetivo: 'nav-parcelas', titulo: 'Mis parcelas', texto: 'Toca aquí para ver lo que trazas: **se queda guardado**, con su propuesta, su pozo y lo que le falta.' },
+  { objetivo: 'nav-resumen', titulo: 'Mi resumen', texto: 'Toca aquí para ver lo que le falta a cada parcela, sus propuestas y **los PDF** para llevar al banco o a la reunión del ejido.' },
+  { objetivo: 'hojita', titulo: 'Si te atoras, tócame', animo: 'feliz', tono: 'bien', texto: 'Tócame y te doy **consejos de lo que estás viendo**; desde ahí repites esta guía con **Guíame paso a paso**.' },
   { objetivo: 'nav-nueva', titulo: '¿Marcamos tu primera parcela?', animo: 'festejando', tono: 'bien', alTocar: true, boton: 'Ahora no', texto: 'Toca **Nueva parcela**: marcas las esquinas de tu terreno y en cinco pasos sale su riego. Te acompaño.' },
 ]
 const ESTADOS_PARCELA = [['var(--chart-1)', 'Con propuesta'], ['var(--chart-3)', 'Borrador, sin pozo'], ['var(--agua)', 'Pozo', 'punto']]
@@ -207,6 +213,9 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const [guia, setGuia] = useState(false)
   useEffect(() => { if (guiaVista('bienvenida')) return undefined; const t = setTimeout(() => setGuia(true), 1500); return () => clearTimeout(t) }, [])
   const terminarGuia = useCallback(() => { setGuia(false); marcarGuiaVista('bienvenida') }, [])
+  // «Guíame paso a paso» con la guía minimizada: la retoma en su paso (con `guia` ya en true no pasaba nada).
+  const [llamarGuia, setLlamarGuia] = useState(0)
+  const pasosGuia = useMemo(() => bienvenida(movil, () => { setPestana('buscar'); setEscalon((e) => (e === 'asomada' ? 'media' : e)) }), [movil])
   // Como la gota de la app: si te quedas quieto un rato, Hojita ofrece ayuda (no mientras guía).
   useEffect(() => { if (movil || guia) return undefined; const t = setTimeout(() => setAyuda(true), 6000); return () => clearTimeout(t) }, [movil, guia])
 
@@ -273,7 +282,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
             <button type="button" onClick={() => setConsejo((c) => (c + 1) % CONSEJOS.length)} className="ms-auto flex h-7 items-center gap-1 rounded-full px-2 text-primary text-xs hover:bg-accent">Otro<ChevronRightIcon className="size-3.5" /></button>
           </div>
           <div className="mt-1 border-t pt-2">
-            <button type="button" onClick={() => { setAyuda(false); setGuia(true) }} className="flex h-7 items-center gap-1.5 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ChevronRightIcon className="size-3.5" /></button>
+            <button type="button" onClick={() => { setAyuda(false); setGuia(true); setLlamarGuia((n) => n + 1) }} className="flex h-7 items-center gap-1.5 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ChevronRightIcon className="size-3.5" /></button>
           </div>
         </motion.div>
       )}
@@ -370,7 +379,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
       <div ref={caja} className="relative h-full min-h-[480px] overflow-hidden">
         <CajonMapa abierto={cajon} setAbierto={setCajon} titulo="Panel del mapa" cabecera={pestanas} panel={cuerpo}>
           {mapaVivo}{indicadorGiro}
-          <Recorrido pasos={BIENVENIDA} activo={guia} onTerminar={terminarGuia} etiqueta="Bienvenida" />
+          <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
           {/* Hojita arriba a la derecha; el menú del panel arriba a la izquierda; los controles abajo,
               encima del Dock; los créditos abajo a la izquierda. */}
           {/* La fila de arriba es UN líquido: el botón del panel y Hojita con su consejo; cuando el
@@ -409,7 +418,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   return (
     <div ref={caja} className="relative h-full min-h-[480px] overflow-hidden bg-background">
       {mapaVivo}{indicadorGiro}
-      <Recorrido pasos={BIENVENIDA} activo={guia} onTerminar={terminarGuia} etiqueta="Bienvenida" />
+      <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
       {/* La columna de controles abajo a la derecha, como en el teléfono (pedido). */}
       <div className="pointer-events-none absolute right-4 bottom-4 z-[11]">{controles(false)}</div>
       <div className="pointer-events-none absolute top-[17px] z-[11]" style={{ left: 'calc(clamp(360px, 30vw, 440px) + 28px)' }}>

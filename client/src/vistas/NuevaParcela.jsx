@@ -712,10 +712,18 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
   // desde el consejo de Hojita. Cada paso del asistente trae los suyos y avanzan HACIENDO lo que piden.
   useEffect(() => { if (abierta && !editar && mis && !mis.parcelas?.length && !guiaVista('asistente')) setGuiando(true) }, [abierta, Boolean(mis)]) // eslint-disable-line react-hooks/exhaustive-deps
-  const terminarGuia = (completo) => { if (completo && paso < 5) return; setGuiando(false); marcarGuiaVista('asistente') }
-  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil })
-    // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba.
-    .map((g) => (!movil || g.objetivo === 'continuar' ? g : { ...g, alEntrar: () => (g.objetivo === 'lienzo' ? setPlegar((n) => n + 1) : setSubir((n) => n + 1)) }))
+  // Antes, en los pasos 1 a 4, `onTerminar(true)` se ignoraba (la guía sigue en el paso siguiente del
+  // asistente) y por eso «Saltar paso» y «Entendido» del último consejo de cada paso NO HACÍAN NADA.
+  // Ahora la guía va por partes (`alFinal="minimizar"`): pasado su último consejo se minimiza y vuelve
+  // sola al cambiar de paso; aquí solo llega el final de verdad (guardar) o «Salir».
+  const terminarGuia = () => { setGuiando(false); marcarGuiaVista('asistente') }
+  // En la computadora el buscador vive en el panel, que viene plegado: se abre en «Lugares».
+  const abrirBuscador = () => { setPestana('lugares'); setTimeout(() => document.querySelector('[role="dialog"][aria-label="Nueva parcela"] [aria-label="Abrir el panel"]')?.click(), 250) }
+  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador })
+    // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba (el pie con
+    // «Continuar» se ve siempre). Los botones del mapa (la lupa, «Ir a donde estoy», orientar) también
+    // son del mapa: con la hoja arriba quedaban tapados y la guía señalaba algo que no se veía.
+    .map((g) => (!movil || g.objetivo === 'continuar' ? g : { ...g, alEntrar: () => (g.enMapa ? setPlegar((n) => n + 1) : setSubir((n) => n + 1)) }))
   const hojita = !guardada && <ConsejoFlotante key={paso} paso={paso} animo={consejo[0]} texto={consejo[1]} tono={consejo[2]} movil={movil} oculto={guiando} onGuia={guiando ? null : () => setGuiando(true)} onAbierto={setConsejoAbierto} pedir={pedirConsejo} mensaje={guiando ? null : mensajePie || null} />
 
   return (
@@ -734,7 +742,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           role="dialog" aria-modal="true" aria-label="Nueva parcela">
           {/* Las zonas de riego en el mapa (capas propias; no pinta DOM aquí). Fuera de `mapa`: Movil lo clona. */}
           <ZonasEnMapa mapaRef={mapaRef} paso={paso} rejilla={rejilla} z={zonas} />
-          <Recorrido key={paso} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} etiqueta={`Guía del paso ${paso}`} />
+          {/* `reiniciar` en vez de `key`: al cambiar de paso vuelve a su primer consejo sin olvidar si la minimizaste. */}
+          <Recorrido reiniciar={paso} alFinal={paso < 5 ? 'minimizar' : undefined} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} etiqueta={`Guía del paso ${paso}`} />
           {movil ? <Movil mapa={mapa} panel={panel} hojita={hojita} cajon={cajon} setCajon={setCajon} onCerrar={salir} paso={paso} pantalla={guardada ? `guardada-${guardada.id ?? ""}` : "pasos"} plegar={plegar} subir={subir} onTapado={setTapadoAbajo}>{contenido}</Movil> : (
             <div className="grid h-full grid-cols-[minmax(0,1fr)_440px]">
               <div className="relative min-w-0">
@@ -886,7 +895,7 @@ function CuerpoPanel({ pestana, base, grupos, datos, industrial, buscar, alElegi
 function PanelEscritorio(props) {
   const [abierto, setAbierto] = useState(false)
   return (
-    <motion.section layout transition={{ type: 'spring', stiffness: 420, damping: 36 }} style={{ borderRadius: 24 }}
+    <motion.section layout transition={{ type: 'spring', stiffness: 420, damping: 36 }} style={{ borderRadius: 24 }} data-guia="buscador"
       // 48 px de alto plegado: el mismo de «Salir» y de Hojita (se leen como una sola fila).
       className="pointer-events-auto flex max-h-[calc(100dvh-2rem)] w-[clamp(340px,28vw,420px)] shrink-0 flex-col overflow-hidden border bg-popover shadow-lg/10">
       <div className="flex h-12 shrink-0 items-center gap-1.5 px-1.5">
@@ -912,20 +921,26 @@ function PanelEscritorio(props) {
  * consejo brota de ella; con × se guarda y tocar a Hojita lo vuelve a sacar. Cada paso lo abre.
  */
 /** Los pasos de la guía para cada paso del asistente (`listo`: se cumple al hacerlo). */
-function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil }) {
+// `enMapa`: la pieza está sobre el mapa (en el teléfono, la hoja se pliega para que se vea).
+// Cada herramienta que se menciona se SEÑALA y se dice cómo se usa (reportado: «Busca tu terreno» no
+// enseñaba ni el buscador ni el botón de ir a donde estás).
+function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador }) {
   const seguir = (n) => ({ objetivo: 'continuar', titulo: 'Sigue', animo: 'feliz', tono: 'bien', listo: false, texto: `Toca **Continuar** para pasar ${n}.` })
   return {
     1: [
-      { objetivo: 'lienzo', libre: true, bloquear: false, titulo: 'Busca tu terreno', boton: 'Ya estoy ahí', texto: movil ? 'Toca la **lupa** de arriba, escribe **tu pueblo o comisaría** y acércate con dos dedos hasta ver tu terreno.' : 'Escribe **tu pueblo o comisaría** en el buscador de arriba y acércate con la rueda del ratón hasta ver tu terreno.',
-        // En la computadora el panel del buscador viene plegado: se abre solo (si no, no hay dónde escribir).
-        alEntrar: () => setTimeout(() => document.querySelector('[role="dialog"][aria-label="Nueva parcela"] [aria-label="Abrir el panel"]')?.click(), 250) },
-      { objetivo: 'lienzo', libre: true, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` },
+      movil
+        // La lupa abre el panel con el buscador: al tocarla la guía se minimiza (si no, su globo tapaba los resultados).
+        ? { objetivo: '[aria-label="Buscar una parcela o un lugar"]', enMapa: true, bloquear: false, alTocar: 'minimizar', titulo: 'Busca tu terreno', texto: 'Toca **la lupa**, escribe **tu pueblo o comisaría** y elige uno de la lista: el mapa te lleva. Mientras buscas me hago a un lado.' }
+        : { objetivo: 'buscador', bloquear: false, alEntrar: abrirBuscador, titulo: 'Busca tu terreno', texto: 'Escribe **tu pueblo o comisaría** en **este buscador** y elige uno de la lista: el mapa te lleva.' },
+      { objetivo: '[aria-label="Ir a donde estoy"]', enMapa: true, tocable: true, titulo: 'O ve a donde estás', tono: 'info', texto: 'Si estás en tu terreno, toca **este botón** y el mapa se va ahí. El navegador te pedirá **permiso para ver tu ubicación**: elige **Permitir**.' },
+      { objetivo: 'lienzo', enMapa: true, libre: true, bloquear: false, titulo: 'Acércate a tu terreno', boton: 'Ya estoy ahí', texto: movil ? 'Abre **dos dedos** sobre el mapa para acercarte hasta ver bien tu terreno.' : 'Gira **la rueda del ratón** sobre el mapa (o usa **+ y −**) hasta ver bien tu terreno.' },
+      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` },
       { objetivo: 'panel-paso', titulo: 'Así quedó', animo: 'feliz', tono: 'bien', texto: 'Aquí ves **cuánto mide** y a cuántos mecates equivale. Si algo cae en calles o agua, te lo marco **en ámbar**.' },
       seguir('a lo que siembras'),
     ],
     2: [
-      { objetivo: 'paleta', titulo: '¿Qué siembras?', listo: cultivo != null, texto: 'Elige **un cultivo**. «Sin usar» sirve para borrar lo que pintaste.' },
-      { objetivo: 'lienzo', libre: true, titulo: 'Pinta sus mecates', listo: usados.length > 0, texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` },
+      { objetivo: 'paleta', titulo: '¿Qué siembras?', listo: cultivo != null, texto: 'Toca **un cultivo** de esta lista. «Sin usar» sirve para borrar lo que pintaste.' },
+      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Pinta sus mecates', listo: usados.length > 0, texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` },
       seguir('al riego'),
     ],
     3: [
@@ -933,9 +948,9 @@ function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo,
       seguir('a tu pozo'),
     ],
     4: [
-      { objetivo: 'lienzo', libre: true, titulo: 'Marca tu pozo', listo: Boolean(pozo), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` },
-      { objetivo: 'pozo-distancia', titulo: '¿No sabes dónde está?', tono: 'info', texto: 'Elige **qué tan lejos** de la orilla y yo lo pongo.' },
-      { objetivo: 'orientar', titulo: 'Hacia dónde va el equipo', tono: 'info', texto: 'Toca **Orientar el equipo** (o mantén presionada su zona) y elige un rumbo: así los paneles **no caen sobre tus cultivos**.' },
+      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Marca tu pozo', listo: Boolean(pozo), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` },
+      { objetivo: 'pozo-distancia', titulo: '¿No sabes dónde está?', tono: 'info', texto: 'Elige aquí **qué tan lejos** de la orilla está y yo lo pongo.' },
+      { objetivo: 'orientar', enMapa: true, titulo: 'Hacia dónde va el equipo', tono: 'info', texto: 'Toca **Orientar el equipo** (o mantén presionada su zona) y elige un rumbo: así los paneles **no caen sobre tus cultivos**.' },
       seguir('a ponerle nombre'),
     ],
     5: [
