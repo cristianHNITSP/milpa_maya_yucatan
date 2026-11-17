@@ -4,7 +4,7 @@ import { pointInRing } from './geo'
 import { primerRotulo } from './movimiento'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '@/lib/apiCliente'
-import { obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
+import { ARBOLES_RALEO, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
 import { colorDe, crearMapa, maplibregl, permitirRelieve } from './motor'
 import { GRUPOS_POR_DEFECTO, cajaDe, estiloBase, geoParcelas, paletaNegocios, ponerVista, recolorear } from './estilo'
 import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIconos'
@@ -215,14 +215,12 @@ function huecosDeParcelas(parcelas) {
   }
   return huecos
 }
-// «Baja» (Preferencias → Mapa) RALEA de verdad: antes solo bajaba el tope de árboles en vista (4 500
-// contra 6 000) y de cerca nunca se llega a él, así que Baja y Normal se veían iguales (reportado).
-// Se queda la fracción con un sorteo FIJO por posición: el mismo árbol sigue o no sigue al moverse.
-const RALEO = { baja: 0.55 }
+// La densidad de árboles (Preferencias → Mapa) RALEA al sembrar (ARBOLES_RALEO, ver lib/preferencias.js): se
+// queda la fracción con un sorteo FIJO por posición: el mismo árbol sigue o no sigue al moverse.
 const quedaEnRaleo = (t, f) => f >= 1 || ((((Math.round(t.lng * 1e6) * 73856093) ^ (Math.round(t.lat * 1e6) * 19349663)) >>> 0) / 4294967296) < f
 // Quita los árboles de las parcelas y el claro de su equipo, y ralea según la densidad elegida.
 function sinArbolesEnParcelas(puntos, huecos) {
-  const f = RALEO[obtenerPreferencias().mapaArboles] ?? 1
+  const f = ARBOLES_RALEO[obtenerPreferencias().mapaArboles] ?? 1
   if (!puntos?.length || (!huecos?.length && f >= 1)) return puntos
   return puntos.filter((t) => quedaEnRaleo(t, f) && !(huecos ?? []).some((h) => {
     const [x0, y0, x1, y1] = h.caja

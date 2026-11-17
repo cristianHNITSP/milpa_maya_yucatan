@@ -12,7 +12,11 @@
  * Señales, por ventana de ~24 cuadros en movimiento: el intervalo entre cuadros (mediana), lo que tarda
  * el cuadro en la CPU (incluye lo que los workers devuelven al hilo principal: subir teselas, rótulos)
  * y, si el navegador lo da (`EXT_disjoint_timer_query_webgl2`, no en Safari), lo que tarda en la GPU.
- * Si lo que falta es CPU (la GPU va holgada), bajar resolución no ayuda y no se toca.
+ * Si lo que falta es CPU (la GPU va holgada), bajar resolución no ayuda: entonces baja la TERCERA perilla,
+ * `gobierno.arboles` (fracción de los árboles en vista, ver topeArbolesVista en arbolesDatos.js), que es lo
+ * que más le cuesta al procesador al moverse; vuelve a subir cuando sobra. Antes no se hacía nada y un
+ * teléfono con procesador justo se quedaba a tirones (pedido: «si el procesador se estresa, que baje solo»).
+ * Sin GPU (lib/sinGpu.js) los píxeles también los pinta el procesador: ahí se bajan las dos cosas.
  *
  * Reposo = 0 cuadros: no pide cuadros nunca; solo mira los que MapLibre ya iba a pintar. La densidad
  * del mapa solo cambia a media caricia (`map._moving`): así no dispara movestart/moveend ni un cuadro extra.
@@ -20,6 +24,7 @@
 import { GAMA } from './gama.js'
 import { densidadEnReposo, escalonesAbajar } from './escalonado.js'
 import { DEFECTO, fijarPreferencia } from '@/lib/preferencias'
+import { SIN_GPU } from '@/lib/sinGpu'
 
 /** Lado al que se pintan las capas pesadas al moverse (1 = sin pixelar) y si se suavizan al pegarlas.
  *  Lo comparten árboles, riego y cultivos (dibujoABaja.js lo reexporta). `?arbolesNitidos` = 1 fijo.
@@ -33,7 +38,9 @@ export const enMovimiento = { escala: ESCALA_INICIAL, suavizado: true }
 const DICE = {
   espera: 'Quieto. Al mover el mapa mide qué tan rápido dibuja y ajusta la calidad sola.',
   aMano: 'Automático apagado: la calidad se queda como la pusiste.',
-  cpu: 'Va lento, pero por el procesador: bajar la calidad no lo arreglaría, así que la deja igual.',
+  cpu: 'Va lento por el procesador y ya dibuja los menos árboles que se permiten: no hay más que bajar.',
+  menosArboles: 'Va lento por el procesador: dibuja menos árboles en vista mientras tanto.',
+  masArboles: 'El procesador va holgado: volvió a dibujar más árboles.',
   piso: 'Va lento y ya está en la calidad más baja que se permite en este aparato.',
   justo: 'Va justo: la calidad se queda como está.',
   maximo: 'Va bien y la calidad ya está al máximo.',
@@ -44,7 +51,9 @@ const DICE = {
 }
 
 /** Lo que el gobernador decide (lo lee el panel de rendimiento). `automatico: false` = a mano. */
-export const gobierno = { automatico: !nitidos, decision: DICE.espera, cuadroMs: 0, cpuMs: 0, gpuMs: null, metaFps: 60 }
+// `arboles`: la fracción de árboles en vista que deja el procesador (1 = todos los del preset).
+export const gobierno = { automatico: !nitidos, decision: DICE.espera, cuadroMs: 0, cpuMs: 0, gpuMs: null, metaFps: 60, arboles: 1 }
+const ARBOLES_CPU = [1, 0.8, 0.65, 0.5, 0.35] // escalones de la perilla del procesador
 
 // «Restablecer» (panel de rendimiento y Preferencias): cada mapa y el panel dejan aquí lo suyo.
 const alRestablecer = new Set()
@@ -56,6 +65,7 @@ export function restablecerRendimiento() {
   enMovimiento.escala = ESCALA_INICIAL
   enMovimiento.suavizado = true
   gobierno.automatico = !nitidos
+  gobierno.arboles = 1
   alRestablecer.forEach((fn) => fn())
 }
 
@@ -74,6 +84,8 @@ export function gobernarResolucion(map, tope) {
   let nivel = escalas.reduce((m, e, i) => (Math.abs(e - enMovimiento.escala) < Math.abs(escalas[m] - enMovimiento.escala) ? i : m), 0)
   const espera = niveles.map(() => 3) // ventanas buenas (~0.4 s cada una a 60) que pide cada escalón para volver a subir a él
   let buenas = 0, subidoEn = -1, cuadrosDesdeCambio = 0, refresco = 60
+  let buenasCpu = 0, esperaCpu = 4 // ventanas holgadas que pide volver a subir los árboles (se triplica si sale mal)
+  let subioCpuEn = -1
   let dprPendiente = null
   const intervalos = [], cpus = []
   let previo = -1, inicio = 0, gpu = null, gpuMs = null
@@ -144,9 +156,30 @@ export function gobernarResolucion(map, tope) {
     const falta = cuadro > presupuesto * 1.2
     // CPU: el cuadro se va en el hilo principal y la GPU (si se sabe) va holgada.
     const porCpu = cpu > presupuesto * 0.85 && (gpuMs == null || gpuMs < cpu)
-    if (falta && porCpu) { gobierno.decision = DICE.cpu; buenas = 0; return }
+    if (falta && porCpu) {
+      buenas = 0; buenasCpu = 0
+      const k = ARBOLES_CPU.indexOf(gobierno.arboles)
+      if (k < ARBOLES_CPU.length - 1) {
+        // Si lo que falló fue la subida de hace poco, la próxima espera el triple.
+        if (subioCpuEn > 0 && performance.now() - subioCpuEn < 6000) esperaCpu = Math.min(esperaCpu * 3, 108)
+        subioCpuEn = -1
+        const n = Math.min(escalonesAbajar(cuadro, presupuesto), ARBOLES_CPU.length - 1 - k)
+        gobierno.arboles = ARBOLES_CPU[k + Math.max(1, n)]
+        gobierno.decision = `${DICE.menosArboles} (${Math.round(gobierno.arboles * 100)} %; cada cuadro tardaba ${cuadro.toFixed(0)} ms)`
+        if (!SIN_GPU) return
+      } else if (!SIN_GPU) { gobierno.decision = DICE.cpu; return }
+      // Sin GPU: también la resolución (abajo), porque los píxeles igual los paga el procesador.
+    }
     if (falta) {
-      if (nivel === niveles.length - 1) { gobierno.decision = DICE.piso; return }
+      // Ya en el piso de resolución: lo que queda es dibujar menos árboles (antes aquí se rendía).
+      if (nivel === niveles.length - 1) {
+        const k = ARBOLES_CPU.indexOf(gobierno.arboles)
+        if (k < ARBOLES_CPU.length - 1) {
+          gobierno.arboles = ARBOLES_CPU[k + 1]; buenasCpu = 0
+          gobierno.decision = `Va lento con la resolución al mínimo: dibuja menos árboles (${Math.round(gobierno.arboles * 100)} %).`
+        } else gobierno.decision = DICE.piso
+        return
+      }
       // Si lo que falló fue la subida de hace poco, ese escalón esperará el triple.
       if (subidoEn === nivel) espera[nivel] = Math.min(espera[nivel] * 3, 243)
       subidoEn = -1
@@ -156,6 +189,15 @@ export function gobernarResolucion(map, tope) {
       gobierno.decision = `Iba lento: cada cuadro tardaba ${cuadro.toFixed(0)} ms y debe tardar ${presupuesto.toFixed(0)} o menos. Bajó ${n > 1 ? `${n} escalones` : 'un escalón'} la calidad al moverse.`
       return
     }
+    // El procesador holgado devuelve primero los árboles (es lo que más se nota que falta).
+    if (!falta && gobierno.arboles < 1 && cuadro <= presupuesto * 1.08 && cpu < presupuesto * 0.6) {
+      if (++buenasCpu >= esperaCpu) {
+        gobierno.arboles = ARBOLES_CPU[Math.max(0, ARBOLES_CPU.indexOf(gobierno.arboles) - 1)]
+        buenasCpu = 0; subioCpuEn = performance.now()
+        gobierno.decision = DICE.masArboles
+        return
+      }
+    } else buenasCpu = 0
     const holgado = cuadro <= presupuesto * 1.08 && (gpuMs != null ? gpuMs < presupuesto * 0.6 : cpu < presupuesto * 0.5)
     if (!holgado || nivel === 0) { buenas = 0; if (!holgado) subidoEn = -1; gobierno.decision = nivel === 0 ? DICE.maximo : DICE.justo; return }
     if (++buenas < espera[nivel - 1]) { gobierno.decision = DICE.sobra; return }
@@ -197,6 +239,7 @@ export function gobernarResolucion(map, tope) {
   const quitar = alRestablecerRendimiento(() => {
     dprPendiente = null
     clearTimeout(temporizador); reposoDpr = null; cpuAntes = null; fallosReposo = 0; bloqueadoHasta = 0
+    buenasCpu = 0; esperaCpu = 4; subioCpuEn = -1
     if (Math.abs(map.getPixelRatio() - GAMA.dpr) > 0.01) map.setPixelRatio(GAMA.dpr)
     if (gobierno.automatico) map.__gobierno.automatico()
     map.triggerRepaint()

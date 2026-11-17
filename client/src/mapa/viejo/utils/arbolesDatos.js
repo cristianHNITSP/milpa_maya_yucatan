@@ -43,7 +43,8 @@ import { factorAclareo, conservadosCon, sorteoAclareo, REFUERZO_DIBUJADO } from 
 import { nivelConHisteresis } from './arbolesNiveles.js';
 import { fundirCosturas, bordesTesela } from './costurasArboles.js';
 import { densidadBajaHa, ESPECIES } from './arbolesMuestreo';
-import { ARBOLES_DENSIDAD, FACTOR_SIEMBRA, obtenerPreferencias } from '../../../lib/preferencias';
+import { ARBOLES_DENSIDAD, ARBOLES_RALEO, FACTOR_SIEMBRA, obtenerPreferencias } from '../../../lib/preferencias';
+import { gobierno } from '../../gobernador.js';
 import {
     CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA, CAPACIDAD_GPU,
 } from './capacidadDispositivo';
@@ -412,8 +413,15 @@ export const ajustesVivos = { topeArboles: null };
 // El cupo sale del preset de Preferencias → Mapa (pedido: máxima 9 000, normal 6 000, baja 4 500, igual
 // en todo equipo); antes se calculaba por equipo con el presupuesto (`presupuesto * 1.8`).
 export function topeArbolesVista() {
-    const cupo = ajustesVivos.topeArboles ?? ARBOLES_DENSIDAD[obtenerPreferencias().mapaArboles] ?? ARBOLES_DENSIDAD.normal;
-    return Math.min(TOPE_ARBOLES, cupo);
+    const nivel = obtenerPreferencias().mapaArboles;
+    const cupo = ajustesVivos.topeArboles ?? ARBOLES_DENSIDAD[nivel] ?? ARBOLES_DENSIDAD.normal;
+    // Máxima ralea DESPUÉS de este tope (siembra 2× y conserva el 75 %): se escoge de más para que lo
+    // dibujado llegue a su cupo. Baja no: su gracia es dibujar menos.
+    const deMas = nivel === 'maxima' ? 1 / ARBOLES_RALEO.maxima : 1;
+    // El gobernador (mapa/gobernador.js) baja esta fracción si el procesador no da la talla al moverse.
+    // Con el cupo puesto a mano en el panel de rendimiento, manda lo de a mano.
+    const porCpu = ajustesVivos.topeArboles == null ? gobierno.arboles : 1;
+    return Math.max(500, Math.round(Math.min(TOPE_ARBOLES, cupo) * deMas * porCpu));
 }
 
 // Teselas que pasaron el frustum en el remuestreo anterior — las que dan la

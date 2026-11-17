@@ -36,7 +36,14 @@ export const DEFECTO = {
 // a cada uno le toca la mitad de dosel y su copa sale sola más angosta y redonda (ver `cupoDeChunk`
 // en arbolesDatos.js). Más instancias: solo para equipos que lo aguanten.
 export const ARBOLES_DENSIDAD = { tupida: 10000, maxima: 9000, normal: 6000, baja: 4500 }
-export const FACTOR_SIEMBRA = { tupida: 2 }
+// Baja y Máxima solo cambiaban el tope en vista y de cerca nunca se llega a él: medido en la misma vista,
+// Normal 4 402 = Máxima 4 402 (y Baja igual). Ahora cambian lo SEMBRADO:
+//  · FACTOR_SIEMBRA multiplica el cupo por tesela. Ese cupo va en potencias de 2 (cupoEnCubeta), así que
+//    solo sirven 2, 4…: un 1.5 caía en el mismo escalón que Normal.
+//  · ARBOLES_RALEO conserva esa fracción al sembrar, con un sorteo fijo por posición (mapa/MapaVivo.jsx).
+// Máxima = 2× sembrado y ralear al 75 % ≈ 1.5× Normal; Tupida = 2×; Baja ≈ la mitad.
+export const FACTOR_SIEMBRA = { maxima: 2, tupida: 2 }
+export const ARBOLES_RALEO = { baja: 0.55, maxima: 0.75 }
 export const TEXTO_MIN = 80
 export const TEXTO_MAX = 140
 // Deep es oscura de nacimiento: con ella el modo claro/oscuro no aplica.

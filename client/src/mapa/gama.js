@@ -2,6 +2,8 @@
  * El perfil del mapa: el MISMO en todos los aparatos (sin medir la gráfica ni la memoria). Del
  * aparato solo se lee si es táctil y si es iOS, que no es potencia sino forma de usarlo.
  */
+import { SIN_GPU } from '@/lib/sinGpu'
+
 const ua = navigator.userAgent
 const ios = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const tactil = matchMedia('(pointer: coarse)').matches
@@ -26,6 +28,10 @@ const PERFIL = { dpr: 1.25, workers: 2, cache: 64, niveles: 2, peticiones: 10, c
 const dpr = Math.min(devicePixelRatio || 1, tactil ? PERFIL.dpr : 1)
 // `dprReposo`: hasta dónde baja la densidad del mapa estando QUIETO si el aparato va muy cargado (gobernador.js);
 // se vuelve a subir sola al calmarse y, al tocar el mapa, manda lo de moverse.
-const TOPES = ios ? { escala: [0.45, 0.85], dprMin: 1, dprReposo: 0.7 } : tactil ? { escala: [0.4, 0.85], dprMin: 1, dprReposo: 0.7 } : { escala: [0.75, 1], dprMin: dpr, dprReposo: 0.6 }
+const TOPES_GPU = ios ? { escala: [0.45, 0.85], dprMin: 1, dprReposo: 0.7 } : tactil ? { escala: [0.4, 0.85], dprMin: 1, dprReposo: 0.7 } : { escala: [0.75, 1], dprMin: dpr, dprReposo: 0.6 }
+// Sin GPU (lib/sinGpu.js: aceleración apagada, todo se pinta por software) cada píxel lo paga el procesador:
+// se deja bajar mucho más (medido en SwiftShader: con los topes de escritorio se quedaba a ~4 cuadros por
+// segundo «en la calidad más baja permitida»). Fluido pesa más que nítido.
+const TOPES = SIN_GPU ? { escala: [0.4, TOPES_GPU.escala[1]], dprMin: 0.5, dprReposo: 0.5 } : TOPES_GPU
 
-export const GAMA = { nivel: NIVEL, ios, tactil, ...PERFIL, topes: TOPES, dpr }
+export const GAMA = { nivel: NIVEL, ios, tactil, sinGpu: SIN_GPU, ...PERFIL, topes: TOPES, dpr }

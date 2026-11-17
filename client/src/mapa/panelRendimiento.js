@@ -12,6 +12,16 @@ import { ajustesVivos, TOPE_ARBOLES } from './viejo/utils/arbolesDatos'
 import { alRestablecerRendimiento, enMovimiento, gobierno, restablecerRendimiento } from './gobernador'
 import { colorDe } from './motor'
 
+/** Cuánta RAM usa la página, en llano. Solo Chromium (Chrome, Android, Brave, Edge) la da, y solo la de
+ *  JavaScript: lo de la tarjeta gráfica (teselas, árboles) no lo expone ningún navegador. Safari, nada. */
+function memoria() {
+  const m = performance.memory
+  const aparato = navigator.deviceMemory ? `; el aparato tiene ~${navigator.deviceMemory} GB` : ''
+  if (!m?.usedJSHeapSize) return `No disponible en este navegador${aparato}`
+  const mb = (b) => Math.round(b / 1048576)
+  return `${mb(m.usedJSHeapSize)} MB en uso de ${mb(m.jsHeapSizeLimit)} MB${aparato}`
+}
+
 export function montarPanelRendimiento(map) {
   const caja = map.getContainer()
   const gui = new GUI({ container: caja, title: 'Rendimiento (beta)' })
@@ -19,12 +29,14 @@ export function montarPanelRendimiento(map) {
   // Minimizado es una PASTILLA (ícono y cuadros por segundo del mapa), no una barra de 18rem: el
   // título lleva las dos cosas y el CSS de abajo esconde el nombre cuando está cerrado.
   const cps = Object.assign(document.createElement('span'), { className: 'gui-cps', textContent: '0' })
+  // Y la RAM en uso (pedido: «que la pastillita diga FPS y uso de RAM»). Solo Chromium la da; sin ella no sale.
+  const ramPastilla = Object.assign(document.createElement('span'), { className: 'gui-ram', hidden: !performance.memory?.usedJSHeapSize })
   // La carga del equipo (Compute Pressure API: Chrome, Edge y Brave de escritorio y Android; no iOS).
   // Los navegadores NO dan la temperatura: esto es lo más cercano, y sin la API no se muestra nada.
   const punto = Object.assign(document.createElement('span'), { className: 'gui-carga-punto', hidden: true })
-  gui.$title.replaceChildren(ICONO.content.cloneNode(true), Object.assign(document.createElement('span'), { className: 'gui-nombre', textContent: 'Rendimiento (beta)' }), cps, punto)
+  gui.$title.replaceChildren(ICONO.content.cloneNode(true), Object.assign(document.createElement('span'), { className: 'gui-nombre', textContent: 'Rendimiento (beta)' }), cps, ramPastilla, punto)
   const carga = Object.assign(document.createElement('p'), { className: 'gui-carga', hidden: true })
-  const rotular = () => gui.$title.setAttribute('aria-label', `Rendimiento del mapa: ${cps.textContent} cuadros por segundo${carga.hidden ? '' : `. ${carga.textContent}`}. ${gui._closed ? 'Abrir' : 'Minimizar'}`)
+  const rotular = () => gui.$title.setAttribute('aria-label', `Rendimiento del mapa: ${cps.textContent} cuadros por segundo${ramPastilla.hidden ? '' : `, ${ramPastilla.textContent} de memoria`}${carga.hidden ? '' : `. ${carga.textContent}`}. ${gui._closed ? 'Abrir' : 'Minimizar'}`)
   let presion = null
   if (typeof window.PressureObserver === 'function') {
     try {
@@ -130,6 +142,9 @@ export function montarPanelRendimiento(map) {
     panelMapa.update(cuadros.length, 130)
     if (cps.textContent !== String(cuadros.length)) { cps.textContent = cuadros.length; rotular() }
     lee.estado = cuadros.length ? 'Moviéndose' : 'Quieto (no dibuja)'
+    lee.ram = memoria()
+    if (!ramPastilla.hidden) { const mb = `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB`; if (ramPastilla.textContent !== mb) { ramPastilla.textContent = mb; rotular() } }
+    lee.arbolesCpu = gobierno.arboles < 1 ? `${Math.round(gobierno.arboles * 100)} % (el procesador no da para más)` : 'Todos los del preset'
     // Lo que decidió el gobernador (gobernador.js), sin pedir cuadros: se lee cada medio segundo.
     if (dice.textContent !== gobierno.decision) dice.textContent = gobierno.decision
     lee.cuadro = gobierno.cuadroMs ? `${gobierno.cuadroMs} ms (debe ${Math.round(1000 / gobierno.metaFps)})` : 'sin medir'
@@ -144,7 +159,7 @@ export function montarPanelRendimiento(map) {
   const renderer = () => arboles()?.renderer // uno solo para todas las capas 3D (rendererCompartido.js)
   const remuestrear = () => map.fire('moveend')
 
-  const lee = { estado: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
+  const lee = { estado: '', ram: '', arbolesCpu: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
   const ctl = {
     tope: map.__fpsTope ?? 0,
     resolucion: map.getPixelRatio(),
@@ -220,7 +235,12 @@ export function montarPanelRendimiento(map) {
 
   // Lectura de cada cuadro (las capas de three; MapLibre no expone las suyas).
   const fLee = gui.addFolder('Lectura (three.js)')
-  stats.dom.after(gui.add(lee, 'estado').name('Mapa').disable().domElement) // bajo el contador
+  const cEstado = gui.add(lee, 'estado').name('Mapa').disable()
+  stats.dom.after(cEstado.domElement) // bajo el contador
+  // La RAM, en claro (pedido): debajo de «Mapa».
+  const cRam = gui.add(lee, 'ram').name('Memoria (RAM)').disable()
+  cEstado.domElement.after(cRam.domElement)
+  cRam.domElement.after(gui.add(lee, 'arbolesCpu').name('Árboles en vista').disable().domElement)
   fLee.add(lee, 'llamadas').name('Llamadas a la GPU').disable()
   fLee.add(lee, 'triangulos').name('Triángulos').disable()
   fLee.add(lee, 'geometrias').name('Geometrías').disable()
@@ -289,7 +309,9 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema .gui-icono { width: 0.875rem; height: 0.875rem; flex-shrink: 0; color: var(--primary); }
 .lil-gui.gui-tema .gui-nombre { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lil-gui.gui-tema .gui-cps { font-variant-numeric: tabular-nums; font-weight: 600; }
-.lil-gui.gui-tema .gui-cps::after { content: ' c/s'; font-weight: 400; color: var(--muted-foreground); }
+.lil-gui.gui-tema .gui-cps::after { content: ' FPS'; font-weight: 400; color: var(--muted-foreground); }
+.lil-gui.gui-tema .gui-ram { font-variant-numeric: tabular-nums; font-weight: 600; margin-inline-start: 0.5em; }
+.lil-gui.gui-tema .gui-ram::after { content: ' RAM'; font-weight: 400; color: var(--muted-foreground); }
 .lil-gui.gui-tema.root.closed { width: auto !important; max-height: none !important; overflow: hidden; border-radius: 999px;
   background: var(--card); border-color: var(--border); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
 .lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); line-height: var(--title-height); padding: 0 0.875rem 0 0.75rem; background: transparent; font-size: 0.8125rem; }
