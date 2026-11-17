@@ -64,7 +64,9 @@ export function geoRiego(parcelas, colorCultivo = () => null, nombreCultivo = ()
       const q = f.properties ?? {}
       // Lo que dice la tarjeta: separación real de goteros, marco y de dónde salió el radio (catálogo o marco).
       const props = { parcela: p.id, zona: q.zona_numero ?? q.zona ?? 1, metodo: q.metodo, cultivo: q.cultivo ?? '', radio: q.radio_mojado_m ?? q.alcance_m ?? 0, modelo: q.modelos_texto ?? '', separacion: q.separacion_cintas_m ?? null,
-        separacion_goteros: q.separacion_goteros_m ?? null, marco: q.marco_m ?? null, origen_radio: q.origen_radio ?? null }
+        separacion_goteros: q.separacion_goteros_m ?? null, marco: q.marco_m ?? null, origen_radio: q.origen_radio ?? null,
+        // El gotero que eligió (o de dónde salió la separación): la ficha lo dice; antes se perdía aquí.
+        nombre_goteros: q.nombre_separacion_goteros ?? null, origen_goteros: q.origen_separacion_goteros ?? null }
       if (f.geometry.type === 'Point') aspersores.push({ type: 'Feature', properties: props, geometry: f.geometry })
       else cintas.push({ type: 'Feature', properties: props, geometry: f.geometry })
     }

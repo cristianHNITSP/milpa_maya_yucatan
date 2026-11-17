@@ -166,18 +166,25 @@ export function useDetalleCalculo(proyecto, zonas, parcela = null) {
   // Sin propuesta guardada pero con PRECÁLCULO (lo calculado sin guardar; el invitado no puede guardar):
   // el mismo detalle, leído de /calculo/zonas/<n>. La firma lo vuelve a pedir si se recalcula.
   const pre = !proyecto && parcela?.precalculo ? `${parcela.id}|${parcela.precalculo_en ?? ''}` : null
+  // La FIRMA del proyecto, no el objeto: cada recarga de la lista (un aviso del PDF, un cambio de estado)
+  // trae un objeto nuevo con lo mismo, y el efecto volvía a pedirlo todo poniendo el esqueleto: el
+  // detalle entero se reiniciaba (pestaña, zona, tarjetas; reportado «se resetea todo»).
+  const idProyecto = proyecto?.id ?? null
+  // Recalcular y volver a guardar lo cambia (la propuesta de la parcela trae cuándo se actualizó).
+  const firmaProyecto = proyecto ? `${proyecto.id}|${parcela?.propuesta?.actualizado_en ?? ''}|${proyecto.created_at ?? ''}` : null
   useEffect(() => {
-    if (!proyecto && !pre) { setRes({ estado: 'listo', zonas: [] }); return undefined }
-    const ruta = proyecto ? `/api/calculos/proyectos/${proyecto.id}/zonas` : `/api/calculos/parcelas/${pre.split('|')[0]}/calculo/zonas`
+    if (!idProyecto && !pre) { setRes({ estado: 'listo', zonas: [] }); return undefined }
+    const ruta = idProyecto ? `/api/calculos/proyectos/${idProyecto}/zonas` : `/api/calculos/parcelas/${pre.split('|')[0]}/calculo/zonas`
     let vivo = true
-    setRes({ estado: 'cargando', zonas: [] })
+    // Lo que ya se ve se QUEDA mientras llega lo nuevo; el esqueleto solo si aún no hay nada.
+    setRes((r) => (r.zonas.length ? r : { estado: 'cargando', zonas: [] }))
     Promise.all(numeros.split(',').map((n) => apiFetch(`${ruta}/${n}`).catch(() => null))).then((rs) => {
       if (!vivo) return
       const zs = rs.filter((r) => r?.resultado).map((r) => ({ numero: r.numero, escenario: r.escenario, resultado: r.resultado, memoria: r.memoria ?? null, horario: r.horario ?? null, p: resultadoAPropuesta(r.resultado) }))
       setRes({ estado: zs.length ? 'listo' : 'error', zonas: zs })
     })
     return () => { vivo = false }
-  }, [proyecto, numeros, pre])
+  }, [firmaProyecto, numeros, pre]) // eslint-disable-line react-hooks/exhaustive-deps
   return res
 }
 

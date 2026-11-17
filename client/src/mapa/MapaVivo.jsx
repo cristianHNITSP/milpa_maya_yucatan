@@ -221,6 +221,21 @@ function huecosDeParcelas(parcelas) {
 // La densidad de árboles (Preferencias → Mapa) RALEA al sembrar (ARBOLES_RALEO, ver lib/preferencias.js): se
 // queda la fracción con un sorteo FIJO por posición: el mismo árbol sigue o no sigue al moverse.
 const quedaEnRaleo = (t, f) => f >= 1 || ((((Math.round(t.lng * 1e6) * 73856093) ^ (Math.round(t.lat * 1e6) * 19349663)) >>> 0) / 4294967296) < f
+/** La cinta (de las parcelas `ids`) que pasa a menos de `px` del punto tocado, en pantalla; o null. */
+function cintaCerca(map, cintas, ids, punto, px) {
+  let mejor = null, d = px
+  const dist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) }
+  for (const f of cintas ?? []) {
+    if (!ids.includes(f.properties?.parcela)) continue
+    const lineas = f.geometry?.type === 'LineString' ? [f.geometry.coordinates] : f.geometry?.type === 'MultiLineString' ? f.geometry.coordinates : []
+    for (const l of lineas) for (let i = 1; i < l.length; i++) {
+      const e = dist(punto, map.project(l[i - 1]), map.project(l[i]))
+      if (e < d) { d = e; mejor = f }
+    }
+  }
+  return mejor
+}
+
 // Quita los árboles de las parcelas y el claro de su equipo, y ralea según la densidad elegida.
 function sinArbolesEnParcelas(puntos, huecos) {
   const f = ARBOLES_RALEO[obtenerPreferencias().mapaArboles] ?? 1
@@ -501,8 +516,12 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // Desde arriba, todo plano; y en las bases de foto o dibujo del terreno, siempre plano.
     volumen.current = aplanarDesdeArriba(map, ['edificios-3d', 'c-muelles', 'riego-equipo'], () => props.current.base === 'ciudad')
     if (import.meta.env.DEV) window.__mapa = map // solo en desarrollo: para medirlo desde el arnés
-    popup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: 'popup-simdes', maxWidth: '300px' }).setDOMContent(nodo)
+    // Sin tope de ancho: lo pone la ficha (18rem; a dos columnas si no cabe a lo alto, TarjetaMapa.jsx).
+    popup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: 'popup-simdes', maxWidth: 'none' }).setDOMContent(nodo)
     const soltarCrecer = crecerConResorte(nodo.parentElement, nodo) // otro contenido: crece la tarjeta, no su texto
+    // Si la ficha cambia de tamaño (se ensancha a dos columnas), el globo vuelve a escoger de qué lado abrir.
+    const reacomodar = new ResizeObserver(() => { const pp = popup.current; if (pp?.isOpen()) pp.setLngLat(pp.getLngLat()) })
+    reacomodar.observe(nodo)
     // Una chincheta pedida antes de que su dibujo esté listo: un hueco transparente ya (sin el error
     // de MapLibre); cargarMarcas la reemplaza por la planta en cuanto se rasteriza.
     map.on('styleimagemissing', (e) => {
@@ -519,6 +538,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       // WebKit): ese toque se ignora en vez de tumbar el mapa.
       // Primero los modelos 3D del riego (se pregunta a lo que se dibuja: la caja de cada modelo).
       const p3d = riegoCapa.current?.piezaEn?.(e.point, GAMA.tactil ? 10 : 5)
+      // En 3D las cintas y sus goteros son una malla sin datos y su capa plana va escondida: tocar un
+      // gotero no abría nada (reportado). La cinta más cercana en pantalla da su ficha (separación de
+      // goteros, entre cintas, cultivo).
+      const cinta = !p3d && riegoIds.current.length ? cintaCerca(map, cintasDibujadas.current, riegoIds.current, e.point, GAMA.tactil ? 14 : 8) : null
+      if (cinta) { setTarjeta({ tipo: 'cinta', datos: cinta.properties, lngLat: e.lngLat, fija: true }); return }
       if (p3d) riegoCapa.current.rebotar?.(p3d) // la pieza tocada da un aplastón y rebota (mapa/estilo3d.js)
       if (p3d) { setTarjeta(tarjetaDePieza({ ...p3d.props, parcela: p3d.props?.parcela ?? riegoIds.current[0] }, p3d.lngLat ? { lng: p3d.lngLat[0] ?? p3d.lngLat.lng, lat: p3d.lngLat[1] ?? p3d.lngLat.lat } : e.lngLat)); return }
       let f
@@ -685,7 +709,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // MapLibre quita las capas propias (los puentes 3D) al perder el lienzo: se rehacen al volver.
     map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
     map.on('moveend', () => revisarRiego3d())
-    return () => { obs.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
+    return () => { obs.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cuandoListo = (fn) => { const map = mapa.current; if (!map) return; if (listo.current) fn(map); else map.once('simdes:listo', () => fn(map)) }
@@ -747,7 +771,8 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const riego3d = useRef(null)     // promesa de la capa
   const riegoCapa = useRef(null)   // la capa ya lista (para tocar sus piezas)
   const riegoDe = useRef(undefined) // clave de las parcelas dibujadas en 3D (ids en orden, 'a,b')
-  const riegoIds = useRef([])       // esas parcelas; la primera es la principal (la elegida o la más cercana)
+  const riegoIds = useRef([])
+  const cintasDibujadas = useRef([])       // esas parcelas; la primera es la principal (la elegida o la más cercana)
   const cultivos3d = useRef(null)  // promesa de la capa de cultivos 3D
   const visiblesRiego = () => {
     const g = props.current.grupos ?? [], r = g.includes('riego'), q = g.includes('equipo')
@@ -1134,6 +1159,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         if (!vivo) return
         const r = geoRiego(parcelas, (id) => colores.get(id) ?? null, (id) => colores.nombres?.get(id) ?? null)
         for (const k of FUENTES_RIEGO) map.getSource(`riego-${k}`)?.setData(r[k])
+        cintasDibujadas.current = r.cintas.features // para tocar una cinta en 3D (ver cintaCerca)
         ocluibles.current['riego-cultivos'] = r.cultivos?.features ?? []
         olvidarTapados(map, 'riego-cultivos')
         revisarTapados.current?.(true)

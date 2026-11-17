@@ -907,7 +907,7 @@ function PanelEscritorio(props) {
       </div>
       <AnimatePresence initial={false}>
         {abierto && (
-          <motion.div key="cuerpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+          <motion.div key="cuerpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:thin]">
             <CuerpoPanel {...props} alElegir={(i) => { props.alElegir(i); setAbierto(false) }} />
           </motion.div>
         )}
@@ -2761,7 +2761,9 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
   const cifras = [['Área', textoArea(area)], ['Sembrado', mecatesHumano(usados.reduce((a, u) => a + cuantos(u), 0) * 400)], ['Cultivos', usados.map((u) => cultivoDe(u)?.nombre).join(', ')], ['Pozo', pozosP.length > 1 ? `${pozosP.length} pozos, uno por zona` : tubo?.d ? `a ${Math.round(tubo.d)} m de la orilla` : 'dentro de la parcela']]
   return (
     // `*:shrink-0`: en la columna flexible nada se encoge (la tabla de cifras se comía su última fila).
-    <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-5 *:shrink-0">
+    // `overflow-x-hidden`: con solo `overflow-y-auto`, el eje x también queda en auto y décimas de píxel de más
+    // (pantallas al 125 %) daban scroll de lado en la última etapa (reportado dos veces). `*:min-w-0`: nada lo ensancha.
+    <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-5 pb-5 *:min-w-0 *:shrink-0">
       <div className="flex items-center gap-3"><Hojita animo="feliz" tam={56} /><div className="min-w-0"><p className="text-muted-foreground text-sm">Parcela guardada</p><h2 className="truncate font-semibold text-2xl tracking-tight">{p.nombre}</h2></div></div>
       {vertices.length >= 3 && (
         <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="mx-auto aspect-square w-full max-w-60 rounded-2xl border bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-2">

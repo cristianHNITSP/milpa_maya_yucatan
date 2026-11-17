@@ -1,4 +1,5 @@
 import { CableIcon, CpuIcon, LayoutGridIcon, DropletsIcon, GaugeIcon, MapPinIcon, SproutIcon, SunIcon, WavesIcon, XIcon } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Odometer } from '@/components/devl/odometer'
 import { colorEn } from './clima'
@@ -32,6 +33,33 @@ function cifrasDe(tipo, r) {
   return [['Turnos', r.turnos.length || null, 0, ''], ['Agua al día', r.agua, 1, 'm³'], ['Caudal', r.caudal, 1, 'm³/h']]
 }
 /** Un número que corre hasta su valor (odómetro de devl) con su unidad aparte, más chica. */
+/**
+ * Cómo van las cintas: dos cintas con sus goteros (y su gota), con la distancia entre gotero y gotero y,
+ * si se sabe, entre cinta y cinta. Un esquema, no a escala (pedido: «espacios y una ilustración»).
+ */
+function DibujoCinta({ goteroM, cintasM }) {
+  const xs = [28, 72, 116, 160, 204]
+  return (
+    <svg viewBox="0 0 248 104" className="h-auto w-full text-info-foreground" role="img" aria-label={`Goteros cada ${fmt(goteroM * 100)} cm${cintasM ? `, cintas cada ${fmt(cintasM, 2)} m` : ''}`}>
+      {[30, 74].map((y) => (
+        <g key={y}>
+          <line x1="12" y1={y} x2="236" y2={y} stroke="currentColor" strokeWidth="3" strokeLinecap="round" opacity="0.55" />
+          {xs.map((x) => <g key={x}><circle cx={x} cy={y} r="4.5" fill="currentColor" /><path d={`M${x} ${y + 7} q 3.2 5 0 8 q -3.2 -3 0 -8`} fill="var(--agua)" opacity="0.9" /></g>)}
+        </g>
+      ))}
+      <g className="text-foreground" fill="currentColor" fontSize="11" fontFamily="inherit">
+        <line x1={xs[1]} y1="12" x2={xs[2]} y2="12" stroke="currentColor" strokeWidth="1" opacity="0.5" />
+        <line x1={xs[1]} y1="8" x2={xs[1]} y2="16" stroke="currentColor" opacity="0.5" /><line x1={xs[2]} y1="8" x2={xs[2]} y2="16" stroke="currentColor" opacity="0.5" />
+        <text x={(xs[1] + xs[2]) / 2} y="9" textAnchor="middle" fontWeight="600">{fmt(goteroM * 100)} cm</text>
+        {cintasM ? (<>
+          <line x1="236" y1="30" x2="236" y2="74" stroke="currentColor" strokeWidth="1" opacity="0.5" transform="translate(4 0)" />
+          <text x="232" y="98" textAnchor="end" fontWeight="600">{fmt(cintasM, 2)} m entre cintas</text>
+        </>) : null}
+      </g>
+    </svg>
+  )
+}
+
 function Cifra({ n, d = 0, u, className = '' }) {
   return (
     <span className={`inline-flex items-baseline gap-1 whitespace-nowrap tabular-nums ${className}`}>
@@ -57,6 +85,17 @@ const NOMBRE = { bomba: 'Tu pozo y tu bomba', controlador: 'Controlador', panel:
  * lugar en la escala del estado, o la ficha de la pieza tocada (bomba, panel, aspersor, cinta…).
  */
 export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem,calc(100vw-48px))]', extendida = false }) {
+  const raiz = useRef(null)
+  const [ancha, setAncha] = useState(false)
+  const llave = `${t?.tipo}|${t?.datos?.tipo ?? ''}|${t?.lngLat?.lng ?? ''}|${t?.lngLat?.lat ?? ''}`
+  useLayoutEffect(() => { setAncha(false) }, [llave])
+  useLayoutEffect(() => {
+    const el = raiz.current
+    if (!el || extendida || ancha || !conRiego) return // sin ref (la ficha del clima) no se lee nada más
+    // El alto que deja el mapa (la ficha flota sobre él); 72 px de aire para la punta y los bordes.
+    const alto = (el.closest('.maplibregl-map')?.clientHeight ?? innerHeight) - 72
+    if (el.scrollHeight > alto) setAncha(true)
+  })
   // El cálculo guardado de su parcela (una vez por parcela y zona): para qué mes, turnos, kWp…
   const r = useRiegoDeParcela(t && t.tipo !== 'clima' ? parcela : null, t?.datos?.zona ?? 1)
   const [prefs, fijarPref] = usePreferencias()
@@ -114,8 +153,8 @@ export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem
   // El contenido NO entra por partes (pedido: se animaba el contenido y no el contenedor): entra y
   // crece el globo que lo lleva (popup-entra y crecerConResorte); aquí todo nace quieto en su lugar.
   const hijo = {}
-  return (
-    <motion.div className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 ${ancho}`} initial={false}>
+  const izquierda = (
+    <>
       <motion.div variants={hijo} className="flex items-start gap-2.5">
         <span className={`grid size-9 shrink-0 place-items-center rounded-xl shadow-xs/5 ${TONO[tipo] ?? 'bg-muted text-muted-foreground'}`}><I className="size-[18px]" /></span>
         <div className="min-w-0 flex-1">
@@ -138,6 +177,111 @@ export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem
         <motion.div variants={hijo} className={extendida ? 'flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-0.5 pt-1' : 'grid gap-1.5 px-0.5 pt-0.5'}>
           <b className={`font-semibold leading-none tracking-tight ${extendida ? 'text-[2.75rem]' : 'text-[2.375rem]'} ${tonoCifra}`}><Cifra n={heroe[0]} d={heroe[1]} u={heroe[2]} /></b>
           <span className={`text-muted-foreground leading-snug ${extendida ? 'text-sm' : 'text-[0.8125rem]'}`}>{heroe[3]}</span>
+        </motion.div>
+      )}
+      {(tipo === 'cinta' || tipo === 'gotero') && sepG > 0 && (
+        <motion.div variants={hijo} className="grid gap-1.5 rounded-xl bg-muted/45 px-3 py-2.5">
+          <DibujoCinta goteroM={sepG} cintasM={d.separacion} />
+          {d.origen_goteros === 'preset' && d.nombre_goteros && <small className="text-muted-foreground text-xs">El gotero que elegiste: <b className="font-medium text-foreground">{d.nombre_goteros}</b></small>}
+        </motion.div>
+      )}
+      {chips.length > 0 && (
+        <motion.div variants={hijo} className="flex flex-wrap gap-1">
+          {chips.map((c) => <span key={c} className={`rounded-full px-2 py-0.5 font-medium text-[0.6875rem] ${TONO[tipo] ?? 'bg-muted text-muted-foreground'}`}>{c}</span>)}
+        </motion.div>
+      )}
+      {t.tipo === 'aspersor' && t.datos.modelo && <motion.p variants={hijo} className="rounded-xl bg-muted/60 px-3 py-2 text-xs">{t.datos.modelo}</motion.p>}
+      {principal && (
+        <motion.div variants={hijo} className="rounded-xl border bg-background px-3 py-2.5">
+          <b className="block select-text font-semibold text-[1.1875rem] leading-tight tracking-tight tabular-nums">{cifra?.[1] ?? principal}</b>
+          {cifra?.[2] && <small className="text-muted-foreground text-xs tabular-nums">{cifra[2]}</small>}
+        </motion.div>
+      )}
+      {resto.length > 0 && (
+        <motion.ul variants={hijo} className="grid gap-1.5 text-xs">
+          {resto.map((l, k) => (
+            <li key={k} className="flex gap-2"><span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-primary/60" /><span className="text-muted-foreground">{l}</span></li>
+          ))}
+        </motion.ul>
+      )}
+    </>
+  )
+  const riegoUI = (
+    <>
+      {conRiego && (
+        // Su riego en el día más justo del año (el mes para el que se dimensionó).
+        <motion.section variants={hijo} className={`@container grid gap-2.5 rounded-2xl bg-muted/45 ${extendida ? 'p-3' : 'p-2.5 ring-1 ring-foreground/[0.04] ring-inset'}`} aria-label="Cómo trabaja en el mes más justo">
+          <p className={`text-muted-foreground leading-snug ${extendida ? 'text-[13px]' : 'text-[0.75rem]'}`}>Calculado para <b className="font-medium text-foreground">{r.nombreMes}</b>, el mes más justo de agua y sol, con supuestos {r.escenario}.</p>
+          {cifras.length > 0 && (extendida ? (
+            // En la hoja: tarjetas grandes. Bajo 20rem (teléfono angosto o letra grande) van una por renglón.
+            <dl className="grid grid-cols-1 gap-1.5 @min-[20rem]:grid-cols-3">
+              {cifras.map(([e, v, dec, u]) => (
+                <div key={e} className="flex min-w-0 items-baseline justify-between gap-3 rounded-xl bg-card px-3 py-2.5 @min-[20rem]:grid @min-[20rem]:gap-1">
+                  <dt className="text-muted-foreground text-xs">{e}</dt>
+                  <dd className="font-semibold text-[1.375rem] leading-none tracking-tight">{typeof v === 'number' ? <Cifra n={v} d={dec} u={u} /> : <span className="text-base tabular-nums">{v}</span>}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            // Una tira con tres columnas (no tres cajitas hundidas). En oscuro va MÁS clara que su fondo:
+            // con bg-card quedaba más oscura y se leía como un hueco. La cifra se copia con doble clic.
+            <dl className="grid grid-cols-3 divide-x divide-border rounded-xl bg-card py-2 shadow-xs/5 ring-1 ring-foreground/5 dark:bg-foreground/[0.06]">
+              {cifras.map(([e, v, dec, u]) => (
+                <div key={e} className="grid min-w-0 gap-1 px-2.5">
+                  <dt className="truncate text-[0.6875rem] text-muted-foreground leading-none">{e}</dt>
+                  <dd className="select-text truncate font-semibold text-[1rem] leading-none tracking-tight tabular-nums">
+                    {typeof v === 'number' ? <>{fmt(v, dec)}{u && <span className="ms-0.5 font-medium text-[0.6875rem] text-muted-foreground">{u}</span>}</> : <span className="text-[0.8125rem]">{v}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ))}
+          {r.arranque && <FranjaDelDia r={r} />}
+        </motion.section>
+      )}
+      {extendida && conRiego && r.meses?.length > 0 && <motion.div variants={hijo}><RiegoMesAMes r={r} /></motion.div>}
+    </>
+  )
+  // Ancha: si a lo angosto no cabe a lo alto en el mapa, va en DOS columnas (la pieza a la izquierda y su
+  // riego a la derecha) en vez de salirse por abajo (reportado). Se mide sola al abrirse cada ficha.
+  if (ancha) {
+    return (
+      <motion.div ref={raiz} className="grid w-[min(38rem,calc(100vw-48px))] min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-4" initial={false}>
+        <div className="grid min-w-0 content-start gap-2.5">{izquierda}</div>
+        <div className="grid min-w-0 content-start gap-2.5">{riegoUI}</div>
+      </motion.div>
+    )
+  }
+  return (
+    <motion.div ref={raiz} className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 ${ancho}`} initial={false}>
+      <motion.div variants={hijo} className="flex items-start gap-2.5">
+        <span className={`grid size-9 shrink-0 place-items-center rounded-xl shadow-xs/5 ${TONO[tipo] ?? 'bg-muted text-muted-foreground'}`}><I className="size-[18px]" /></span>
+        <div className="min-w-0 flex-1">
+          <b className={`block leading-snug ${extendida ? 'font-semibold text-base' : 'font-semibold text-[0.9375rem] tracking-tight'}`}>{titulo}</b>
+          {sub && <small className="block text-muted-foreground text-xs">{sub}</small>}
+          {/* Con varias zonas, de cuál es la pieza (el trazado ya trae su `zona`). */}
+          {(parcela?.zonas?.length ?? 0) > 1 && t.datos?.zona != null && <span className="mt-1 me-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 font-medium text-[0.6875rem] text-primary">Zona {t.datos.zona}</span>}
+          {t.datos?.medida && <span className="mt-1 inline-flex rounded-md bg-muted px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground tabular-nums">{t.datos.medida}</span>}
+        </div>
+        {cerrar}
+      </motion.div>
+      {RIEGO_T.has(tipo) && (
+        // Una sola capa dibuja el agua de todas las parcelas a la vista: apaga o enciende todas, con rampa.
+        <motion.div variants={hijo} className="rounded-xl bg-muted/45 px-3 py-2">
+          <LiquidSwitch size="sm" className="w-full justify-between" checked={prefs.mapaRiego !== false} onCheckedChange={(v) => fijarPref('mapaRiego', v)}
+            label={prefs.mapaRiego !== false ? 'Riego encendido' : 'Riego apagado'} description="El agua de todas las parcelas en el mapa. Con lluvia se apaga sola." />
+        </motion.div>
+      )}
+      {heroe && (
+        <motion.div variants={hijo} className={extendida ? 'flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-0.5 pt-1' : 'grid gap-1.5 px-0.5 pt-0.5'}>
+          <b className={`font-semibold leading-none tracking-tight ${extendida ? 'text-[2.75rem]' : 'text-[2.375rem]'} ${tonoCifra}`}><Cifra n={heroe[0]} d={heroe[1]} u={heroe[2]} /></b>
+          <span className={`text-muted-foreground leading-snug ${extendida ? 'text-sm' : 'text-[0.8125rem]'}`}>{heroe[3]}</span>
+        </motion.div>
+      )}
+      {(tipo === 'cinta' || tipo === 'gotero') && sepG > 0 && (
+        <motion.div variants={hijo} className="grid gap-1.5 rounded-xl bg-muted/45 px-3 py-2.5">
+          <DibujoCinta goteroM={sepG} cintasM={d.separacion} />
+          {d.origen_goteros === 'preset' && d.nombre_goteros && <small className="text-muted-foreground text-xs">El gotero que elegiste: <b className="font-medium text-foreground">{d.nombre_goteros}</b></small>}
         </motion.div>
       )}
       {chips.length > 0 && (

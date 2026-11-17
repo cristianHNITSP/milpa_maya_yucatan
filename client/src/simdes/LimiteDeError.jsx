@@ -4,7 +4,7 @@ import { DropletButton } from '@/components/devl/droplet-button'
 
 // Cada fallo distinto se avisa UNA vez al servidor (como el asistente viejo, utils/reportarFallo.js).
 const vistos = new Set()
-function reportar(donde, error) {
+export function reportar(donde, error) {
   const mensaje = String(error?.message ?? error ?? '').slice(0, 500)
   const clave = `${donde}|${mensaje}`
   if (!mensaje || vistos.has(clave) || vistos.size >= 20) return

@@ -49,6 +49,17 @@ export function useDatos(cargar, deps) {
     }
   }, deps) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { recargar() }, [recargar])
+  // Si la PRIMERA carga falló (no hay nada que enseñar), se reintenta sola: a los 3, 6, 12… s (tope 30) y
+  // al volver la red o el foco a la ventana. Antes la pantalla se quedaba en el fallo hasta salir y volver.
+  const sinNada = Boolean(estado.error) && estado.datos == null
+  const intentos = useRef(0)
+  useEffect(() => {
+    if (!sinNada) { intentos.current = 0; return undefined }
+    const otra = () => recargar({ silencioso: true })
+    const t = setTimeout(otra, Math.min(30000, 3000 * 2 ** intentos.current++))
+    addEventListener('online', otra); addEventListener('focus', otra)
+    return () => { clearTimeout(t); removeEventListener('online', otra); removeEventListener('focus', otra) }
+  }, [sinNada, estado.error, recargar])
   return { ...estado, recargar }
 }
 

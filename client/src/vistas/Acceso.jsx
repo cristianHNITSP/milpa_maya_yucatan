@@ -58,7 +58,7 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
     setCampo(!input || input.type === 'checkbox' ? null : input.type === 'password' ? 'clave' : 'usuario')
   }
   return (
-    <div className="sd h-full overflow-y-auto overscroll-contain bg-background">
+    <div className="sd h-full overflow-y-auto overflow-x-hidden overscroll-contain bg-background">
       <div className="grid min-h-full lg:grid-cols-[minmax(0,1.15fr)_minmax(440px,1fr)]">
         <Milpa riego={riego} />
         <div className="relative grid place-items-center px-4 pt-6 pb-8 lg:min-h-dvh lg:px-10 lg:pt-14 lg:pb-4">

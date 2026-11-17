@@ -79,7 +79,8 @@ export function DocumentosEnCurso({ reportes, alCambiar, className }) {
           <b className="font-medium text-foreground text-sm">Preparando {lista.length} documentos</b>{resumen}
         </p>
       )}
-      <div className="grid gap-2 @3xl:grid-cols-2">
+      {/* Dos columnas solo con VARIOS: uno solo ocupaba media fila en la computadora (reportado). */}
+      <div className={cn('grid gap-2', lista.length > 1 && '@3xl:grid-cols-2')}>
         <AnimatePresence initial={false}>
           {lista.map((r) => (
             <motion.div key={r.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97 }}>

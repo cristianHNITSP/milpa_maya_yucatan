@@ -107,15 +107,32 @@ export function montarPanelRendimiento(map) {
   // Se decide de nuevo al cambiar el tamaño (antes solo al montar: al angostar la ventana se quedaba
   // en su lugar de escritorio, encima de la columna de botones; reportado).
   const TELEFONO = { left: '12px', right: '', top: '72px', bottom: '', width: 'min(280px, calc(100% - 96px))', maxHeight: 'min(55%, calc(100% - 190px))' }
-  // Escritorio: ABAJO a la izquierda, sobre «Créditos» y «Cada cuadro», y abre hacia arriba. Antes iba
-  // arriba a la derecha, donde vive Hojita: el asistente lo bajaba debajo de su consejo cada vez que
-  // cambiaba y se movía a cada rato (reportado: «es incómodo ver cómo se mueve»). Ahí no estorba nada.
-  const ESCRITORIO = { left: '12px', right: '', top: '', bottom: '56px', width: '18rem', maxHeight: 'min(60%, calc(100% - 140px))' }
+  // Escritorio: ARRIBA a la derecha (donde lo quiere el usuario) salvo que ahí viva una Hojita (el asistente:
+  // marcar mecates, trazar); entonces ABAJO a la izquierda, sobre «Créditos» y «Cada cuadro». Lo decide solo
+  // (`esquinaLibre`), mirando a Hojita y no a su consejo: Hojita no se mueve, su consejo sí, y seguirlo lo
+  // hacía saltar a cada rato (reportado).
+  const ESCRITORIO = { left: '', right: '12px', top: '12px', bottom: '', width: '18rem', maxHeight: 'max(120px, calc(100% - 350px))' }
+  const ESCRITORIO_ABAJO = { left: '12px', right: '', top: '', bottom: '56px', width: '18rem', maxHeight: 'min(60%, calc(100% - 140px))' }
+  // ¿Hay una Hojita en la esquina de arriba a la derecha de este mapa? (su figura, no su tarjeta)
+  const hojitaArribaDerecha = () => {
+    const c = caja.getBoundingClientRect()
+    return [...document.querySelectorAll('[data-hojita-consejo] [data-gota], [data-hojita-consejo] > :first-child')].some((h) => {
+      const r = h.getBoundingClientRect()
+      return r.width > 0 && r.left > c.left + c.width / 2 && r.top < c.top + 160 && r.bottom > c.top && r.right <= c.right + 4
+    })
+  }
   Object.assign(gui.domElement.style, { position: 'absolute', overflowY: 'auto', zIndex: 5 })
-  let telefono = null
+  let telefono = null, lugar = null, pendiente = null
   const acomodar = () => {
     const t = caja.clientWidth < 640
-    if (t !== telefono) { telefono = t; Object.assign(gui.domElement.style, t ? TELEFONO : ESCRITORIO); gui.domElement.classList.toggle('gui-telefono', t); fondo.hidden = !(t && !gui._closed) }
+    const quiere = t ? 'telefono' : hojitaArribaDerecha() ? 'abajo' : 'arriba'
+    // Dos lecturas iguales seguidas antes de moverse (mientras entra la Hojita no hay un vaivén).
+    if (quiere !== lugar && lugar != null && quiere !== pendiente) { pendiente = quiere; return }
+    pendiente = null
+    if (quiere === lugar) return
+    lugar = quiere
+    Object.assign(gui.domElement.style, quiere === 'telefono' ? TELEFONO : quiere === 'abajo' ? ESCRITORIO_ABAJO : ESCRITORIO)
+    if (t !== telefono) { telefono = t; gui.domElement.classList.toggle('gui-telefono', t); fondo.hidden = !(t && !gui._closed) }
   }
   acomodar()
   if (!gui._closed) subir()
@@ -137,6 +154,7 @@ export function montarPanelRendimiento(map) {
   // por segundo con el mapa quieto (medido en el Brave del usuario), lo que calentaba el teléfono.
   const refrescar = () => gui.controllersRecursive().forEach((c) => { if (c.object === lee) c.updateDisplay() })
   const reloj = setInterval(() => {
+    acomodar() // la esquina, viva: si aparece o se va una Hojita en la de arriba a la derecha
     refrescar()
     const ahora = performance.now()
     while (cuadros.length && ahora - cuadros[0] > 1000) cuadros.shift()

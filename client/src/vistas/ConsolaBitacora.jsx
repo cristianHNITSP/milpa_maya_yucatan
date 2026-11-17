@@ -116,7 +116,7 @@ export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, la
         {enCalma ? (
           <p className="px-3 pt-1 pb-3 text-muted-foreground text-sm">Ningún acceso fallido, bloqueo ni error. Si pasa algo, aparece aquí primero.</p>
         ) : (
-          <ol className="relative mt-1 flex max-h-56 flex-col gap-3 overflow-y-auto px-3 pt-2 pb-3 [scrollbar-width:thin]">
+          <ol className="relative mt-1 flex max-h-56 flex-col gap-3 overflow-y-auto overflow-x-hidden px-3 pt-2 pb-3 [scrollbar-width:thin]">
             <AnimatePresence initial={false}>
               {atencion.map((l, i) => (
                 <motion.li key={l.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease }} className="relative flex gap-2.5">

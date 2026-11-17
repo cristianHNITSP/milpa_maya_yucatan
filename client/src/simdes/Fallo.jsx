@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
 import { RotateCwIcon } from 'lucide-react'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { Unplugged } from '@/components/devl/unplugged'
 import { mensajeDeError } from '@/lib/avisos'
 import { Hojita } from './Hojita'
+import { reportar } from './LimiteDeError'
 
 const caido = (e) => e?.sinRespuesta || e instanceof TypeError || [502, 503, 504].includes(e?.status) || /^Error 50[234]$/.test(e?.message ?? '')
 
@@ -21,6 +22,12 @@ export function Fallo({ error, reintentar, que = 'esto' }) {
     setEstado('connecting')
     try { await reintentar?.() } finally { setEstado('offline') }
   }
+  // Lo que de verdad pasó llega al log del servidor (`[fallo-cliente]`): con el plano «sin conexión» no se
+  // sabía si fue la red, un reinicio o un error de código (reportado en Mi resumen, sin poder reproducirlo).
+  useEffect(() => {
+    if (!caido(error)) return
+    reportar(`sin-conexion:${que}`, `${error?.name ?? 'Error'}: ${error?.message ?? ''} [status ${error?.status ?? '-'}${error?.sinRespuesta ? ', sin respuesta' : ''}, en línea ${navigator.onLine}]`)
+  }, [error, que])
   if (caido(error)) {
     return (
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto w-full max-w-md py-4">

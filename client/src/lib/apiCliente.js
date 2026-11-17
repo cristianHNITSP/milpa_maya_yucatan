@@ -290,11 +290,26 @@ const ES_LECTURA = (opciones) => !opciones?.method || opciones.method.toUpperCas
 
 export async function apiFetch(ruta, opciones = {}) {
     if (ES_LECTURA(opciones)) {
-        return compartida(`GET ${ruta}`, () => conRefresco(ruta, opciones));
+        return compartida(`GET ${ruta}`, () => conReintento(ruta, opciones));
     }
     // Una escritura puede cambiar lo que respondería cualquier lectura.
     vaciarLecturasCompartidas();
     return conRefresco(ruta, opciones);
+}
+
+// Una LECTURA que falla por la red (fetch rechaza con TypeError: la conexión se cortó a media petición) o
+// porque el servidor se está reiniciando (502/503/504 que no son el mantenimiento anunciado) se intenta
+// UNA vez más. Leer dos veces no cambia nada; sin esto, un tropiezo de un instante dejaba pantallas en
+// «El servidor no contesta» hasta salir y volver (reportado en Mi resumen).
+async function conReintento(ruta, opciones) {
+    try {
+        return await conRefresco(ruta, opciones);
+    } catch (e) {
+        const tropiezo = (e instanceof TypeError && !e.sinRespuesta) || ([502, 503, 504].includes(e?.status) && !esErrorDeMantenimiento(e));
+        if (!tropiezo) throw e;
+        await new Promise((ok) => setTimeout(ok, e instanceof TypeError ? 400 : 1500));
+        return conRefresco(ruta, opciones);
+    }
 }
 
 async function conRefresco(ruta, opciones) {

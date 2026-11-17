@@ -132,7 +132,7 @@ export function FichaUsuario({ usuario, nivel, movil, onCerrar, onCambio, onActi
           <Button type="button" variant="ghost" size="icon" aria-label="Cerrar" onClick={onCerrar}><XIcon /></Button>
         </header>
 
-        <div className="grid flex-1 content-start gap-5 overflow-y-auto p-4">
+        <div className="grid flex-1 content-start gap-5 overflow-y-auto overflow-x-hidden p-4">
           {!nuevo && (
             <dl className="grid grid-cols-2 gap-3 rounded-xl bg-muted/50 p-3 text-xs">
               <div><dt className="text-muted-foreground">Último acceso</dt><dd className="mt-0.5 font-medium">{fechaLarga(usuario.ultimo_login)}</dd></div>
