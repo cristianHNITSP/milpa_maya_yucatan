@@ -399,3 +399,71 @@ def test_ajustar_limite_no_pierde_incrementos_bajo_carrera(app):
 
     assert errores == []
     assert final == N
+
+
+# ── Buscar con lo poco que trajo la tienda ───────────────────────────────
+#
+# La ruta pedía marca Y modelo antes de dejar buscar. Pero un candidato
+# llega justo cuando NO se sabe eso: la tienda publica un título y poco
+# más, y encontrarle el nombre real es para lo que sirve el bot. Quien
+# revisaba se topaba con "Hace falta marca y modelo" una y otra vez, sin
+# más datos con qué llenarlo. Basta con tener algo con qué buscar: el
+# modelo si lo hay, y si no, el título de la página.
+
+
+def _candidato_sin_nombre(titulo="Controlador solar SunPump 5HP 380V"):
+    import uuid as _uuid
+
+    from app import db
+    from app.catalogo.models import ProductoCandidato
+
+    c = ProductoCandidato(
+        tipo_producto="controlador",
+        url=f"https://tienda-x.mx/controlador-{_uuid.uuid4().hex[:8]}",
+        titulo_pagina=titulo)
+    db.session.add(c)
+    db.session.commit()
+    return c
+
+
+def test_la_ruta_deja_buscar_un_candidato_sin_marca_ni_modelo(investigador, monkeypatch):
+    """Sin marca ni modelo, pero con título, hay con qué buscar."""
+    c = _candidato_sin_nombre()
+
+    class TareaFalsa:
+        id = "tarea-9"
+
+    import app.tasks as tasks
+    monkeypatch.setattr(tasks.buscar_mas_tiendas_candidato_tarea, "delay",
+                        lambda *a, **k: TareaFalsa())
+    monkeypatch.setattr("app.catalogo.routes.tomar", lambda clave, seg: True)
+
+    r = investigador.post(f"/api/catalogo/candidatos/{c.id}/buscar-mas-tiendas")
+    assert r.status_code == 202, r.get_json()
+
+
+def test_la_ruta_solo_se_niega_si_no_hay_nada_con_que_buscar(investigador, monkeypatch):
+    """Sin modelo y sin título no hay consulta posible: ahí sí se dice."""
+    c = _candidato_sin_nombre(titulo=None)
+    monkeypatch.setattr("app.catalogo.routes.tomar", lambda clave, seg: True)
+
+    r = investigador.post(f"/api/catalogo/candidatos/{c.id}/buscar-mas-tiendas")
+    assert r.status_code == 400
+    assert "nombre" in r.get_json()["error"].lower()
+
+
+def test_la_tarea_busca_con_el_titulo_cuando_no_hay_modelo(app, monkeypatch):
+    """Lo que de verdad se le pide al buscador."""
+    import app.tasks as tasks
+
+    c = _candidato_sin_nombre()
+    pedido = {}
+    monkeypatch.setattr("app.tasks.publicar", lambda tipo, payload, **kw: None)
+    monkeypatch.setattr("app.common.candado.soltar", lambda clave: None)
+    monkeypatch.setattr(
+        "app.scraping.busqueda_abierta.buscar_mas_tiendas",
+        lambda marca, modelo, tipo, **k: (pedido.update(marca=marca, modelo=modelo), [])[1])
+
+    tasks.buscar_mas_tiendas_candidato_tarea(c.id, 1)
+
+    assert pedido["modelo"] == "Controlador solar SunPump 5HP 380V"

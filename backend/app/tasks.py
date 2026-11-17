@@ -3362,7 +3362,12 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int):
             }
 
             bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
-            encontrados = buscar_mas_tiendas(candidato.marca, candidato.modelo,
+            # Sin modelo se busca con el título de la página: es lo único
+            # que trae la tienda cuando el producto es desconocido, y con
+            # eso el bot puede encontrarle sus otras tiendas (y de paso su
+            # marca y su modelo). Ver la ruta, que ya solo pide esto.
+            encontrados = buscar_mas_tiendas(candidato.marca,
+                                             candidato.modelo or candidato.titulo_pagina,
                                              candidato.tipo_producto,
                                              bitacora=bitacora)
 

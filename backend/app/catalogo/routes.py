@@ -1897,10 +1897,17 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         return jsonify({"error": "Candidato no encontrado"}), 404
     if candidato.estado != "pendiente":
         return jsonify({"error": f"Este candidato ya está '{candidato.estado}'"}), 409
-    if not candidato.marca or not candidato.modelo:
+    # Con lo que haya: un candidato llega JUSTO cuando no se sabe su marca
+    # ni su modelo, y encontrárselos es para lo que sirve el bot. Antes se
+    # exigían los dos, así que quien revisaba se topaba una y otra vez con
+    # "hace falta marca y modelo" sin más datos con qué llenarlo. Basta con
+    # tener una consulta: el modelo si lo hay, y si no, el título de la
+    # página (lo mismo que ya enseña la pantalla como nombre).
+    nombre_busqueda = candidato.modelo or candidato.titulo_pagina
+    if not nombre_busqueda:
         return jsonify({
-            "error": "Completa marca y modelo antes de buscar más tiendas",
-            "detalle": {"marca": ["Hace falta marca y modelo para buscar dirigido a este producto."]},
+            "error": "Este candidato no tiene nombre con qué buscar",
+            "detalle": {"modelo": ["Escribe el modelo, o lo que diga la página, para poder buscar."]},
         }), 400
 
     actor_id = int(get_jwt_identity())
@@ -1932,7 +1939,7 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         # del navegador no basta: el segundo clic puede caer en otro worker.
         return jsonify({"error": "Ya se está buscando para este candidato."}), 409
     from app.catalogo import busquedas
-    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {(candidato.modelo or '')}"[:160])
+    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {nombre_busqueda}"[:160])
 
     # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
     # sostiene la espera de una hora, y ponerla al final dejaría una ventana
