@@ -18,6 +18,19 @@ def app():
         # Por ahora, asumimos que se corre contra la DB de desarrollo con PostGIS
         yield app
 
+@pytest.fixture(autouse=True)
+def _limitador_limpio(request):
+    """Cada prueba arranca con el limitador en cero. Las pruebas comparten el Redis de desarrollo (y la IP
+    127.0.0.1): la suite entera, 600+ pruebas, se acababa el tope por hora y las últimas fallaban con 429
+    según el orden (p. ej. las que abren una sesión de invitado). Solo si la prueba ya usa la app: las
+    unitarias de CI corren sin base ni Redis y no deben crear una."""
+    if "app" in request.fixturenames:
+        from app import limiter
+        with request.getfixturevalue("app").app_context():
+            limiter.reset()
+    yield
+
+
 @pytest.fixture(scope='session')
 def client(app):
     return app.test_client()
