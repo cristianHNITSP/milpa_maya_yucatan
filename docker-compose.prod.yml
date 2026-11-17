@@ -117,7 +117,13 @@ services:
     depends_on:
       simdes-client:
         condition: service_started
+    # Caché de teselas de relieve (ver nginx.conf.template): en volumen para que un despliegue no la vacíe.
+    volumes:
+      - nginx_dem_cache:/var/cache/nginx/dem
     deploy:
       resources:
         limits:
           memory: 128M
+
+volumes:
+  nginx_dem_cache:

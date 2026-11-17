@@ -78,6 +78,13 @@ http {
     # ── Rate limiting L7 — defensa adicional ante Flask-Limiter ──────────────
     # Zona de 10MB ≈ 160k IPs únicas; 20 req/s sostenido por IP, ráfagas hasta 40.
     limit_req_zone $binary_remote_addr zone=api:10m rate=20r/s;
+
+    # ── Caché de teselas de relieve (Terrarium/AWS) ───────────────────────────
+    # Esas teselas son INMUTABLES (Last-Modified 2017, sin Cache-Control). Sin caché, cada una abría un TLS nuevo hacia
+    # AWS (~8 ms de CPU de nginx y ~55 ms de espera, medido con k6). Con ella, la segunda vista de una tesela sale del
+    # disco del propio servidor. 2 GB sobran para el relieve de Yucatán a z9-z14. Va en un volumen (ver compose prod)
+    # para que un despliegue no la vacíe.
+    proxy_cache_path /var/cache/nginx/dem levels=1:2 keys_zone=dem:10m max_size=2g inactive=60d use_temp_path=off;
     limit_req_status 429;
 
     # ── Parámetros TLS compartidos ────────────────────────────────────────────
@@ -203,6 +210,13 @@ http {
             proxy_buffering    on;
             proxy_buffer_size  4k;
             proxy_buffers      8 4k;
+
+            # `/api/gis/suelo/mapa` es un binario de ~940 KB (application/octet-stream) que viajaba sin comprimir: gzip lo
+            # deja en ~318 KB (-66 %, medido). Va AQUÍ y no en el `gzip_types` global porque ese también cubriría los
+            # .pmtiles de `/api/relieve/` (200+ MB; una petición sin Range los comprimiría enteros). `gzip_types` no
+            # se hereda ni se suma: este bloque repite la lista global y añade octet-stream.
+            gzip_types application/json application/javascript application/geo+json text/css text/javascript
+                       image/svg+xml application/octet-stream;
         }
 
         # ── Panel interno de Flask (Flask-Admin) ───────────────────────────────
@@ -367,6 +381,15 @@ http {
             proxy_set_header Host $terrarium_host;
             proxy_ssl_server_name on;
             proxy_ssl_name $terrarium_host;
+
+            proxy_cache            dem;
+            proxy_cache_key        $uri;          # sin host ni query: una tesela, una entrada
+            proxy_cache_valid      200 30d;
+            proxy_cache_valid      403 404 10m;   # AWS contesta 403/404 a las que no existen; no martillarlo
+            proxy_cache_lock       on;            # 50 personas pidiendo la misma tesela nueva = UN viaje a AWS
+            proxy_cache_use_stale  error timeout updating http_500 http_502 http_503 http_504;
+            add_header X-Cache-Status $upstream_cache_status always;
+            add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
         }
 
         # ── Health check — FCAPS-F Fallos ─────────────────────────────────────
