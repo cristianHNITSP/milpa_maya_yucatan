@@ -9,7 +9,7 @@ import { colorDe, crearMapa, maplibregl, permitirRelieve } from './motor'
 import { GRUPOS_POR_DEFECTO, cajaDe, estiloBase, geoParcelas, paletaNegocios, ponerVista, recolorear } from './estilo'
 import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIconos'
 import { DIMENSIONES, capaClima, valorEn } from './clima'
-import { FUENTES_RIEGO, geoRiego } from './riego'
+import { FUENTES_RIEGO, cintaCerca, geoRiego } from './riego'
 import { mecatesPintados } from './rejillaMecates'
 import { crecerConResorte } from './crecerConResorte'
 import { TarjetaMapa } from './TarjetaMapa'
@@ -221,21 +221,6 @@ function huecosDeParcelas(parcelas) {
 // La densidad de árboles (Preferencias → Mapa) RALEA al sembrar (ARBOLES_RALEO, ver lib/preferencias.js): se
 // queda la fracción con un sorteo FIJO por posición: el mismo árbol sigue o no sigue al moverse.
 const quedaEnRaleo = (t, f) => f >= 1 || ((((Math.round(t.lng * 1e6) * 73856093) ^ (Math.round(t.lat * 1e6) * 19349663)) >>> 0) / 4294967296) < f
-/** La cinta (de las parcelas `ids`) que pasa a menos de `px` del punto tocado, en pantalla; o null. */
-function cintaCerca(map, cintas, ids, punto, px) {
-  let mejor = null, d = px
-  const dist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) }
-  for (const f of cintas ?? []) {
-    if (!ids.includes(f.properties?.parcela)) continue
-    const lineas = f.geometry?.type === 'LineString' ? [f.geometry.coordinates] : f.geometry?.type === 'MultiLineString' ? f.geometry.coordinates : []
-    for (const l of lineas) for (let i = 1; i < l.length; i++) {
-      const e = dist(punto, map.project(l[i - 1]), map.project(l[i]))
-      if (e < d) { d = e; mejor = f }
-    }
-  }
-  return mejor
-}
-
 // Quita los árboles de las parcelas y el claro de su equipo, y ralea según la densidad elegida.
 function sinArbolesEnParcelas(puntos, huecos) {
   const f = ARBOLES_RALEO[obtenerPreferencias().mapaArboles] ?? 1

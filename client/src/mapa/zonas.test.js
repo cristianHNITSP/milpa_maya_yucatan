@@ -36,3 +36,20 @@ describe('varias zonas en el mapa grande', () => {
     expect(a2 < h2).toBe(true)
   })
 })
+
+describe('tocar una cinta de goteo en 3D', () => {
+  // Un mapa falso que proyecta 1 grado = 100 000 px (basta para medir en pantalla).
+  const map = { project: ([lng, lat]) => ({ x: lng * 100000, y: -lat * 100000 }) }
+  const cinta = (parcela, y) => ({ type: 'Feature', properties: { parcela, separacion_goteros: 0.3 }, geometry: { type: 'LineString', coordinates: [[-88.2, y], [-88.199, y]] } })
+  const cintas = [cinta(7, 20.7), cinta(7, 20.7001), cinta(9, 20.70005)]
+  it('da la cinta más cercana de la parcela elegida, a pocos px', async () => {
+    const { cintaCerca } = await import('./riego.js')
+    const punto = map.project([-88.1995, 20.70002]) // 2 px de la primera cinta
+    expect(cintaCerca(map, cintas, [7], punto, 8)).toBe(cintas[0])
+  })
+  it('ninguna si está lejos o es de otra parcela', async () => {
+    const { cintaCerca } = await import('./riego.js')
+    expect(cintaCerca(map, cintas, [7], map.project([-88.1995, 20.70005]), 3)).toBe(null) // 5 px de las dos de la 7
+    expect(cintaCerca(map, cintas, [8], map.project([-88.1995, 20.7]), 8)).toBe(null)
+  })
+})

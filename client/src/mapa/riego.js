@@ -75,3 +75,18 @@ export function geoRiego(parcelas, colorCultivo = () => null, nombreCultivo = ()
 }
 
 export const FUENTES_RIEGO = ['cultivos', 'celdas', 'rejilla', 'tuberia', 'cables', 'cintas', 'aspersores', 'equipo', 'zonas']
+
+/** La cinta (de las parcelas `ids`) que pasa a menos de `px` del punto tocado, en pantalla; o null. */
+export function cintaCerca(map, cintas, ids, punto, px) {
+  let mejor = null, d = px
+  const dist = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) }
+  for (const f of cintas ?? []) {
+    if (!ids.includes(f.properties?.parcela)) continue
+    const lineas = f.geometry?.type === 'LineString' ? [f.geometry.coordinates] : f.geometry?.type === 'MultiLineString' ? f.geometry.coordinates : []
+    for (const l of lineas) for (let i = 1; i < l.length; i++) {
+      const e = dist(punto, map.project(l[i - 1]), map.project(l[i]))
+      if (e < d) { d = e; mejor = f }
+    }
+  }
+  return mejor
+}
