@@ -283,7 +283,7 @@ function Papelera({ estado, alCambiar }) {
     const quien = p.invitado ? `la sesión sin cuenta #${p.id}` : p.nombre
     const ok = await confirmar(tipo === 'restaurar'
       ? { titulo: `¿Restaurar a ${quien}?`, descripcion: 'Vuelve a la lista de cuentas tal como estaba.', confirmar: 'Restaurar', riesgo: 'bajo', cambios: [{ etiqueta: 'Cuenta', antes: 'En la papelera', despues: 'En la lista' }] }
-      : { titulo: `¿Borrar para siempre a ${quien}?`, descripcion: 'No se puede deshacer: la cuenta, su rol y sus sesiones desaparecen. Si tiene parcelas, propuestas o reportes, el sistema no lo permite.', confirmar: 'Borrar para siempre', peligro: true, cambios: [{ etiqueta: 'Cuenta', antes: p.invitado ? `Invitado #${p.id}` : `${p.nombre} · ${p.correo}` }] })
+      : { titulo: `¿Borrar para siempre a ${quien}?`, descripcion: 'No se puede deshacer: la cuenta, su rol y sus sesiones desaparecen. Si tiene parcelas, propuestas o reportes, el sistema no lo permite.', confirmar: 'Borrar para siempre', riesgo: 'maximo', cambios: [{ etiqueta: 'Cuenta', antes: p.invitado ? `Invitado #${p.id}` : `${p.nombre} · ${p.correo}` }] })
     if (!ok) return
     setOcupado(`${tipo}-${p.id}`)
     try {
@@ -298,7 +298,7 @@ function Papelera({ estado, alCambiar }) {
     const n = lista.length
     const ok = await confirmar(tipo === 'restaurar'
       ? { titulo: `¿Restaurar ${n === 1 ? 'la cuenta' : `las ${n} cuentas`}?`, descripcion: 'Vuelven a la lista tal como estaban.', confirmar: 'Restaurar todo', riesgo: 'bajo', cambios: [{ etiqueta: 'Cuentas', antes: 'En la papelera', despues: 'En la lista' }] }
-      : { titulo: '¿Vaciar la papelera?', descripcion: `Se borran para siempre ${n === 1 ? 'una cuenta' : `${n} cuentas`}, con su rol y sus sesiones. No se puede deshacer. Las que tengan parcelas, propuestas o reportes se quedan y te digo cuáles.`, confirmar: 'Vaciar la papelera', peligro: true, cambios: [{ etiqueta: 'Se borran', antes: `${n} ${n === 1 ? 'cuenta' : 'cuentas'}` }] })
+      : { titulo: '¿Vaciar la papelera?', descripcion: `Se borran para siempre ${n === 1 ? 'una cuenta' : `${n} cuentas`}, con su rol y sus sesiones. No se puede deshacer. Las que tengan parcelas, propuestas o reportes se quedan y te digo cuáles.`, confirmar: 'Vaciar la papelera', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borran', antes: `${n} ${n === 1 ? 'cuenta' : 'cuentas'}` }] })
     if (!ok) return
     setOcupado(`todo-${tipo}`)
     try {

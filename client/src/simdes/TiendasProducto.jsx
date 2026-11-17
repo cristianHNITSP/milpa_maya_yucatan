@@ -98,7 +98,7 @@ export function TiendasProducto({ recurso, producto, alCambiar }) {
   const deEliminadas = async (e, que) => {
     const ok = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar ${e.tienda}?`, descripcion: 'Vuelve a contar para el precio del producto.', confirmar: 'Restaurar', riesgo: 'bajo', cambios: [{ etiqueta: 'Tienda', antes: 'En Eliminadas', despues: e.tienda }] }
-      : { titulo: `¿Borrar para siempre ${e.tienda}?`, descripcion: 'No se puede deshacer. Su historial de precios se conserva.', confirmar: 'Borrar para siempre', peligro: true, cambios: [{ etiqueta: 'Se borra', antes: e.tienda }] })
+      : { titulo: `¿Borrar para siempre ${e.tienda}?`, descripcion: 'No se puede deshacer. Su historial de precios se conserva.', confirmar: 'Borrar para siempre', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borra', antes: e.tienda }] })
     if (!ok) return
     setOcupado(`${que}-${e.id}`)
     try {

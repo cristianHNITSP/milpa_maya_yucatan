@@ -13,6 +13,7 @@ import { restablecerRendimiento } from '@/mapa/gobernador'
 import { DEFECTO, PALETAS, TEXTO_MAX, TEXTO_MIN, esOscuro, usePreferencias } from '@/lib/preferencias'
 import { avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
+import { FirmaCicy } from '@/simdes/LogoCicy'
 import { Mata } from './Marca'
 
 const VERSION = '1.0.0'
@@ -220,6 +221,7 @@ export default function Preferencias({ tema }) {
           <div className="grid gap-1 px-6 pb-2 text-sm">
             <a className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-accent" href="mailto:soporte@simdes.mx">Soporte<span className="text-muted-foreground">soporte@simdes.mx</span></a>
             <a className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-accent" href="https://simdes.mx" target="_blank" rel="noreferrer">Sitio web<span className="text-muted-foreground">simdes.mx</span></a>
+            <FirmaCicy className="px-2 pt-3" texto="Desarrollado en el" />
             <p className="px-2 pt-2 text-muted-foreground text-xs">© 2026 SIMDES. Centro de Investigación Científica de Yucatán.</p>
           </div>
           <AlertDialogFooter><AlertDialogClose render={<Button />}>Listo</AlertDialogClose></AlertDialogFooter>

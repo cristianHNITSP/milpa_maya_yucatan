@@ -134,7 +134,7 @@ export function Parametros() {
     try { if (hoja.modo === 'nuevo') await crear('parametros', datos); else await actualizar('parametros', hoja.fila.id, datos); avisoOk('Guardado.'); setHoja(null); traer() } catch (err) { avisoError(err, 'No se pudo guardar.') }
   }
   const borrar = async (fila) => {
-    const ok = await confirmar({ titulo: `¿Borrar ${def.tituloItem(fila)}?`, descripcion: 'No tiene papelera: el cálculo vuelve al valor de respaldo del código.', confirmar: 'Borrar', peligro: true, cambios: [{ etiqueta: 'Se borra', antes: `${def.tituloItem(fila)} = ${fila.valor}` }] })
+    const ok = await confirmar({ titulo: `¿Borrar ${def.tituloItem(fila)}?`, descripcion: 'No tiene papelera: el cálculo vuelve al valor de respaldo del código.', confirmar: 'Borrar', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borra', antes: `${def.tituloItem(fila)} = ${fila.valor}` }] })
     if (!ok) return
     try { await eliminar('parametros', fila.id); avisoOk('Parámetro borrado.'); setHoja(null); traer() } catch (err) { avisoError(err, 'No se pudo borrar.') }
   }

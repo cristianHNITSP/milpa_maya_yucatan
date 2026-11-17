@@ -8,6 +8,7 @@ import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidCheckbox } from '@/components/devl/liquid-checkbox'
 import { Hojita } from '@/simdes/Hojita'
 import { Mata } from '@/simdes/Marca'
+import { FirmaCicy } from '@/simdes/LogoCicy'
 import { useAuth } from '@/lib/sesion'
 
 /**
@@ -84,6 +85,8 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
             </AnimatePresence>
             </div>
             </motion.div>
+            {/* Quién lo hace (pedido: el logo del CICY en el login). */}
+            <FirmaCicy className="mx-auto mt-5 w-fit" alto={36} />
           </div>
         </div>
       </div>

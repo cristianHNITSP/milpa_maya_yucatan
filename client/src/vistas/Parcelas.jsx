@@ -125,7 +125,12 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
     const ps = parcelas.filter((p) => elegidas.has(p.id))
     if (!ps.length) return
     const conPar = ps.filter((p) => p.propuesta?.proyecto_id ?? p.proyecto?.id).length
-    const r = await confirmar({
+    // Invitado: el servidor las borra del todo (no tiene papelera); la pregunta lo dice tal cual.
+    const r = await confirmar(esInvitado ? {
+      titulo: ps.length === parcelas.length ? '¿Borrar TODAS tus parcelas?' : `¿Borrar ${ps.length} ${ps.length === 1 ? 'parcela' : 'parcelas'}?`,
+      descripcion: 'Sin cuenta no hay papelera: se borran del todo, con sus cálculos.', confirmar: 'Borrar', riesgo: 'maximo',
+      cambios: ps.slice(0, 4).map((p) => ({ etiqueta: 'Parcela', antes: p.nombre })).concat(ps.length > 4 ? [{ etiqueta: 'Y', antes: `${ps.length - 4} más` }] : []),
+    } : {
       titulo: ps.length === parcelas.length ? '¿Mandar TODAS tus parcelas a la papelera?' : `¿Mandar ${ps.length} ${ps.length === 1 ? 'parcela' : 'parcelas'} a la papelera?`,
       descripcion: `Salen de tu lista y dejan libre su lugar; desde Eliminadas se restauran o se borran para siempre.${conPar ? ` ${conPar === 1 ? 'Una tiene' : `${conPar} tienen`} cálculo: se queda en Mi resumen, salvo que lo mandes también.` : ''}`,
       confirmar: conPar ? 'Solo las parcelas' : 'A la papelera', riesgo: 'medio',
@@ -139,14 +144,15 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
       if (ps.some((p) => String(p.id) === String(abierta))) setAbierta(null)
       dejarDeElegir(); alCambiar()
       avisarFallidos(fallidas, navegar)
-      if (hechas) avisoOk(frase(`${hechas === 1 ? 'Una parcela' : `${hechas} parcelas`}`, res?.proyectos, 'a la papelera', 'a la papelera'), { descripcion: 'Desde Eliminadas las recuperas o las borras del todo.', accion: { label: 'Ir a la papelera', onClick: () => setFiltro('eliminadas') } })
+      if (hechas && esInvitado) avisoOk(hechas === 1 ? 'Una parcela borrada.' : `${hechas} parcelas borradas.`)
+      else if (hechas) avisoOk(frase(`${hechas === 1 ? 'Una parcela' : `${hechas} parcelas`}`, res?.proyectos, 'a la papelera', 'a la papelera'), { descripcion: 'Desde Eliminadas las recuperas o las borras del todo.', accion: { label: 'Ir a la papelera', onClick: () => setFiltro('eliminadas') } })
     } catch (err) { avisoError(err, 'No se pudieron mandar a la papelera.') }
   }
 
   const eliminar = async (p) => {
     const hayPar = Boolean(p.propuesta?.proyecto_id ?? p.proyecto?.id)
     if (esInvitado) {
-      const ok = await confirmar({ titulo: `¿Borrar ${p.nombre}?`, descripcion: 'Sin cuenta no hay papelera: se borra del todo, con su cálculo. No se puede deshacer.', confirmar: 'Borrar', peligro: true, cambios: [{ etiqueta: 'Se borra', antes: `${p.nombre} · ${ha(p.areaM2)}` }] })
+      const ok = await confirmar({ titulo: `¿Borrar ${p.nombre}?`, descripcion: 'Sin cuenta no hay papelera: se borra del todo, con su cálculo. No se puede deshacer.', confirmar: 'Borrar', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borra', antes: `${p.nombre} · ${ha(p.areaM2)}` }] })
       if (!ok) return
       try {
         await apiFetch(`/api/gis/parcelas/${p.id}`, { method: 'DELETE' })
@@ -394,7 +400,7 @@ function Eliminadas({ alCambiar, irAMisParcelas }) {
     const r = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar ${p.nombre}?`, descripcion: 'Vuelve a Mis parcelas tal como estaba (si te queda lugar). Si su cálculo también está en la papelera, puede volver con ella.', confirmar: 'Solo la parcela', riesgo: 'bajo',
           extra: { etiqueta: 'La parcela y su cálculo', valor: 'par' }, cambios: [{ etiqueta: 'Parcela', antes: 'En la papelera', despues: 'En Mis parcelas' }] }
-      : { titulo: `¿Borrar para siempre ${p.nombre}?`, descripcion: 'No se puede deshacer: su trazo, sus cultivos y su pozo desaparecen. Si tiene un cálculo guardado, solo se puede borrar junto con él. Sus documentos se quedan.', confirmar: 'Solo la parcela', peligro: true,
+      : { titulo: `¿Borrar para siempre ${p.nombre}?`, descripcion: 'No se puede deshacer: su trazo, sus cultivos y su pozo desaparecen. Si tiene un cálculo guardado, solo se puede borrar junto con él. Sus documentos se quedan.', confirmar: 'Solo la parcela', riesgo: 'maximo',
           extra: { etiqueta: 'La parcela y su cálculo', valor: 'par' }, cambios: [{ etiqueta: 'Se borra', antes: p.nombre }] })
     if (!r) return
     const par = r === 'par' ? '?con_proyecto=1' : ''
@@ -413,7 +419,7 @@ function Eliminadas({ alCambiar, irAMisParcelas }) {
   const todas = async (que) => {
     const r = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar las ${lista.length}?`, descripcion: 'Vuelven a Mis parcelas con su cálculo, si te queda lugar para todas.', confirmar: 'Restaurar todas', riesgo: 'bajo', cambios: [{ etiqueta: 'Parcelas', antes: 'En la papelera', despues: 'En Mis parcelas' }] }
-      : { titulo: '¿Vaciar la papelera?', descripcion: `Se borran para siempre las ${lista.length} con su cálculo. No se puede deshacer; sus documentos se quedan.`, confirmar: 'Vaciar la papelera', peligro: true, cambios: [{ etiqueta: 'Se borran', antes: `${lista.length} ${lista.length === 1 ? 'parcela' : 'parcelas'}` }] })
+      : { titulo: '¿Vaciar la papelera?', descripcion: `Se borran para siempre las ${lista.length} con su cálculo. No se puede deshacer; sus documentos se quedan.`, confirmar: 'Vaciar la papelera', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borran', antes: `${lista.length} ${lista.length === 1 ? 'parcela' : 'parcelas'}` }] })
     if (!r) return
     setOcupado(`todas-${que}`)
     try {

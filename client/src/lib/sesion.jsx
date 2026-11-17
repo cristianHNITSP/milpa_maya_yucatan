@@ -217,7 +217,7 @@ export function AuthProvider({ children }) {
   const salir = useCallback(async () => {
     const invitado = sesionRef.current?.tipo === 'invitado'
     const r = await confirmar(invitado
-      ? { titulo: 'Salir del modo invitado', descripcion: 'Lo que hiciste como invitado (tus parcelas y tus cálculos) ya no se podrá recuperar. Si creas una cuenta ahora, se queda todo tal como está.', confirmar: 'Salir', peligro: true, extra: { etiqueta: 'Crear mi cuenta', valor: 'registro' } }
+      ? { titulo: 'Salir del modo invitado', descripcion: 'Lo que hiciste como invitado (tus parcelas y tus cálculos) ya no se podrá recuperar. Si creas una cuenta ahora, se queda todo tal como está.', confirmar: 'Salir', riesgo: 'maximo', extra: { etiqueta: 'Crear mi cuenta', valor: 'registro' } }
       : { titulo: 'Salir', descripcion: '¿Seguro que quieres salir? Se cerrará tu sesión en este dispositivo.', confirmar: 'Salir', peligro: true })
     if (r === 'registro') setEnRegistro(true)
     else if (r === true) cerrarSesion()

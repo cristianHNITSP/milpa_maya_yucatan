@@ -424,7 +424,7 @@ function ConPapelera({ tipo, alCambiar, children }) {
     const extra = par ? { extra: { etiqueta: par.etiqueta, valor: 'par' } } : {}
     const r = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar ${nombre}?`, descripcion: `Vuelve a tu lista tal como estaba.${par ? par.nota(que) : ''}`, confirmar: par ? 'Solo la propuesta' : 'Restaurar', riesgo: 'bajo', ...extra, cambios: [{ etiqueta: nombre, antes: 'En Eliminados', despues: 'En tu lista' }] }
-      : { titulo: `¿Borrar para siempre ${nombre}?`, descripcion: `No se puede deshacer. ${cfg.aviso}${par ? par.nota(que) : ''}`, confirmar: par ? 'Solo la propuesta' : 'Borrar para siempre', peligro: true, ...extra, cambios: [{ etiqueta: 'Se borra', antes: nombre }] })
+      : { titulo: `¿Borrar para siempre ${nombre}?`, descripcion: `No se puede deshacer. ${cfg.aviso}${par ? par.nota(que) : ''}`, confirmar: par ? 'Solo la propuesta' : 'Borrar para siempre', riesgo: 'maximo', ...extra, cambios: [{ etiqueta: 'Se borra', antes: nombre }] })
     if (!r) return
     const q = r === 'par' ? par.consulta : ''
     setOcupado(`${que}-${x.id}`)
@@ -442,7 +442,7 @@ function ConPapelera({ tipo, alCambiar, children }) {
     const extra = hayPar ? { extra: { etiqueta: 'Con sus parcelas', valor: 'par' } } : {}
     const r = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar ${n === 1 ? `1 ${uno}` : `${varios.endsWith('as') ? 'las' : 'los'} ${n} ${varios}`}?`, descripcion: `Vuelven a tu lista tal como estaban.${hayPar ? cfg.par.nota('restaurar') : ''}`, confirmar: hayPar ? `Solo ${varios}` : 'Restaurar todo', riesgo: 'bajo', ...extra, cambios: [{ etiqueta: Mayus(varios), antes: 'En Eliminados', despues: 'En tu lista' }] }
-      : { titulo: '¿Vaciar Eliminados?', descripcion: `Se borran para siempre ${n === 1 ? `1 ${uno}` : `${n} ${varios}`}. No se puede deshacer. ${cfg.aviso}${hayPar ? cfg.par.nota('purgar') : ''}`, confirmar: hayPar ? `Solo ${varios}` : 'Vaciar Eliminados', peligro: true, ...extra, cambios: [{ etiqueta: 'Se borran', antes: `${n} ${n === 1 ? uno : varios}` }] })
+      : { titulo: '¿Vaciar Eliminados?', descripcion: `Se borran para siempre ${n === 1 ? `1 ${uno}` : `${n} ${varios}`}. No se puede deshacer. ${cfg.aviso}${hayPar ? cfg.par.nota('purgar') : ''}`, confirmar: hayPar ? `Solo ${varios}` : 'Vaciar Eliminados', riesgo: 'maximo', ...extra, cambios: [{ etiqueta: 'Se borran', antes: `${n} ${n === 1 ? uno : varios}` }] })
     if (!r) return
     setOcupado(`todo-${que}`)
     try {

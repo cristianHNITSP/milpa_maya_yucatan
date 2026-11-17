@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Popover } from '@base-ui/react/popover'
-import { ShieldAlertIcon, ShieldCheckIcon, ShieldIcon } from 'lucide-react'
+import { ShieldAlertIcon, ShieldCheckIcon, ShieldIcon, ShieldXIcon } from 'lucide-react'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from '@/components/coss/alert-dialog'
 import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/coss/button'
@@ -18,7 +18,10 @@ import { cn } from '@/lib/utils'
  * último elemento tocado, o `ancla` si se pasa); en el teléfono, como hoja modal
  * desde abajo.
  *
- * `riesgo`: 'bajo' | 'medio' | 'alto' (con `peligro: true` es 'alto' y el botón va en rojo).
+ * `riesgo`: 'bajo' | 'medio' | 'alto' (con `peligro: true` es 'alto' y el botón va en rojo) | 'maximo'.
+ * 'maximo' es para lo que se pierde PARA SIEMPRE (borrar sin papelera, vaciarla, salir del modo invitado):
+ * siempre hoja centrada, el aviso de que no hay vuelta atrás y se confirma MANTENIENDO presionado (pedido:
+ * «dile que es una acción de máximo riesgo… globalmente»). Sin el atajo S: no se borra nada de un teclazo.
  * `cambios`: sin `antes` es algo nuevo (+); sin `despues`, algo que se va (−).
  * Devuelve `true` (sí), `false` (no o cerró) o el `valor` de `extra`, un tercer
  * botón opcional (`{ etiqueta, valor }`). <ConfirmarRaiz /> va una vez en la raíz.
@@ -52,6 +55,27 @@ const RIESGOS = {
   bajo: { label: 'Riesgo bajo', variant: 'success', Icon: ShieldCheckIcon },
   medio: { label: 'Riesgo medio', variant: 'warning', Icon: ShieldIcon },
   alto: { label: 'Riesgo alto', variant: 'error', Icon: ShieldAlertIcon },
+  maximo: { label: 'Riesgo máximo: es permanente', variant: 'error', Icon: ShieldXIcon },
+}
+const MANTENER_MS = 1200
+
+/** El botón de lo permanente: se llena mientras se mantiene presionado (dedo, ratón, Enter o espacio) y
+ *  confirma al llenarse. Soltar antes lo vacía sin hacer nada. */
+function BotonMantener({ children, onConfirmar, className }) {
+  const [lleno, setLleno] = useState(false)
+  const reloj = useRef(null)
+  const empezar = () => { if (reloj.current) return; setLleno(true); reloj.current = setTimeout(() => { reloj.current = null; navigator.vibrate?.(30); onConfirmar() }, MANTENER_MS) }
+  const soltar = () => { clearTimeout(reloj.current); reloj.current = null; setLleno(false) }
+  useEffect(() => soltar, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Button variant="destructive" className={cn('relative overflow-hidden', className)} aria-describedby="confirmar-mantener"
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture?.(e.pointerId); empezar() }} onPointerUp={soltar} onPointerCancel={soltar} onLostPointerCapture={soltar}
+      onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); empezar() } }}
+      onKeyUp={(e) => { if (e.key === 'Enter' || e.key === ' ') soltar() }} onContextMenu={(e) => e.preventDefault()}>
+      <span aria-hidden className="absolute inset-0 origin-left bg-black/25 ease-linear" style={{ scale: lleno ? '1 1' : '0 1', transitionProperty: 'scale', transitionDuration: lleno ? `${MANTENER_MS}ms` : '150ms' }} />
+      <span className="relative">{lleno ? 'Sigue presionando…' : children}</span>
+    </Button>
+  )
 }
 const vacio = (v) => v == null || v === ''
 
@@ -91,21 +115,30 @@ export function ConfirmarRaiz() {
   const alCerrar = (o) => { if (!o) setPedido(null) }
 
   const riesgo = RIESGOS[pedido?.riesgo ?? (pedido?.peligro ? 'alto' : null)]
-  const alto = pedido?.peligro || pedido?.riesgo === 'alto'
+  const maximo = pedido?.riesgo === 'maximo'
+  const alto = pedido?.peligro || pedido?.riesgo === 'alto' || maximo
   const teclas = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea')) return
+    if (maximo) { if (e.key.toLowerCase() === 'n') { e.preventDefault(); responder(false) } return }
     const k = e.key.toLowerCase()
     if (k === 's' || k === 'y') { e.preventDefault(); responder(true) } else if (k === 'n') { e.preventDefault(); responder(false) }
   }
   const insignia = riesgo && <Badge className="w-fit max-sm:mx-auto" size="sm" variant={riesgo.variant}><riesgo.Icon />{riesgo.label}</Badge>
-  const botonSi = (clase) => (
+  const botonSi = (clase) => (maximo ? <BotonMantener className={clase} onConfirmar={() => responder(true)}>Mantén presionado: {pedido?.confirmar ?? 'Borrar para siempre'}</BotonMantener> : (
     <Button ref={si} className={clase} variant={alto ? 'destructive' : 'default'} onClick={() => responder(true)}>
       {pedido?.confirmar ?? 'Aceptar'}<Kbd className="bg-current/20 text-current opacity-70 max-sm:hidden">S</Kbd>
     </Button>
+  ))
+  // Lo permanente lo dice con todas sus letras, además de la descripción de cada caso.
+  const permanente = maximo && (
+    <p id="confirmar-mantener" className="rounded-xl bg-destructive/10 px-3 py-2 text-left font-medium text-destructive-foreground text-sm">
+      Se perderá para siempre. No hay papelera ni forma de recuperarlo: no hay vuelta atrás.
+    </p>
   )
 
   // Escritorio: popover pegado al botón que lo pidió.
-  if (escritorio && visible(pedido?.ancla)) {
+  // Lo permanente no va en un popover pequeño: siempre la hoja centrada, que pide atención.
+  if (escritorio && !maximo && visible(pedido?.ancla)) {
     return (
       <Popover.Root open={abierto} onOpenChange={(o) => { if (!o) responder(false) }} onOpenChangeComplete={alCerrar} modal="trap-focus">
         <Popover.Portal>
@@ -142,6 +175,7 @@ export function ConfirmarRaiz() {
           <AlertDialogTitle>{pedido?.titulo}</AlertDialogTitle>
           {insignia}
           {pedido?.descripcion && <AlertDialogDescription>{pedido.descripcion}</AlertDialogDescription>}
+          {permanente}
           <Cambios cambios={pedido?.cambios} />
         </AlertDialogHeader>
         <AlertDialogFooter className="max-sm:gap-2 max-sm:[&>*]:h-11 max-sm:[&>*]:w-full">

@@ -122,7 +122,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
   const aPapelera = async (fila) => {
     const titulo = def.tituloItem(fila)
     if (!RECURSOS[recurso].ciclo) {
-      const ok = await confirmar({ titulo: `¿Borrar ${titulo}?`, descripcion: 'No tiene papelera: se borra del todo. El cálculo vuelve a usar el valor de respaldo del código.', confirmar: 'Borrar', peligro: true, cambios: [{ etiqueta: 'Se borra', antes: titulo }] })
+      const ok = await confirmar({ titulo: `¿Borrar ${titulo}?`, descripcion: 'No tiene papelera: se borra del todo. El cálculo vuelve a usar el valor de respaldo del código.', confirmar: 'Borrar', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borra', antes: titulo }] })
       if (!ok) return
       try { await eliminar(recurso, fila.id); avisoOk(`${titulo}: borrado.`); cerrar(); recargar() } catch (err) { avisoError(err, 'No se pudo borrar.') }
       return
@@ -140,7 +140,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
     const titulo = def.tituloItem(fila)
     const ok = await confirmar(que === 'restaurar'
       ? { titulo: `¿Restaurar ${titulo}?`, descripcion: 'Vuelve a la lista y el cálculo puede proponerlo otra vez.', confirmar: 'Restaurar', riesgo: 'bajo', cambios: [{ etiqueta: titulo, antes: 'En Eliminados', despues: 'Activo' }] }
-      : { titulo: `¿Borrar para siempre ${titulo}?`, descripcion: 'No se puede deshacer. Si algo lo usa todavía (parcelas o propuestas), el servidor no lo deja y te dice qué.', confirmar: 'Borrar para siempre', peligro: true, cambios: [{ etiqueta: 'Se borra', antes: titulo }] })
+      : { titulo: `¿Borrar para siempre ${titulo}?`, descripcion: 'No se puede deshacer. Si algo lo usa todavía (parcelas o propuestas), el servidor no lo deja y te dice qué.', confirmar: 'Borrar para siempre', riesgo: 'maximo', cambios: [{ etiqueta: 'Se borra', antes: titulo }] })
     if (!ok) return
     setOcupado(`${que}-${fila.id}`)
     try {
@@ -158,7 +158,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
     const op = {
       baja: { titulo: ciclo ? `¿Mandar ${n} a Eliminados?` : `¿Borrar ${n}?`, descripcion: ciclo ? 'Dejan de proponerse. Desde Eliminados se restauran.' : 'No tienen papelera: se borran del todo.', confirmar: ciclo ? 'A Eliminados' : 'Borrar', riesgo: ciclo ? 'medio' : 'alto', fn: eliminarVarios, hecho: ciclo ? 'a Eliminados' : 'borrados' },
       restaurar: { titulo: `¿Restaurar ${n}?`, descripcion: 'Vuelven a la lista y el cálculo puede proponerlos.', confirmar: 'Restaurar', riesgo: 'bajo', fn: restaurarVarios, hecho: 'restaurados' },
-      purgar: { titulo: `¿Borrar para siempre ${n}?`, descripcion: 'No se puede deshacer. Los que algo use todavía, el servidor no los deja ir y te dice cuáles.', confirmar: 'Borrar para siempre', peligro: true, fn: purgarVarios, hecho: 'borrados para siempre' },
+      purgar: { titulo: `¿Borrar para siempre ${n}?`, descripcion: 'No se puede deshacer. Los que algo use todavía, el servidor no los deja ir y te dice cuáles.', confirmar: 'Borrar para siempre', riesgo: 'maximo', fn: purgarVarios, hecho: 'borrados para siempre' },
     }[que]
     const ok = await confirmar({ ...op, cambios: [...nombres.map((t) => ({ etiqueta: def.titulo, antes: t })), ...(n > 6 ? [{ etiqueta: 'y', antes: `${n - 6} más` }] : [])] })
     if (!ok) return

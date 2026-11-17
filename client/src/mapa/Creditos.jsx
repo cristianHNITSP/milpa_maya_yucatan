@@ -1,5 +1,6 @@
 import { ExternalLinkIcon } from 'lucide-react'
 import { Hoja } from '@/simdes/Ficha'
+import { FirmaCicy } from '@/simdes/LogoCicy'
 
 /**
  * Créditos de los datos y el software del mapa: la lista del mapa viejo
@@ -49,6 +50,7 @@ export function Creditos({ abierta, onCerrar, base }) {
   return (
     <Hoja abierta={abierta} onCerrar={onCerrar} titulo="Créditos del mapa" nota="El mapa se construye con datos abiertos y software libre. Gracias a quienes los publican.">
       <div className="grid gap-5 p-4">
+        <FirmaCicy className="rounded-2xl border bg-card p-3" texto="SIMDES es un proyecto del" />
         {CREDITOS.map((g) => {
           const items = g.items.filter((c) => !c.capa || c.capa.includes(base))
           if (!items.length) return null
