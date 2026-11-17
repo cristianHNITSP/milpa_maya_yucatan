@@ -209,3 +209,80 @@ def pedir_pausa(fila: BusquedaTiendas, pausar: bool, *, encolar_reanudar) -> tup
         encolar_reanudar(fila)
     anunciar(fila)
     return fila, True
+
+
+# ── Cuántas veces se puede pedir la misma búsqueda ───────────────────────
+#
+# Antes era una espera fija de UNA HORA por candidato, desde la primera
+# búsqueda. Castigaba a quien revisa de verdad —corriges la marca y quieres
+# volver a buscar con el nombre bueno— igual que a quien machaca el botón.
+#
+# Ahora el castigo CRECE con la insistencia, como el de pausar/reanudar de
+# arriba: la primera es libre, la segunda espera un par de minutos, la
+# tercera un cuarto de hora y de la cuarta en adelante sí la hora completa.
+# Aparte hay un tope por persona y hora, porque cada búsqueda abre páginas
+# de verdad en tiendas ajenas y eso no se puede disparar sin fin.
+#
+# Vive en Redis y no en una columna: es un contador que caduca solo, lo
+# comparten los workers de gunicorn y no merece una migración. Redis caído
+# deja pasar, igual que el candado: esto limita el abuso, no protege datos.
+ESPERA_REPETIR_S = (2 * 60, 15 * 60, 60 * 60)
+MEMORIA_REPETIR_S = 6 * 3600
+LIMITE_POR_HORA = 20
+
+_K_ESPERA = "simdes:busqueda:espera:{}"
+_K_REPETIR = "simdes:busqueda:repetir:{}"
+_K_HORA = "simdes:busqueda:hora:{}"
+
+
+def _cliente():
+    from app.common.eventos import _obtener_cliente
+    return _obtener_cliente()
+
+
+def espera_para_buscar(clave: str, usuario_id: int) -> tuple[int, str] | None:
+    """`None` = adelante. Si no, `(segundos que faltan, motivo)`, con motivo
+    'repetida' (la misma búsqueda otra vez) o 'tope' (demasiadas en una hora)."""
+    cliente = _cliente()
+    if cliente is None:
+        return None
+    try:
+        falta = cliente.ttl(_K_ESPERA.format(clave))
+        if falta and falta > 0:
+            return falta, "repetida"
+        hechas = int(cliente.get(_K_HORA.format(usuario_id)) or 0)
+        if hechas >= LIMITE_POR_HORA:
+            return max(cliente.ttl(_K_HORA.format(usuario_id)), 1), "tope"
+    except Exception:  # noqa: BLE001
+        log.debug("No se pudo consultar el cupo de búsquedas", exc_info=True)
+    return None
+
+
+def anotar_busqueda(clave: str, usuario_id: int) -> None:
+    """Cuenta una búsqueda que SÍ se lanzó y deja puesta la espera siguiente."""
+    cliente = _cliente()
+    if cliente is None:
+        return
+    try:
+        veces = cliente.incr(_K_REPETIR.format(clave))
+        if veces == 1:
+            cliente.expire(_K_REPETIR.format(clave), MEMORIA_REPETIR_S)
+        espera = ESPERA_REPETIR_S[min(veces, len(ESPERA_REPETIR_S)) - 1]
+        cliente.set(_K_ESPERA.format(clave), "1", ex=espera)
+        hechas = cliente.incr(_K_HORA.format(usuario_id))
+        if hechas == 1:
+            cliente.expire(_K_HORA.format(usuario_id), 3600)
+    except Exception:  # noqa: BLE001
+        log.debug("No se pudo anotar la búsqueda", exc_info=True)
+
+
+def decir_espera(segundos: int, motivo: str) -> str:
+    """El aviso que lee quien revisa, en su idioma y sin segundos sueltos."""
+    if segundos >= 90:
+        cuanto = f"{round(segundos / 60)} min"
+    else:
+        cuanto = f"{max(segundos, 1)} s"
+    if motivo == "tope":
+        return (f"Llevas {LIMITE_POR_HORA} búsquedas esta hora; "
+                f"puedes seguir en {cuanto}")
+    return f"Esto ya se buscó hace poco; vuelve a intentarlo en {cuanto}"

@@ -1862,7 +1862,10 @@ def descartar_varios_candidatos():
 # Las dos son síncronas (segundos, no una tarea de Celery) porque son un
 # click deliberado de un humano, acotadas a `LIMITE_TIENDAS_POR_PRODUCTO`
 # resultados — el mismo tope que ya usa la tercera pasada del bot.
-_ESPERA_BUSQUEDA_MANUAL_S = 3600  # 1 hora — no evita el uso, evita mashear el botón
+# Cuánto hay que esperar para repetir la MISMA búsqueda, y cuántas caben por
+# hora: en `catalogo/busquedas.py`, que es donde viven las demás reglas del
+# bot. Era una hora fija desde la primera, lo que castigaba igual a quien
+# corrige la marca y quiere volver a buscar que a quien machaca el botón.
 
 # Cuánto dura el candado que impide encolar DOS búsquedas del mismo producto
 # a la vez. Es un tope de seguridad, no la duración esperada: la tarea lo
@@ -1912,13 +1915,10 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
 
     actor_id = int(get_jwt_identity())
     ahora = datetime.now(timezone.utc)
-    if candidato.ultima_busqueda_manual_en:
-        espera = ahora - candidato.ultima_busqueda_manual_en
-        if espera.total_seconds() < _ESPERA_BUSQUEDA_MANUAL_S:
-            restante = int((_ESPERA_BUSQUEDA_MANUAL_S - espera.total_seconds()) / 60) + 1
-            return jsonify({
-                "error": f"Ya se buscó hace poco para este candidato, vuelve a intentar en {restante} min",
-            }), 429
+    from app.catalogo import busquedas
+    frena = busquedas.espera_para_buscar(f"candidato:{candidato.id}", actor_id)
+    if frena:
+        return jsonify({"error": busquedas.decir_espera(*frena)}), 429
 
     # ── Se encola; no se hace aquí ──────────────────────────────────────
     #
@@ -1938,8 +1938,8 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         # Ya hay una corriendo. Con varios workers, el "no vuelvas a pulsar"
         # del navegador no basta: el segundo clic puede caer en otro worker.
         return jsonify({"error": "Ya se está buscando para este candidato."}), 409
-    from app.catalogo import busquedas
-    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {nombre_busqueda}"[:160])
+    busquedas.abrir(clave, actor_id, f"Más tiendas de {nombre_busqueda}"[:160])
+    busquedas.anotar_busqueda(clave, actor_id)
 
     # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
     # sostiene la espera de una hora, y ponerla al final dejaría una ventana
@@ -1980,10 +1980,15 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
     # copias que se separan, y la avería sería silenciosa: la barra no se
     # movería para un recurso y nadie sabría por qué.
     clave = f"{recurso}:{producto.id}"
+    from app.catalogo import busquedas
+    actor_id = int(get_jwt_identity())
+    frena = busquedas.espera_para_buscar(clave, actor_id)
+    if frena:
+        return jsonify({"error": busquedas.decir_espera(*frena)}), 429
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para este producto."}), 409
-    from app.catalogo import busquedas
-    busquedas.abrir(clave, int(get_jwt_identity()), f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
+    busquedas.abrir(clave, actor_id, f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
+    busquedas.anotar_busqueda(clave, actor_id)
 
     from app.tasks import buscar_mas_tiendas_producto_tarea
     tarea = buscar_mas_tiendas_producto_tarea.delay(
