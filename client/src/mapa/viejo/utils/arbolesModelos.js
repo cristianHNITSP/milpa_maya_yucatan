@@ -391,23 +391,26 @@ export function construirModelo(especie, nivel, semilla = 0) {
                 anterior = siguiente; tAnt = t;
             }
         }
-        if (perfil.zancos && (nivel === 'D' || nivel === 'C' || nivel === 'M')) {
+        if (perfil.zancos && (nivel === 'D' || nivel === 'C')) {
             // Raíces zancudas del mangle rojo: arcos parabólicos
             // z(x) = h·(1 − (x/d)²) que nacen del tronco a altura h y se anclan
             // en el fango a distancia d, formando el polígono de sustentación.
-            // Muchas, gruesas y en arco alto: es LO que distingue un mangle rojo a
-            // distancia (y lo que se ve en la foto del impostor). Con 8 raíces
-            // finas no se leían y el manglar parecía selva.
-            const raices = { D: 12, C: 6, M: 4 }[nivel];
-            const TRAMOS = { D: 4, C: 2, M: 1 }[nivel];
+            // FINAS y CORTAS, solo de cerca (reportado con capturas: «triángulos
+            // salientes que parecen raíz»). Antes eran gruesas (radio ~½ del
+            // fuste, prisma de 3 caras) y largas (d = 0.22–0.34 de la altura):
+            // ya normalizadas llegaban al 84–92 % del radio de copa y en M, con
+            // un solo tramo recto, al 145 % (salían de la copa como patas). Así
+            // quedan dentro del pie, a un tercio del radio de copa, sin picos.
+            const raices = nivel === 'D' ? 10 : 6;
+            const TRAMOS = nivel === 'D' ? 3 : 2;
             for (let k = 0; k < raices; k++) {
                 const ang = (k / raices) * Math.PI * 2 + azar(k, 51) * 0.5;
-                const h = alturaFuste * (0.45 + 0.35 * azar(k, 52));
-                const d = H * (0.22 + 0.12 * azar(k, 53));
+                const h = alturaFuste * (0.25 + 0.2 * azar(k, 52));
+                const d = H * (0.08 + 0.05 * azar(k, 53));
                 const punto = (x) => new THREE.Vector3(Math.cos(ang) * x, alturaZanco(x, h, d), Math.sin(ang) * x);
                 for (let t = 0; t < TRAMOS; t++) {
                     segmento(posR, colR, punto((t / TRAMOS) * d), punto(((t + 1) / TRAMOS) * d),
-                        dFuste * 0.24, dFuste * 0.18, 3, perfil.corteza, 0.8);
+                        dFuste * 0.1, dFuste * 0.07, 3, perfil.corteza, 0.8);
                 }
             }
         }

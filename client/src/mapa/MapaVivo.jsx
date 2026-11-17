@@ -863,7 +863,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     arboles.current ??= Promise.all([import('./viejo/utils/arbolesCapa3d'), import('./viejo/utils/arbolesDatos'), import('./viejo/data/arbolesAjustes')]).then(([m, datos, ajustes]) => {
       if (mapa.current !== map || !map.style) return null
       const capa = new m.CapaArboles3D()
-      map.addLayer(capa, 'orilla') // debajo de la orilla: fuera del estado también se desvanecen
+      // Con las otras capas de three (riego, puentes), DESPUÉS de todo lo plano: una capa plana puesta
+      // encima se pinta sin prueba de profundidad y los cortaba (reportado: el mar «se comía» los
+      // árboles de la costa con un borde recto). La orilla ya no los desvanece, pero no hace falta: el
+      // dosel acaba en la frontera del estado y la orilla es transparente adentro.
+      map.addLayer(capa, primerRotulo(map) ?? 'parcelas-punto') // debajo de los rótulos (y del barrido de movimiento)
       capa.ajustarDetallePorInclinacion?.(map.getPitch())
       map.on('pitch', () => capa.ajustarDetallePorInclinacion?.(map.getPitch()))
       map.on('move', () => datos.registrarMovimiento(map))

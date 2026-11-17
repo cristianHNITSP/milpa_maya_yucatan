@@ -309,8 +309,6 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       { id: 'c-plazas', type: 'fill', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: 13, filter: ['==', ['get', 'tipo'], 'plaza'], layout: { visibility: ve('c-plazas') }, paint: { 'fill-color': c.calle, 'fill-outline-color': c.filo } },
       { id: 'c-peatonales-filo', type: 'line', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: 13, filter: ['==', ['get', 'tipo'], 'peatonal'], layout: { visibility: ve('c-peatonales-filo'), ...redondo }, paint: { 'line-color': c.filo, 'line-opacity': 0.35, 'line-width': expresionAnchoVia('peatonal', BORDE_FILO) } },
       { id: 'c-peatonales', type: 'line', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: 13, filter: ['==', ['get', 'tipo'], 'peatonal'], layout: { visibility: ve('c-peatonales'), ...redondo }, paint: { 'line-color': c.calle, 'line-width': expresionAnchoVia('peatonal') } },
-      { id: 'c-muelles', type: 'fill-extrusion', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: 13, filter: ['==', ['get', 'tipo'], 'muelle'], layout: { visibility: ve('c-muelles') },
-        paint: { 'fill-extrusion-color': ['match', ['get', 'material'], 'madera', c.madera, c.concreto], 'fill-extrusion-base': ['coalesce', ['get', 'base_m'], 0.85], 'fill-extrusion-height': ['coalesce', ['get', 'cota_m'], 1.2] } },
       // La capa 3D de puentes lee la fuente con querySourceFeatures, y MapLibre solo baja teselas de
       // una fuente con alguna capa visible que la use. Filtro imposible: no pinta nada.
       { id: 'c-sonda-puentes', type: 'line', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: ZOOM_PUENTES_3D - 1, filter: ['==', ['get', '__sonda_nunca'], 1], layout: { visibility: ve('c-sonda-puentes') }, paint: { 'line-opacity': 0 } },
@@ -327,6 +325,25 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       // huella plana, que da la idea de ciudad sin pagar el volumen (ni dibujarlo bajo la bruma).
       { id: 'edificios-lejos', type: 'fill', source: 'edificios', 'source-layer': 'edificios', minzoom: 15, filter: lejano(-1),
         paint: { 'fill-color': c.edificio, 'fill-opacity': 0.55 } },
+      // Lo de fuera del estado se va apagando con la distancia (la orilla de arriba); el mar, encima,
+      // sigue siendo mar hasta la costa.
+      { id: 'orilla', type: 'raster', source: 'orilla', layout: { visibility: ve('orilla') }, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+      { id: 'orilla-fuera', type: 'fill', source: 'orilla-fuera', layout: { visibility: ve('orilla-fuera') }, paint: { 'fill-color': c.tierra, 'fill-antialias': false } },
+      { id: 'c-oceano', type: 'fill', source: 'c-oceano', 'source-layer': 'oceano', layout: { visibility: ve('c-oceano') }, paint: { 'fill-color': c.mar } },
+      // El contorno del estado, en todas las bases y a todo zoom (más marcado de lejos).
+      { id: 'estado-halo', type: 'line', source: 'frontera', paint: { 'line-color': c.blanco, 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 3.5, 12, 5] } },
+      { id: 'estado-borde', type: 'line', source: 'frontera', paint: { 'line-color': c.limite, 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1.6, 12, 2.4] } },
+      // Límites de municipio (INEGI), en todas las bases.
+      { id: 'municipios-halo', type: 'line', source: 'municipios', 'source-layer': 'municipios', minzoom: 6, paint: { 'line-color': c.blanco, 'line-opacity': 0.45, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.2, 14, 3] } },
+      { id: 'municipios-limite', type: 'line', source: 'municipios', 'source-layer': 'municipios', minzoom: 6, paint: { 'line-color': c.limite, 'line-dasharray': [3, 2], 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 14, 1.5] } },
+      // Lo que se LEVANTA (muelles, edificios) va DESPUÉS de todo lo plano del suelo, mar, orilla y
+      // límites incluidos. MapLibre solo prueba profundidad en las capas planas que van ANTES de la
+      // primera capa 3D (painter.opaquePassCutoff); las de después se pintan encima de todo lo 3D. Con
+      // los muelles aquí arriba y el mar y las líneas abajo, el mar se comía con un borde recto los
+      // edificios y los árboles de la costa al inclinar (reportado). Los árboles y demás capas de three
+      // van justo después de estas (MapaVivo, antes del primer rótulo).
+      { id: 'c-muelles', type: 'fill-extrusion', source: 'puentes3d', 'source-layer': 'puentes3d', minzoom: 13, filter: ['==', ['get', 'tipo'], 'muelle'], layout: { visibility: ve('c-muelles') },
+        paint: { 'fill-extrusion-color': ['match', ['get', 'material'], 'madera', c.madera, c.concreto], 'fill-extrusion-base': ['coalesce', ['get', 'base_m'], 0.85], 'fill-extrusion-height': ['coalesce', ['get', 'cota_m'], 1.2] } },
       {
         id: 'edificios-3d', type: 'fill-extrusion', source: 'edificios', 'source-layer': 'edificios', minzoom: 15, filter: conCercania(null, -1),
         paint: {
@@ -339,17 +356,6 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
           'fill-extrusion-vertical-gradient': true,
         },
       },
-      // Lo de fuera del estado se va apagando con la distancia (la orilla de arriba); el mar, encima,
-      // sigue siendo mar hasta la costa.
-      { id: 'orilla', type: 'raster', source: 'orilla', layout: { visibility: ve('orilla') }, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
-      { id: 'orilla-fuera', type: 'fill', source: 'orilla-fuera', layout: { visibility: ve('orilla-fuera') }, paint: { 'fill-color': c.tierra, 'fill-antialias': false } },
-      { id: 'c-oceano', type: 'fill', source: 'c-oceano', 'source-layer': 'oceano', layout: { visibility: ve('c-oceano') }, paint: { 'fill-color': c.mar } },
-      // El contorno del estado, en todas las bases y a todo zoom (más marcado de lejos).
-      { id: 'estado-halo', type: 'line', source: 'frontera', paint: { 'line-color': c.blanco, 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 3.5, 12, 5] } },
-      { id: 'estado-borde', type: 'line', source: 'frontera', paint: { 'line-color': c.limite, 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1.6, 12, 2.4] } },
-      // Límites de municipio (INEGI), en todas las bases.
-      { id: 'municipios-halo', type: 'line', source: 'municipios', 'source-layer': 'municipios', minzoom: 6, paint: { 'line-color': c.blanco, 'line-opacity': 0.45, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.2, 14, 3] } },
-      { id: 'municipios-limite', type: 'line', source: 'municipios', 'source-layer': 'municipios', minzoom: 6, paint: { 'line-color': c.limite, 'line-dasharray': [3, 2], 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 14, 1.5] } },
       // El nombre de cada municipio, tenue: nombra el área, no compite con los pueblos (y se va al
       // acercarse, cuando ya se leen las calles). Su tinta cambia con la base (ponerVista).
       {
@@ -462,10 +468,10 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
 }
 
 // Lo que va PEGADO AL SUELO de las parcelas (relleno, mecates, zonas, cintas, aspersores,
-// tubería, cables, borde) iba encima de todo, rótulos y árboles incluidos. Los árboles 3D se meten
-// justo antes de 'orilla' (MapaVivo), así que esto se pasa ahí: los árboles se paran encima de la
-// parcela en vez de quedar tapados por su relleno («no hay atrás ni adelante», reportado). La
-// orilla solo pinta fuera del estado; las parcelas están dentro.
+// tubería, cables, borde) iba encima de todo, rótulos y árboles incluidos. Se pasa justo antes de
+// 'orilla', con lo plano del suelo y antes de la primera capa 3D: los árboles (MapaVivo, después de
+// los edificios) se paran encima de la parcela en vez de quedar tapados por su relleno («no hay
+// atrás ni adelante», reportado). La orilla solo pinta fuera del estado; las parcelas están dentro.
 const AL_SUELO = new Set(['parcelas-relleno', 'riego-celdas', 'riego-rejilla', 'riego-zonas', 'riego-zonas-borde', 'riego-cintas', 'riego-aspersores', 'riego-tuberia', 'riego-cables', 'parcelas-borde'])
 function alSuelo(capas) {
   const suelo = capas.filter((l) => AL_SUELO.has(l.id)), resto = capas.filter((l) => !AL_SUELO.has(l.id))
