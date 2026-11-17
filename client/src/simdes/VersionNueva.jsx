@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { avisoInfo } from '@/lib/avisos'
 import { suscribir } from '@/lib/hub'
+import { enMantenimiento } from '@/lib/apiCliente'
 
 // La versión con la que se construyó ESTA pestaña (vite.config.js); vacía en desarrollo.
 // eslint-disable-next-line no-undef
@@ -15,7 +16,8 @@ export function VersionNueva() {
   useEffect(() => {
     let avisada = null
     return suscribir('BIENVENIDA', ({ version }) => {
-      if (!MIA || !version || version === MIA || version === avisada) return
+      // Con la pantalla de mantenimiento a la vista no: esa recarga sola al terminar (y el aviso salía encima).
+      if (!MIA || !version || version === MIA || version === avisada || enMantenimiento()) return
       avisada = version
       avisoInfo('Salió una versión nueva de SIMDES', {
         descripcion: 'Actualiza cuando termines lo que traes; lo que ya guardaste no se pierde.',

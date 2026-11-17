@@ -228,10 +228,17 @@ function TarjetaRegistro({ onVolver }) {
     // Si sale bien no se apaga `enviando`: App.jsx cambia a la app y esto se desmonta.
     if (!r.ok) { setError(r.error); setEnviando(false) }
   }
-  const campo = (k, label, props) => (
+  // `fin`: lo que va DENTRO del campo, a la derecha (el ojo de la contraseña), como en Entrar. Antes el ojo
+  // iba encima con posición fija y se salía del campo cuando la etiqueta o la letra cambiaban de alto.
+  const campo = (k, label, props, fin = null) => (
     <label className="grid gap-1.5">
       <span className="font-medium text-sm">{label}</span>
-      <Input value={f[k]} onChange={set(k)} {...props} />
+      {fin ? (
+        <InputGroup>
+          <InputGroupInput value={f[k]} onChange={set(k)} {...props} />
+          <InputGroupAddon align="inline-end">{fin}</InputGroupAddon>
+        </InputGroup>
+      ) : <Input value={f[k]} onChange={set(k)} {...props} />}
     </label>
   )
   return (
@@ -248,9 +255,11 @@ function TarjetaRegistro({ onVolver }) {
           {campo('paterno', 'Apellido paterno', { placeholder: 'Canul', autoComplete: 'family-name', autoCapitalize: 'words', maxLength: 100 })}
           {campo('materno', 'Apellido materno', { placeholder: 'Pech', autoComplete: 'additional-name', autoCapitalize: 'words', maxLength: 100 })}
           <div className="sm:col-span-2">{campo('correo', 'Correo', { type: 'email', placeholder: 'tucorreo@ejemplo.com', autoComplete: 'email', inputMode: 'email', maxLength: 254 })}</div>
-          <div className="relative sm:col-span-2 lg:col-span-1">
-            {campo('clave', 'Contraseña', { type: ver ? 'text' : 'password', placeholder: 'Mínimo 8 caracteres', autoComplete: 'new-password', maxLength: 128 })}
-            <button type="button" onClick={() => setVer((v) => !v)} aria-label={ver ? 'Ocultar contraseñas' : 'Mostrar contraseñas'} className="absolute top-8 right-1.5 grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-accent">{ver ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}</button>
+          <div className="sm:col-span-2 lg:col-span-1">
+            {campo('clave', 'Contraseña', { type: ver ? 'text' : 'password', placeholder: 'Mínimo 8 caracteres', autoComplete: 'new-password', maxLength: 128 },
+              <Button type="button" size="icon-xs" variant="ghost" className="text-muted-foreground hover:text-foreground" onClick={() => setVer((v) => !v)} aria-label={ver ? 'Ocultar contraseñas' : 'Mostrar contraseñas'} aria-pressed={ver}>
+                {ver ? <EyeOffIcon /> : <EyeIcon />}
+              </Button>)}
             {f.clave && <div className="mt-1.5 flex gap-1">{[1, 2, 3, 4].map((k) => <motion.span key={k} className="h-1 flex-1 rounded-full" animate={{ backgroundColor: k <= fuerza ? ['var(--destructive)', 'var(--warning)', 'var(--oro)', 'var(--success)'][fuerza - 1] : 'var(--muted)' }} />)}</div>}
           </div>
           <div className="sm:col-span-2 lg:col-span-1">{campo('repetir', 'Repite la contraseña', { type: ver ? 'text' : 'password', placeholder: 'La misma de arriba', autoComplete: 'new-password', maxLength: 128 })}</div>

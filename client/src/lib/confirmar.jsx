@@ -124,7 +124,7 @@ export function ConfirmarRaiz() {
     if (k === 's' || k === 'y') { e.preventDefault(); responder(true) } else if (k === 'n') { e.preventDefault(); responder(false) }
   }
   const insignia = riesgo && <Badge className="w-fit max-sm:mx-auto" size="sm" variant={riesgo.variant}><riesgo.Icon />{riesgo.label}</Badge>
-  const botonSi = (clase) => (maximo ? <BotonMantener className={clase} onConfirmar={() => responder(true)}>Mantén presionado: {pedido?.confirmar ?? 'Borrar para siempre'}</BotonMantener> : (
+  const botonSi = (clase) => (maximo ? <BotonMantener className={cn('sm:order-first sm:basis-full', clase)} onConfirmar={() => responder(true)}>Mantén presionado: {pedido?.confirmar ?? 'Borrar para siempre'}</BotonMantener> : (
     <Button ref={si} className={clase} variant={alto ? 'destructive' : 'default'} onClick={() => responder(true)}>
       {pedido?.confirmar ?? 'Aceptar'}<Kbd className="bg-current/20 text-current opacity-70 max-sm:hidden">S</Kbd>
     </Button>
@@ -178,7 +178,9 @@ export function ConfirmarRaiz() {
           {permanente}
           <Cambios cambios={pedido?.cambios} />
         </AlertDialogHeader>
-        <AlertDialogFooter className="max-sm:gap-2 max-sm:[&>*]:h-11 max-sm:[&>*]:w-full">
+        {/* Con tres botones la fila no cabía y se salía por la izquierda (reportado): que baje de renglón. En
+            lo permanente, el botón de mantener va solo y a todo lo ancho, arriba de los demás. */}
+        <AlertDialogFooter className="max-sm:gap-2 max-sm:[&>*]:h-11 max-sm:[&>*]:w-full sm:flex-wrap">
           <AlertDialogClose render={<Button variant="ghost" />}>{pedido?.cancelar ?? 'Cancelar'}<Kbd className="opacity-60 max-sm:hidden">N</Kbd></AlertDialogClose>
           {pedido?.extra && <Button variant="outline" onClick={() => responder(pedido.extra.valor)}>{pedido.extra.etiqueta}</Button>}
           {botonSi()}

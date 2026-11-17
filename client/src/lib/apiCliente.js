@@ -215,11 +215,19 @@ export function alEntrarEnMantenimiento(oyente) {
     return () => oyentesMantenimiento.delete(oyente);
 }
 
-function esErrorDeMantenimiento(error) {
+export function esErrorDeMantenimiento(error) {
     return error?.status === 503 && error?.data?.status === 'maintenance';
 }
 
+// ¿Está la pantalla de mantenimiento a la vista? (simdes/Mantenimiento.jsx la marca). Mientras sí, los
+// avisos de error y el de «versión nueva» se callan: la pantalla ya dice qué pasa y recarga sola al
+// terminar (reportado: «salen dos avisos al mismo tiempo, la pantalla y uno que dice lo mismo»).
+let mantenimientoVisible = false;
+export const enMantenimiento = () => mantenimientoVisible;
+export function marcarMantenimiento(visible) { mantenimientoVisible = Boolean(visible); }
+
 function avisarMantenimiento(error) {
+    mantenimientoVisible = true;
     const mensaje = error?.data?.message
         || 'El sistema está en mantenimiento. Vuelve a intentarlo en unos minutos.';
     for (const oyente of oyentesMantenimiento) oyente({ mensaje });

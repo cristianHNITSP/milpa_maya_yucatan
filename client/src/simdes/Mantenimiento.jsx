@@ -4,7 +4,7 @@ import { RefreshCwIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { DripLoader } from '@/components/devl/drip-loaders'
 import { Hojita } from '@/simdes/Hojita'
-import { alEntrarEnMantenimiento, apiFetch } from '@/lib/apiCliente'
+import { alEntrarEnMantenimiento, apiFetch, marcarMantenimiento } from '@/lib/apiCliente'
 import { suscribir } from '@/lib/hub'
 
 const DEFECTO = 'Estamos actualizando SIMDES. En unos minutos vuelve sola; lo que ya guardaste no se pierde.'
@@ -40,6 +40,7 @@ export function Mantenimiento() {
   // Mientras dure: ¿ya terminó? El servidor caído (se está recreando) cuenta como «sigue».
   // Si contesta «no hay» sin haberlo visto activo, se espera 20 s: la cuenta atrás de aquí y la
   // del servidor no van al mismo segundo.
+  useEffect(() => { marcarMantenimiento(Boolean(mensaje)) }, [mensaje])
   useEffect(() => {
     if (!mensaje) return
     const desde = Date.now()

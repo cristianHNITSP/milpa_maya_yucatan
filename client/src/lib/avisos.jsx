@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { enMantenimiento, esErrorDeMantenimiento } from '@/lib/apiCliente'
 import { ToastDeck, useToastDeck } from '@/components/devl/toast-deck'
 
 /**
@@ -38,6 +39,9 @@ const con = (tone, titulo, { descripcion, accion, duracion } = {}) => mostrar({ 
 export const avisoOk = (titulo, opciones) => con('success', titulo, opciones)
 export const avisoInfo = (titulo, opciones) => con('info', titulo, opciones)
 export const avisoAdvertencia = (titulo, opciones) => con('warning', titulo, { duracion: 6000, ...opciones })
-export const avisoError = (err, porOmision, opciones) => con('error', mensajeDeError(err, porOmision), { duracion: 6000, ...opciones })
+// En mantenimiento no hay aviso de error: la pantalla de mantenimiento ya lo dice (y lo que falla en ese
+// rato falla por eso).
+export const avisoError = (err, porOmision, opciones) => (enMantenimiento() || esErrorDeMantenimiento(err) ? undefined
+  : con('error', mensajeDeError(err, porOmision), { duracion: 6000, ...opciones }))
 /** Un aviso que dice "cargando" y se convierte en el resultado: `avisoPromesa(p, { loading, success, error })`. */
 export const avisoPromesa = (promesa, mensajes) => (deck ? deck.promise(promesa, mensajes) : promesa)

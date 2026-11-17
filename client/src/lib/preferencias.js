@@ -42,7 +42,7 @@ export const ARBOLES_DENSIDAD = { tupida: 10000, maxima: 9000, normal: 6000, baj
 //    solo sirven 2, 4…: un 1.5 caía en el mismo escalón que Normal.
 //  · ARBOLES_RALEO conserva esa fracción al sembrar, con un sorteo fijo por posición (mapa/MapaVivo.jsx).
 // Máxima = 2× sembrado y ralear al 75 % ≈ 1.5× Normal; Tupida = 2×; Baja ≈ la mitad.
-export const FACTOR_SIEMBRA = { maxima: 2, tupida: 2 }
+export const FACTOR_SIEMBRA = { maxima: 2, tupida: 4 }
 export const ARBOLES_RALEO = { baja: 0.55, maxima: 0.75 }
 export const TEXTO_MIN = 80
 export const TEXTO_MAX = 140

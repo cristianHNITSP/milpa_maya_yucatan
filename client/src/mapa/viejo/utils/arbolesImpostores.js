@@ -232,14 +232,17 @@ export const DURACION_VIDA_MS = 450;
 // SIMDES (client): al NACER crece con el RESORTE común (mapa/estilo3d.js: sobrepaso leve y aplastar y
 // estirar, seco en Industrial) en vez de la curva cúbica; termina EXACTAMENTE en su tamaño de siempre.
 // Encoger sigue igual. Vector: (ancho, alto, ancho).
+// escalaVida3 con UNA sola salida: con varios return, el compilador de Direct3D (ANGLE en Windows)
+// avisaba «X4000: use of potentially uninitialized variable (f_escalaVida3)» en la consola (reportado).
 export const VIDA_GLSL = /* glsl */ `
 ${RESORTE_GLSL}
 vec3 escalaVida3() {
     float t = uReloj - aVida.x;
-    if (aVida.y > 0.5) return escalaResorte(t);
     float q = clamp(t / ${(DURACION_VIDA_MS / 1000).toFixed(3)}, 0.0, 1.0);
-    if (aVida.y < -0.5) return vec3(pow(1.0 - q, 3.0));
-    return vec3(1.0);
+    vec3 e = vec3(1.0);
+    if (aVida.y > 0.5) e = escalaResorte(t);
+    else if (aVida.y < -0.5) e = vec3(pow(1.0 - q, 3.0));
+    return e;
 }`;
 
 // ── La copa de MASA como bosquecillo, no como plato ──────────────────────
