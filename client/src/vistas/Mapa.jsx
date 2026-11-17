@@ -21,6 +21,7 @@ import { HAY_WEBGL } from '@/mapa/webgl'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
 import { useVista } from '@/mapa/vista'
+import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
 import { DIMENSIONES } from '@/mapa/clima'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
@@ -140,6 +141,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const [escalon, setEscalon] = useState(() => { if (movil) return 'asomada'; try { const e = localStorage.getItem('simdes:mapa-panel'); return e === 'asomada' || e === 'media' || e === 'completa' ? e : 'media' } catch { return 'media' } })
   useEffect(() => { if (!movil) try { localStorage.setItem('simdes:mapa-panel', escalon) } catch { /* solo esta visita */ } }, [escalon, movil])
   const [ayuda, setAyuda] = useState(false)
+  const { gesto: gestoConsejo, salida: salidaConsejo } = useGestoCerrar(() => setAyuda(false)) // deslizarlo de lado = ✕
   const [consejo, setConsejo] = useState(0)
   // El consejo se abre o se cierra: las banderitas del clima se apartan de él (al terminar de entrar).
   useEffect(() => { const t = setTimeout(() => mapa.current?.recolocarTarjetas?.(), 260); return () => clearTimeout(t) }, [ayuda])
@@ -251,20 +253,17 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const consejoUI = (
     <AnimatePresence>
       {ayuda && (
-        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
+        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={salidaConsejo ?? { opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
           transition={{ type: 'spring', stiffness: 420, damping: 30 }} style={{ transformOrigin: movil ? '100% 20px' : '0% 20px' }}
-          // Teléfono: deslizarlo hacia ARRIBA lo guarda en Hojita (como el consejo del asistente); sigue al
-          // dedo y regresa con resorte si no llega. De lado sigue pasando de consejo (el bloque de adentro).
-          drag={movil ? 'y' : false} dragDirectionLock dragSnapToOrigin dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0.7, bottom: 0.08 }}
-          whileDrag={{ scale: 0.97 }} onDragEnd={(_, i) => { if (i.offset.y < -48 || i.velocity.y < -450) setAyuda(false) }}
+          // Deslizarlo de lado lo guarda en Hojita: el mismo gesto que cierra los avisos (lib/gestoCerrar.js).
+          {...gestoConsejo}
           // Teléfono: Hojita a la derecha, el consejo a su izquierda. Computadora: Hojita junto al panel, el consejo hacia el mapa.
           // Brota de Hojita (su gota escondida) y se queda unido a ella por un cuello, como un globo
           // de diálogo; sin tocar el botón del panel.
           className={cn('absolute top-1 z-10 rounded-2xl border bg-popover p-3 text-sm shadow-lg/10', movil ? 'right-[50px] w-[min(290px,calc(100vw-150px))]' : 'top-3 left-[70px] w-[min(290px,calc(100vw-96px))]')}>
           <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={consejo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}
-              drag="x" dragDirectionLock dragConstraints={{ left: 0, right: 0 }} dragElastic={0.3} onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 50) setConsejo((c) => (c + (i.offset.x < 0 ? 1 : CONSEJOS.length - 1)) % CONSEJOS.length) }}>
+            <motion.div key={consejo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}>
               <p className="pe-6 font-medium">{CONSEJOS[consejo][0]}</p>
               <p className="mt-0.5 text-muted-foreground"><Marcado texto={CONSEJOS[consejo][1]} tono="bien" /></p>
             </motion.div>

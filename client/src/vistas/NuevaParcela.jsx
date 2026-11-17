@@ -36,6 +36,7 @@ import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
 import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
 import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
 import { useVista } from '@/mapa/vista'
+import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
 import { usePreferencias } from '@/lib/preferencias'
 import { pointInFeature, pointInRing, recortePoligono } from '@/mapa/geo'
@@ -974,6 +975,7 @@ function useApartarPanelRendimiento(raiz, abierta) {
  */
 function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
   const Icono = aviso ? AlertTriangleIcon : InfoIcon
+  const { gesto } = useGestoCerrar(onCerrar) // deslizarlo de lado lo guarda: el mismo gesto de todos los avisos
   // Las gotas bajo el principio del mensaje (sin salirse del globo).
   const gota = Math.max(12, x - 12)
   return (
@@ -985,13 +987,13 @@ function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
             animate={{ opacity: 1, clipPath: 'inset(0px 0px 0px 0px round 16px)' }}
             exit={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
             transition={{ clipPath: { type: 'spring', stiffness: 380, damping: 30 }, opacity: { duration: 0.15 } }}>
-            <div role="status" aria-live="polite" className="pointer-events-auto flex items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
+            <motion.div role="status" aria-live="polite" {...gesto} className="pointer-events-auto flex touch-pan-y items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
               <button type="button" data-abre-consejo="" onClick={onAbrir} className="flex min-w-0 flex-1 items-start gap-2 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                 <Icono className={cn('mt-0.5 size-4 shrink-0', aviso ? 'text-warning-foreground' : 'text-primary')} />
                 <span className="min-w-0 text-pretty"><span className="block">{texto}</span><span className="mt-0.5 block font-medium text-primary text-xs">Toca para ver el consejo de Hojita</span></span>
               </button>
               <button type="button" onClick={onCerrar} aria-label="Cerrar el mensaje" className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><XIcon className="size-3.5" /></button>
-            </div>
+            </motion.div>
             {/* Sin borde: la primera tapa el filo del globo y se funden (la sombra las rodea a las tres). */}
             <span aria-hidden className="absolute bottom-[5px] size-3.5 rounded-full bg-popover" style={{ left: gota }} />
             <span aria-hidden className="absolute bottom-0 size-2 rounded-full bg-popover" style={{ left: gota + 6 }} />

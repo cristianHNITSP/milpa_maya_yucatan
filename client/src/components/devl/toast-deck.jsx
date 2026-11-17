@@ -1,4 +1,5 @@
 "use client";;
+import { pasaElUmbral, salidaDeslizada } from "@/lib/gestoCerrar";
 import { AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react";
 import { ANIMO_DE, Hojita } from "@/simdes/Hojita";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -209,7 +210,7 @@ function ToastItem({
   const height = expanded || index === 0 ? natural : frontHeight;
 
   const onDragEnd = (_, info) => {
-    if (Math.abs(info.offset.x) > 90 || Math.abs(info.velocity.x) > 600) {
+    if (pasaElUmbral(info)) {
       setSwipe(info.offset.x > 0 ? 1 : -1);
       onDismiss();
     }
@@ -226,7 +227,7 @@ function ToastItem({
       dragSnapToOrigin
       exit={
         swipe
-          ? { x: swipe * 420, rotate: swipe * 14, opacity: 0, transition: { type: "spring", stiffness: 420, damping: 40 } }
+          ? salidaDeslizada(swipe)
           : { y: y + (arriba ? -16 : 16), opacity: 0, scale: scale * 0.94, transition: { duration: 0.2 } }
       }
       // Cae como GOTA: llega estirada, se aplasta al tocar y rebota a su forma.

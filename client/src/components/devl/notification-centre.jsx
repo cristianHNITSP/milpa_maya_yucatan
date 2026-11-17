@@ -1,4 +1,5 @@
 "use client";;
+import { pasaElUmbral } from "@/lib/gestoCerrar";
 import { Popover } from "@base-ui/react/popover";
 import {
   ArchiveIcon,
@@ -336,12 +337,12 @@ function Row({
       exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
       layout={reduce ? false : "position"}
       transition={{ duration: 0.2, ease }}
-      // SIMDES: en táctil, deslizar a la izquierda archiva (los botones no caben).
+      // SIMDES: en táctil, deslizar de lado archiva (los botones no caben): el mismo gesto de todos los avisos (lib/gestoCerrar.js).
       drag={typeof window !== "undefined" && matchMedia("(hover: none)").matches ? "x" : false}
       dragConstraints={{ left: 0, right: 0 }}
-      dragElastic={{ left: 0.6, right: 0 }}
+      dragElastic={0.6}
       dragDirectionLock
-      onDragEnd={(_, i) => { if (i.offset.x < -90) onArchive() }}
+      onDragEnd={(_, i) => { if (pasaElUmbral(i)) onArchive() }}
     >
       <div className="group/row relative flex gap-3 px-4 py-2.5 transition-colors duration-150 has-[[data-open]:focus-visible]:bg-accent [@media(hover:hover)]:hover:bg-accent/60">
         <button

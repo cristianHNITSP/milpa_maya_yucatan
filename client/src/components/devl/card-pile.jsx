@@ -1,4 +1,5 @@
 "use client";;
+import { pasaElUmbral } from "@/lib/gestoCerrar";
 import {
   AlertTriangleIcon,
   BellIcon,
@@ -20,7 +21,6 @@ const toneStyle = {
   destructive: { icon: AlertTriangleIcon, chip: "bg-destructive/10 text-destructive-foreground" },
 };
 
-const SWIPE = 90;
 const press = "transition-[scale,background-color,box-shadow] duration-150 ease-out active:scale-[0.97]";
 
 export function CardPile({
@@ -52,7 +52,7 @@ export function CardPile({
   };
 
   const onDragEnd = (_, info) => {
-    if (Math.abs(info.offset.x) > SWIPE || Math.abs(info.velocity.x) > 600) dismiss(info.offset.x > 0 ? 1 : -1);
+    if (pasaElUmbral(info)) dismiss(info.offset.x > 0 ? 1 : -1);
   };
 
   const onKeyDown = (e) => {

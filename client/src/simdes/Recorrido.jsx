@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowLeftIcon, ArrowRightIcon, RotateCcwIcon, SkipForwardIcon, Undo2Icon, XIcon } from 'lucide-react'
@@ -43,6 +44,7 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía' }) {
   const paso = pasos[Math.min(i, pasos.length - 1)]
   // «¿Salir de la guía?» se confirma en el mismo globo (como la app anterior: salir era rojo y preguntaba).
   const [saliendo, setSaliendo] = useState(false)
+  const { gesto } = useGestoCerrar(() => setSaliendo(true)) // deslizar la guía de lado = ✕ (pregunta si salir)
   const [vuelta, setVuelta] = useState(0) // «Repetir este paso»: vuelve a explicarlo (y a marcar lo importante)
   useEffect(() => { if (activo) { setI(0); setSaliendo(false) } }, [activo])
   useEffect(() => { setSaliendo(false) }, [i])
@@ -138,8 +140,8 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía' }) {
               transition={{ left: { type: 'spring', stiffness: 300, damping: 32 }, top: { type: 'spring', stiffness: 300, damping: 32 }, width: { type: 'spring', stiffness: 300, damping: 32 }, height: { type: 'spring', stiffness: 300, damping: 32 }, opacity: { duration: 1.8, repeat: Infinity } }} />
           )}
           <motion.div role="dialog" aria-label={etiqueta} aria-live="polite" layout initial={{ opacity: 0, y: 8, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 32 }} style={{ ...pos, width: W }}
-            className="pointer-events-auto absolute max-h-[calc(100dvh-24px)] overflow-y-auto overflow-x-hidden rounded-2xl border bg-popover p-3.5 text-sm shadow-xl/10 [scrollbar-width:none]">
+            {...gesto} transition={{ type: 'spring', stiffness: 380, damping: 32 }} style={{ ...pos, width: W }}
+            className="pointer-events-auto absolute max-h-[calc(100dvh-24px)] touch-pan-y overflow-y-auto overflow-x-hidden rounded-2xl border bg-popover p-3.5 text-sm shadow-xl/10 [scrollbar-width:none]">
             <div className="flex items-start gap-3">
               <Hojita tam={40} animo={saliendo ? 'preocupado' : paso.animo ?? (espera ? 'pensativo' : 'contento')} sombra={false} className="shrink-0" />
               <div className="min-w-0 flex-1">

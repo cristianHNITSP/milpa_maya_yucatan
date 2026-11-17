@@ -4,6 +4,7 @@ import { SquareIcon, Volume2Icon, XIcon } from 'lucide-react'
 import { usePreferencias } from '@/lib/preferencias'
 import { cn } from '@/lib/utils'
 import { useEscalaTexto } from './escala'
+import { useGestoCerrar } from '@/lib/gestoCerrar'
 
 /**
  * Hojita, la mascota de SIMDES. Es la hoja del logo hecha personaje:
@@ -226,6 +227,7 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
 export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCerrar, className, lado = 'izquierda', tam = 48 }) {
   const [prefs] = usePreferencias()
   const texto = useRef(null)
+  const { gesto, salida } = useGestoCerrar(onCerrar) // deslizarlo de lado lo cierra, como los avisos
   const [hablando, setHablando] = useState(false)
   // Preferencias → "Consejos de Hojita" apagado: no se muestra ninguno.
   if (!prefs.consejos) return null
@@ -248,9 +250,9 @@ export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCer
     setHablando(true)
   }
   return (
-    <motion.div layout initial={{ opacity: 0, scale: 0.94, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.94, y: 6 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 32 }} style={{ transformOrigin: derecha ? '100% 100%' : '0% 100%' }}
-      className={cn('flex items-end gap-2', derecha && 'flex-row-reverse', className)}>
+    <motion.div layout initial={{ opacity: 0, scale: 0.94, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={salida ?? { opacity: 0, scale: 0.94, y: 6 }}
+      {...gesto} transition={{ type: 'spring', stiffness: 420, damping: 32 }} style={{ transformOrigin: derecha ? '100% 100%' : '0% 100%' }}
+      className={cn('touch-pan-y flex items-end gap-2', derecha && 'flex-row-reverse', className)}>
       <Hojita animo={hablando ? 'feliz' : animo} tam={tam} señala={derecha ? 'izquierda' : 'derecha'} />
       <div className={cn('relative mb-3 min-w-0 flex-1 rounded-2xl border bg-popover p-3.5 text-sm shadow-lg/5', derecha ? 'rounded-br-[6px]' : 'rounded-bl-[6px]')}>
         {onCerrar && <button type="button" onClick={onCerrar} aria-label="Cerrar el consejo de Hojita" className="absolute top-2 right-2 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>}
