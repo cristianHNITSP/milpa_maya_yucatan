@@ -81,6 +81,10 @@ jobs:
       working-directory: client
       run: npm run build
 
+    - name: 🧪 Client tests (gobernador de resolución)
+      working-directory: client
+      run: npm test
+
   # GitFlow: solo en push a `main`, y solo si `test-and-security` y
   # `client-security` pasaron
   # (`needs:` ya basta para eso — un job con `needs` no corre si alguno de los
