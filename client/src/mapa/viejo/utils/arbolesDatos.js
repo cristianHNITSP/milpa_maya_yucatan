@@ -1117,6 +1117,10 @@ function emisionDe(r, llenas, total) {
 // Arreglos planos de una lista de árboles para el worker del reparto (ver emitirEnHilo), guardados
 // con la lista: las listas de teselas y costuras no cambian una vez armadas.
 const planosPorLista = new WeakMap();
+// Copa típica de selva baja yucateca (5-12 m). A nivel de módulo: la usan planosDe y puntosArbolesEnVista
+// (antes vivía dentro de la segunda y planosDe tronaba con un árbol sin radio).
+const DIAMETRO_COPA_M = 10;
+
 function planosDe(r) {
     let q = planosPorLista.get(r);
     if (q && q.n === r.length) return q;
@@ -1463,7 +1467,6 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         // techo=64` con trozos de pantalla sin calcular.
         .sort((a, b) => (Number(b.enPantalla) - Number(a.enPantalla))
             || (a.dEfectiva - b.dEfectiva) || (a.x - b.x) || (a.y - b.y));
-    const DIAMETRO_COPA_M = 10; // copa típica de selva baja yucateca (5-12 m)
 
     // ── Y sale de la SUPERFICIE REAL, no de los píxeles de la tesela ────
     //

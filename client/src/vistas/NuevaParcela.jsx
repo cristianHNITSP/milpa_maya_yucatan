@@ -1147,6 +1147,8 @@ function apartarCifra(cifra) {
 const BOTON = 'np-vidrio grid size-10 place-items-center rounded-full'
 
 function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, industrial, movil, tapadoAbajo, yHoja, arribaHoja = 64, cultivos = [], expandidas = {}, partir, unir, zonasConflicto = null, colocando = null, onColocar, onCancelarColocar, setCultivo, cuantos, anguloRejilla = 0, red = null, equipo = null, onOrientar, orientacion = null, sinTuberia = null, errorTrazo = null }) {
+  // Los datos del estado (clima y suelo) de la vista compartida con el mapa grande (mapa/vista.js).
+  const [{ datos: datosMapa }] = useVista()
   const [map, setMap] = useState(null)
   // El mapa se arma cuando el asistente TERMINÓ de crecer desde su botón (~0.4 s): armarlo en el
   // mismo cuadro trababa los primeros cuadros del crecimiento (medido: un salto de 160 ms).
