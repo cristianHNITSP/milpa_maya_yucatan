@@ -237,6 +237,10 @@ function Clima({ c, ir, ancho }) {
 /* ── Propuestas: abrir, pedir su PDF, borrar ── */
 function SeccionProyectos({ r, ir, alCambiar, verEliminados }) {
   const e = useEleccion()
+  const { esInvitado, pedirRegistro } = useAuth()
+  // Invitado: no guarda propuestas, pero lo que calculó ES su propuesta mientras dure la sesión. Antes
+  // decía «Aún no hay propuestas» con todo calculado (reportado: «no tiene sentido»).
+  if (!r.proyectos.length && esInvitado && r.listas.length) return <CalculosDeInvitado r={r} ir={ir} pedirRegistro={pedirRegistro} />
   if (!r.proyectos.length) return <Vacio titulo="Aún no hay propuestas" texto="Calcula una parcela y aquí quedará su propuesta." boton="Ir a mis parcelas" onClick={() => ir('parcelas')} />
   // Con qué supuestos, el detalle técnico y uno por zona: lo pregunta lib/documento.jsx.
   const pedirPdf = (p, nombre) => pedirDocumento({ proyectoId: p.id, nombre, zonas: p.zonas?.length ?? p.num_zonas ?? 1, alCambiar })
@@ -487,6 +491,31 @@ function ConPapelera({ tipo, alCambiar, children }) {
         </motion.section>
       )}
     </div>
+  )
+}
+
+/** Lo que el invitado ya calculó: sus cifras, abrir cada parcela (ahí sale su PDF) y crear la cuenta para conservarlo. */
+function CalculosDeInvitado({ r, ir, pedirRegistro }) {
+  const mx = (n, d = 0) => Number(n).toLocaleString('es-MX', { maximumFractionDigits: d })
+  return (
+    <motion.section {...ent(1)} className="grid gap-3 @4xl:col-span-12">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-info/10 p-4 text-sm">
+        <Hojita animo="feliz" tam={40} sombra={false} />
+        <p className="min-w-[min(100%,16rem)] flex-1"><b className="font-medium">Tus cálculos de invitado.</b> <span className="text-muted-foreground">Se conservan mientras dure tu sesión; desde cada parcela sacas su PDF. Para guardarlos como propuestas, crea tu cuenta: no se pierde nada.</span></p>
+        <DropletButton size="sm" onClick={pedirRegistro}>Crear mi cuenta</DropletButton>
+      </div>
+      <ul className="divide-y overflow-hidden rounded-2xl border bg-card">
+        {r.listas.map((p) => (
+          <li key={p.id}>
+            <button type="button" onClick={() => ir('parcelas', p.id)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent">
+              <span className="min-w-0 flex-1"><b className="block truncate font-medium text-sm">{p.nombre}</b>
+                <small className="text-muted-foreground text-xs">{[p.cifras?.kwp != null && `${mx(p.cifras.kwp, 2)} kWp de paneles`, p.cifras?.costo != null && `$${mx(p.cifras.costo)} estimado`].filter(Boolean).join(', ')}</small></span>
+              <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </motion.section>
   )
 }
 

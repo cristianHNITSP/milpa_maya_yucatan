@@ -1,5 +1,5 @@
 "use client";;
-import { pasaElUmbral } from "@/lib/gestoCerrar";
+import { direccion, pasaElUmbral } from "@/lib/gestoCerrar";
 import {
   AlertTriangleIcon,
   BellIcon,
@@ -52,7 +52,8 @@ export function CardPile({
   };
 
   const onDragEnd = (_, info) => {
-    if (pasaElUmbral(info)) dismiss(info.offset.x > 0 ? 1 : -1);
+    // SIMDES: hacia cualquier lado (lib/gestoCerrar.js), no solo de lado.
+    if (pasaElUmbral(info)) dismiss(direccion(info));
   };
 
   const onKeyDown = (e) => {
@@ -104,18 +105,20 @@ export function CardPile({
                   )}
                   custom={exitDir}
                   data-notice={n.id}
-                  drag={front ? "x" : false}
+                  drag={front}
                   dragElastic={0.6}
                   dragSnapToOrigin
                   exit="exit"
                   variants={{
+                    // `dir`: ±1 (teclado) o el vector del lanzamiento {x, y}.
                     exit: (dir) =>
                       reduce
                         ? { opacity: 0, zIndex: 60, transition: { duration: 0.15 } }
                         : {
                             zIndex: 60,
-                            x: dir * 360,
-                            rotate: dir * 14,
+                            x: (typeof dir === "number" ? dir : dir.x) * 360,
+                            y: (typeof dir === "number" ? 0 : dir.y) * 360,
+                            rotate: (typeof dir === "number" ? dir : dir.x) * 14,
                             opacity: 0,
                             pointerEvents: "none",
                             transition: { type: "spring", stiffness: 420, damping: 40 },

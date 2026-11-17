@@ -1,5 +1,5 @@
 "use client";;
-import { pasaElUmbral, salidaDeslizada } from "@/lib/gestoCerrar";
+import { direccion, pasaElUmbral, salidaDeslizada } from "@/lib/gestoCerrar";
 import { AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react";
 import { ANIMO_DE, Hojita } from "@/simdes/Hojita";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -209,9 +209,11 @@ function ToastItem({
   const scale = expanded ? 1 : 1 - index * 0.05;
   const height = expanded || index === 0 ? natural : frontHeight;
 
+  // SIMDES: se lanza hacia CUALQUIER lado (lib/gestoCerrar.js). El arrastre va en la tarjeta de adentro: el
+  // <li> ya mueve su `y` para formar el mazo, y el arrastre la devolvía a 0 al soltar.
   const onDragEnd = (_, info) => {
     if (pasaElUmbral(info)) {
-      setSwipe(info.offset.x > 0 ? 1 : -1);
+      setSwipe(direccion(info));
       onDismiss();
     }
   };
@@ -221,25 +223,25 @@ function ToastItem({
   return (
     <motion.li
       animate={{ y, scale, scaleX: 1, scaleY: 1, height, opacity: hidden ? 0 : 1 }}
-      className={cn("absolute inset-x-0 touch-pan-y", arriba ? "top-0 origin-top" : "bottom-0 origin-bottom")}
-      drag={reduce ? false : "x"}
-      dragElastic={0.6}
-      dragSnapToOrigin
+      className={cn("absolute inset-x-0", arriba ? "top-0 origin-top" : "bottom-0 origin-bottom")}
       exit={
         swipe
-          ? salidaDeslizada(swipe)
+          ? salidaDeslizada(swipe, y)
           : { y: y + (arriba ? -16 : 16), opacity: 0, scale: scale * 0.94, transition: { duration: 0.2 } }
       }
       // Cae como GOTA: llega estirada, se aplasta al tocar y rebota a su forma.
       initial={reduce ? false : { y: arriba ? -30 : 40, opacity: 0, scaleX: 0.86, scaleY: 1.18, height: natural }}
-      onDragEnd={onDragEnd}
       style={{ zIndex: 100 - index }}
       transition={spring}
-      whileDrag={{ scale: 1.02 }}
     >
       {/* SIMDES: la tarjeta del card-pile de devl (chip del tono, título, texto, su acción y
           la ✕ siempre a la vista); detrás, las demás asoman como un mazo. */}
-      <div
+      <motion.div
+        drag={!reduce}
+        dragElastic={0.6}
+        dragSnapToOrigin
+        onDragEnd={onDragEnd}
+        whileDrag={{ scale: 1.02 }}
         aria-live={tone === "error" ? "assertive" : "polite"}
         className={cn(
           "group/toast relative h-full cursor-grab overflow-hidden rounded-[22px] border bg-background/92 text-foreground shadow-lg/10 backdrop-blur-xl active:cursor-grabbing",
@@ -323,7 +325,7 @@ function ToastItem({
         >
           <XIcon />
         </button>}
-      </div>
+      </motion.div>
     </motion.li>
   );
 }

@@ -994,7 +994,7 @@ function useApartarPanelRendimiento(raiz, abierta) {
  */
 function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
   const Icono = aviso ? AlertTriangleIcon : InfoIcon
-  const { gesto } = useGestoCerrar(onCerrar) // deslizarlo de lado lo guarda: el mismo gesto de todos los avisos
+  const { gesto } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo guarda: el mismo gesto de todos los avisos
   // Las gotas bajo el principio del mensaje (sin salirse del globo).
   const gota = Math.max(12, x - 12)
   return (
@@ -1006,7 +1006,7 @@ function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
             animate={{ opacity: 1, clipPath: 'inset(0px 0px 0px 0px round 16px)' }}
             exit={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
             transition={{ clipPath: { type: 'spring', stiffness: 380, damping: 30 }, opacity: { duration: 0.15 } }}>
-            <motion.div role="status" aria-live="polite" {...gesto} className="pointer-events-auto flex touch-pan-y items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
+            <motion.div role="status" aria-live="polite" {...gesto} className="pointer-events-auto flex touch-none items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
               <button type="button" data-abre-consejo="" onClick={onAbrir} className="flex min-w-0 flex-1 items-start gap-2 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                 <Icono className={cn('mt-0.5 size-4 shrink-0', aviso ? 'text-warning-foreground' : 'text-primary')} />
                 <span className="min-w-0 text-pretty"><span className="block">{texto}</span><span className="mt-0.5 block font-medium text-primary text-xs">Toca para ver el consejo de Hojita</span></span>
@@ -2692,6 +2692,8 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
   // `necesita_cuenta`): el botón lo dice y abre el registro; su trabajo pasa a la cuenta.
   const { esInvitado, pedirRegistro } = useAuth()
   const pozosP = pozosDeParcela(p)
+  // Calcula sola al aparecer: antes pedía otro toque («Calcular su riego») justo después de guardar.
+  useEffect(() => { if (p.id) calcular() }, [p.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const calcular = async () => {
     setCalc({ estado: 'calculando' })
     try {
@@ -2707,8 +2709,10 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
       const a = { deficit_m3_dia: sum('deficit_m3_dia'), potencia_fv_kwp: sum('potencia_fv_kwp'), costo_total_mxn: sum('costo_total_mxn'), cdt_m: Math.max(0, ...zonasR.map((z) => Number(z.cdt_m) || 0)) }
       const avisos = avisosDelCalculo({ zonas: zonasR })
       setCalc({ estado: 'listo', a, zonas: zonasR, avisos })
-      // Ya NO sigue solo (antes guardaba y llevaba a Mis parcelas a los 1.4 s): reportado como «de la
-      // nada envía a Mis parcelas en vez de ser opcional, y no salen mensajes». Guardar es un botón.
+      // Con cuenta, la propuesta se GUARDA sola (reportado: «es redundante, ya se guardó todo; calcular y
+      // luego otra vez guardar no tiene sentido»). No se va a otra pantalla sola: eso se reportó antes.
+      // El invitado no guarda propuestas: su cálculo queda mientras dure la sesión.
+      if (!esInvitado) seguir()
     } catch (err) {
       // Lo que el motor no pudo hacer lo DICE Hojita (no un aviso que se va): por qué y qué hacer.
       const d = err?.data ?? {}
@@ -2755,10 +2759,8 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
       </dl>
       {calc.estado !== 'listo' ? (
         <section className="grid gap-2 rounded-2xl border bg-card p-4">
-          <p className="text-sm">Ya está en Mis parcelas. <span className="text-muted-foreground">Lo que sigue es calcular su riego: cuánta agua pide, cuántos paneles y cuánto cuesta.</span></p>
-          <DropletButton className="justify-self-start" disabled={calc.estado === 'calculando' || !p.id} onClick={calcular}>
-            {calc.estado === 'calculando' ? 'Calculando…' : <>Calcular su riego <ArrowRightIcon /></>}
-          </DropletButton>
+          <p className="text-sm">Ya está en Mis parcelas. <span className="text-muted-foreground">{calc.fallo ? 'No se pudo calcular su riego.' : 'Estoy calculando su riego: cuánta agua pide, cuántos paneles y cuánto cuesta.'}</span></p>
+          {calc.fallo && <DropletButton className="justify-self-start" disabled={!p.id} onClick={calcular}>Intentar de nuevo <ArrowRightIcon /></DropletButton>}
           {calc.estado === 'calculando' && <LiquidProgress value={null} size="sm" aria-label="Calculando el riego" />}
           <EsperaCalculo activo={calc.estado === 'calculando'} />
         </section>
@@ -2778,19 +2780,21 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
         // El estado, dicho: calculado (y qué sigue), guardando o guardada.
         <motion.div key={calc.guardada ? 'g' : calc.guardando ? 'gg' : 'c'} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} role="status" aria-live="polite" className="flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary/5 p-3 text-sm">
           <Hojita animo={calc.guardada ? 'festejando' : 'feliz'} tam={40} sombra={false} />
-          <span className="min-w-0 flex-1">{calc.guardada ? 'Guardé la propuesta. En Mis parcelas pides su PDF cuando quieras.' : calc.guardando ? 'Guardando la propuesta…' : esInvitado ? 'Listo, así queda su riego. Para guardarla necesitas una cuenta.' : calc.avisos?.length ? 'Listo, así queda su riego. Lee los avisos de arriba y guárdala si te convence.' : 'Listo, así queda su riego. Si te convence, guarda la propuesta.'}</span>
+          <span className="min-w-0 flex-1">{calc.guardada ? 'Guardé la propuesta. En Mis parcelas pides su PDF cuando quieras.' : calc.guardando ? 'Guardando la propuesta…' : esInvitado ? 'Listo, así queda su riego. Como invitado se conserva mientras dure tu sesión; en su ficha sacas el PDF.' : 'Listo, así queda su riego.'}</span>
           {calc.guardando && <LiquidProgress value={null} size="sm" className="w-16" aria-label="Guardando la propuesta" />}
         </motion.div>
       )}
       {/* UNA acción principal a la vez (calcular, luego guardar y seguir); lo demás, secundario. Cerrar
           ya está en la ✕ de arriba. */}
       <div className="mt-auto grid gap-2">
-        {calc.estado === 'listo' && (calc.guardada
-          ? <DropletButton className="w-full" onClick={ver}>Ver en Mis parcelas <ArrowRightIcon /></DropletButton>
-          : <DropletButton className="w-full" disabled={calc.guardando} onClick={seguir}>{calc.guardando ? 'Guardando…' : esInvitado ? <>Crea tu cuenta para guardarla <ArrowRightIcon /></> : 'Guardar la propuesta'}</DropletButton>)}
+        {/* UNA acción: verla. Guardar ya no es un paso (con cuenta se guarda sola; si falló, se reintenta aquí). */}
+        {calc.estado === 'listo' && (calc.falloGuardar
+          ? <DropletButton className="w-full" onClick={seguir}>Intentar guardar de nuevo</DropletButton>
+          : <DropletButton className="w-full" disabled={calc.guardando} onClick={ver}>{calc.guardando ? 'Guardando la propuesta…' : <>Ver en Mis parcelas <ArrowRightIcon /></>}</DropletButton>)}
+        {calc.estado === 'listo' && esInvitado && <DropletButton className="w-full" tone="neutral" onClick={pedirRegistro}>Crear mi cuenta para guardarla</DropletButton>}
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-1">
           <button type="button" onClick={otra} className="rounded-md px-2 py-1.5 font-medium text-muted-foreground text-sm hover:bg-accent hover:text-foreground">Trazar otra</button>
-          {!calc.guardada && <button type="button" onClick={ver} className="rounded-md px-2 py-1.5 font-medium text-muted-foreground text-sm hover:bg-accent hover:text-foreground">{calc.estado === 'listo' ? 'Verla sin guardar' : 'Verla en Mis parcelas'}</button>}
+          {calc.estado !== 'listo' && <button type="button" onClick={ver} className="rounded-md px-2 py-1.5 font-medium text-muted-foreground text-sm hover:bg-accent hover:text-foreground">{calc.estado === 'listo' ? 'Verla sin guardar' : 'Verla en Mis parcelas'}</button>}
         </div>
       </div>
     </motion.div>

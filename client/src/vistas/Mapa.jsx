@@ -141,7 +141,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const [escalon, setEscalon] = useState(() => { if (movil) return 'asomada'; try { const e = localStorage.getItem('simdes:mapa-panel'); return e === 'asomada' || e === 'media' || e === 'completa' ? e : 'media' } catch { return 'media' } })
   useEffect(() => { if (!movil) try { localStorage.setItem('simdes:mapa-panel', escalon) } catch { /* solo esta visita */ } }, [escalon, movil])
   const [ayuda, setAyuda] = useState(false)
-  const { gesto: gestoConsejo, salida: salidaConsejo } = useGestoCerrar(() => setAyuda(false)) // deslizarlo de lado = ✕
+  const { gesto: gestoConsejo, salida: salidaConsejo } = useGestoCerrar(() => setAyuda(false)) // lanzarlo hacia cualquier lado = ✕
   const [consejo, setConsejo] = useState(0)
   // El consejo se abre o se cierra: las banderitas del clima se apartan de él (al terminar de entrar).
   useEffect(() => { const t = setTimeout(() => mapa.current?.recolocarTarjetas?.(), 260); return () => clearTimeout(t) }, [ayuda])
@@ -255,7 +255,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
       {ayuda && (
         <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={salidaConsejo ?? { opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
           transition={{ type: 'spring', stiffness: 420, damping: 30 }} style={{ transformOrigin: movil ? '100% 20px' : '0% 20px' }}
-          // Deslizarlo de lado lo guarda en Hojita: el mismo gesto que cierra los avisos (lib/gestoCerrar.js).
+          // Lanzarlo hacia cualquier lado lo guarda en Hojita: el mismo gesto que cierra los avisos (lib/gestoCerrar.js).
           {...gestoConsejo}
           // Teléfono: Hojita a la derecha, el consejo a su izquierda. Computadora: Hojita junto al panel, el consejo hacia el mapa.
           // Brota de Hojita (su gota escondida) y se queda unido a ella por un cuello, como un globo

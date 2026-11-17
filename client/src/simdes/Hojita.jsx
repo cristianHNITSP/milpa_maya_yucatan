@@ -227,7 +227,7 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
 export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCerrar, className, lado = 'izquierda', tam = 48 }) {
   const [prefs] = usePreferencias()
   const texto = useRef(null)
-  const { gesto, salida } = useGestoCerrar(onCerrar) // deslizarlo de lado lo cierra, como los avisos
+  const { gesto, salida } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo cierra, como los avisos
   const [hablando, setHablando] = useState(false)
   // Preferencias → "Consejos de Hojita" apagado: no se muestra ninguno.
   if (!prefs.consejos) return null

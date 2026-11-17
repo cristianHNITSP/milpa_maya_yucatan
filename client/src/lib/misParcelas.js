@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { apiFetch } from './apiCliente'
 import { RECONECTADO, avisarLocal, suscribir } from './hub'
 import { conEstado, docsPorProyecto } from './estadoParcela'
+import { esInvitadoAhora } from './sesion'
 import { resultadoAPropuesta } from './propuesta'
 
 /**
@@ -25,7 +26,7 @@ async function cargar() {
   const proyectoDe = Object.fromEntries((prs.proyectos ?? []).map((x) => [x.parcela_id, x]))
   return {
     // `reportes`: los documentos de su propuesta (el detalle enseña los que se están preparando).
-    parcelas: (ps.parcelas ?? []).map((p) => ({ ...conEstado(p, docs), proyecto: proyectoDe[p.id] ?? null, reportes: (rps.reportes ?? []).filter((r) => r.parcela_id === p.id) })),
+    parcelas: (ps.parcelas ?? []).map((p) => ({ ...conEstado(p, docs, { invitado: esInvitadoAhora() }), proyecto: proyectoDe[p.id] ?? null, reportes: (rps.reportes ?? []).filter((r) => r.parcela_id === p.id) })),
     limite: lim?.limite ?? CUPO,
   }
 }

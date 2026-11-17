@@ -77,6 +77,7 @@ function Tarjeta({ titulo, nota, extra, className, children }) {
  */
 export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCambiar, onEditar }) {
   const calc = useDetalleCalculo(p.proyecto, p.zonas, p)
+  const { esInvitado, pedirRegistro } = useAuth()
   // Con varias zonas se abre en «Todas» (lo de todas sumado y comparado); cada zona, a un toque.
   const [zona, setZona] = useState('todas')
   const [pestana, setPestana] = useState('resumen')
@@ -133,8 +134,11 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
         {!p.proyecto && p.precalculo && !SOLO_LECTURA && (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-info/10 p-4 text-sm @3xl:col-span-12">
             <Hojita animo="feliz" tam={40} sombra={false} />
-            <p className="min-w-[min(100%,16rem)] flex-1"><b className="font-medium">Calculada, sin guardar.</b> <span className="text-muted-foreground">Abajo está todo lo que necesita. Guárdala para que quede como su propuesta, o saca su PDF ya.</span></p>
-            <CalcularYGuardar p={p} alCambiar={alCambiar} etiqueta="Guardar la propuesta" />
+            {/* El invitado no «guarda»: su cálculo dura lo que su sesión (no es un pendiente que lo inquiete). */}
+            {esInvitado
+              ? <p className="min-w-[min(100%,16rem)] flex-1"><b className="font-medium">Calculada.</b> <span className="text-muted-foreground">Abajo está todo lo que necesita y arriba sacas su PDF. Como invitado se conserva mientras dure tu sesión; para guardarla, crea tu cuenta.</span></p>
+              : <p className="min-w-[min(100%,16rem)] flex-1"><b className="font-medium">Calculada, sin guardar.</b> <span className="text-muted-foreground">Abajo está todo lo que necesita. Guárdala para que quede como su propuesta, o saca su PDF ya.</span></p>}
+            {esInvitado ? <DropletButton size="sm" onClick={pedirRegistro}>Crear mi cuenta</DropletButton> : <CalcularYGuardar p={p} alCambiar={alCambiar} etiqueta="Guardar la propuesta" />}
           </div>
         )}
         {!p.proyecto && !p.precalculo ? <SinCalculo p={p} irMapa={irMapa} onEditar={onEditar} alCambiar={alCambiar} /> : calc.estado === 'cargando' ? <Esqueleto /> : !z ? (

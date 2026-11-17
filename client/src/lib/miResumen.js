@@ -3,6 +3,7 @@ import { apiFetch } from './apiCliente'
 import { ENTORNO } from './entorno'
 import { RECONECTADO, suscribir } from './hub'
 import { useDatos } from './panel'
+import { esInvitadoAhora } from './sesion'
 import { PASOS, conEstado, docsPorProyecto } from './estadoParcela'
 
 /**
@@ -22,7 +23,7 @@ async function cargar(municipioPerfil) {
     apiFetch('/api/reportes?pagina=1&por_pagina=50').catch(() => ({ reportes: [], meta: { total: 0 } })),
   ])
   const docs = docsPorProyecto(rps.reportes)
-  const parcelas = (ps.parcelas ?? []).map((p) => conEstado(p, docs))
+  const parcelas = (ps.parcelas ?? []).map((p) => conEstado(p, docs, { invitado: esInvitadoAhora() }))
   const municipioId = municipioPerfil ?? parcelas.find((p) => p.municipio_id)?.municipio_id ?? null
   const clima = municipioId ? await apiFetch(`/api/calculos/clima-municipio?municipio_id=${municipioId}`).catch(() => null) : null
   return { parcelas, proyectos: prs.proyectos ?? [], reportes: rps.reportes ?? [], totalReportes: rps.meta?.total ?? 0, clima, municipioId }

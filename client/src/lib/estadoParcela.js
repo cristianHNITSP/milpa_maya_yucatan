@@ -41,7 +41,7 @@ export function docsPorProyecto(reportes) {
 }
 
 /** La parcela del API con su estado, su etapa (0–4), lo que le falta y su área. */
-export function conEstado(p, docs = {}) {
+export function conEstado(p, docs = {}, { invitado = false } = {}) {
   const prop = p.propuesta
   const obsoleta = Boolean(prop && (prop.estado === 'obsoleto' || prop.entradas_cambiaron))
   const doc = prop ? docs[prop.proyecto_id] ?? null : null
@@ -51,6 +51,10 @@ export function conEstado(p, docs = {}) {
   else if (obsoleta) e = { etapa: 2, estado: 'Hay que volver a calcular', detalle: 'Cambió el trazo de la parcela', tono: 'warning', pendiente: 'Cambió el trazo: vuelve a calcular' }
   else if (prop && doc) e = { etapa: 4, estado: 'Documento listo', detalle: prop.desactualizado ? 'Conviene volver a calcular' : 'Propuesta guardada y su PDF', tono: 'success', pendiente: null }
   else if (prop) e = { etapa: 3, estado: recalculado ? 'Recalculado' : 'Calculado', detalle: prop.desactualizado ? 'Conviene volver a calcular' : 'Falta generar su documento', tono: prop.desactualizado ? 'info' : 'success', pendiente: null }
+  // El invitado no puede guardar propuestas (es lo que se gana con una cuenta): su cálculo ES su propuesta
+  // mientras dure la sesión, no algo «sin guardar» pendiente (reportado: «Mi resumen dice que no hay
+  // propuestas y está todo calculado»).
+  else if (p.precalculo && invitado) e = { etapa: 3, estado: 'Calculado', detalle: 'Se conserva mientras dure tu sesión de invitado', tono: 'success', pendiente: null }
   else if (p.precalculo) e = { etapa: 2, estado: 'Calculado sin guardar', detalle: 'Guarda la propuesta para no perderla', tono: 'info', pendiente: 'Calculaste pero falta guardar la propuesta' }
   else e = { etapa: 1, estado: 'Borrador', detalle: 'Falta calcular el riego', tono: 'warning', pendiente: 'Falta calcular el riego' }
   // Aunque haya que volver a calcular, sus cifras se enseñan (del cálculo anterior, marcadas `obsoleta`).
@@ -63,7 +67,7 @@ export function conEstado(p, docs = {}) {
     obsoleta,
     doc,
     cifras,
-    conPropuesta: Boolean(prop && !obsoleta),
+    conPropuesta: Boolean(prop && !obsoleta) || Boolean(invitado && !prop && p.precalculo),
     areaM2: p.area_m2 ?? areaPoligono(p.vertices),
     // Lo último que se le hizo: el guardado de su propuesta, su edición o su alta.
     movidaEn: [prop?.actualizado_en, p.updated_at, p.created_at].filter(Boolean).sort().at(-1) ?? null,

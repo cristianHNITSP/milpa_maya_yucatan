@@ -39,6 +39,9 @@ const recordarInvitado = (si) => { try { si ? localStorage.setItem(CLAVE_INVITAD
 
 const Ctx = createContext(null)
 export const useAuth = () => useContext(Ctx)
+let invitadoAhora = false
+/** ¿La sesión de ahora es de invitado? (para código fuera de React; en componentes, `useAuth().esInvitado`) */
+export const esInvitadoAhora = () => invitadoAhora
 
 /** Lo que se pinta de la cuenta en la barra y el cajón: nombre, correo e iniciales. */
 export function useCuenta() {
@@ -115,6 +118,9 @@ export function AuthProvider({ children }) {
   // Cambió QUIÉN está dentro (entró, salió, otra cuenta, el invitado se volvió cuenta): «Mis parcelas» es una
   // sola lista para toda la app (lib/misParcelas.js) y la de la sesión anterior no se le enseña a esta.
   const quien = sesion ? `${sesion.tipo}:${sesion.perfil?.id ?? ''}` : null
+  // Lo leen las listas (misParcelas, miResumen) al armar el estado de cada parcela: el invitado no
+  // «guarda» propuestas, y su cálculo no es algo pendiente de guardar. En el render, antes de que recarguen.
+  invitadoAhora = sesion?.tipo === 'invitado'
   const quienAntes = useRef(quien)
   useEffect(() => { if (quienAntes.current !== quien) { quienAntes.current = quien; olvidarMisParcelas() } }, [quien])
 
