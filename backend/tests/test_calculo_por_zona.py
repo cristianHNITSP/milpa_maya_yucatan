@@ -204,7 +204,11 @@ def test_generar_documento_no_reutiliza_uno_de_antes_de_recalcular(app, cliente,
 
         zona = c.post(f"/api/reportes/proyectos/{prid}", headers=H, json={"tipo": "propuesta", "zona": 2})
         assert zona.status_code in (200, 202) and not zona.get_json().get("reutilizado")
-        assert encolados[-1][-1] == 2, "el worker recibe la zona"
+        # Por NOMBRE, no por posición: leía el último argumento y, al agregarse `paleta` al final de la
+        # llamada, comparaba la paleta ('default') contra la zona.
+        import inspect
+        args = inspect.signature(tareas.generar_reporte_proyecto.run).bind_partial(*encolados[-1]).arguments
+        assert args["zona_numero"] == 2, "el worker recibe la zona"
 
         # Se recalcula y se guarda otra vez: el documento anterior ya no vale.
         c.post("/api/calculos/proyectos/guardar", headers=H,
