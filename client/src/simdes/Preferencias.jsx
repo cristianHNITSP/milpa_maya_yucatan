@@ -156,7 +156,7 @@ export default function Preferencias({ tema }) {
           <b className="mb-1.5 block font-medium text-sm">Densidad de árboles</b>
           <LiquidSegments fullWidth size="sm" aria-label="Cuántos árboles" value={p.mapaArboles ?? 'normal'} onValueChange={(v) => fijar('mapaArboles', v)}
             options={[{ value: 'baja', label: 'Baja' }, { value: 'normal', label: 'Normal' }, { value: 'maxima', label: 'Máxima' }, { value: 'tupida', label: 'Tupida' }]} />
-          <small className="mt-1.5 block text-muted-foreground text-xs">{p.mapaArboles === 'tupida' ? 'Selva tupida: el doble de árboles, más delgados y juntos. Solo en equipos potentes: en un teléfono lento se moverá a tirones.' : 'Con menos árboles el mapa se mueve más suave en teléfonos lentos; con más, el monte se ve más tupido.'}</small>
+          <small className="mt-1.5 block text-muted-foreground text-xs">{p.mapaArboles === 'tupida' ? 'Selva tupida: el doble de árboles, más delgados y juntos. Solo en equipos potentes: en un teléfono lento se moverá a tirones.' : (p.mapaArboles === 'baja' ? 'Baja: cerca de la mitad de los árboles, el monte más ralo y el mapa más suave en teléfonos lentos.' : 'Con menos árboles el mapa se mueve más suave en teléfonos lentos; con más, el monte se ve más tupido.')}</small>
         </Renglon>
         <Interruptor label="Girar el mapa" description="Con dos dedos o con el clic derecho. Apagado, el norte queda siempre arriba." checked={p.mapaRotar !== false} onCheckedChange={(v) => fijar('mapaRotar', v)} />
         <Renglon>

@@ -18,6 +18,7 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
   const x = useTransform(p, [0, 1], [0, ancho])
   const escala = useTransform(p, [0, 1], [1, 0.9])
   const radio = useTransform(p, [0, 1], [0, 28])
+  const tapon = useTransform(radio, (r) => (r > 0 ? r + 1 : 0))
   // Las esquinas redondas NO se recortan: el lienzo WebGL del mapa es una capa aparte y, con la
   // transformación en curso, ni border-radius+overflow ni clip-path lo recortaban siempre (se veía
   // redondo, cuadrado, redondo: parpadeaba). Se TAPAN: cuatro cuartos de círculo del color de
@@ -35,7 +36,7 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
   const cerrar = () => setAbierto(false)
   return (
     <div className="relative h-full overflow-hidden bg-sidebar">
-      <motion.aside aria-label={titulo} style={{ x: panelX, opacity: panelOp, width: ancho }} className="absolute inset-y-0 left-0 flex flex-col pb-[calc(var(--alto-dock,92px)+4px)]" inert={!abierto}>
+      <motion.aside aria-label={titulo} style={{ x: panelX, opacity: panelOp, width: ancho }} className="absolute inset-y-0 left-0 isolate flex flex-col pb-[calc(var(--alto-dock,92px)+4px)]" inert={!abierto}>
         <div className="flex items-center gap-2 px-3 pt-3 pb-2">
           <div className="min-w-0 flex-1">{cabecera}</div>
           <button type="button" onClick={cerrar} aria-label="Cerrar el panel" className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent"><XIcon className="size-4" /></button>
@@ -44,16 +45,23 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-4">{panel}</div>
       </motion.aside>
 
-      <motion.div style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '0% 50%' }} className="absolute inset-0">
+      <motion.div style={{ x, scale: escala, borderRadius: radio, transformOrigin: '0% 50%' }} className="absolute inset-0">
         <div className="absolute inset-0 overflow-hidden bg-background">{children}</div>
-        {[['top-0 left-0', '100% 100%'], ['top-0 right-0', '0% 100%'], ['bottom-0 left-0', '100% 0%'], ['bottom-0 right-0', '0% 0%']].map(([sitio, centro]) => (
+        {/* 1 px más afuera que la tarjeta: el lienzo escalado se suaviza un píxel más allá de su orilla y asomaba
+            como un filo oscuro junto a la esquina (ese píxel de más queda bajo la sombra, que va encima). */}
+        {[['-top-px -left-px', '100% 100%'], ['-top-px -right-px', '0% 100%'], ['-bottom-px -left-px', '100% 0%'], ['-bottom-px -right-px', '0% 0%']].map(([sitio, centro]) => (
           <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 ${sitio}`}
-            style={{ width: radio, height: radio, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
+            style={{ width: tapon, height: tapon, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
         ))}
         {/* Abierto: el mapa entero se toca para cerrar o se arrastra de vuelta */}
         {abierto && <motion.div className="absolute inset-0 z-40 touch-none" onTap={cerrar}
           onPan={(_, i) => p.set(Math.max(0, Math.min(1, 1 + i.offset.x / ancho)))} onPanEnd={soltar} />}
       </motion.div>
+      {/* La sombra va EN UNA CAPA ENCIMA, con la misma transformación: las esquinas se tapan con el color
+          plano del fondo y, con la sombra en la tarjeta (debajo de los tapones), ahí el fondo sombreado
+          quedaba cortado por una esquina clara (reportado: «se queda con una franjita blanca»). Una sombra
+          solo se pinta por fuera de su forma redondeada, así que encima no tapa nada del contenido. */}
+      <motion.div aria-hidden="true" style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '0% 50%' }} className="pointer-events-none absolute inset-0" />
       {/* Cerrado: la orilla izquierda abre el panel siguiendo al dedo */}
       {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 left-0 z-40 w-4 touch-none"
         onPan={(_, i) => p.set(Math.max(0, Math.min(1, i.offset.x / ancho)))} onPanEnd={soltar} />}

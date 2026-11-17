@@ -153,7 +153,7 @@ function crearSembrador(capa) {
           const q0 = k.sembrable(j)
           if (!q0) continue
           const c = clave(q0), p = porC.get(c)
-          const q = huecos?.length ? sinArbolesEnParcelas([q0], huecos)[0] : q0
+          const q = sinArbolesEnParcelas([q0], huecos)[0]
           if (!q) { if (p) quitar(p, c); continue }
           if (!p) { if (final) faltan.push(q); else { meter(foto(q)); entraron.set(c, q) } continue }
           if (p === q) { if (cambio(p, q)) cambian.set(c, foto(q)); continue }
@@ -215,9 +215,16 @@ function huecosDeParcelas(parcelas) {
   }
   return huecos
 }
+// «Baja» (Preferencias → Mapa) RALEA de verdad: antes solo bajaba el tope de árboles en vista (4 500
+// contra 6 000) y de cerca nunca se llega a él, así que Baja y Normal se veían iguales (reportado).
+// Se queda la fracción con un sorteo FIJO por posición: el mismo árbol sigue o no sigue al moverse.
+const RALEO = { baja: 0.55 }
+const quedaEnRaleo = (t, f) => f >= 1 || ((((Math.round(t.lng * 1e6) * 73856093) ^ (Math.round(t.lat * 1e6) * 19349663)) >>> 0) / 4294967296) < f
+// Quita los árboles de las parcelas y el claro de su equipo, y ralea según la densidad elegida.
 function sinArbolesEnParcelas(puntos, huecos) {
-  if (!puntos?.length || !huecos?.length) return puntos
-  return puntos.filter((t) => !huecos.some((h) => {
+  const f = RALEO[obtenerPreferencias().mapaArboles] ?? 1
+  if (!puntos?.length || (!huecos?.length && f >= 1)) return puntos
+  return puntos.filter((t) => quedaEnRaleo(t, f) && !(huecos ?? []).some((h) => {
     const [x0, y0, x1, y1] = h.caja
     if (t.lng < x0 || t.lng > x1 || t.lat < y0 || t.lat > y1) return false
     if (h.circulo) { const dx = (t.lng - h.circulo.lng) / h.circulo.rLng, dy = (t.lat - h.circulo.lat) / h.circulo.rLat; return dx * dx + dy * dy <= 1 }
@@ -1020,9 +1027,10 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const [prefs, fijarPref] = usePreferencias()
   // El interruptor «Riego» de la ficha de una pieza (TarjetaMapa): el agua de todas las parcelas, con rampa.
   useEffect(() => { riegoCapa.current?.fijarEncendido(prefs.mapaRiego !== false) }, [prefs.mapaRiego])
-  // Otra densidad de árboles (Preferencias → Mapa): se vuelve a muestrear con el cupo nuevo.
+  // Otra densidad de árboles (Preferencias → Mapa): se vuelve a muestrear con el cupo nuevo, y se siembra
+  // todo de nuevo (las diferencias del worker no saben del raleo: dejarían los árboles de antes).
   const primeraDensidad = useRef(true)
-  useEffect(() => { if (primeraDensidad.current) { primeraDensidad.current = false; return } remuestrearArboles() }, [prefs.mapaArboles]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (primeraDensidad.current) { primeraDensidad.current = false; return } sembrador.current?.vaciar(); remuestrearArboles() }, [prefs.mapaArboles]) // eslint-disable-line react-hooks/exhaustive-deps
   // Panel de rendimiento (Preferencias → Mapa, o `?rendimiento` en la dirección, que lo deja encendido:
   // la app cambia la dirección al navegar y el `?` se perdía). Se carga solo si se pide.
   useEffect(() => { if (new URLSearchParams(location.search).has('rendimiento')) fijarPref('mapaRendimiento', true) }, [fijarPref])
