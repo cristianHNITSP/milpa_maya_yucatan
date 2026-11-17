@@ -18,6 +18,7 @@
  * del mapa solo cambia a media caricia (`map._moving`): así no dispara movestart/moveend ni un cuadro extra.
  */
 import { GAMA } from './gama.js'
+import { densidadEnReposo, escalonesAbajar } from './escalonado.js'
 import { DEFECTO, fijarPreferencia } from '@/lib/preferencias'
 
 /** Lado al que se pintan las capas pesadas al moverse (1 = sin pixelar) y si se suavizan al pegarlas.
@@ -38,6 +39,8 @@ const DICE = {
   maximo: 'Va bien y la calidad ya está al máximo.',
   sobra: 'Va rápido. Si sigue así un momento más, sube la calidad.',
   sube: 'Iba rápido: subió un poco la calidad al moverse.',
+  reposoSinEfecto: 'Quieto y cargado, pero bajar la resolución no ayudó: la devolvió y espera un buen rato antes de intentarlo.',
+  reposoVuelve: 'El mapa se calmó: la resolución volvió a la normal.',
 }
 
 /** Lo que el gobernador decide (lo lee el panel de rendimiento). `automatico: false` = a mano. */
@@ -75,6 +78,53 @@ export function gobernarResolucion(map, tope) {
   const intervalos = [], cpus = []
   let previo = -1, inicio = 0, gpu = null, gpuMs = null
 
+  // ── Quieto ────────────────────────────────────────────────────────────────
+  // Estando quieto el mapa casi no pinta (reposo = 0 cuadros), pero cargando teselas, con la lluvia o con los
+  // árboles llegando sí hay cuadros, y si cada uno cuesta demasiado se baja la densidad del mapa en proporción
+  // (densidadEnReposo). Si tras bajarla el cuadro no mejora, no eran píxeles: se deshace y se espera más.
+  // Se sube sola al calmarse el mapa (`idle`) y al tocarlo manda lo de moverse (`movestart`).
+  const piso = GAMA.topes.dprReposo
+  let reposoDpr = null, cpuAntes = null, malas = 0, fallosReposo = 0, bloqueadoHasta = 0, restauradoEn = -1
+  let previoReposo = -1, cuadrosReposo = 0, temporizador = null
+  const cpusReposo = []
+  const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1]
+
+  const deshacerReposo = (sinEfecto) => {
+    clearTimeout(temporizador)
+    if (reposoDpr == null) return
+    reposoDpr = null; cpuAntes = null; cuadrosReposo = 0
+    if (sinEfecto) { fallosReposo = Math.min(fallosReposo + 1, 4); bloqueadoHasta = performance.now() + 15000 * 3 ** fallosReposo }
+    restauradoEn = performance.now()
+    map.setPixelRatio(niveles[nivel][1])
+  }
+  const evaluarReposo = () => {
+    const cpu = med(cpusReposo); cpusReposo.length = 0
+    if (!gobierno.automatico || performance.now() < bloqueadoHasta) return
+    const presupuesto = 1000 / Math.min(tope(), refresco)
+    if (reposoDpr != null && cpuAntes != null && cpu > cpuAntes * 0.92) { gobierno.decision = DICE.reposoSinEfecto; deshacerReposo(true); return }
+    if (gpuMs != null && gpuMs < presupuesto * 0.5) { malas = 0; return } // la GPU va holgada: no son píxeles
+    const actual = reposoDpr ?? map.getPixelRatio()
+    const nueva = densidadEnReposo(actual, niveles[nivel][1], piso, cpu, presupuesto)
+    if (nueva >= actual - 0.01) { malas = 0; return }
+    if (++malas < 2) return // dos ventanas malas seguidas: una sola puede ser un tirón
+    malas = 0
+    // Volver a bajar justo después de haber subido: la subida salió mal, esperará más la próxima vez.
+    if (restauradoEn > 0 && performance.now() - restauradoEn < 8000) { fallosReposo = Math.min(fallosReposo + 1, 4); restauradoEn = -1 }
+    cpuAntes = cpu; reposoDpr = nueva; cuadrosReposo = 0
+    map.setPixelRatio(nueva)
+    gobierno.decision = `Quieto pero cargado: cada cuadro tarda ${cpu.toFixed(0)} ms. Bajó la resolución del mapa a ${nueva}.`
+  }
+  map.on('idle', () => {
+    clearTimeout(temporizador)
+    if (reposoDpr != null) temporizador = setTimeout(() => { gobierno.decision = DICE.reposoVuelve; deshacerReposo(false) }, 2500 * 3 ** fallosReposo)
+  })
+  map.on('movestart', () => {
+    clearTimeout(temporizador)
+    // Al tocar el mapa manda lo de moverse: su densidad se aplica en el primer cuadro con la cámara en marcha.
+    if (reposoDpr != null) { reposoDpr = null; cpuAntes = null; dprPendiente = niveles[nivel][1] }
+    cpusReposo.length = 0; previoReposo = -1
+  })
+
   const aplicar = (n) => {
     const [e, d] = niveles[n]
     enMovimiento.escala = e
@@ -83,7 +133,6 @@ export function gobernarResolucion(map, tope) {
   }
 
   const evaluar = () => {
-    const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1]
     const cuadro = med(intervalos), cpu = med(cpus)
     intervalos.length = 0; cpus.length = 0
     // Refresco de la pantalla: el ritmo común más alto que se alcanzó alguna vez (un 60 Hz nunca baja de 16.7 ms).
@@ -101,8 +150,10 @@ export function gobernarResolucion(map, tope) {
       // Si lo que falló fue la subida de hace poco, ese escalón esperará el triple.
       if (subidoEn === nivel) espera[nivel] = Math.min(espera[nivel] * 3, 243)
       subidoEn = -1
-      aplicar(nivel + 1)
-      gobierno.decision = `Iba lento: cada cuadro tardaba ${cuadro.toFixed(0)} ms y debe tardar ${presupuesto.toFixed(0)} o menos. Bajó un poco la calidad al moverse.`
+      // Proporcional: cuanto más se pasa, más escalones baja de un golpe (escalonesAbajar).
+      const n = Math.min(escalonesAbajar(cuadro, presupuesto), niveles.length - 1 - nivel)
+      aplicar(nivel + Math.max(1, n))
+      gobierno.decision = `Iba lento: cada cuadro tardaba ${cuadro.toFixed(0)} ms y debe tardar ${presupuesto.toFixed(0)} o menos. Bajó ${n > 1 ? `${n} escalones` : 'un escalón'} la calidad al moverse.`
       return
     }
     const holgado = cuadro <= presupuesto * 1.08 && (gpuMs != null ? gpuMs < presupuesto * 0.6 : cpu < presupuesto * 0.5)
@@ -134,12 +185,18 @@ export function gobernarResolucion(map, tope) {
       if (intervalos.length >= VENTANA || (intervalos.length >= 8 && t0 - inicio > 1500)) evaluar()
     } else if (!moviendo && intervalos.length) { intervalos.length = 0; cpus.length = 0 }
     previo = moviendo ? t0 : -1
+    // Quieto con cuadros (teselas llegando, lluvia, árboles): lo que cuesta cada cuadro, sin los primeros tras un cambio.
+    if (!moviendo) {
+      if (previoReposo > 0 && t0 - previoReposo < 1000 && ++cuadrosReposo > 3) { cpusReposo.push(cpu); if (cpusReposo.length >= 10) evaluarReposo() }
+      previoReposo = t0
+    } else { previoReposo = -1; cpusReposo.length = 0 }
     return r
   }
   map.on('webglcontextlost', () => { gpu = null })
   // Restablecer: automático desde el escalón de la escala inicial y la resolución de la gama.
   const quitar = alRestablecerRendimiento(() => {
     dprPendiente = null
+    clearTimeout(temporizador); reposoDpr = null; cpuAntes = null; fallosReposo = 0; bloqueadoHasta = 0
     if (Math.abs(map.getPixelRatio() - GAMA.dpr) > 0.01) map.setPixelRatio(GAMA.dpr)
     if (gobierno.automatico) map.__gobierno.automatico()
     map.triggerRepaint()

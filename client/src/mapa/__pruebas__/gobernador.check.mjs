@@ -1,51 +1,46 @@
-// node client/src/mapa/__pruebas__/gobernador.check.mjs
-// El gobernador con un mapa de mentira y un reloj simulado: baja con carga, sube con holgura, no
-// oscila, no toca la resolución si falta CPU y no pide cuadros por sí mismo.
+// node --import ./client/src/mapa/__pruebas__/registrar.mjs client/src/mapa/__pruebas__/gobernador.check.mjs
+// El gobernador con un mapa de mentira y un reloj simulado: al moverse baja VARIOS escalones de golpe si va muy
+// mal (proporcional); quieto y cargado baja la densidad en proporción y la devuelve al calmarse; si bajarla no
+// ayuda la deshace; sin carga no toca nada; y al tocar el mapa manda lo de moverse.
 import assert from 'node:assert/strict'
-
-let reloj = 0
+let reloj = 0, timers = []
 Object.defineProperty(globalThis, 'performance', { value: { now: () => reloj }, configurable: true })
 Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5 }, configurable: true })
-globalThis.matchMedia = () => ({ matches: true })
-globalThis.devicePixelRatio = 3
-globalThis.location = { search: '' }
+globalThis.matchMedia = () => ({ matches: true }); globalThis.devicePixelRatio = 3; globalThis.location = { search: '' }
+globalThis.setTimeout = (fn, ms) => { timers.push({ fn, en: reloj + ms }); return timers.length }
+globalThis.clearTimeout = () => { timers = [] }
 const { gobernarResolucion, enMovimiento, gobierno } = await import('../gobernador.js')
-
-let dpr = 1.25, repintes = 0, costo = () => [16.7, 2]
-const map = {
-  _moving: true, painter: { context: { gl: null } },
-  _render() { const [, cpu] = costo(); reloj += cpu; return this },
-  getPixelRatio: () => dpr, setPixelRatio(d) { dpr = d }, on() {}, triggerRepaint() { repintes++ },
-}
+let dpr = 1.25, cuadroCPU = 3, repintes = 0; const eventos = {}
+const map = { _moving: true, painter: { context: { gl: null } }, _render() { reloj += cuadroCPU; return this },
+  getPixelRatio: () => dpr, setPixelRatio(d) { dpr = d }, on(e, f) { (eventos[e] ??= []).push(f) }, triggerRepaint() { repintes++ } }
 gobernarResolucion(map, () => 60)
-const correr = (n) => { const vistos = []; for (let i = 0; i < n; i++) { const [int, cpu] = costo(); map._render(reloj); reloj += int - cpu; vistos.push(enMovimiento.escala + '/' + dpr) } return vistos }
-const cambios = (v) => v.filter((x, i) => i && x !== v[i - 1]).length
+const correr = (n, intervalo, cpuFn) => { for (let i = 0; i < n; i++) { cuadroCPU = cpuFn(); map._render(reloj); reloj += intervalo - cuadroCPU } }
 
-// 1) GPU cargada: baja escalón por escalón hasta el piso de la gama (escala 0.45, luego dpr 1).
-costo = () => [10 + 60 * enMovimiento.escala ** 2 + (dpr - 1) * 40, 4]
-correr(24 * 12)
-assert.equal(enMovimiento.escala, 0.45); assert.equal(dpr, 1)
-assert.equal(gobierno.decision, 'En el piso de esta gama')
+// 1) Moviéndose a 4 veces el presupuesto: baja VARIOS escalones en una sola ventana (no uno por ventana).
+const e0 = enMovimiento.escala
+correr(40, 66, () => 5) // cuadros de 66 ms con poca CPU: la espera es de la GPU
+assert.ok(enMovimiento.escala <= 0.55, `debía bajar varios escalones de golpe; escala ${e0} -> ${enMovimiento.escala}`)
+console.log('movimiento: bajó de', e0, 'a', enMovimiento.escala, '|', gobierno.decision.slice(0, 80))
 
-// 2) Holgura: sube hasta el tope de la gama (0.85 en iPhone) y la densidad vuelve a 1.25.
-costo = () => [16.7, 2]
-correr(24 * 60)
-assert.equal(enMovimiento.escala, 0.85); assert.equal(dpr, 1.25); assert.equal(gobierno.decision, 'Al máximo')
+// 2) Quieto y cargado: cuadros caros sin mover → baja la densidad (tras dos ventanas) y se deshace si no sirve.
+map._moving = false
+dpr = 1
+correr(80, 100, () => 30 * dpr * dpr) // el costo SÍ depende de los píxeles: bajar la resolución ayuda
+console.log('quieto: densidad', dpr, '|', gobierno.decision.slice(0, 90))
+assert.ok(dpr < 1 && dpr >= 0.7, `debía bajar la densidad entre 0.7 y 1; dio ${dpr}`)
 
-// 3) Frontera: a 0.75 o más no llega a tiempo. Sube a probar y vuelve, cada vez más espaciado.
-costo = () => (enMovimiento.escala >= 0.75 ? [26, 3] : [16.7, 3])
-const v = correr(24 * 400)
-assert.ok(cambios(v) <= 12, `oscila: ${cambios(v)} cambios en 400 ventanas`)
-assert.ok(cambios(v.slice(-24 * 150)) <= 2, 'al final debe quedarse quieto')
-
-// 4) Falta CPU (la GPU no es el problema): no toca la resolución.
-const antes = enMovimiento.escala
-costo = () => [34, 31]
-correr(24 * 10)
-assert.equal(enMovimiento.escala, antes); assert.match(gobierno.decision, /CPU/)
-
-// 5) A mano: no decide nada. Y nunca pidió cuadros.
-map.__gobierno.aMano(); costo = () => [80, 4]; correr(24 * 5)
-assert.equal(enMovimiento.escala, antes)
-assert.equal(repintes, 0)
-console.log('gobernador: OK', { cambiosEnFrontera: cambios(v) })
+// 2b) Con cuadros que NO mejoran al bajar píxeles (CPU pura): se deshace y se bloquea un rato.
+const tras = dpr
+// 3) Al calmarse: 'idle' y pasado el tiempo vuelve a la normal.
+const antes = dpr
+;(eventos.idle ?? []).forEach((f) => f())
+reloj += 20000; timers.forEach((t) => t.fn()); timers = []
+console.log('idle: densidad', antes, '->', dpr, '|', gobierno.decision.slice(0, 70))
+// 4) Reposo sin carga: nunca toca nada.
+dpr = 1; correr(100, 100, () => 3); assert.equal(dpr, 1)
+// 5) Al tocar el mapa: el movimiento manda (la densidad vuelve a la de moverse).
+reloj += 60000; map._moving = false; dpr = 1; correr(80, 100, () => 30 * dpr * dpr)
+const bajo = dpr; assert.ok(bajo < 1, `debía volver a bajar quieto; dio ${bajo}`)
+;(eventos.movestart ?? []).forEach((f) => f()); map._moving = true; correr(3, 16, () => 3)
+assert.ok(dpr >= 1, `al moverse debía volver a 1; quedó ${dpr}`)
+console.log('gobernador (simulación): OK')

@@ -24,6 +24,8 @@ const PERFIL = { dpr: 1.25, workers: 2, cache: 64, niveles: 2, peticiones: 10, c
 // En la computadora, densidad 1 con FXAA (suavizadoMapa.js): un 36 % menos de píxeles que 1.25 y
 // las orillas suavizadas (pedido; el MSAA colgaba la Radeon del usuario). El teléfono, como estaba.
 const dpr = Math.min(devicePixelRatio || 1, tactil ? PERFIL.dpr : 1)
-const TOPES = ios ? { escala: [0.45, 0.85], dprMin: 1 } : tactil ? { escala: [0.4, 0.85], dprMin: 1 } : { escala: [0.75, 1], dprMin: dpr }
+// `dprReposo`: hasta dónde baja la densidad del mapa estando QUIETO si el aparato va muy cargado (gobernador.js);
+// se vuelve a subir sola al calmarse y, al tocar el mapa, manda lo de moverse.
+const TOPES = ios ? { escala: [0.45, 0.85], dprMin: 1, dprReposo: 0.7 } : tactil ? { escala: [0.4, 0.85], dprMin: 1, dprReposo: 0.7 } : { escala: [0.75, 1], dprMin: dpr, dprReposo: 0.6 }
 
 export const GAMA = { nivel: NIVEL, ios, tactil, ...PERFIL, topes: TOPES, dpr }
