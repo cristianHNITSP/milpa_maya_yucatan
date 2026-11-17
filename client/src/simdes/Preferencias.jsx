@@ -163,6 +163,10 @@ export default function Preferencias({ tema }) {
           <LiquidSlider label="Qué tan fuerte se pinta el dato del estado" min={30} max={95} step={5} value={p.mapaOpacidadDatos ?? 78} onValueChange={(v) => fijar('mapaOpacidadDatos', v)} formatValue={(v) => `${v}%`} />
           <small className="mt-1 block text-muted-foreground text-xs">El clima o el suelo que eliges en Capas: más bajo, se ven mejor las calles y la foto debajo.</small>
         </Renglon>
+        <Renglon>
+          <LiquidSlider label="Desenfoque al mover el mapa" min={0} max={100} step={10} value={p.mapaDesenfoque ?? 40} onValueChange={(v) => fijar('mapaDesenfoque', v)} formatValue={(v) => (v ? `${v}%` : 'Apagado')} />
+          <small className="mt-1 block text-muted-foreground text-xs">El barrido de movimiento, como en los videojuegos, al arrastrar rápido. En 0 se apaga y el mapa se ve nítido siempre.</small>
+        </Renglon>
       </Grupo>
       <Grupo titulo="Rendimiento y almacenamiento" accion={<Button variant="outline" size="xs" onClick={restablecerFluidez}><RotateCcwIcon />Restablecer</Button>} pie={NATIVO ? null : 'En el navegador el mapa no se descarga entero (sin internet la página no abre): se guarda lo que ves.'}>
         <Collapsible>

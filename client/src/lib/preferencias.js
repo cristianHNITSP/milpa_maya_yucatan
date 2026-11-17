@@ -23,6 +23,7 @@ export const DEFECTO = {
   mapaIndustrial: false, // el tema industrial del mapa (curvas de nivel, retícula, placas ámbar)
   mapaGuardado: true, // guardar en el aparato lo que se ve del mapa (IndexedDB)
   mapaOpacidadDatos: 78, // % de opacidad del dato del estado pintado (clima y suelo)
+  mapaDesenfoque: 40, // % del desenfoque de movimiento al mover el mapa (0 = apagado; antes fijo en 60)
   mapaRotar: true, // girar el mapa con dos dedos o el clic derecho
   mapaFps: 120, // tope de cuadros por segundo al moverse: 60 o 120 (en reposo, 0)
   mapaRendimiento: false, // contador de cuadros y controles sobre el mapa (mapa/panelRendimiento.js)

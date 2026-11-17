@@ -16,6 +16,8 @@
  * anisotrópico se queda; en el teléfono sigue como antes (ahorra batería y no se nota en pantalla chica).
  */
 import { GAMA } from './gama'
+import { obtenerPreferencias } from '@/lib/preferencias'
+import { SIN_GPU } from '@/lib/sinGpu'
 
 
 const UMBRAL_PX = 1.5 // px CSS por cuadro: menos que esto no es movimiento (presionar, temblor)
@@ -23,14 +25,16 @@ const MUESTRAS = 10
 // Sutil (pedido: «está muy fuerte, que sea sutil»): el barrido cubre un TERCIO de lo que se movió
 // en el cuadro, con tope de ~1 % de la pantalla, y entra poco a poco con la velocidad (entre
 // UMBRAL_PX y PLENO_PX) en vez de encenderse de golpe.
-const OBTURADOR = 0.6 // AQUÍ se ajusta la fuerza del desenfoque
+// La fuerza del desenfoque la elige cada quien (Preferencias → Mapa, `mapaDesenfoque` en %; 0 lo apaga).
+const obturador = () => (obtenerPreferencias().mapaDesenfoque ?? 40) / 100
 const SALTO_PX = 600 // px CSS en un cuadro: más que esto es un salto de cámara, no un arrastre
 const MAX_NDC = 0.05 // y aquí su largo máximo (fracción de media pantalla; en un teléfono angosto, 0.025 eran ~5 px: «desapareció»)
 const PLENO_PX = GAMA.tactil ? 12 : 20
 // Desde qué velocidad se barre (px CSS por cuadro). En la computadora, solo lo rápido (un lanzón).
 const BARRE_DESDE_PX = GAMA.tactil ? UMBRAL_PX : 4
 const SUAVE = 0.4 // cuánto pesa el cuadro nuevo en la velocidad (los eventos del ratón llegan a saltos)
-const SIN_DESENFOQUE = matchMedia('(prefers-reduced-motion: reduce)').matches
+// Sin GPU (lib/sinGpu.js) el barrido es un pase más pintado por software: no se hace.
+const SIN_DESENFOQUE = SIN_GPU || matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // ── Texturas a media calidad al moverse ───────────────────────────────────
 // Pedido: «baja la calidad de las texturas al movernos, todas las del mapa menos rótulos e iconos».
@@ -166,7 +170,7 @@ export function movimientoDeCamara(map) {
       if (zoomPrevio != null && Math.abs(z - zoomPrevio) > 1e-4) ultimoZoom = performance.now()
       zoomPrevio = z
       const acercando = performance.now() - ultimoZoom < 250
-      if (px > BARRE_DESDE_PX && !SIN_DESENFOQUE && !acercando) barrer(gl, Rs, OBTURADOR * Math.min(1, (px - BARRE_DESDE_PX) / (PLENO_PX - BARRE_DESDE_PX)))
+      if (px > BARRE_DESDE_PX && !SIN_DESENFOQUE && !acercando && obturador() > 0) barrer(gl, Rs, obturador() * Math.min(1, (px - BARRE_DESDE_PX) / (PLENO_PX - BARRE_DESDE_PX)))
       // Sigue pintando mientras el barrido se desvanece (si no, el último cuadro quedaría borroso).
       if (px > 0.3) map.triggerRepaint()
       // Por debajo: a CERO y un último cuadro, ya con todo a plena calidad. Antes se quedaba en ~0.2
