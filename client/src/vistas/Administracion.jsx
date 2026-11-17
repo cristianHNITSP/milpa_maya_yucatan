@@ -59,7 +59,9 @@ export default function Administracion({ movil }) {
   const pestanas = PESTANAS.map((p) => (p.value === 'candidatos' && pendientes ? { ...p, count: pendientes } : p))
   return (
     <div className="flex min-h-full flex-col">
-      <div className="sticky top-0 z-10 flex items-center gap-3 overflow-x-auto border-b bg-background/95 px-4 py-2.5 [scrollbar-width:none] @3xl:px-6">
+      {/* z-20 como las pestañas del detalle: la barra es cromo de la página y nada del
+          contenido (casillas, insignias) debe pintarse encima al pasar por debajo. */}
+      <div className="sticky top-0 z-20 flex items-center gap-3 overflow-x-auto border-b bg-background/95 px-4 py-2.5 [scrollbar-width:none] @3xl:px-6">
         <LiquidSegments size="sm" aria-label="Secciones de administración" value={tab} onValueChange={setTab} options={pestanas} className="touch-pan-x shrink-0" />
         {actualizado && <span className="ms-auto hidden shrink-0 text-muted-foreground text-xs @3xl:block">Actualizado a las {hora(actualizado)}</span>}
       </div>

@@ -523,7 +523,7 @@ export function Candidatos({ movil }) {
         <>
           <motion.section {...ent(2)} className="@container overflow-hidden rounded-2xl border bg-card @4xl:col-span-5">
             <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-              <LiquidCheckbox size="sm" label={marcados.size ? `${marcados.size} marcados` : 'Pendientes'} checked={cola.length > 0 && cola.every((c) => marcados.has(c.id))} fill={marcados.size && !cola.every((c) => marcados.has(c.id)) ? 0.5 : 0}
+              <LiquidCheckbox size="sm" label={marcados.size ? `${marcados.size} ${marcados.size === 1 ? 'marcado' : 'marcados'}` : 'Pendientes'} checked={cola.length > 0 && cola.every((c) => marcados.has(c.id))} fill={marcados.size && !cola.every((c) => marcados.has(c.id)) ? 0.5 : 0}
                 onCheckedChange={(v) => setMarcados(v ? new Set(cola.map((c) => c.id)) : new Set())} />
               {marcados.size ? (
                 <span className="flex flex-wrap gap-1.5">
@@ -536,7 +536,9 @@ export function Candidatos({ movil }) {
               <AnimatePresence initial={false}>
                 {cola.map((c) => (
                   <motion.li key={c.id} layout exit={{ opacity: 0, x: -40, transition: { duration: 0.18 } }} className="relative">
-                    <span className="absolute top-3.5 left-3 z-10"><LiquidCheckbox size="sm" aria-label={`Marcar ${nombreCand(c)}`} checked={marcados.has(c.id)} onCheckedChange={(v) => setMarcados((m) => { const n = new Set(m); if (v) n.add(c.id); else n.delete(c.id); return n })} /></span>
+                    {/* z-[1]: basta para ir sobre su propia fila. Con z-10 se pintaba ENCIMA de la
+                        barra de pestañas (también z-10) al pasar por debajo de ella al desplazar. */}
+                    <span className="absolute top-3.5 left-3 z-[1]"><LiquidCheckbox size="sm" aria-label={`Marcar ${nombreCand(c)}`} checked={marcados.has(c.id)} onCheckedChange={(v) => setMarcados((m) => { const n = new Set(m); if (v) n.add(c.id); else n.delete(c.id); return n })} /></span>
                     <button type="button" onClick={() => setSelId(c.id)} aria-current={sel?.id === c.id}
                       className={cn('relative grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-3 ps-11 pe-4 text-left transition-colors', sel?.id === c.id ? 'bg-accent/70' : 'hover:bg-accent/40', marcados.has(c.id) && 'bg-primary/5')}>
                       <span className="min-w-0"><b className="line-clamp-2 font-medium text-sm leading-snug">{nombreCand(c)}</b><small className="text-muted-foreground text-xs">{NOMBRE_TIPO_CAND[c.tipo_producto] ?? c.tipo_producto}, {c.tienda}</small></span>

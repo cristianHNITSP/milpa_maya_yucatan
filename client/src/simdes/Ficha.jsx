@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
-import { PlusIcon, XIcon } from 'lucide-react'
+import { ExternalLinkIcon, PlusIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Input } from '@/components/coss/input'
 import { Textarea } from '@/components/coss/textarea'
@@ -73,6 +73,14 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
   )
 }
 
+/**
+ * Los enlaces que trae un campo de texto (la ficha técnica del fabricante, la fuente de
+ * las especificaciones…). Pueden ser varios en un mismo campo, así que se enseñan TODOS:
+ * el recuadro los recorta y no había forma de abrirlos ni de saber cuántos eran.
+ */
+const enlacesDe = (v) => [...String(v ?? '').matchAll(/https?:\/\/[^\s,;]+/g)].map((m) => m[0])
+const sitioDe = (u) => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return u } }
+
 const slug = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
 const vacio = (v) => v == null || v === ''
 const aTexto = (v) => (v == null ? '' : String(v))
@@ -132,6 +140,7 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
         const id = `${uid}-${c.clave}`
         const bloqueado = soloLectura.includes(c.clave)
         const nuevo = resaltar.includes(c.clave)
+        const enlaces = c.tipo === 'texto' || c.tipo === 'textarea' ? enlacesDe(valores[c.clave]) : []
         if (c.tipo === 'toggle') {
           return (
             <div key={c.clave} className={cn('rounded-xl border px-3 py-2.5', ancho && 'sm:col-span-2', nuevo && 'border-primary/40 bg-primary/5')}>
@@ -141,9 +150,10 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
         }
         return (
           <label key={c.clave} htmlFor={id} className={cn('grid content-start gap-1.5', ancho && 'sm:col-span-2')}>
-            <span className="flex items-baseline gap-1.5 font-medium text-[13px]">
-              {c.label}{c.requerido && <span className="text-destructive-foreground" aria-hidden>*</span>}
-              {nuevo && <span className="rounded-full bg-primary/10 px-1.5 font-normal text-[11px] text-primary">de la tienda</span>}
+            {/* flex-wrap y el chip entero: sin esto se encogía y quedaba en dos renglones. */}
+            <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-medium text-[13px]">
+              <span className="min-w-0">{c.label}{c.requerido && <span className="text-destructive-foreground" aria-hidden>*</span>}</span>
+              {nuevo && <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-1.5 py-0.5 font-normal text-[11px] text-primary leading-none">de la tienda</span>}
             </span>
             {c.tipo === 'derivado' ? (
               <span className="flex h-9 items-center rounded-lg border border-dashed px-3 font-mono text-muted-foreground text-xs">{valores[c.clave] || slug(valores[c.derivarDe]) || 'se genera del nombre'}</span>
@@ -159,6 +169,16 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
             ) : (
               <Input id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} type={c.tipo === 'fecha' ? 'date' : undefined}
                 aria-invalid={Boolean(err) || undefined} disabled={bloqueado} className={cn(c.tipo === 'numero' && 'tabular-nums')} />
+            )}
+            {enlaces.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1.5">
+                {enlaces.map((u) => (
+                  <a key={u} href={u} target="_blank" rel="noreferrer noopener" title={u}
+                    className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-primary text-xs transition-colors hover:bg-primary/8">
+                    <ExternalLinkIcon className="size-3 shrink-0" /><span className="truncate">{enlaces.length > 1 ? sitioDe(u) : 'Abrir'}</span>
+                  </a>
+                ))}
+              </span>
             )}
             {err ? <small className="text-destructive-foreground text-xs">{err}</small> : c.ayuda && <small className="text-muted-foreground text-xs leading-snug">{c.ayuda}</small>}
           </label>
