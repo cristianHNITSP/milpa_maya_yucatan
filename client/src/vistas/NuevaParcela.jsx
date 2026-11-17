@@ -51,6 +51,16 @@ import { colorDe, maplibregl } from '@/mapa/motor'
 import { CapaTrazo3D } from '@/mapa/trazoCapa3d'
 import { PRESETS_PARTICION, celdasMecate, claveDeCelda, hojasVisibles, microceldasBorde, normalizarExpandidas, subdividirCelda } from '@/mapa/rejillaMecates'
 import { Hojita } from '@/simdes/Hojita'
+
+// Lo plano del asistente (rejilla, malla, trazo) va DEBAJO de la primera capa 3D del estilo: MapLibre pinta
+// encima de todo lo 3D lo plano que va después de ella. Antes se anclaba a los árboles, que ahora van tras
+// los puentes y edificios 3D (estilo.js): la cuadrícula salía encima de los puentes.
+const CAPAS_3D = ['c-muelles', 'edificios-3d', 'ciudad3d-puentes-3d', 'arboles-3d']
+function bajoLo3d(map) {
+  const orden = (map.getStyle?.()?.layers ?? []).map((l) => l.id)
+  const primera = CAPAS_3D.filter((id) => orden.includes(id)).sort((a, b) => orden.indexOf(a) - orden.indexOf(b))[0]
+  return primera ?? (map.getLayer('orilla') ? 'orilla' : undefined)
+}
 import { PanelZonas, ResumenZonas, ZonasEnMapa, useReacomodoEquipo, useZonas } from '@/vistas/asistente/Zonas'
 
 /**
@@ -1380,7 +1390,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       // Debajo de los árboles 3D: el trazo va en el SUELO y los árboles se paran encima (antes el
       // relleno tapaba a los que estaban delante: «no hay atrás ni adelante», reportado). Si los
       // árboles todavía no existen, debajo de la orilla, que es donde ellos se meten después.
-      const debajo = m.getLayer('arboles-3d') ? 'arboles-3d' : m.getLayer('orilla') ? 'orilla' : undefined
+      const debajo = bajoLo3d(m)
       const addLayer = (capa) => m.addLayer(capa, capa.type === 'symbol' ? undefined : debajo)
       addLayer({ id: 'np-celdas', type: 'fill', source: 'np-celdas', paint: { 'fill-color': ['coalesce', ['get', 'color'], 'rgb(255,255,255)'], 'fill-opacity': ['case', ['boolean', ['get', 'sinTubo'], false], 0.88, ['has', 'color'], 0.62, 0.1] } })
       addLayer({ id: 'np-rejilla', type: 'line', source: 'np-celdas', paint: { 'line-color': 'rgb(255,255,255)', 'line-opacity': 0.55, 'line-width': 1 } })
@@ -1695,7 +1705,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
 
   useEffect(() => {
     if (!map) return undefined
-    malla.current = crearMalla(map, { debajo: map.getLayer('arboles-3d') ? 'arboles-3d' : 'orilla', alCambiar: setPasoMalla })
+    malla.current = crearMalla(map, { debajo: bajoLo3d(map) ?? 'orilla', alCambiar: setPasoMalla })
     return () => { malla.current?.quitar(); malla.current = null }
   }, [map])
   useEffect(() => { malla.current?.mostrar(conMalla) }, [conMalla, map])
@@ -1771,7 +1781,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       const alSuelo = ['<=', ['coalesce', ['get', 'altura_m'], 0], 0]
       // En el SUELO, debajo de los árboles 3D como el resto del trazo (antes iba justo bajo las medidas,
       // encima de todo, y se pintaba sobre los árboles de la orilla).
-      const antes = map.getLayer('arboles-3d') ? 'arboles-3d' : map.getLayer('orilla') ? 'orilla' : map.getLayer('np-medidas') ? 'np-medidas' : undefined
+      const antes = bajoLo3d(map) ?? (map.getLayer('np-medidas') ? 'np-medidas' : undefined)
       map.addSource(ID, { type: 'geojson', data: datos })
       map.addLayer({ id: `${ID}-relleno`, type: 'fill', source: ID, filter: alSuelo, paint: { 'fill-pattern': 'np-prohibido', 'fill-opacity': 1, 'fill-opacity-transition': { duration: 320 } } }, antes)
       map.addLayer({ id: `${ID}-volumen`, type: 'fill-extrusion', source: ID, filter: ['!', alSuelo], paint: { 'fill-extrusion-color': rojo, 'fill-extrusion-height': ['+', ['get', 'altura_m'], 0.6], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': 0.85, 'fill-extrusion-opacity-transition': { duration: 320 } } }, antes)
