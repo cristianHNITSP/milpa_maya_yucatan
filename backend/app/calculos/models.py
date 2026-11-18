@@ -132,6 +132,11 @@ class ProyectoDimensionamiento(db.Model):
     # dimensionamiento bueno por no tener su huella sería peor que el
     # defecto que esto arregla. Se sella en el siguiente guardado.
     firma_entradas = db.Column(db.String(32), nullable=True)
+    # Cuándo se calcularon las REGLAS de esta propuesta (parámetros y Kc). Se
+    # compara al leer contra el último cambio de valor de la auditoría (ver
+    # `calculos/cambios_reglas.py`): así su dueño sabe que puede estar
+    # desactualizada cuando el equipo técnico mueve un número. NULL = no se sabe.
+    reglas_en = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,

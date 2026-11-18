@@ -17,12 +17,14 @@ que nadie audita.
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import text
 
-from app import db
+from app import db, limiter
 from app.common.decorators import investigador_required
 from app.panel import resumen as resumen_panel
 
@@ -103,6 +105,61 @@ AMBITOS_AUDITORIA = {
     "proyectos": (r"PROYECTO\_%",),
     "reportes": (r"REPORTE\_%",),
 }
+
+
+# Las «ventanas» de la bitácora (como las de tmux): la misma bitácora vista de otra forma.
+# Van en el SERVIDOR para que cada una traiga lo suyo entero, con su total, y no solo lo
+# que ya estaba cargado. Mismos criterios que el tono del cliente (`leerAccion` en
+# client/src/lib/panel.js): aviso, baja o grave = pide atención.
+VISTAS_AUDITORIA = {
+    "atencion": (r"%EDITAR%", r"%BAJA%", r"%DESCARTAR%", r"%PURGAR%", r"%ELIMINAR%",
+                 r"%TOGGLE\_ACTIVO%", "LOGIN\\_FAIL", "LOGIN\\_LOCK", "CAMBIO\\_PASSWORD",
+                 "CERRAR\\_OTRAS\\_SESIONES", "CATALOGO\\_VERSION\\_RESTAURAR"),
+    # Lo que cambió las reglas: el catálogo, las cuentas, los parámetros, los cultivos y los
+    # métodos de riego (probar un parámetro no cambia nada: no entra).
+    "cambios": (r"ADMIN\_%", r"CATALOGO\_%", r"CULTIVO\_%", r"METODO\_RIEGO\_%",
+                "PARAMETRO\\_EDITAR", "PARAMETRO\\_CREAR", "PARAMETRO\\_ELIMINAR"),
+}
+
+
+def _condicion_vista(vista):
+    """(SQL, params) de una ventana; cadena vacía = la bitácora entera. Mismo cuidado que
+    `_condicion_ambito`: `vista` solo elige una llave de un diccionario cerrado."""
+    patrones = VISTAS_AUDITORIA.get(vista)
+    if not patrones:
+        return "", {}
+    trozos, params = [], {}
+    for i, patron in enumerate(patrones):
+        clave = "vis%d" % i
+        trozos.append("a.accion LIKE :" + clave)
+        params[clave] = patron
+    return " AND (" + " OR ".join(trozos) + ")", params
+
+
+# Buscar en TODA la bitácora (no solo en lo cargado). El texto que se lee ("eliminó una
+# parcela") lo arma el cliente desde el código de la acción, así que el cliente manda también
+# los CÓDIGOS cuyo texto dice lo buscado (`acciones`); aquí se cruza con eso y con quién lo
+# hizo, sin importar acentos. Todo parametrizado: nada de lo que llega entra como SQL.
+_QUIEN_SQL = ("lower(translate(COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.nombre, u.apellido_paterno)), ''),"
+              " u.email, 'sistema'), 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun'))")
+_CODIGO_ACCION = re.compile(r"^[A-Z0-9_]{1,64}$")
+
+
+def _condicion_busqueda(q, acciones):
+    """(SQL, params) para el texto buscado; cadena vacía = sin búsqueda."""
+    q = (q or "").strip()[:80]
+    if not q:
+        return "", {}
+    limpio = unicodedata.normalize("NFD", q.lower())
+    limpio = "".join(c for c in limpio if unicodedata.category(c) != "Mn")
+    patron = "%" + limpio.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    codigos = [c for c in (acciones or [])[:60] if _CODIGO_ACCION.match(c)]
+    trozos = [_QUIEN_SQL + " LIKE :busq", "lower(a.accion) LIKE :busq"]
+    params = {"busq": patron}
+    if codigos:
+        trozos.append("a.accion = ANY(:busq_acciones)")
+        params["busq_acciones"] = codigos
+    return " AND (" + " OR ".join(trozos) + ")", params
 
 
 def _condicion_ambito(ambito):
@@ -309,7 +366,7 @@ def _por_pagina_auditoria():
         return TOPE_AUDITORIA
 
 
-def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
+def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA, vista="todo", q="", acciones=None):
     """Una página de auditoría, más las cuentas por ámbito.
 
     Vive aparte de la vista de estadísticas porque se pide por separado: pasar
@@ -317,6 +374,17 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
     tendencias, regresión), que no han cambiado.
     """
     filtro_sql, filtro_params = _condicion_ambito(ambito)
+    vista_sql, vista_params = _condicion_vista(vista)
+    busq_sql, busq_params = _condicion_busqueda(q, acciones)
+
+    # Cuántas hay en cada ventana DENTRO del ámbito elegido (la barra de ventanas las enseña).
+    ventanas = {}
+    for clave in ("todo", *VISTAS_AUDITORIA):
+        cond, params = _condicion_vista(clave)
+        fila = _filas("SELECT count(*) AS n FROM audit.auditoria a LEFT JOIN usuario u ON u.id = a.usuario_id"
+                      " WHERE TRUE" + filtro_sql + busq_sql + cond,  # nosec B608 (cláusulas fijas con parámetros)
+                      **filtro_params, **busq_params, **params)
+        ventanas[clave] = fila[0]["n"] if fila else 0
 
     # Cuentas por ámbito sobre la tabla ENTERA, no sobre lo que se lista. Es lo
     # que hace que las píldoras digan cuánto hay DE VERDAD en vez de cuánto
@@ -338,10 +406,10 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
     conteos["todo"] = total[0]["n"] if total else 0
 
     filas = _filas(
-        SQL_AUDITORIA.format(filtro=filtro_sql),
+        SQL_AUDITORIA.format(filtro=filtro_sql + vista_sql + busq_sql),
         tope=por_pagina,
         salto=(pagina - 1) * por_pagina,
-        **filtro_params,
+        **filtro_params, **vista_params, **busq_params,
     )
     for f in filas:
         f["created_at"] = f["created_at"].isoformat() if f["created_at"] else None
@@ -363,6 +431,13 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
     return {
         "auditoria": filas,
         "auditoria_ambito": ambito,
+        "auditoria_vista": vista if vista in VISTAS_AUDITORIA else "todo",
+        "auditoria_ventanas": ventanas,
+        "auditoria_busqueda": (q or "").strip()[:80],
+        # Los códigos que existen, para que el cliente traduzca lo que se escribe («eliminó») a
+        # los códigos que lo dicen (ELIMINAR…). Pocos (decenas) y solo con la primera página.
+        "auditoria_acciones": ([f["accion"] for f in _filas("SELECT DISTINCT accion FROM audit.auditoria")]
+                               if pagina == 1 else None),
         "auditoria_conteos": conteos,
         "auditoria_por_dia": por_dia,
         "auditoria_pagina": pagina,
@@ -371,6 +446,7 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA):
 
 
 @panel_bp.get("/auditoria")
+@limiter.limit("120 per minute")
 @investigador_required
 def auditoria():
     """Una página del registro, filtrada por ámbito.
@@ -379,7 +455,12 @@ def auditoria():
     de ámbito solo necesita esta consulta, y colgarlo de la vista grande obliga
     a recalcular todos los agregados del panel en cada clic.
     """
-    return jsonify(_auditoria(request.args.get("ambito", "todo"), _pagina_pedida(), _por_pagina_auditoria()))
+    q = request.args.get("q", "")
+    if len(q) > 80:
+        return jsonify({"error": "La búsqueda es de 80 letras como mucho."}), 400
+    acciones = [c for c in request.args.get("acciones", "").split(",") if c][:60]
+    return jsonify(_auditoria(request.args.get("ambito", "todo"), _pagina_pedida(), _por_pagina_auditoria(),
+                              request.args.get("vista", "todo"), q, acciones))
 
 
 def calcular_agregados(meses: int = MESES_TENDENCIA) -> dict:

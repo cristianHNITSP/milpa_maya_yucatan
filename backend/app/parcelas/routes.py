@@ -388,6 +388,13 @@ def editar_cultivo(cultivo_id: int):
         datos_antes=antes, datos_despues=cultivo.to_dict(),
     )
     db.session.commit()
+    # Cambió la curva (Kc, días, ciclo o raíz): las propuestas que lo siembran
+    # pueden estar desactualizadas. Ver calculos/cambios_reglas.py.
+    from app.calculos import cambios_reglas
+    if cambios_reglas._cambio(antes, cultivo.to_dict(), cambios_reglas.CAMPOS_CULTIVO):
+        from app.common.eventos import publicar
+        cambios_reglas.olvidar()
+        publicar("REGLAS_CAMBIARON", {"cultivo_id": cultivo.id})
     return jsonify({"cultivo": cultivo.to_dict()}), 200
 
 

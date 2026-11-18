@@ -28,7 +28,7 @@ from app.common.audit import log_accion
 from app.common.paginacion import paginar
 from app.common.error_handlers import safe_500
 
-from app import db
+from app import db, limiter
 from app.auth.models import Usuario
 from app.calculos.brain import dimensionar_proyecto
 from app.data import dias_del_mes
@@ -1921,6 +1921,8 @@ def guardar_proyecto():
         # cuando alguien mueve un pozo, redibuja la tubería, anexa una zona o
         # repinta los cultivos. Ver la columna en calculos/models.py.
         proyecto.firma_entradas = por_zona.firma_de_instalacion(parcela)
+        # Y la hora de las reglas con que se calculó (parámetros y Kc), ver `reglas_en`.
+        proyecto.reglas_en = datetime.now(timezone.utc)
         proyecto.estado_proyecto = "calculado"
         db.session.flush()
 
@@ -2195,7 +2197,44 @@ def proyectos_sin_ver():
             # enseñar «Ver documento» o «Generando…».
             "documento": (ultimos[p.id].to_dict() if p.id in ultimos else None),
         } for p in proyectos],
+        # Las propuestas tuyas que el equipo técnico dejó atrás al cambiar un
+        # parámetro o el Kc de uno de sus cultivos: la campana avisa que
+        # conviene volver a calcular. Ver calculos/cambios_reglas.py.
+        "desactualizadas": _desactualizadas_de(identity, ligero),
     }), 200
+
+
+def _desactualizadas_de(usuario_id: int, ligero) -> list[dict]:
+    from sqlalchemy.orm import load_only
+    from app.calculos.cambios_reglas import cambio_posterior, ultimos_cambios
+    from app.parcelas.models import ParcelaCelda
+    c = ultimos_cambios()
+    fechas = [f for f in (c["parametros"], *c["cultivos"].values()) if f is not None]
+    if not fechas:
+        return []
+    P = ProyectoDimensionamiento
+    # Solo los calculados antes del cambio más reciente (los demás no pueden estar atrás).
+    candidatos = (P.query.options(*ligero, load_only(P.reglas_en))
+                  .filter(P.usuario_id == usuario_id, P.deleted_at.is_(None), P.reglas_en < max(fechas))
+                  .order_by(P.created_at.desc()).limit(20).all())
+    if not candidatos:
+        return []
+    ids = [p.parcela_id for p in candidatos]
+    cultivos: dict[int, set] = {}
+    for parcela_id, cultivo_id in (db.session.query(ParcelaCelda.parcela_id, ParcelaCelda.cultivo_id)
+                                   .filter(ParcelaCelda.parcela_id.in_(ids), ParcelaCelda.cultivo_id.isnot(None))
+                                   .distinct()):
+        cultivos.setdefault(parcela_id, set()).add(cultivo_id)
+    for parcela_id, cultivo_id in db.session.query(Parcela.id, Parcela.cultivo_id).filter(Parcela.id.in_(ids)):
+        if parcela_id not in cultivos and cultivo_id:
+            cultivos[parcela_id] = {cultivo_id}
+    fuera = []
+    for p in candidatos:
+        en = cambio_posterior(p, cultivos.get(p.parcela_id, ()))
+        if en is not None:
+            fuera.append({"proyecto_id": p.id, "parcela_id": p.parcela_id, "nombre": p.nombre_proyecto,
+                          "cambio_en": en.isoformat()})
+    return fuera
 
 
 @calculos_bp.post("/proyectos/marcar-vistos")
@@ -2410,7 +2449,20 @@ def editar_parametro(parametro_id: int):
         datos_antes=antes, datos_despues=parametro.to_dict(),
     )
     db.session.commit()
+    if antes.get("valor") != parametro.to_dict().get("valor"):
+        _avisar_reglas_cambiaron()
     return jsonify({"parametro": parametro.to_dict()}), 200
+
+
+def _avisar_reglas_cambiaron() -> None:
+    """Cambió un número que mueve el cálculo: las propuestas calculadas antes
+    pueden estar desactualizadas. A todas las sesiones conectadas (la campana y
+    la lista de parcelas se recargan); la marca en sí se deriva al leer, ver
+    `calculos/cambios_reglas.py`."""
+    from app.calculos import cambios_reglas
+    from app.common.eventos import publicar
+    cambios_reglas.olvidar()
+    publicar("REGLAS_CAMBIARON", {})
 
 
 def _resumen_simulacion(calculo: dict, escenario: str) -> dict | None:
@@ -2434,7 +2486,113 @@ def _resumen_simulacion(calculo: dict, escenario: str) -> dict | None:
     }
 
 
+# ── Con qué parcela probar: la de cualquiera, para el equipo técnico ─────
+#
+# El laboratorio de parámetros y la curva de Kc solo dejaban probar con las
+# parcelas PROPIAS, y un técnico casi nunca tiene las suyas: las parcelas de
+# verdad son de los agricultores. Esto deja buscarlas todas.
+#
+# Lo que se protege (son parcelas ajenas: ubicación y dueño):
+#   · Solo nivel investigador o más (`investigador_required`), como el resto
+#     del laboratorio. Un agricultor recibe 403.
+#   · Lo mínimo para elegir: nombre de la parcela, nombre visible del dueño,
+#     municipio, estado, cultivos y sus cifras. NI correo, NI teléfono, NI
+#     geometría: para elegir con cuál probar no hacen falta.
+#   · Sin las de invitados (sesiones sin cuenta, caducan solas) ni las de la
+#     papelera.
+#   · La búsqueda se acota (80 caracteres) y sus comodines de LIKE se
+#     escapan: `%` o `_` no sirven para barrer la tabla.
+#   · Tope de frecuencia por IP: buscar se teclea, pero no se martillea.
+_Q_MAX = 80
+_POR_PAGINA_MAX = 50
+
+
+def _escapar_like(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@calculos_bp.get("/parametros/parcelas")
+@limiter.limit("60 per minute")
+@jwt_required()
+@investigador_required
+def parcelas_para_probar():
+    """Parcelas de CUALQUIER persona con algo sembrado, para probar con ellas.
+
+    Query: `q` (nombre de la parcela, del dueño o del municipio, sin
+    importar acentos), `cultivo_id` (solo las que lo siembran), `pagina`,
+    `por_pagina` (≤ 50). Las tuyas primero; luego, las más recientes.
+    """
+    from app.gis.models import Estado, Municipio
+    from app.parcelas.models import Cultivo, ParcelaCelda
+
+    q = (request.args.get("q") or "").strip()
+    if len(q) > _Q_MAX:
+        return jsonify({"error": f"La búsqueda va hasta {_Q_MAX} caracteres"}), 400
+    try:
+        pagina = max(1, int(request.args.get("pagina", 1)))
+        por_pagina = min(_POR_PAGINA_MAX, max(1, int(request.args.get("por_pagina", 20))))
+        cultivo_id = int(request.args["cultivo_id"]) if request.args.get("cultivo_id") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "pagina, por_pagina y cultivo_id son números"}), 400
+    yo = int(get_jwt_identity())
+
+    sembrada = db.or_(
+        Parcela.cultivo_id.isnot(None),
+        Parcela.id.in_(db.session.query(ParcelaCelda.parcela_id).filter(ParcelaCelda.cultivo_id.isnot(None))),
+    )
+    base = (db.session.query(Parcela, Usuario, Municipio.nomgeo, Estado.nombre)
+            .join(Usuario, Usuario.id == Parcela.usuario_id)
+            .outerjoin(Municipio, Municipio.id == Parcela.municipio_id)
+            .outerjoin(Estado, Estado.id == Municipio.estado_id)
+            .filter(Parcela.deleted_at.is_(None), Usuario.es_invitado.is_(False), sembrada))
+    if cultivo_id is not None:
+        base = base.filter(db.or_(
+            Parcela.cultivo_id == cultivo_id,
+            Parcela.id.in_(db.session.query(ParcelaCelda.parcela_id).filter(ParcelaCelda.cultivo_id == cultivo_id)),
+        ))
+    if q:
+        desde, hacia = "áéíóúÁÉÍÓÚñÑüÜ", "aeiouAEIOUnNuU"
+        plano = lambda col: db.func.lower(db.func.translate(col, desde, hacia))  # noqa: E731
+        patron = db.func.lower(db.func.translate(f"%{_escapar_like(q)}%", desde, hacia))
+        base = base.filter(db.or_(
+            plano(Parcela.nombre).ilike(patron, escape="\\"),
+            plano(db.func.concat_ws(" ", Usuario.nombre, Usuario.apellido_paterno, Usuario.apellido_materno)).ilike(patron, escape="\\"),
+            plano(Municipio.nomgeo).ilike(patron, escape="\\"),
+        ))
+    total = base.count()
+    filas = (base.order_by((Parcela.usuario_id == yo).desc(), Parcela.updated_at.desc())
+             .offset((pagina - 1) * por_pagina).limit(por_pagina).all())
+
+    ids = [p.id for p, *_ in filas]
+    ultimo = {}
+    for pr in (ProyectoDimensionamiento.query.filter(ProyectoDimensionamiento.parcela_id.in_(ids))
+               .order_by(ProyectoDimensionamiento.updated_at.desc()) if ids else []):
+        ultimo.setdefault(pr.parcela_id, pr)
+    from app.calculos.reparto import reparto_por_cultivo
+    nombres_cultivo = dict(db.session.query(Cultivo.id, Cultivo.nombre).all())
+
+    def fila(p, u, municipio, estado):
+        pr = ultimo.get(p.id)
+        cultivos = [c.nombre for c in reparto_por_cultivo(p)] or ([nombres_cultivo[p.cultivo_id]] if p.cultivo_id in nombres_cultivo else [])
+        return {
+            "id": p.id, "nombre": p.nombre, "es_mia": p.usuario_id == yo,
+            # El nombre visible y nada más: ni correo ni teléfono.
+            "propietario": " ".join(x for x in (u.nombre, u.apellido_paterno) if x) or "Sin nombre",
+            "municipio": municipio, "estado": estado, "cultivos": cultivos,
+            "kwp": float(pr.potencia_fv_kwp) if pr and pr.potencia_fv_kwp is not None else None,
+            "deficit_m3_dia": float(pr.deficit_m3_dia) if pr and pr.deficit_m3_dia is not None else None,
+            "actualizada_en": p.updated_at.isoformat() if p.updated_at else None,
+        }
+
+    return jsonify({"parcelas": [fila(*f) for f in filas],
+                    "meta": {"total": total, "pagina": pagina, "por_pagina": por_pagina}}), 200
+
+
 @calculos_bp.post("/parametros/simular")
+# Cada llamada calcula la parcela DOS veces (hoy y con el valor nuevo) y la
+# curva del laboratorio pide una docena de puntos a la vez: el tope es amplio
+# para el uso normal y corta un bucle o un abuso antes de tumbar el API.
+@limiter.limit("240 per minute")
 @jwt_required()
 @investigador_required
 def simular_parametro():
@@ -2471,12 +2629,21 @@ def simular_parametro():
         return jsonify({"error": "Una carga en metros va entre 0 y 500"}), 400
 
     if datos.get("parcela_id") is not None:
+        # Cualquier parcela, no solo la propia: el laboratorio es para el equipo
+        # técnico (ya lo exige `investigador_required`) y las parcelas de verdad
+        # son de los agricultores. Nada se guarda, pero mirar la parcela de otra
+        # persona deja rastro en la auditoría (quién, cuál, de quién).
         try:
-            parcela, error = _parcela_propia(int(datos["parcela_id"]))
+            parcela = db.session.get(Parcela, int(datos["parcela_id"]))
         except (TypeError, ValueError):
             return jsonify({"error": "parcela_id no es válido"}), 400
-        if error:
-            return error
+        if parcela is None or parcela.deleted_at is not None:
+            return jsonify({"error": "Parcela no encontrada"}), 404
+        if parcela.usuario_id != int(get_jwt_identity()):
+            log_accion(accion="PARAMETRO_SIMULAR_AJENA", tabla_afectada="parcelas.parcela",
+                       registro_id=parcela.id, usuario_id=int(get_jwt_identity()),
+                       datos_despues={"clave": clave, "escenario": escenario, "dueno_id": parcela.usuario_id})
+            db.session.commit()
     else:
         parcela = next((p for p in Parcela.query.filter(
             Parcela.usuario_id == int(get_jwt_identity()), Parcela.deleted_at.is_(None))

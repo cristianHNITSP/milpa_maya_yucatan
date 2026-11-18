@@ -676,12 +676,23 @@ def listar_parcelas():
         # diccionario de abajo cuelga de un `if pr else None` que está al
         # final, así que esta línea corre igual y tiene que aguantarlo.
         obsoleto_por_entradas = bool(pr and pr.entradas_cambiaron())
+        # ¿Cambiaron las REGLAS (un parámetro del cálculo o el Kc de uno de sus
+        # cultivos) después de calcularla? No la invalida —el trazo sigue siendo
+        # el mismo—, pero su dueño debe saber que conviene volver a calcular.
+        cambio_reglas = None
+        if pr:
+            from app.calculos.cambios_reglas import cambio_posterior
+            # Los cultivos salen de las celdas ya cargadas (sin otra consulta por parcela).
+            cultivo_ids = {c.cultivo_id for c in p.celdas if c.cultivo_id} or {p.cultivo_id}
+            cambio_reglas = cambio_posterior(pr, cultivo_ids)
         d["propuesta"] = {
             "proyecto_id": pr.id,
             "estado": "obsoleto" if obsoleto_por_entradas else pr.estado_proyecto,
             # Aparte del `estado`, para poder decir POR QUÉ dejó de valer
             # sin que la pantalla tenga que adivinarlo.
             "entradas_cambiaron": obsoleto_por_entradas,
+            "reglas_cambiaron": cambio_reglas is not None,
+            "reglas_cambiaron_en": cambio_reglas.isoformat() if cambio_reglas else None,
             "costo_total_mxn": float(pr.costo_total_mxn) if pr.costo_total_mxn is not None else None,
             # `num_paneles` se fue con el equipo elegido: cuántos módulos
             # son depende de cuál se compre. La potencia es lo firme.
