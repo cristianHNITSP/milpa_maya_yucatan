@@ -622,4 +622,9 @@ def create_app(env: str | None = None) -> Flask:
         from app.common.maintenance import estado_mantenimiento
         return jsonify(estado_mantenimiento()), 200
 
+    # El hash de relleno (auth/utils.py) cuesta un scrypt: se paga aquí, al
+    # arrancar, y no en la primera petición de login o de invitado.
+    from app.auth.utils import hash_relleno
+    hash_relleno()
+
     return app

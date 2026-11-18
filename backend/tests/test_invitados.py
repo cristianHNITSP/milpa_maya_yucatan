@@ -149,6 +149,11 @@ def test_al_registrarse_conserva_su_trabajo(app):
         assert usuario.invitado_expira_en is None
         assert Parcela.query.filter_by(
             usuario_id=usuario_id, deleted_at=None).count() == 1
+        # Ya es cuenta: lleva su propio hash, no el de relleno que comparten
+        # los invitados (ver test_invitados_comparten_el_hash_de_relleno).
+        from app.auth.utils import hash_relleno, verify_password
+        assert usuario.password_hash != hash_relleno()
+        assert verify_password("Contrasena123!", usuario.password_hash)
     finally:
         _limpiar(creados)
 
