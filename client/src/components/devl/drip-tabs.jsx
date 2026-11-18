@@ -14,8 +14,14 @@ export function DripTabs({
   defaultValue,
   onValueChange,
   className,
+  // SIMDES: en fila, no en columna. La gota se mueve y se estira de lado, y la posición se
+  // mide DENTRO de la lista (offsetLeft), no en la pantalla: por eso no le afecta que la
+  // página esté desplazada ni que la barra sea pegajosa, que es lo que hacía que el
+  // subrayado de Mi perfil llegara en diagonal cuando se había bajado un poco.
+  orientation = "vertical",
   "aria-label": ariaLabel = "Sections"
 }) {
+  const fila = orientation === "horizontal";
   const filterId = `drip-tabs-${useId().replace(/:/g, "")}`;
   const reduce = useReducedMotion();
   const [internal, setInternal] = useState(defaultValue ?? items[0]?.value);
@@ -42,19 +48,22 @@ export function DripTabs({
     (instant) => {
       const el = value ? tabRefs.current.get(value) : undefined;
       if (!el) return;
-      targetY.set(el.offsetTop);
-      targetH.set(el.offsetHeight);
+      // `Y`/`H` son "a lo largo" y "de grosor": en fila, eso es izquierda y ancho.
+      const desde = fila ? el.offsetLeft : el.offsetTop;
+      const tam = fila ? el.offsetWidth : el.offsetHeight;
+      targetY.set(desde);
+      targetH.set(tam);
       if (instant) {
         for (const [mv, v] of [
-          [leadY, el.offsetTop],
-          [trailY, el.offsetTop],
-          [leadH, el.offsetHeight],
-          [trailH, el.offsetHeight]
+          [leadY, desde],
+          [trailY, desde],
+          [leadH, tam],
+          [trailH, tam]
         ])
           mv.jump(v);
       }
     },
-    [value, targetY, targetH, leadY, trailY, leadH, trailH],
+    [fila, value, targetY, targetH, leadY, trailY, leadH, trailH],
   );
 
   useLayoutEffect(() => {
@@ -87,14 +96,14 @@ export function DripTabs({
 
   return (
     <TabsPrimitive.Root
-      className={cn("@container/drip-tabs flex w-full overflow-hidden rounded-2xl border bg-card shadow-xs/5", className)}
+      className={cn("@container/drip-tabs flex w-full overflow-hidden rounded-2xl border bg-card shadow-xs/5", fila && "flex-col", className)}
       onValueChange={(v) => change(v)}
-      orientation="vertical"
+      orientation={orientation}
       value={value}
     >
       <TabsPrimitive.List
         aria-label={ariaLabel}
-        className="relative isolate flex shrink-0 flex-col gap-0.5 border-r p-2"
+        className={cn("relative isolate flex shrink-0 gap-0.5 p-2", fila ? "border-b" : "flex-col border-r")}
         ref={listRef}
       >
         <svg aria-hidden className="absolute size-0">
@@ -110,14 +119,13 @@ export function DripTabs({
           className="pointer-events-none absolute inset-0 -z-10 [--drip-fill:color-mix(in_srgb,var(--color-foreground)_7%,var(--color-card))] dark:[--drip-fill:color-mix(in_srgb,var(--color-foreground)_10%,var(--color-card))]"
           style={{ filter: `url(#${filterId})` }}
         >
-          <motion.span
-            className="absolute inset-x-2 top-0 rounded-full bg-(--drip-fill)"
-            style={{ y: dropY, height: dropH, scaleX: trailThin }}
-          />
-          <motion.span
-            className="absolute inset-x-2 top-0 rounded-lg bg-(--drip-fill)"
-            style={{ y: leadY, height: leadH, scaleX: leadThin }}
-          />
+          {fila ? <>
+            <motion.span className="absolute inset-y-2 left-0 rounded-full bg-(--drip-fill)" style={{ x: dropY, width: dropH, scaleY: trailThin }} />
+            <motion.span className="absolute inset-y-2 left-0 rounded-lg bg-(--drip-fill)" style={{ x: leadY, width: leadH, scaleY: leadThin }} />
+          </> : <>
+            <motion.span className="absolute inset-x-2 top-0 rounded-full bg-(--drip-fill)" style={{ y: dropY, height: dropH, scaleX: trailThin }} />
+            <motion.span className="absolute inset-x-2 top-0 rounded-lg bg-(--drip-fill)" style={{ y: leadY, height: leadH, scaleX: leadThin }} />
+          </>}
         </span>
         {items.map((item) => (
           <TabsPrimitive.Tab
@@ -133,11 +141,11 @@ export function DripTabs({
             value={item.value}
           >
             {item.icon}
-            <span className="sr-only @[26rem]/drip-tabs:not-sr-only">{item.label}</span>
+            <span className={fila ? undefined : "sr-only @[26rem]/drip-tabs:not-sr-only"}>{item.label}</span>
           </TabsPrimitive.Tab>
         ))}
       </TabsPrimitive.List>
-      {items.map((item) => (
+      {items.some((i) => i.content) && items.map((item) => (
         <TabsPrimitive.Panel className="min-w-0 flex-1 p-4 outline-none" key={item.value} value={item.value}>
           <motion.div
             animate={{ opacity: 1, y: 0 }}

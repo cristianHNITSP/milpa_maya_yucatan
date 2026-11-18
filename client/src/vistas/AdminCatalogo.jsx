@@ -775,6 +775,14 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
   const errores = valores.precio_mxn === '' ? { precio_mxn: 'La tienda no mostró precio' } : {}
   const relacionado = c.producto_relacionado_id && catalogo.find((k) => k.id === c.producto_relacionado_id)
   const detectados = Object.keys(specs)
+  const [listo, setListo] = useState(!enHoja)
+  useEffect(() => {
+    if (listo) return undefined
+    let id2
+    const id1 = requestAnimationFrame(() => { id2 = requestAnimationFrame(() => setListo(true)) })
+    return () => { cancelAnimationFrame(id1); cancelAnimationFrame(id2) }
+  }, [listo])
+
 
   const guardar = async () => {
     const ok = await confirmar({
@@ -834,7 +842,16 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         </p>
       )}
 
-      {recurso ? <>
+      {/* Lo caro (el dibujo del equipo, la comparativa con el catálogo y el formulario entero)
+          tardaba ~1,4 s en montarse en un teléfono modesto, y dentro de la hoja eso es un toque
+          que no contesta. Aquí NO sirve `Diferido`, el de las gráficas: está hecho para lo que
+          viene más abajo, y como esto ya está a la vista monta en cuanto hay un respiro, con su
+          esqueleto barrido, que tampoco es gratis. Medido con el procesador a ¼: 1437 ms de
+          golpe, 1034 con `Diferido`, 604 así, pintando lo barato y dejando lo caro para dos
+          cuadros después, con la hoja ya en pantalla. */}
+      {!listo && <div className="h-72 animate-pulse rounded-2xl bg-muted/60" />}
+
+      {listo && (recurso ? <>
         <div className="grid gap-0.5">
           <h3 className="font-medium text-sm">Lo que trajo, sobre el equipo</h3>
           <p className="text-muted-foreground text-xs">{detectados.length ? `La tienda dio ${detectados.length} ${detectados.length === 1 ? 'dato' : 'datos'}. ` : 'La tienda no publica datos técnicos. '}Si algo está mal o falta, corrígelo aquí mismo.</p>
@@ -842,7 +859,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         <FichaVisual recurso={recurso} campos={campos} valores={valores} setValores={setValores} errores={errores} />
         <DesempenoEquipo recurso={recurso} valores={valores} catalogo={catalogo} />
         <FormularioPlegado campos={campos.filter((f) => f.clave !== 'activo')} ademas={detectados} fuera={CAMPOS_VISUALES[recurso]} valores={valores} onCambio={setValores} resaltar={[...detectados, ...tocados.map((f) => f.clave)]} />
-      </> : <p className="rounded-xl border border-dashed p-3 text-muted-foreground text-sm">Tipo de equipo sin ficha: «{c.tipo_producto}».</p>}
+      </> : <p className="rounded-xl border border-dashed p-3 text-muted-foreground text-sm">Tipo de equipo sin ficha: «{c.tipo_producto}».</p>)}
 
       <div className="grid gap-3 @xl:grid-cols-2">
         <div>
@@ -851,7 +868,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         </div>
       </div>
 
-      <TiendasCandidato c={c} campos={campos} valores={valores} setValores={setValores} onCorregido={onCorregido} />
+      {listo && <TiendasCandidato c={c} campos={campos} valores={valores} setValores={setValores} onCorregido={onCorregido} />}
 
       <AnimatePresence initial={false}>
         {tocados.length > 0 && (

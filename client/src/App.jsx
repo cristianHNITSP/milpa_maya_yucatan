@@ -259,6 +259,46 @@ export default function App() {
   )
 }
 
+/**
+ * El Dock se aparta al bajar y vuelve al subir, como en las apps del teléfono.
+ *
+ * Los umbrales son GRANDES a propósito: con unos pocos píxeles el Dock bailaría
+ * en cada rebote del dedo, que es justo lo que molesta de las barras que se
+ * esconden mal. Se mide el recorrido SEGUIDO en una dirección, no el último
+ * movimiento, y volver cuesta la mitad que irse: aparecer de más estorba menos
+ * que desaparecer de más.
+ */
+const OCULTAR_TRAS = 96   // px seguidos hacia abajo para que se vaya
+const MOSTRAR_TRAS = 48   // px seguidos hacia arriba para que vuelva
+const NUNCA_ANTES_DE = 140 // arriba del todo siempre está a la vista
+
+function useDockQueSeAparta(refLienzo, vista) {
+  const [oculto, setOculto] = useState(false)
+  // Al cambiar de pantalla vuelve: el recorrido de la anterior no dice nada de esta.
+  useEffect(() => setOculto(false), [vista])
+  useEffect(() => {
+    const el = refLienzo.current
+    if (!el) return undefined
+    let anterior = Math.max(0, el.scrollTop)
+    let seguido = 0
+    const alDesplazar = () => {
+      const y = Math.max(0, el.scrollTop) // iOS rebota a negativo al estirar
+      const d = y - anterior
+      anterior = y
+      if (Math.abs(d) < 2) return // ruido del dedo quieto
+      // Pantalla que apenas se desplaza: esconder el Dock ahí solo despista.
+      if (el.scrollHeight - el.clientHeight < el.clientHeight) { setOculto(false); return }
+      seguido = Math.sign(d) === Math.sign(seguido) ? seguido + d : d
+      if (y < NUNCA_ANTES_DE) { setOculto(false); return }
+      if (seguido > OCULTAR_TRAS) setOculto(true)
+      else if (seguido < -MOSTRAR_TRAS) setOculto(false)
+    }
+    el.addEventListener('scroll', alDesplazar, { passive: true })
+    return () => el.removeEventListener('scroll', alDesplazar)
+  }, [refLienzo, vista])
+  return oculto
+}
+
 /** El teléfono: título grande que se encoge al desplazar (como iOS), el contenido y el magnify-dock abajo. */
 function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, pantalla }) {
   const cuenta = useCuenta()
@@ -279,6 +319,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
   }, [vista])
   // El alto REAL del Dock (con la zona segura del iPhone) para lo que flota encima, como el mapa.
   const dock = useRef(null)
+  const dockOculto = useDockQueSeAparta(lienzo, vista)
   useEffect(() => {
     const el = dock.current
     if (!el) return undefined
@@ -324,9 +365,10 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
           hasta jalar hacia abajo (reportado). El Dock (z-20) sigue encima. */}
       <div id="capa-hoja" className="pointer-events-none absolute inset-0 z-[19]" />
       </div>
-      <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
+      <motion.div ref={dock} animate={{ y: dockOculto ? '135%' : '0%' }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
         <div className="pointer-events-auto"><MagnifyDock apps={apps} size={46} magnification={60} onOpen={(a) => (a.id === 'nueva' ? onNueva() : ir(a.id))} /></div>
-      </div>
+      </motion.div>
     </div>
   )
 }

@@ -212,6 +212,14 @@ export function LogStream({
 
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  // SIMDES: el reloj solo hace falta si alguien lo lee — la cuenta atrás del botón de pausa
+  // (`terminal.control`) o el cronómetro de una corrida que SIGUE (`desde` sin `hasta`;
+  // cuando ya terminó, el cronómetro se queda quieto en `hasta` y el reloj sobra).
+  // Sin eso, refrescarlo cada segundo volvía a pintar la lista ENTERA una vez por segundo:
+  // medido en la Auditoría de SIMDES, en reposo y con el procesador a ¼, 8 tareas largas y
+  // 1,2 s de bloqueo cada 8 s sin que pasara nada en pantalla. `rate` sí se actualiza, pero
+  // en reposo vale 0 y React no vuelve a pintar cuando el valor no cambia.
+  const necesitaReloj = Boolean(terminal?.control || (terminal?.desde && !terminal?.hasta));
   useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now();
@@ -219,10 +227,10 @@ export function LogStream({
       let n = 0;
       for (let i = ls.length - 1; i >= 0 && now - ls[i].ts < 5000; i--) n++;
       setRate(n / 5);
-      setAhora(now);
+      if (necesitaReloj) setAhora(now);
     }, 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [necesitaReloj]);
 
   useEffect(() => {
     if (!paused) setShownCount(lines.length);

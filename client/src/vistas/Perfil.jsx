@@ -9,6 +9,7 @@ import { PourProgress } from '@/components/devl/pour-progress'
 import { Cifras } from '@/simdes/Cifras'
 import { Consejo, Hojita } from '@/simdes/Hojita'
 import { Tarjeta, ent } from '@/simdes/Tarjeta'
+import { DripTabs } from '@/components/devl/drip-tabs'
 import { cn } from '@/lib/utils'
 import { SeccionesDeslizables } from '@/simdes/SeccionesDeslizables'
 import { apiFetch } from '@/lib/apiCliente'
@@ -160,17 +161,19 @@ function PerfilCuenta() {
             { etiqueta: 'Borradores', valor: n('borradores'), nota: 'sin terminar', color: 'var(--oro)', onClick: () => navegar('/parcelas') },
           ]} />
         </div>
-        {/* Las secciones del perfil, como pestañas de la propia cabecera: el subrayado se desliza a la elegida */}
-        <nav aria-label="Secciones de tu perfil" className="flex gap-1 overflow-x-auto border-t px-3 [scrollbar-width:none] @3xl:px-5">
-          {PESTANAS.map(({ value, label, icon: I }) => (
-            <button key={value} type="button" onClick={() => setPestana(value)} aria-current={pestana === value ? 'page' : undefined}
-              className={cn('relative flex h-12 shrink-0 items-center gap-2 px-3 text-sm outline-none transition-colors focus-visible:text-foreground', pestana === value ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-              <I className="size-4" />{label}
-              {value === 'seguridad' && totalSesiones != null && <span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{totalSesiones}</span>}
-              {pestana === value && <motion.span layoutId="perfil-pestana" className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-primary" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
-            </button>
-          ))}
-        </nav>
+        {/* Las secciones del perfil con las pestañas de gota de devl: la mancha se estira al
+            viajar y deja una gota que la alcanza. No es un `segment` más, y sobre todo mide
+            su posición DENTRO de la barra, así que ya no llega en diagonal cuando la página
+            está desplazada (el subrayado anterior usaba `layoutId`, que mide en pantalla). */}
+        <DripTabs orientation="horizontal" aria-label="Secciones de tu perfil" value={pestana} onValueChange={setPestana}
+          className="rounded-none border-0 border-t bg-transparent shadow-none"
+          items={PESTANAS.map(({ value, label, icon: I }) => ({
+            value,
+            icon: <I className="size-4" />,
+            label: value === 'seguridad' && totalSesiones != null
+              ? <span className="flex items-center gap-1.5">{label}<span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{totalSesiones}</span></span>
+              : label,
+          }))} />
       </motion.section>
 
       <div className="@4xl:col-span-12">

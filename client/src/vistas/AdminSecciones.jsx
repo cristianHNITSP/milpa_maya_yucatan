@@ -18,6 +18,7 @@ import { ROLES, useAuth } from '@/lib/sesion'
 import { AMBITOS, renglonDeAuditoria, traerAuditoria, traerUsuarios, useDatos, usePanelVivo } from '@/lib/panel'
 import { Paginador, Tarjeta, ent } from '@/simdes/Tarjeta'
 import { FichaUsuario } from './FichaUsuario'
+import { Diferido } from '@/simdes/Diferido'
 import { Fallo } from '@/simdes/Fallo'
 import { Carga } from '@/simdes/Carga'
 import { BarraEleccion, BotonElegir, MarcaEleccion, avisarFallidos, useEleccion } from '@/simdes/BarraEleccion'
@@ -353,7 +354,12 @@ const haceCuanto = (ts) => {
 const COLOR_AMBITO = { parcelas: 'var(--chart-1)', proyectos: 'var(--chart-2)', reportes: 'var(--chart-5)', sesion: 'color-mix(in oklab, var(--muted-foreground) 60%, var(--card))', catalogo: 'var(--chart-3)', usuarios: 'var(--tierra)' }
 const PARTES = ['parcelas', 'proyectos', 'reportes', 'sesion', 'catalogo', 'usuarios'].map((c) => AMBITOS.find((a) => a.clave === c))
 
-export function Auditoria({ alActualizar }) {
+export function Auditoria({ movil, alActualizar }) {
+  // En el teléfono, tandas más cortas: 200 renglones de golpe son 200 filas pintadas (y
+  // animadas) en una pantalla donde caben seis, y eso es casi todo lo que cuesta abrir esta
+  // pestaña. Lo de antes sigue llegando al subir, en tandas del mismo tamaño, así que no se
+  // pierde nada del historial.
+  const porTanda = movil ? 60 : 200
   const [ambito, setAmbito] = useState('todo')
   const [conteos, setConteos] = useState(null)
   const [porDia, setPorDia] = useState(null)
@@ -368,7 +374,7 @@ export function Auditoria({ alActualizar }) {
     const mio = ++turno.current
     setError(null)
     try {
-      const rs = await Promise.all(Array.from({ length: PAGINAS_INICIALES }, (_, k) => traerAuditoria(ambito, k + 1)))
+      const rs = await Promise.all(Array.from({ length: PAGINAS_INICIALES }, (_, k) => traerAuditoria(ambito, k + 1, porTanda)))
       if (mio !== turno.current) return
       // Sin repetidos: si entra algo nuevo mientras se piden las páginas, una fila puede venir en dos.
       const lineas = [...new Map(rs.flatMap((r) => r.auditoria ?? []).map(renglonDeAuditoria).map((l) => [l.id, l])).values()].reverse()
@@ -406,7 +412,7 @@ export function Auditoria({ alActualizar }) {
   useEffect(() => { pagina.current = PAGINAS_INICIALES }, [base?.version])
   const anteriores = async () => {
     try {
-      const r = await traerAuditoria(ambito, pagina.current + 1)
+      const r = await traerAuditoria(ambito, pagina.current + 1, porTanda)
       pagina.current += 1
       const viejas = (r.auditoria ?? []).map(renglonDeAuditoria).filter((l) => !vistos.current.has(l.id)).reverse()
       viejas.forEach((l) => vistos.current.add(l.id))
@@ -428,14 +434,18 @@ export function Auditoria({ alActualizar }) {
             : !base ? <Carga texto="Cargando la bitácora" />
               : (
                 <>
-                  <LogStream key={`${ambito}-${base.version}`} className="max-w-none [--alto-log:min(720px,74dvh)] @5xl:[--alto-log:max(16rem,calc(100dvh-19.5rem))]" title="Bitácora" initialLines={base.lineas} subscribe={subscribe} limit={2000} anteriores={anteriores} hayAnteriores={base.hayMas}
+                  <LogStream key={`${ambito}-${base.version}`} className="mb-[var(--alto-dock,0px)] max-w-none [--alto-log:min(560px,56dvh)] @5xl:mb-0 @5xl:[--alto-log:max(16rem,calc(100dvh-19.5rem))]" title="Bitácora" initialLines={base.lineas} subscribe={subscribe} limit={2000} anteriores={anteriores} hayAnteriores={base.hayMas}
                     terminal={{ vivo: true, titulo: `bitácora — ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? 'Todo').toLowerCase()}`, comando: `seguir la bitácora${ambito === 'todo' ? '' : ` de ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? '').toLowerCase()}`}`, estado: 'corriendo' }}
                     vacio={{ titulo: 'Todavía no hay movimientos aquí', nota: 'Cuando alguien entre, trace una parcela o calcule, aparece al momento.', buscando: (q) => [`Nada dice «${q}»`, 'Prueba con otra palabra, o prende Aviso y Grave arriba.'] }} />
                 </>
               )}
         </motion.div>
         <motion.div {...ent(1)} className="@5xl:sticky @5xl:top-3 @5xl:order-1">
-          <ConsolaBitacora lateral conteos={conteos} porDia={porDia} lineas={base?.lineas} ambito={ambito} setAmbito={setAmbito} />
+          {/* La consola va DEBAJO de la bitácora en el teléfono: se monta cuando asoma y el
+              navegador tiene un respiro, como las gráficas de Operación. */}
+          <Diferido alto={320} orden={0}>
+            <ConsolaBitacora lateral conteos={conteos} porDia={porDia} lineas={base?.lineas} ambito={ambito} setAmbito={setAmbito} />
+          </Diferido>
         </motion.div>
       </div>
     </div>
