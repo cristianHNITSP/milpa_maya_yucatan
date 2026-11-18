@@ -26,10 +26,20 @@ def verify_password(plain: str, hashed: str) -> bool:
     return check_password_hash(hashed, plain)
 
 
-# Hash de RELLENO para cuando no hay cuenta que comprobar. Se genera una vez,
-# con los mismos parámetros que los reales (`hash_password`), de una clave
-# aleatoria que nadie conoce.
+# Hash de RELLENO para cuando no hay cuenta que comprobar, o para una fila
+# que nunca se va a autenticar con contraseña (el invitado de sesion_invitado
+# en routes.py). Se genera una vez, con los mismos parámetros que los reales
+# (`hash_password`), de una clave aleatoria que nadie conoce.
 _hash_relleno: str | None = None
+
+
+def hash_relleno() -> str:
+    """El hash de relleno (lazy, una sola vez por proceso). Ver `_hash_relleno`."""
+    global _hash_relleno
+    if _hash_relleno is None:
+        import secrets
+        _hash_relleno = hash_password(secrets.token_urlsafe(32))
+    return _hash_relleno
 
 
 def verificar_sin_usuario(plain: str) -> bool:
@@ -41,11 +51,7 @@ def verificar_sin_usuario(plain: str) -> bool:
     cronómetro decía qué correos tienen cuenta. Pasando siempre por un hash
     del mismo coste, las dos respuestas tardan lo mismo.
     """
-    global _hash_relleno
-    if _hash_relleno is None:
-        import secrets
-        _hash_relleno = hash_password(secrets.token_urlsafe(32))
-    check_password_hash(_hash_relleno, plain)
+    check_password_hash(hash_relleno(), plain)
     return False
 
 

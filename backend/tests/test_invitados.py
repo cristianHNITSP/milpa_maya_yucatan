@@ -276,6 +276,34 @@ def test_el_aviso_del_sitio_viaja_con_la_validacion(app):
         _limpiar(creados)
 
 
+def test_invitados_comparten_el_hash_de_relleno(app):
+    """Crear un invitado no debe pagar un scrypt propio.
+
+    Antes, cada alta de invitado calculaba su propio hash sobre una
+    contraseña aleatoria que nadie iba a usar — correcto para que
+    `password_hash` (NOT NULL) no quedara con un valor adivinable, pero
+    carísimo en CPU si muchos entran a dimensionar a la vez (medido en
+    carga real el 18-nov-2026). Ahora reusa `hash_relleno()`, el mismo que
+    ya existía para `verificar_sin_usuario` — un hash por proceso, no uno
+    por invitado. Esta prueba cazaría si alguien vuelve a poner un hash
+    por invitado sin darse cuenta del costo.
+    """
+    from app.auth.utils import verify_password
+    cliente = app.test_client()
+    creados = []
+    try:
+        a = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
+        b = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
+        creados.extend([a, b])
+        hash_a = db.session.get(Usuario, a).password_hash
+        hash_b = db.session.get(Usuario, b).password_hash
+        assert hash_a == hash_b, "cada invitado sigue calculando su propio hash"
+        # Sigue sin ser adivinable: nadie conoce la clave de la que sale.
+        assert verify_password("cualquier-cosa", hash_a) is False
+    finally:
+        _limpiar(creados)
+
+
 def test_sitio_de_la_parcela_propia(app):
     """Sugerencia de tierra bajo la parcela: la clave es del catálogo y solo
     la dueña la ve."""

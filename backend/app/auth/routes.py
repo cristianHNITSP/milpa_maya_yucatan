@@ -29,7 +29,7 @@ from flask_jwt_extended import (
 from app import db
 from app.auth.models import Rol, Sesion, Usuario, UsuarioRol
 from app.auth.schemas import AdminAltaUsuarioSchema, AdminEditarUsuarioSchema, CambiarPasswordSchema, LoginSchema, PerfilUpdateSchema, RegisterSchema
-from app.auth.utils import generate_tokens, hash_password, revocar_jti, verificar_sin_usuario, verify_password
+from app.auth.utils import generate_tokens, hash_password, hash_relleno, revocar_jti, verificar_sin_usuario, verify_password
 from app.common.audit import log_accion
 from app.common.eventos import DESTINO_TODOS, publicar
 from app.auth.geoip import ubicacion_de_ip
@@ -1856,12 +1856,13 @@ def sesion_invitado():
     consentimiento para guardar nada suyo (`consentimiento_en` queda en
     NULL, que significa "no consta", ver las columnas del modelo).
 
-    La contraseña es aleatoria y se tira: nadie va a entrar con ella. Se
-    pone porque `password_hash` es NOT NULL, y dejarla vacía o fija haría
-    de estas filas una puerta abierta.
+    La contraseña es aleatoria y se tira: nadie va a entrar con ella. El
+    hash es el mismo `hash_relleno()` de verificar_sin_usuario (ver
+    auth/utils.py) en vez de uno propio por invitado: `password_hash` sigue
+    NOT NULL y sigue sin ser adivinable (nadie conoce la clave de la que
+    sale), pero ya no cuesta un scrypt completo por cada invitado creado —
+    antes esto era el cuello de CPU real al crear muchos a la vez.
     """
-    import secrets
-
     usuario = Usuario(
         username=f"invitado-{_uuid.uuid4().hex[:16]}",
         email=f"invitado-{_uuid.uuid4().hex[:16]}@invitado.local",
@@ -1870,7 +1871,7 @@ def sesion_invitado():
         # Sin nombre, sin teléfono, sin consentimiento: no ha aceptado nada.
         activo=True,
     )
-    usuario.password = secrets.token_urlsafe(32)
+    usuario.password_hash = hash_relleno()
     db.session.add(usuario)
     db.session.flush()
 
