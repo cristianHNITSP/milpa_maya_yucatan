@@ -1,5 +1,5 @@
 import { CableIcon, CpuIcon, LayoutGridIcon, DropletsIcon, GaugeIcon, MapPinIcon, SproutIcon, SunIcon, WavesIcon, XIcon } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Odometer } from '@/components/devl/odometer'
 import { colorEn } from './clima'
@@ -87,14 +87,27 @@ const NOMBRE = { bomba: 'Tu pozo y tu bomba', controlador: 'Controlador', panel:
 export function TarjetaMapa({ t, onCerrar, parcela = null, ancho = 'w-[min(18rem,calc(100vw-48px))]', extendida = false }) {
   const raiz = useRef(null)
   const [ancha, setAncha] = useState(false)
+  const altoAngosta = useRef(0) // lo que medía a una columna, para saber cuándo vuelve a caber
+  const [, latir] = useState(0)
   const llave = `${t?.tipo}|${t?.datos?.tipo ?? ''}|${t?.lngLat?.lng ?? ''}|${t?.lngLat?.lat ?? ''}`
   useLayoutEffect(() => { setAncha(false) }, [llave])
+  // El HUECO de verdad lo publica el acomodo del mapa (MapaVivo: lo visible, sin barra de la app,
+  // panel ni botones) en `data-alto-libre`, y avisa cuando cambia: la ficha se reacomoda viva.
+  useEffect(() => {
+    const globo = raiz.current?.closest('.maplibregl-popup')
+    if (!globo) return undefined
+    const f = () => latir((n) => n + 1)
+    globo.addEventListener('simdes:hueco', f)
+    return () => globo.removeEventListener('simdes:hueco', f)
+  })
   useLayoutEffect(() => {
     const el = raiz.current
-    if (!el || extendida || ancha || !conRiego) return // sin ref (la ficha del clima) no se lee nada más
-    // El alto que deja el mapa (la ficha flota sobre él); 72 px de aire para la punta y los bordes.
-    const alto = (el.closest('.maplibregl-map')?.clientHeight ?? innerHeight) - 72
-    if (el.scrollHeight > alto) setAncha(true)
+    if (!el || extendida || !conRiego) return // sin ref (la ficha del clima) no se lee nada más
+    const globo = el.closest('.maplibregl-popup')
+    const alto = Number(globo?.dataset.altoLibre) || (el.closest('.maplibregl-map')?.clientHeight ?? innerHeight) - 72
+    // Si no cabe a lo alto: a dos columnas (más ancha y más baja). Vuelve a una si ya cabe con holgura.
+    if (!ancha && el.scrollHeight > alto - 28) { altoAngosta.current = el.scrollHeight; setAncha(true) }
+    else if (ancha && altoAngosta.current && altoAngosta.current < alto - 60) setAncha(false)
   })
   // El cálculo guardado de su parcela (una vez por parcela y zona): para qué mes, turnos, kWp…
   const r = useRiegoDeParcela(t && t.tipo !== 'clima' ? parcela : null, t?.datos?.zona ?? 1)

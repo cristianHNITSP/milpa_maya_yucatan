@@ -4,12 +4,12 @@ import { AlertTriangleIcon, ArrowRightIcon, NotebookPenIcon, PlusIcon, RotateCcw
 import { Button } from '@/components/coss/button'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
 import { cn } from '@/lib/utils'
+import { ElegirParcela } from '@/simdes/ElegirParcela'
 import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { actualizar, crear, eliminar, listar, simularParametro } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
-import { useMisParcelas } from '@/lib/misParcelas'
 import { Carga } from '@/simdes/Carga'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
@@ -17,7 +17,6 @@ import { Hoja, Formulario, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
 import { MetricCard } from '@/components/devl/metric-card'
 import { LiquidSlider } from '@/components/devl/liquid-slider'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/components/coss/select'
 import { SinceYouLeft } from '@/components/devl/since-you-left'
 import { VersusTable } from '@/components/devl/versus-table'
 
@@ -95,6 +94,7 @@ export function Parametros() {
   // ahí tocar un número lo abre en una hoja. Se mide el ancho real del contenedor, no la pantalla.
   const [angosto, setAngosto] = useState(false)
   const [labAbierto, setLabAbierto] = useState(false)
+  const [elegida, setElegida] = useState(null)
   const medir = useCallback((el) => {
     if (!el) return
     const ro = new ResizeObserver(([e]) => setAngosto(e.contentRect.width < 896))
@@ -185,7 +185,7 @@ export function Parametros() {
         </section>
 
         {!angosto && <div ref={ancla.ref} style={ancla.style} className="min-w-0 @4xl:sticky @4xl:col-span-6">
-          {sel?.por[esc] ? <Laboratorio key={`${sel.clave}-${esc}`} x={sel} esc={esc} alGuardar={traer} onEditar={() => abrirHoja('editar', sel.por[esc])} />
+          {sel?.por[esc] ? <Laboratorio key={`${sel.clave}-${esc}`} elegida={elegida} setElegida={setElegida} x={sel} esc={esc} alGuardar={traer} onEditar={() => abrirHoja('editar', sel.por[esc])} />
             : <div className="rounded-2xl border bg-card p-6"><Consejo animo="pensativo" titulo="Este número no tiene valor en este escenario">Agrégalo con «Nuevo» para que el cálculo deje de usar el de respaldo.</Consejo></div>}
         </div>}
       </div>
@@ -193,7 +193,7 @@ export function Parametros() {
       {/* En pantalla angosta, el laboratorio del número tocado, en su hoja */}
       <Hoja abierta={angosto && labAbierto && Boolean(sel)} onCerrar={() => setLabAbierto(false)} titulo={sel ? `${sel.ficha?.nombre ?? sel.clave} (${ETIQUETA_ESCENARIO[esc]})` : ''}
         nota="Muévelo y mira cómo cambia la parcela. Nada se guarda hasta que lo uses.">
-        {sel && (sel.por[esc] ? <Laboratorio key={`h-${sel.clave}-${esc}`} x={sel} esc={esc} alGuardar={traer} onEditar={() => { setLabAbierto(false); abrirHoja('editar', sel.por[esc]) }} />
+        {sel && (sel.por[esc] ? <Laboratorio key={`h-${sel.clave}-${esc}`} enHoja elegida={elegida} setElegida={setElegida} x={sel} esc={esc} alGuardar={traer} onEditar={() => { setLabAbierto(false); abrirHoja('editar', sel.por[esc]) }} />
           : <Consejo animo="pensativo" titulo="Este número no tiene valor en este escenario">Agrégalo con «Nuevo» para que el cálculo deje de usar el de respaldo.</Consejo>)}
       </Hoja>
 
@@ -214,13 +214,13 @@ export function Parametros() {
  * que cambia de hoy al valor elegido (since-you-left: bajar paneles, agua, carga o costo es
  * la buena noticia). Cada punto es una simulación real del servidor; nada se guarda.
  */
-function Laboratorio({ x, esc, alGuardar, onEditar }) {
+function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, setElegida }) {
   const fila = x.por[esc]
   const otro = x.por[esc === 'neutro' ? 'estudio' : 'neutro']
   const { a, b, paso } = rangoDe(x)
-  const { datos: mis } = useMisParcelas()
-  const conCalculo = (mis?.parcelas ?? []).filter((p) => p.conPropuesta)
-  const [parcelaId, setParcelaId] = useState(null)
+  // La parcela con la que se prueba: de CUALQUIER persona (ElegirParcela). Vive en la pantalla,
+  // no aquí: se queda la misma al pasar de un parámetro a otro.
+  const parcelaId = elegida?.id ?? null
   const [valor, setValor] = useState(fila.valor)
   const [res, setRes] = useState({}) // valor -> resumen
   const [extras, setExtras] = useState([]) // valores probados a mano, fuera de los puntos de la curva
@@ -297,26 +297,8 @@ function Laboratorio({ x, esc, alGuardar, onEditar }) {
 
       {sinParcela ? <div className="p-5"><Consejo animo="pensativo" titulo="Hace falta una parcela calculada">{falla.data.error}</Consejo></div> : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-3">
-          {/* Con qué parcela se prueba: el select de coss; mientras llegan tus parcelas, su esqueleto. */}
-          {!mis ? (
-            <SkeletonSweep className="flex items-center gap-2 px-1" aria-label="Trayendo tus parcelas"><SkeletonSweepBlock className="h-3 w-16 rounded-full" /><SkeletonSweepBlock className="h-8 w-52 rounded-lg" /></SkeletonSweep>
-          ) : conCalculo.length > 1 && (
-            <div className="flex flex-wrap items-center gap-2 px-1">
-              <span className="text-muted-foreground text-xs">Probar con</span>
-              <Select items={[{ value: 'reciente', label: 'La parcela más reciente' }, ...conCalculo.map((p) => ({ value: String(p.id), label: p.nombre }))]}
-                value={parcelaId ? String(parcelaId) : 'reciente'} onValueChange={(v) => setParcelaId(v && v !== 'reciente' ? Number(v) : null)}>
-                <SelectTrigger size="sm" className="w-auto max-w-64 min-w-48"><SelectValue /></SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="reciente">La parcela más reciente</SelectItem>
-                  {conCalculo.map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>
-                      <span className="grid"><span className="truncate">{p.nombre}</span>{(p.municipio || p.cifras?.kwp != null) && <small className="truncate text-muted-foreground text-xs">{[p.municipio, p.cifras?.kwp != null ? `${num(p.cifras.kwp, 2)} kWp` : null].filter(Boolean).join(' · ')}</small>}</span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-          )}
+          {/* Con qué parcela se prueba: la de cualquier persona, con el buscador de devl. */}
+          <ElegirParcela elegida={elegida} onElegir={setElegida} movil={enHoja} />
           {/* Mover el número: arrastrar o escribirlo; hoy contra el elegido, siempre a la vista */}
           <div className="grid gap-3 rounded-xl bg-muted/40 p-3 @md:grid-cols-[auto_minmax(0,1fr)] @md:items-center">
             <div className="flex items-end gap-4">

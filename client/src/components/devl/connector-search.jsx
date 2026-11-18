@@ -168,17 +168,22 @@ export function ConnectorSearch({
   const [queryLocal, setQueryLocal] = useState("");
   const query = consulta ?? queryLocal;
   const setQuery = (v) => { setQueryLocal(v); onConsulta?.(v); };
-  const [buscando, setBuscando] = useState(false);
-  // SIMDES: con `buscar`, los resultados vienen del servidor (con 250 ms de calma al teclear).
+  // SIMDES: sin resultados de arranque, se abre CARGANDO (esqueletos), no con el aviso de «nada».
+  const [buscando, setBuscando] = useState(Boolean(buscar) && !connectors?.length);
+  // Con `buscar` y resultados de arranque (`connectors`), la primera búsqueda vacía ya está hecha.
+  const sembrado = useRef(Boolean(buscar && connectors?.length));
+  // SIMDES: con `buscar`, los resultados vienen del servidor (con 250 ms de calma al teclear; sin texto, ya).
   useEffect(() => { if (!buscar) setItems(connectors ?? []); }, [connectors, buscar]);
   useEffect(() => {
     if (!buscar) return undefined;
+    if (sembrado.current && !query.trim()) { sembrado.current = false; return undefined; }
+    sembrado.current = false;
     let vivo = true;
     const t = setTimeout(async () => {
       setBuscando(true);
       try { const r = await buscar(query.trim()); if (vivo) setItems(r ?? []); }
       finally { if (vivo) setBuscando(false); }
-    }, 250);
+    }, query.trim() ? 250 : 0);
     return () => { vivo = false; clearTimeout(t); };
   }, [query, buscar]);
   const [active, setActive] = useState(0);
@@ -602,6 +607,20 @@ export function ConnectorSearch({
                   </motion.div>
                 )}
               </AnimatePresence>
+              {groups.length === 0 && buscando && (
+                <div aria-hidden className="grid gap-1 p-0.5">
+                  <span className="mx-1.5 mt-1.5 mb-1 h-3 w-20 animate-pulse rounded bg-muted" />
+                  {[0, 1, 2, 3].map((i) => (
+                    <span className="flex items-center gap-3 rounded-lg px-1.5 py-1.5" key={i} style={{ animationDelay: `${i * 90}ms` }}>
+                      <span className="size-8 shrink-0 animate-pulse rounded-lg bg-muted" />
+                      <span className="grid flex-1 gap-1.5">
+                        <span className="h-3 animate-pulse rounded bg-muted" style={{ width: `${70 - i * 9}%` }} />
+                        <span className="h-2.5 animate-pulse rounded bg-muted/70" style={{ width: `${52 - i * 6}%` }} />
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
               {groups.length === 0 && !buscando && (
                 <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
                   <SearchXIcon className="size-5 text-muted-foreground" />
@@ -612,7 +631,7 @@ export function ConnectorSearch({
               <AnimatePresence initial={false} mode="popLayout">
               {groups.map((g) => (
                 <motion.div
-                  animate={{ opacity: buscando ? 0.55 : 1 }}
+                  animate={{ opacity: buscando && query.trim() ? 0.55 : 1 }}
                   aria-label={g.label}
                   className="not-first:mt-1.5"
                   exit={{ opacity: 0, transition: leave }}

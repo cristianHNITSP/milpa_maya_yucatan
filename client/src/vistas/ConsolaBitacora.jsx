@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
-import { CheckIcon, GitCommitHorizontalIcon, LockIcon, SirenIcon } from 'lucide-react'
+import { motion } from 'motion/react'
+import { ArrowRightIcon, CheckIcon, GitCommitHorizontalIcon, Layers2Icon, LockIcon, SearchIcon, SirenIcon, UsersRoundIcon } from 'lucide-react'
 import { Kbd } from '@/components/coss/kbd'
 import { DripTabs } from '@/components/devl/drip-tabs'
 import { Sparkline } from '@/components/devl/status-console'
@@ -12,10 +12,13 @@ import { AMBITOS } from '@/lib/panel'
  * la bitácora en vez de su incidente de muestra:
  *   · Ámbitos (sus «servicios»): cada uno con su actividad de 30 días (sparkline), lo de hoy y su
  *     último movimiento; un punto ámbar o rojo si trae avisos o graves. Tocarlo (o 1–6) filtra.
- *   · Lo que pide atención (su «incidente»): los avisos y graves recientes, en línea de tiempo.
- *   · Cambios recientes (sus «deploys»): lo que se movió en el catálogo y en las cuentas.
+ *
+ *   · Atención y Cambios (su incidente y sus deploys): lo último de cada uno, y un paso para
+ *     abrir su ventana ENTERA en la terminal de al lado.
+ *   · Personas: quién mueve más cosas; tocar a alguien lo busca en toda la bitácora.
+ * Se cambia con las pestañas de gota de devl en la cabecera. Los cuatro paneles viven en la
+ * MISMA celda de la rejilla: la tarjeta mide lo del más alto y no brinca al cambiar.
  */
-const ease = [0.23, 1, 0.32, 1]
 const hace = new Intl.RelativeTimeFormat('es-MX', { numeric: 'auto' })
 const haceCuanto = (ts) => {
   const s = Math.round((ts - Date.now()) / 1000)
@@ -24,10 +27,11 @@ const haceCuanto = (ts) => {
   if (s > -86400) return hace.format(Math.round(s / 3600), 'hour')
   return hace.format(Math.round(s / 86400), 'day')
 }
-// En 24 h, como la bitácora de al lado: «11:48 a. m.» se partía en dos renglones en su columna.
-const hora = (ts) => new Date(ts).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const NIVEL = { warn: { dot: 'bg-warning', text: 'text-warning-foreground', label: 'Aviso' }, error: { dot: 'bg-destructive', text: 'text-destructive-foreground', label: 'Grave' } }
 const PROPIOS = AMBITOS.filter((a) => a.clave !== 'todo')
+const hora = (ts) => new Date(ts).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const PUNTO = { warn: 'bg-warning', error: 'bg-destructive', info: 'bg-success', debug: 'bg-muted-foreground' }
+const ES_CAMBIO = /^(ADMIN|CATALOGO|CULTIVO|METODO_RIEGO)_|^PARAMETRO_(EDITAR|CREAR|ELIMINAR)$/
+const iniciales = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase()
 
 /** Los 30 días, con cero donde no hubo nada. */
 function dias30(lista) {
@@ -38,8 +42,22 @@ function dias30(lista) {
   })
 }
 
-export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, lateral = false }) {
+export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, lateral = false, ventanas, onVentana, onBuscar }) {
   const lista = lineas ?? []
+  const [panel, setPanel] = useState('ambitos')
+  const atencion = useMemo(() => lista.filter((l) => l.level === 'warn' || l.level === 'error').slice(-6).reverse(), [lista])
+  const cambios = useMemo(() => lista.filter((l) => ES_CAMBIO.test(l.codigo ?? '')).slice(-6).reverse(), [lista])
+  const personas = useMemo(() => {
+    const m = new Map()
+    for (const l of lista) {
+      const p = m.get(l.quien) ?? { quien: l.quien, n: 0, avisos: 0, ultimo: 0 }
+      p.n += 1
+      if (l.level === 'warn' || l.level === 'error') p.avisos += 1
+      p.ultimo = Math.max(p.ultimo, l.ts)
+      m.set(l.quien, p)
+    }
+    return [...m.values()].filter((p) => p.quien).sort((a, b) => b.n - a.n).slice(0, 6)
+  }, [lista])
   const filas = useMemo(() => PROPIOS.map((a) => {
     const suyas = lista.filter((l) => l.service === a.label.toLowerCase())
     const graves = suyas.filter((l) => l.level === 'error').length, avisos = suyas.filter((l) => l.level === 'warn').length
@@ -49,9 +67,6 @@ export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, la
   // Cinco, y lo demás en la bitácora (que está al lado): con ocho hacía falta una caja con
   // su propio desplazamiento dentro de una columna que ya se desplaza, y eso es justo lo que
   // se siente mal al rodar la rueda encima: no sabes a cuál de los dos le estás hablando.
-  const atencion = lista.filter((l) => l.level === 'warn' || l.level === 'error').slice(-4)
-  const cambios = lista.filter((l) => l.service === 'catálogo' || l.service === 'usuarios').slice(-5).reverse()
-  const enCalma = atencion.length === 0
 
   // 1–6 filtran por ámbito; Esc quita el filtro (como el «1–9» de la consola de devl).
   const raiz = useRef(null)
@@ -66,23 +81,24 @@ export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, la
     return () => removeEventListener('keydown', k)
   }, [ambito, setAmbito])
   const max = Math.max(1, ...filas.flatMap((f) => f.serie))
-  // Cuál de los dos se está mirando. Arranca en lo que pide atención: es lo que trae a
-  // alguien a esta pantalla; los cambios son para después.
-  const [bloque, setBloque] = useState('atencion')
 
   return (
     <div ref={raiz} className={cn('@container grid grid-cols-[minmax(0,1fr)] gap-3', !lateral && '@4xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]')}>
       {/* Los ámbitos, como los servicios de la consola */}
       <section aria-label="Ámbitos" className={cn('overflow-hidden rounded-xl border bg-card', !lateral && '@4xl:row-span-2')}>
-        <div className="flex h-11 items-center justify-between gap-3 border-b px-3">
-          <h2 className="font-medium">Ámbitos</h2>
-          <span className="flex items-center gap-3 truncate text-muted-foreground text-xs">
-            {ambito !== 'todo'
-              ? <button type="button" onClick={() => setAmbito('todo')} className="rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Ver todo <Kbd className="ms-1">Esc</Kbd></button>
-              : <span className="hidden @lg:inline"><Kbd>1</Kbd>–<Kbd>{PROPIOS.length}</Kbd>{lateral ? '' : ' para filtrar'}</span>}
-            <span className="inline-flex items-center gap-1" title="Nadie puede editar ni borrar la bitácora"><LockIcon className="size-3" />Solo lectura</span>
-          </span>
+        <div className="flex items-center border-b">
+          <DripTabs orientation="horizontal" aria-label="Qué mirar de la bitácora" value={panel} onValueChange={setPanel}
+            className="min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none"
+            items={[
+              { value: 'ambitos', icon: <Layers2Icon className="size-3.5" />, label: 'Ámbitos' },
+              { value: 'atencion', icon: atencion.length ? <SirenIcon className="size-3.5" /> : <CheckIcon className="size-3.5" />, label: <span className="flex items-center gap-1.5">Atención<Cuenta n={ventanas?.atencion} tono={atencion.length ? 'aviso' : 'calma'} /></span> },
+              { value: 'cambios', icon: <GitCommitHorizontalIcon className="size-3.5" />, label: <span className="flex items-center gap-1.5">Cambios<Cuenta n={ventanas?.cambios} /></span> },
+              { value: 'personas', icon: <UsersRoundIcon className="size-3.5" />, label: 'Personas' },
+            ]} />
+          <span className="me-3 shrink-0 text-muted-foreground" title="Solo lectura: nadie puede editar ni borrar la bitácora"><LockIcon aria-label="Solo lectura" className="size-3.5" /></span>
         </div>
+        <div className="grid">
+        <div className={cn('col-start-1 row-start-1 transition-[opacity,translate] duration-200 ease-out', panel !== 'ambitos' && 'pointer-events-none invisible translate-y-1 opacity-0')} aria-hidden={panel !== 'ambitos'}>
         <div aria-hidden className={cn('hidden h-8 items-center gap-4 border-b bg-muted/40 px-3 text-[11px] text-muted-foreground', !lateral && '@xl:flex')}>
           <span className="min-w-0 flex-1">Ámbito</span><span className="w-32 @4xl:w-40">últimos 30 días</span><span className="w-12 text-right">hoy</span><span className="w-16 text-right">en total</span><span className="w-24 text-right">el último</span>
         </div>
@@ -110,58 +126,67 @@ export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, la
             )
           })}
         </div>
-      </section>
-
-      {/* El incidente y los deploys de la consola, en UN panel. Sueltos no cabían con los
-          ámbitos en una pantalla de 1440×900, y la columna sacaba su propia barra de
-          desplazamiento al lado de la de la bitácora: dos barras para una sola pantalla.
-          Se cambia con las pestañas de gota de devl y cada una lleva su cuenta. */}
-      <section aria-label="Movimientos de la bitácora" className="flex min-w-0 flex-col self-start overflow-hidden rounded-xl border bg-card">
-        <DripTabs orientation="horizontal" aria-label="Qué mirar de la bitácora" value={bloque} onValueChange={setBloque}
-          className="rounded-none border-0 border-b bg-transparent shadow-none"
-          items={[
-            {
-              value: 'atencion',
-              icon: enCalma ? <CheckIcon className="size-3.5" /> : <SirenIcon className="size-3.5" />,
-              label: <span className="flex items-center gap-1.5">Pide atención<span className={cn('rounded-full px-1.5 text-[11px] tabular-nums', enCalma ? 'bg-success/10 text-success-foreground' : 'bg-warning/12 text-warning-foreground')}>{enCalma ? 'en calma' : atencion.length}</span></span>,
-            },
-            {
-              value: 'cambios',
-              icon: <GitCommitHorizontalIcon className="size-3.5" />,
-              label: <span className="flex items-center gap-1.5">Cambios<span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{cambios.length}</span></span>,
-            },
-          ]} />
-        {bloque === 'atencion' ? (enCalma ? (
-          <p className="px-3 pt-1 pb-3 text-muted-foreground text-sm">Ningún acceso fallido, bloqueo ni error. Si pasa algo, aparece aquí primero.</p>
-        ) : (
-          /* La misma fila que «Cambios»: el texto entero está en la bitácora de al lado, aquí
-             basta con qué pasó, de qué ámbito y cuándo. En dos renglones por fila el panel
-             no cabía en un portátil de 800 px de alto y la página sacaba su propia barra. */
-          <ol className="flex flex-col">
-            <AnimatePresence initial={false}>
-              {atencion.map((l) => (
-                <motion.li key={l.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease }}
-                  className="flex items-center gap-3 border-b px-3 py-2 last:border-b-0">
-                  <span className={cn('size-2 shrink-0 rounded-full', NIVEL[l.level].dot)} />
-                  <span className="min-w-0 flex-1 truncate text-sm" title={`${NIVEL[l.level].label} · ${l.service}: ${l.message}`}>{l.message}</span>
-                  <span className={cn('shrink-0 text-xs', NIVEL[l.level].text)}>{l.service}</span>
-                  <span className="w-10 shrink-0 text-right text-muted-foreground text-xs tabular-nums">{hora(l.ts)}</span>
-                </motion.li>
-              ))}
-            </AnimatePresence>
-          </ol>
-        )) : (cambios.length === 0 ? <p className="px-3 py-5 text-center text-muted-foreground text-xs">Nadie ha tocado el catálogo ni las cuentas en la bitácora.</p> : (
-          <ul className="flex flex-col">
-            {cambios.map((l) => (
-              <li key={l.id} className="flex items-center gap-3 border-b px-3 py-2.5 last:border-b-0 hover:bg-accent/40">
-                <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-full border', l.level === 'error' ? 'border-destructive/40 text-destructive-foreground' : l.level === 'warn' ? 'border-warning/40 text-warning-foreground' : 'border-success/30 text-success-foreground')}><GitCommitHorizontalIcon className="size-3.5" /></span>
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{l.message}</span><span className="mt-0.5 block text-muted-foreground text-xs">{l.service}</span></span>
-                <span className="w-20 shrink-0 text-right text-muted-foreground text-xs tabular-nums">{haceCuanto(l.ts)}</span>
+        {ambito !== 'todo' && (
+          <button type="button" onClick={() => setAmbito('todo')} className="flex w-full items-center gap-2 border-t px-3 py-2 text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:bg-accent/60">
+            Ver todos los ámbitos <Kbd className="ms-auto">Esc</Kbd>
+          </button>
+        )}
+        </div>
+        <Panel visible={panel === 'atencion'} vacio="Ningún acceso fallido, baja ni borrado entre lo último. Si pasa algo, aparece aquí primero."
+          lineas={atencion} pie={ventanas?.atencion ? { texto: `Ver las ${ventanas.atencion.toLocaleString('es-MX')} en la terminal`, ir: () => onVentana?.('atencion') } : null} />
+        <Panel visible={panel === 'cambios'} vacio="Nadie ha tocado el catálogo, las cuentas ni las reglas del cálculo entre lo último."
+          lineas={cambios} pie={ventanas?.cambios ? { texto: `Ver los ${ventanas.cambios.toLocaleString('es-MX')} en la terminal`, ir: () => onVentana?.('cambios') } : null} />
+        <div className={cn('col-start-1 row-start-1 flex flex-col transition-[opacity,translate] duration-200 ease-out', panel !== 'personas' && 'pointer-events-none invisible translate-y-1 opacity-0')} aria-hidden={panel !== 'personas'}>
+          <ol className="flex flex-col divide-y">
+            {personas.map((p) => (
+              <li key={p.quien}>
+                <button type="button" onClick={() => onBuscar?.(p.quien)} title={`Buscar a ${p.quien} en toda la bitácora`}
+                  className="group flex w-full min-w-0 items-center gap-3 px-3 py-1.5 text-left outline-none transition-colors hover:bg-accent/40 focus-visible:bg-accent/60">
+                  <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-muted font-medium text-[11px]">{iniciales(p.quien)}</span>
+                  <span className="grid min-w-0 flex-1"><span className="truncate font-medium text-sm">{p.quien}</span><small className="truncate text-muted-foreground text-xs">el último {haceCuanto(p.ultimo)}</small></span>
+                  {p.avisos > 0 && <span className="shrink-0 text-warning-foreground text-xs">{p.avisos} {p.avisos === 1 ? 'aviso' : 'avisos'}</span>}
+                  <span className="w-10 shrink-0 text-right font-medium tabular-nums">{p.n}</span>
+                  <SearchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                </button>
               </li>
             ))}
-          </ul>
-        ))}
+          </ol>
+          <p className="mt-auto border-t px-3 py-2 text-muted-foreground text-xs">De los últimos {lista.length.toLocaleString('es-MX')} movimientos. Toca a alguien para buscarlo en toda la bitácora.</p>
+        </div>
+        </div>
       </section>
     </div>
   )
 }
+
+/** La cuenta de una pestaña (total REAL del servidor, no lo cargado). */
+function Cuenta({ n, tono }) {
+  if (n == null) return null
+  return <span className={cn('rounded-full px-1.5 text-[11px] tabular-nums', tono === 'aviso' ? 'bg-warning/12 text-warning-foreground' : tono === 'calma' ? 'bg-success/10 text-success-foreground' : 'bg-muted text-muted-foreground')}>{n > 999 ? `${Math.floor(n / 1000)} mil` : n}</span>
+}
+
+/** Atención o Cambios: lo último (seis), y el paso a su ventana entera en la terminal. */
+function Panel({ visible, lineas, vacio, pie }) {
+  return (
+    <div className={cn('col-start-1 row-start-1 flex flex-col transition-[opacity,translate] duration-200 ease-out', !visible && 'pointer-events-none invisible translate-y-1 opacity-0')} aria-hidden={!visible}>
+      {lineas.length === 0 ? <p className="px-3 py-4 text-muted-foreground text-sm">{vacio}</p> : (
+        <ol className="flex flex-col divide-y">
+          {lineas.map((l) => (
+            <li key={l.id} className="flex min-w-0 items-center gap-3 px-3 py-2">
+              <span className={cn('size-2 shrink-0 rounded-full', PUNTO[l.level])} />
+              <span className="grid min-w-0 flex-1"><span className="truncate text-sm" title={l.message}>{l.message}</span><small className="truncate text-muted-foreground text-xs">{l.service}</small></span>
+              <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{hoyEs(l.ts) ? hora(l.ts) : new Date(l.ts).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {pie && (
+        <button type="button" onClick={pie.ir} className="group mt-auto flex items-center gap-2 border-t px-3 py-2 text-left font-medium text-xs outline-none transition-colors hover:bg-accent/40 focus-visible:bg-accent/60">
+          {pie.texto}<ArrowRightIcon aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+const hoyEs = (ts) => new Date(ts).toDateString() === new Date().toDateString()

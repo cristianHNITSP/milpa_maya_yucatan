@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
-import { ArrowRightIcon, CheckIcon, ExternalLinkIcon, FileTextIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { ArrowRightIcon, CheckIcon, CpuIcon, DropletsIcon, ExternalLinkIcon, FileTextIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, SunIcon, Undo2Icon, WrenchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/coss/table'
 import { DropletButton } from '@/components/devl/droplet-button'
@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { RECURSOS, RECURSO_DE_TIPO, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusquedas, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
+import { RECURSOS, RECURSO_DE_TIPO, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusqueda, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO, MATERIALES_TUBERIA } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
 import { Paginador, ent } from '@/simdes/Tarjeta'
@@ -27,11 +27,12 @@ import { MetodoVisual } from '@/simdes/MetodoVisual'
 import { BotTiendas, Rele, queHace } from '@/simdes/BotTiendas'
 import { StatusPill } from '@/components/devl/status-pill'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
+import { DripTabs } from '@/components/devl/drip-tabs'
 import { JuntarCandidatos } from '@/simdes/JuntarCandidatos'
 import { TiendasProducto } from '@/simdes/TiendasProducto'
 import { PorRevisarProducto, VersionesProducto } from '@/simdes/FichaProductoExtra'
 import { CurvaKc, TarjetasKc, kcPromedio } from './CurvaKc'
-import { useMisParcelas } from '@/lib/misParcelas'
+import { apiFetch } from '@/lib/apiCliente'
 import { Parametros } from './AdminParametros'
 
 const marco = 'grid gap-3 p-3 @xl:gap-4 @xl:p-4 @3xl:p-6'
@@ -399,6 +400,10 @@ export function Catalogo({ irA }) {
    ficha del producto que sugiere); Descartar lo saca de la cola. Las dos piden
    confirmación. Arriba, el bot que los busca. */
 const NOMBRE_TIPO_CAND = { bomba: 'Bomba', panel_solar: 'Panel solar', controlador: 'Controlador', tuberia: 'Accesorio' }
+const ICONO_TIPO_CAND = {
+  todos: <Layers2Icon className="size-4" />, bomba: <DropletsIcon className="size-4" />, panel_solar: <SunIcon className="size-4" />,
+  controlador: <CpuIcon className="size-4" />, tuberia: <WrenchIcon className="size-4" />,
+}
 const nombreCand = (c) => { const m = c.modelo || c.titulo_pagina || `Candidato #${c.id}`; return c.marca && !m.toLowerCase().includes(c.marca.toLowerCase()) ? `${c.marca} ${m}` : m }
 
 export function Candidatos({ movil }) {
@@ -500,33 +505,39 @@ export function Candidatos({ movil }) {
     return () => removeEventListener('keydown', k)
   })
 
-  const chip = (on) => cn('flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors', on ? 'border-primary bg-primary text-primary-foreground' : 'bg-card hover:bg-accent')
   const meta = datos?.meta
   return (
     <div className={cn(marco, '@4xl:grid-cols-12')}>
       <BotTiendas className="@4xl:col-span-12" />
 
       <motion.section {...ent(1)} className="grid gap-3 rounded-2xl border bg-card p-4 @xl:p-5 @4xl:col-span-12 @4xl:grid-cols-[auto_minmax(0,1fr)] @4xl:items-center">
-        <div className="flex items-baseline gap-3">
-          <span className="font-semibold text-[40px] text-warning-foreground leading-none tracking-tight tabular-nums"><Odometer value={meta?.total ?? 0} locale="es-MX" /></span>
-          <span className="text-sm">por revisar<small className="block text-muted-foreground text-xs">{meta?.listos != null ? `${meta.listos} ya traen todos sus datos` : 'los trajo el asistente de tiendas en línea'}</small></span>
-        </div>
+        {/* Como el stats-band de devl: la cifra arriba y lo que cuenta debajo, en una sola columna
+            (igual en el teléfono). Color de texto normal: pendientes no es una alerta. El segundo
+            número va en su propio renglón y con palabras, para que «0» no se lea como una «O». */}
+        <dl className="flex flex-col gap-1.5">
+          <dt className="order-2 font-medium text-sm">{meta?.total === 1 ? 'Candidato por revisar' : 'Candidatos por revisar'}</dt>
+          <dd className="order-1 font-semibold text-[40px] leading-none tracking-tight tabular-nums"><Odometer value={meta?.total ?? 0} locale="es-MX" /></dd>
+          <dd className="order-3 text-muted-foreground text-xs">{meta?.listos == null ? 'Los trajo el asistente de tiendas en línea'
+            : meta.listos === 0 ? 'Ninguno trae todavía todos sus datos'
+              : meta.listos === meta.total ? 'Todos traen sus datos completos'
+                : `${meta.listos} ${meta.listos === 1 ? 'trae' : 'traen'} todos sus datos`}</dd>
+        </dl>
         {/* En el teléfono, dos renglones: los tipos se desplazan de lado, pero «Península» y
             «Con todos sus datos» quedan SIEMPRE a la vista. Antes iban todos en una sola
             tira con desplazamiento y había que llegar hasta el final para alcanzarlos. */}
-        <div className="grid gap-2 @4xl:flex @4xl:items-center @4xl:justify-end">
-          {/* Cada grupo dice qué es: en dos renglones y sin rótulo parecían la misma tira de
-              opciones, y no lo son: el tipo es uno solo y estos dos se suman a lo que elijas. */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] @4xl:pb-0">
-            <span className="shrink-0 text-muted-foreground text-xs">Tipo</span>
-            {[['', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => (
-              <button key={t || 'todos'} type="button" className={chip(filtro.tipo === t)} onClick={() => { setFiltro((f) => ({ ...f, tipo: t })); setPagina(1) }}>{l}</button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 @4xl:ms-3">
-            <span className="shrink-0 text-muted-foreground text-xs">Solo</span>
-            <button type="button" className={chip(filtro.peninsula)} onClick={() => { setFiltro((f) => ({ ...f, peninsula: !f.peninsula })); setPagina(1) }}><MapPinIcon className="size-3.5" />Península</button>
-            <button type="button" className={chip(filtro.completo)} onClick={() => { setFiltro((f) => ({ ...f, completo: !f.completo })); setPagina(1) }}><CheckIcon className="size-3.5" />Con todos sus datos</button>
+        {/* Dos controles distintos para dos cosas distintas: el TIPO es uno solo (las pestañas de
+            gota de devl: en angosto, solo el elegido dice su nombre y los demás su icono) y los otros
+            dos son interruptores que se suman a lo que elijas. Como pastillas iguales parecían una
+            sola tira de opciones, y el tipo se salía de la tarjeta con su flecha. */}
+        <div className="grid min-w-0 gap-3 @4xl:justify-items-end">
+          <DripTabs orientation="horizontal" aria-label="Tipo de equipo" value={filtro.tipo || 'todos'}
+            onValueChange={(v) => { setFiltro((f) => ({ ...f, tipo: v === 'todos' ? '' : v })); setPagina(1) }}
+            // Ancho DEFINIDO: la tira es un contenedor (@container) y sin ancho propio se encogía a nada.
+            className="w-full max-w-[36rem] rounded-xl shadow-none"
+            items={[['todos', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => ({ value: t, label: l, icon: ICONO_TIPO_CAND[t] }))} />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <LiquidSwitch size="sm" checked={filtro.peninsula} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, peninsula: v })); setPagina(1) }} label="Solo de la Península" />
+            <LiquidSwitch size="sm" checked={filtro.completo} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, completo: v })); setPagina(1) }} label="Solo con todos sus datos" />
           </div>
         </div>
       </motion.section>
@@ -627,8 +638,7 @@ export function Candidatos({ movil }) {
  * (las que se quedan entran como tiendas del producto al aprobarlo) y su precio se puede usar.
  */
 function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
-  const busquedas = useBusquedas()
-  const b = busquedas[`candidato:${c.id}`]
+  const b = useBusqueda(`candidato:${c.id}`)
   const buscando = b && !b.terminadaEn
   const [ocupado, setOcupado] = useState(null)
   const extra = (c.fuentes_adicionales ?? []).filter((f) => f.url && f.url !== c.url)
@@ -882,7 +892,11 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         )}
       </AnimatePresence>
 
-      <footer className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+      {/* En la hoja del teléfono el pie se queda PEGADO abajo mientras se lee la ficha, como el de
+          la hoja del catálogo: antes Aprobar y Descartar estaban al final de todo y había que
+          bajar la ficha entera para llegar a ellos. */}
+      <footer className={cn('flex flex-wrap items-center justify-end gap-3 border-t pt-4',
+        enHoja && 'sticky bottom-0 z-[2] -mx-5 -mb-4 bg-card px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]')}>
         {/* En la hoja del teléfono no hay teclado que explicar ni cabecera que deslizar:
             el consejo se partía en tres renglones y no decía nada útil. */}
         {!enHoja && <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>}
@@ -959,7 +973,7 @@ function Cultivos() {
             {completa(c) && <TarjetasKc kc={actual} antes={orig(c)} onResaltar={setResaltar} onCambio={(v) => setKc((s) => ({ ...s, [c.id]: v }))} />}
           </div>
           <section className="grid content-start gap-3 rounded-xl bg-muted/50 p-4">
-            <ImpactoCultivo nombre={c.nombre} r={r} />
+            <ImpactoCultivo cultivoId={c.id} nombre={c.nombre} r={r} />
             <p className="text-muted-foreground text-xs">Estimado: el agua del ciclo sigue al Kc promedio. El número exacto sale al recalcular.</p>
             <div className="mt-1 flex gap-2">
               <Button className="flex-1" disabled={!cambiados.length} loading={guardando} onClick={guardar}>Guardar {cambiados.length > 1 ? `${cambiados.length} curvas` : 'la curva'}</Button>
@@ -1010,33 +1024,51 @@ function Agronomico({ recurso }) {
   )
 }
 
-/** Hoy contra después en las parcelas calculadas que siembran el cultivo (r = agua nueva / agua de hoy). */
-function ImpactoCultivo({ nombre, r }) {
-  const { datos: mis } = useMisParcelas()
+/**
+ * Hoy contra después en las parcelas calculadas que siembran el cultivo (r = agua nueva / agua de hoy),
+ * de CUALQUIER persona y no solo las tuyas: el equipo técnico casi nunca tiene parcelas propias, y un
+ * Kc mueve las de todos los que lo siembran. Las del servidor (`/parametros/parcelas`, solo técnicos),
+ * las tuyas primero, con su dueño y su lugar; las seis más recientes y cuántas más hay.
+ */
+function ImpactoCultivo({ cultivoId, nombre, r }) {
   const nombreBase = (n) => String(n ?? '').split(' /')[0].toLowerCase()
-  const c = { nombre }
-  const suyas = (mis?.parcelas ?? []).filter((p) => p.cifras?.kwp != null && String(p.cultivo ?? '').toLowerCase().includes(nombreBase(nombre)))
-  const maxKwp = Math.max(0.1, ...suyas.flatMap((p) => [p.cifras.kwp, p.cifras.kwp * r]))
+  const [datos, setDatos] = useState(null)
+  useEffect(() => {
+    let vivo = true
+    setDatos(null)
+    apiFetch(`/api/calculos/parametros/parcelas?cultivo_id=${cultivoId}&por_pagina=30`)
+      .then((d) => { if (vivo) setDatos(d) }).catch(() => { if (vivo) setDatos({ parcelas: [], meta: { total: 0 } }) })
+    return () => { vivo = false }
+  }, [cultivoId])
+  if (!datos) return <div className="grid gap-2"><div className="h-4 w-40 animate-pulse rounded bg-muted" /><div className="h-16 animate-pulse rounded-xl bg-muted/70" /></div>
+  const calculadas = (datos.parcelas ?? []).filter((p) => p.kwp != null)
+  const vistas = calculadas.slice(0, 6)
+  const resto = (datos.meta?.total ?? calculadas.length) - vistas.length
+  const maxKwp = Math.max(0.1, ...vistas.flatMap((p) => [p.kwp, p.kwp * r]))
   return (
     <>
-      <h3 className="font-medium text-sm">{r === 1 ? `Tus parcelas con ${nombreBase(c.nombre)}` : `Cambiarían ${suyas.length} ${suyas.length === 1 ? 'parcela' : 'parcelas'}`}</h3>
-      {suyas.length === 0 ? <p className="text-muted-foreground text-sm">Ninguna de tus parcelas calculadas siembra {nombreBase(c.nombre)}. El cambio sí afecta a las de todos los agricultores que lo siembran.</p> : (
+      <h3 className="font-medium text-sm">{r === 1 ? `Parcelas con ${nombreBase(nombre)}` : `Cambiarían ${calculadas.length} ${calculadas.length === 1 ? 'parcela' : 'parcelas'} calculadas`}</h3>
+      {vistas.length === 0 ? <p className="text-muted-foreground text-sm">Nadie tiene todavía una parcela calculada que siembre {nombreBase(nombre)}.</p> : (
         <ul className="grid gap-4">
-          {suyas.map((p) => (
+          {vistas.map((p) => (
             <li key={p.id} className="grid gap-1.5">
-              <div className="flex items-baseline justify-between gap-2 text-sm"><b className="truncate font-medium">{p.nombre}</b><span className={cn('shrink-0 text-xs tabular-nums', r > 1 ? 'text-warning-foreground' : r < 1 ? 'text-success-foreground' : 'text-muted-foreground')}>{r === 1 ? 'sin cambio' : `${r > 1 ? '+' : '−'}${Math.abs(Math.round((r - 1) * 100))} % de agua`}</span></div>
-              {[['Hoy', p.cifras.kwp, 'bg-muted-foreground/35'], ['Después', p.cifras.kwp * r, r > 1 ? 'bg-warning' : 'bg-primary']].map(([e, v, color]) => (
+              <div className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="grid min-w-0"><b className="truncate font-medium">{p.nombre}</b><small className="truncate text-muted-foreground text-xs">{[p.es_mia ? 'Tuya' : p.propietario, p.municipio].filter(Boolean).join(', ')}</small></span>
+                <span className={cn('shrink-0 text-xs tabular-nums', r > 1 ? 'text-warning-foreground' : r < 1 ? 'text-success-foreground' : 'text-muted-foreground')}>{r === 1 ? 'igual' : `${r > 1 ? '+' : '−'}${Math.round(Math.abs(r - 1) * 100)} %`}</span>
+              </div>
+              {[['Hoy', p.kwp, 'bg-muted-foreground/35'], ['Después', p.kwp * r, r > 1 ? 'bg-warning' : 'bg-primary']].map(([e, v, color]) => (
                 <div key={e} className="grid grid-cols-[4.5rem_minmax(0,1fr)_4.5rem] items-center gap-2 text-xs">
                   <span className="text-muted-foreground">{e}</span>
-                  <span className="h-2 overflow-hidden rounded-full bg-background"><motion.span className={cn('block h-full rounded-full', color)} animate={{ width: `${(v / maxKwp) * 100}%` }} transition={{ type: 'spring', stiffness: 200, damping: 26 }} /></span>
+                  <span className="h-2 overflow-hidden rounded-full bg-background"><motion.span className={cn('block h-full rounded-full', color)} animate={{ width: `${(v / maxKwp) * 100}%` }} transition={{ type: 'spring', stiffness: 220, damping: 28 }} /></span>
                   <span className="text-end tabular-nums">{num(v, 3)} kWp</span>
                 </div>
               ))}
-              {p.cifras.deficit != null && <p className="text-muted-foreground text-xs tabular-nums">Agua al día {num(p.cifras.deficit)} → {num(p.cifras.deficit * r)} m³</p>}
+              {p.deficit_m3_dia != null && <p className="text-muted-foreground text-xs tabular-nums">Agua al día {num(p.deficit_m3_dia)} → {num(p.deficit_m3_dia * r)} m³</p>}
             </li>
           ))}
         </ul>
       )}
+      {resto > 0 && <p className="text-muted-foreground text-xs">Y {resto} {resto === 1 ? 'parcela más' : 'parcelas más'} con {nombreBase(nombre)}.</p>}
     </>
   )
 }
@@ -1081,7 +1113,7 @@ function CurvaDelCultivo({ fila, valores, setValores, errores }) {
       {fila && completa && completaAntes && (
         <div className="grid gap-3 rounded-xl bg-muted/50 p-3">
           <p className={cn('font-medium text-sm', r > 1 ? 'text-warning-foreground' : r < 1 ? 'text-success-foreground' : '')}>{r === 1 ? 'El ciclo pide la misma agua que hoy.' : `El ciclo pediría ${r > 1 ? 'más' : 'menos'} agua: ${r > 1 ? '+' : '−'}${Math.abs(Math.round((r - 1) * 100))} %.`}</p>
-          <ImpactoCultivo nombre={fila.nombre} r={r} />
+          <ImpactoCultivo cultivoId={fila.id} nombre={fila.nombre} r={r} />
         </div>
       )}
     </section>

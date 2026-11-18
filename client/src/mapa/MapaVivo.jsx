@@ -591,7 +591,39 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // saltaba de arriba a abajo y de lado a lado, reportado «se acomodan raro»). Arriba del punto
     // mientras quepa; debajo si no; de LADO cuando ni arriba ni abajo caben. Con margen (histéresis)
     // para no rebotar en el límite. Al cambiar de sitio el contenido FLUYE (FLIP con el resorte).
-    let anclaje = null, tapada = false, elPrevio = null
+    // Lo que TAPA el mapa no son medidas fijas («72 px arriba») sino lo que de verdad está encima:
+    // la barra de la app y el desplazamiento de la página (lo visible del mapa), y las piezas
+    // marcadas con `data-tapa-mapa` (el panel, Hojita, la columna de botones, los créditos). Se
+    // mide a lo más cada 250 ms y cuando alguna de ellas cambia de tamaño (ResizeObserver).
+    let tapan = { t: 0, libre: null, rects: [] }
+    const vigiaObs = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { tapan.t = 0; requestAnimationFrame(() => acomodar.current()) }) : null
+    const vigilados = new Set()
+    const medir = (caja) => {
+      const ahora = performance.now()
+      if (ahora - tapan.t < 250 && tapan.libre) return tapan
+      const cr = caja.getBoundingClientRect()
+      let top = Math.max(cr.top, 0), bottom = Math.min(cr.bottom, innerHeight), left = Math.max(cr.left, 0), right = Math.min(cr.right, innerWidth)
+      // El contenedor con desplazamiento (la página): lo que queda bajo la barra de la app o fuera no cuenta.
+      for (let n = caja.parentElement; n && n !== document.body; n = n.parentElement) {
+        const o = getComputedStyle(n).overflowY
+        if (o === 'auto' || o === 'scroll') { const r = n.getBoundingClientRect(); top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); left = Math.max(left, r.left); right = Math.min(right, r.right) }
+      }
+      const raiz = caja.parentElement?.parentElement ?? document
+      const rects = []
+      for (const e of raiz.querySelectorAll('[data-tapa-mapa]')) {
+        if (!vigilados.has(e)) { vigilados.add(e); vigiaObs?.observe(e) }
+        const r = e.getBoundingClientRect()
+        if (r.width < 2 || r.height < 2 || r.right < cr.left || r.left > cr.right || r.bottom < cr.top || r.top > cr.bottom) continue
+        rects.push({ x0: r.left - cr.left - 8, y0: r.top - cr.top - 8, x1: r.right - cr.left + 8, y1: r.bottom - cr.top + 8 })
+      }
+      tapan = { t: ahora, rects, libre: { L: left - cr.left + 8, T: top - cr.top + 8, R: right - cr.left - 8, B: bottom - cr.top - 8 } }
+      return tapan
+    }
+    const area = (ax0, ay0, ax1, ay1, b) => Math.max(0, Math.min(ax1, b.x1) - Math.max(ax0, b.x0)) * Math.max(0, Math.min(ay1, b.y1) - Math.max(ay0, b.y0))
+    // Acomodo PROPIO y vivo: en cada cuadro del movimiento se prueba de qué lado abrir (arriba, abajo
+    // o a un lado del punto) y cuánto DESLIZARSE a lo largo (la punta sigue al punto), y gana el que
+    // menos se sale de lo visible y menos tapa. Con histéresis: cambiar de lado cuesta, no rebota.
+    let anclaje = null, desliz = 0, tapada = false, elPrevio = null, altoPublicado = 0
     acomodar.current = () => {
       const pp = popup.current
       if (!pp?.isOpen()) return
@@ -599,38 +631,67 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       const { x, y } = map.project(pp.getLngLat())
       const el = pp.getElement(), caja = map.getContainer()
       const nuevo = el !== elPrevio; elPrevio = el
-      // Sin meterse en el buscador de arriba (~72 px) ni en la columna de botones de la derecha (~84 px).
-      const W = caja.clientWidth, H = caja.clientHeight, ARRIBA = 72, DERECHA = Math.max(84, r.right || 0), PUNTA = 24
-      // Lo que le cabe de alto (si es más alta, se desplaza por dentro: antes se salía por abajo).
-      el?.style.setProperty('--popup-alto-max', `${Math.max(160, H - ARRIBA - 32)}px`)
+      const { libre, rects } = medir(caja)
+      const { L, R, T, B } = libre
+      // Lo que le cabe de alto: el hueco visible (si aún así es más alta, se desplaza por dentro).
+      const altoLibre = Math.max(160, B - T - 16)
+      el?.style.setProperty('--popup-alto-max', `${altoLibre}px`)
+      if (el && Math.abs(altoLibre - altoPublicado) > 8) { altoPublicado = altoLibre; el.dataset.altoLibre = String(altoLibre); el.dispatchEvent(new Event('simdes:hueco')) }
       // Crece al llegar el cálculo del riego: se acomoda entonces también (y las banderitas se apartan).
       if (el && !el.__obs && typeof ResizeObserver !== 'undefined') { el.__obs = new ResizeObserver(() => { acomodar.current(); banderas.current?.recolocar() }); el.__obs.observe(el) }
       const ancho = el?.offsetWidth || 280, alto = el?.offsetHeight || 240
-      // El rectángulo libre (sin panel, buscador, columna de botones ni Dock) y ocho sitios: arriba y
-      // abajo (centrada o corrida a un lado) y de lado. Cada uno paga lo que se sale (×2) más su
-      // preferencia. El de ahora se mide justo; los demás piden 28 px de holgura para ganarle.
-      const L = izq + 8, R = W - DERECHA, T = ARRIBA, B = H - (r.bottom || 0) - 8
-      const sitios = [['bottom', 0, x - ancho / 2, y - PUNTA - alto], ['bottom-left', 4, x - 22, y - PUNTA - alto], ['bottom-right', 4, x - ancho + 22, y - PUNTA - alto],
-        ['top', 12, x - ancho / 2, y + PUNTA], ['top-left', 16, x - 22, y + PUNTA], ['top-right', 16, x - ancho + 22, y + PUNTA],
-        ['left', 20, x + PUNTA, y - alto / 2], ['right', 22, x - PUNTA - ancho, y - alto / 2]]
-      let quiere = anclaje, menor = Infinity
-      for (const [a, pref, x0, y0] of sitios) {
-        const m = a === anclaje ? 0 : 28
-        const s = 2 * (Math.max(0, L + m - x0) + Math.max(0, x0 + ancho + m - R) + Math.max(0, T + m - y0) + Math.max(0, y0 + alto + m - B)) + pref
-        if (s < menor) { menor = s; quiere = a }
+      const PUNTA = 24, OFF = 14, ORILLA = 22 // la punta queda a ≥22 px de las esquinas
+      // [lado, preferencia, x0 e y0 sin deslizar, eje del deslizamiento]
+      const lados = [['bottom', 0, x - ancho / 2, y - PUNTA - alto, 'x'], ['top', 8, x - ancho / 2, y + PUNTA, 'x'],
+        ['left', 14, x + PUNTA, y - alto / 2, 'y'], ['right', 16, x - PUNTA - ancho, y - alto / 2, 'y']]
+      let mejor = null
+      for (const [lado, pref, bx, by, eje] of lados) {
+        const largo = eje === 'x' ? ancho : alto, tope = largo / 2 - ORILLA
+        // Deslizamientos que tienen sentido: ninguno, el que la mete en lo visible y los que la
+        // sacan de encima de cada pieza que tapa (por un lado o por el otro).
+        const ss = new Set([0])
+        const meter = eje === 'x' ? (bx < L ? L - bx : bx + ancho > R ? R - bx - ancho : 0) : (by < T ? T - by : by + alto > B ? B - by - alto : 0)
+        ss.add(meter)
+        if (lado === anclaje) ss.add(desliz)
+        for (const o of rects) {
+          if (eje === 'x') { ss.add(o.x1 - bx); ss.add(o.x0 - bx - ancho) } else { ss.add(o.y1 - by); ss.add(o.y0 - by - alto) }
+        }
+        for (const s0 of ss) {
+          const s = Math.max(-tope, Math.min(tope, s0))
+          const x0 = eje === 'x' ? bx + s : bx, y0 = eje === 'y' ? by + s : by, x1 = x0 + ancho, y1 = y0 + alto
+          const dentro = area(x0, y0, x1, y1, { x0: L, y0: T, x1: R, y1: B })
+          let tapa = 0
+          for (const o of rects) tapa += area(x0, y0, x1, y1, o)
+          const costo = (ancho * alto - dentro) / 40 + tapa / 60 + pref + Math.abs(s) * 0.04
+            + (lado === anclaje ? Math.min(12, Math.abs(s - desliz) * 0.2) : 30)
+          if (!mejor || costo < mejor.costo) mejor = { costo, lado, s, x0, y0 }
+        }
       }
       const tapa = izq > 0 && x < izq - 4
       if (tapa !== tapada) { tapada = tapa; el?.classList.toggle('popup-tapada', tapa); banderas.current?.recolocar() }
+      const { lado: quiere, s } = mejor
+      if (import.meta.env.DEV) window.__acomodo = { mejor, ancho, alto, libre, rects, x, y } // para el arnés
+      const off = quiere === 'bottom' ? [s, -OFF] : quiere === 'top' ? [s, OFF] : quiere === 'left' ? [OFF, s] : [-OFF, s]
+      // Último recurso: si ni la mejor cabe (hueco más chico que la tarjeta), se corre hacia dentro
+      // aunque se despegue de su punto, y la punta se esconde: verla completa vale más que tocarlo.
+      const ex = mejor.x0 < L ? L - mejor.x0 : mejor.x0 + ancho > R ? Math.max(L - mejor.x0, R - mejor.x0 - ancho) : 0
+      const ey = mejor.y0 < T ? T - mejor.y0 : mejor.y0 + alto > B ? Math.max(T - mejor.y0, B - mejor.y0 - alto) : 0
+      off[0] += ex; off[1] += ey
+      el?.classList.toggle('popup-sin-punta', Math.abs(ex) + Math.abs(ey) > 1)
+      // La punta vuelve al punto: se corre lo contrario de lo que se deslizó la tarjeta.
+      el?.style.setProperty('--punta-x', `${quiere === 'bottom' || quiere === 'top' ? -s : 0}px`)
+      el?.style.setProperty('--punta-y', `${quiere === 'left' || quiere === 'right' ? -s : 0}px`)
       if (quiere !== anclaje) {
         const c = el?.querySelector('.maplibregl-popup-content'), antes = !nuevo && c?.getBoundingClientRect()
         c?.__flip?.cancel()
-        anclaje = quiere; pp.options.anchor = quiere; pp.setLngLat(pp.getLngLat())
+        anclaje = quiere; desliz = s; pp.options.anchor = quiere; pp.setOffset(off)
         if (antes && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
           const d = c.getBoundingClientRect(), dx = antes.left - d.left, dy = antes.top - d.top
           try { if (Math.hypot(dx, dy) > 2) c.__flip = c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 620, easing: getComputedStyle(c).getPropertyValue('--resorte').trim() || 'ease-out' }) } catch { /* sin resorte: salta */ }
         }
         banderas.current?.recolocar()
-      }
+      } else if (Math.abs(s - desliz) > 0.5 || Math.abs(ex) + Math.abs(ey) > 0.5 || el?.__corrido) { desliz = s; pp.setOffset(off) }
+      if (el) el.__corrido = Math.abs(ex) + Math.abs(ey) > 0.5
     }
     map.on('move', () => acomodar.current())
 
@@ -694,7 +755,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // MapLibre quita las capas propias (los puentes 3D) al perder el lienzo: se rehacen al volver.
     map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
     map.on('moveend', () => revisarRiego3d())
-    return () => { obs.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
+    return () => { obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cuandoListo = (fn) => { const map = mapa.current; if (!map) return; if (listo.current) fn(map); else map.once('simdes:listo', () => fn(map)) }

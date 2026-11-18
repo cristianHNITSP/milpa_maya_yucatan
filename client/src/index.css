@@ -646,14 +646,14 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 /* Entra el CONTENEDOR, no su contenido: un recorte que nace como gota en la punta (junto a su punto) y
    crece hasta la tarjeta; el texto queda quieto y nítido (antes escalaba de 0.6 con todo y letras).
    --desde-popup: la gota de 18 px donde va la punta según el anclaje. */
-.popup-simdes .maplibregl-popup-content { --desde-popup: inset(calc(100% - 18px) calc(50% - 9px) 0 calc(50% - 9px) round 9px); }
+.popup-simdes .maplibregl-popup-content { --desde-popup: inset(calc(100% - 18px) calc(50% - 9px - var(--punta-x, 0px)) 0 calc(50% - 9px + var(--punta-x, 0px)) round 9px); }
 .popup-simdes.maplibregl-popup-anchor-bottom-left .maplibregl-popup-content { --desde-popup: inset(calc(100% - 18px) calc(100% - 31px) 0 13px round 9px); }
 .popup-simdes.maplibregl-popup-anchor-bottom-right .maplibregl-popup-content { --desde-popup: inset(calc(100% - 18px) 13px 0 calc(100% - 31px) round 9px); }
-.popup-simdes.maplibregl-popup-anchor-top .maplibregl-popup-content { --desde-popup: inset(0 calc(50% - 9px) calc(100% - 18px) calc(50% - 9px) round 9px); }
+.popup-simdes.maplibregl-popup-anchor-top .maplibregl-popup-content { --desde-popup: inset(0 calc(50% - 9px - var(--punta-x, 0px)) calc(100% - 18px) calc(50% - 9px + var(--punta-x, 0px)) round 9px); }
 .popup-simdes.maplibregl-popup-anchor-top-left .maplibregl-popup-content { --desde-popup: inset(0 calc(100% - 31px) calc(100% - 18px) 13px round 9px); }
 .popup-simdes.maplibregl-popup-anchor-top-right .maplibregl-popup-content { --desde-popup: inset(0 13px calc(100% - 18px) calc(100% - 31px) round 9px); }
-.popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-content { --desde-popup: inset(calc(50% - 9px) calc(100% - 18px) calc(50% - 9px) 0 round 9px); }
-.popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-content { --desde-popup: inset(calc(50% - 9px) 0 calc(50% - 9px) calc(100% - 18px) round 9px); }
+.popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-content { --desde-popup: inset(calc(50% - 9px + var(--punta-y, 0px)) calc(100% - 18px) calc(50% - 9px - var(--punta-y, 0px)) 0 round 9px); }
+.popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-content { --desde-popup: inset(calc(50% - 9px + var(--punta-y, 0px)) 0 calc(50% - 9px - var(--punta-y, 0px)) calc(100% - 18px) round 9px); }
 /* Un resorte de verdad (rebasa y se asienta), como curva: lo que entra o vuelve rebota. */
 :root { --resorte: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1); }
 @keyframes popup-entra { from { opacity: 0; clip-path: var(--desde-popup); } 20% { opacity: 1; } }
@@ -691,6 +691,10 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 /* De lado (cuando no cabe ni arriba ni abajo del punto): la gota se funde con el costado. */
 .popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-tip { margin-right: -9px; }
 .popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-tip { margin-left: -9px; }
+/* Si la tarjeta se desliza para caber (MapaVivo, acomodo), la punta se corre lo contrario: sigue tocando
+   su punto. Sin transición en el corrimiento: va cuadro a cuadro con el mapa. */
+.popup-simdes .maplibregl-popup-tip { translate: var(--punta-x, 0px) var(--punta-y, 0px); transition: opacity 0.18s ease, scale 0.62s var(--resorte); }
+.popup-simdes.popup-sin-punta .maplibregl-popup-tip { opacity: 0; }
 
 /* banderitas: inicio */
 /* La flotante (el cursor) se aparta de las fijas desvaneciéndose: nunca las empuja (Banderitas.jsx). */

@@ -1,10 +1,12 @@
 "use client";;
 import { ArrowDownIcon, ChevronRightIcon, PauseIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Hojita } from "@/simdes/Hojita";
 import { BarraVentana, Caret, Estado, Prompt, Spinner } from "./terminal";
+
+const sinAcentos = (t) => String(t ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 const LEVELS = [
   { id: "debug", label: "Detalle", short: "DET", text: "text-muted-foreground", dot: "bg-muted-foreground/60" },
@@ -163,15 +165,45 @@ export function LogStream({
   // girando y línea de estado con reloj): { titulo, comando, cwd, enCurso, estado
   // ('corriendo'|'listo'|'fallo'), resumen, desde, hasta }.
   terminal,
+  // SIMDES: `llena` = ocupa el alto de su caja (la lista crece y rueda por dentro) en vez de
+  // un alto fijo. Así una pantalla puede caber entera en la ventana: la bitácora toma lo que
+  // sobre y la página no tiene que desplazarse.
+  llena = false,
+  // SIMDES: `natural` = sin caja propia: la lista mide lo que mide, la página es la única que
+  // rueda y lo más nuevo va ARRIBA (para el teléfono, donde una caja que rueda dentro de una
+  // página que rueda atrapa el dedo). Lo de antes se pide con un botón al final.
+  natural = false,
+  // SIMDES: «ventanas» de la terminal, como las de tmux, en su barra de abajo:
+  // [{ id, nombre, filtro?(línea) }]. Cada una es la misma bitácora vista de otra forma (lo que
+  // pide atención, lo que cambió…): no ocupa sitio aparte ni abre nada encima.
+  ventanas,
+  // SIMDES: ventanas que se piden al SERVIDOR (cada una entera): `ventana` + `onVentana` la
+  // controlan desde fuera, `cuentas` son sus totales de verdad y `cargando` (el id de la que
+  // se está trayendo) pinta la línea girando de la terminal mientras llega.
+  ventana: ventanaFuera,
+  onVentana,
+  cuentas,
+  // `cargando`: { ventana?, texto } mientras el servidor trae otra ventana o una búsqueda.
+  cargando,
+  // SIMDES: la búsqueda CONTROLADA desde fuera (`consulta` + `onConsulta`): quien la usa la
+  // manda al servidor; aquí se sigue filtrando lo que ya está, al instante, mientras llega.
+  consulta,
+  onConsulta,
+  // SIMDES: `version` cambia = llegó otra tanda entera (otra ventana, otra búsqueda): se
+  // reemplazan los renglones EN SU SITIO, sin desmontar (no se pierde el foco del buscador).
+  version,
   className
 }) {
   const reduce = useReducedMotion();
+  const uid = useId();
   const [lines, setLines] = useState(initialLines);
   const [shownCount, setShownCount] = useState(initialLines.length);
   const [paused, setPaused] = useState(false);
   const [follow, setFollow] = useState(true);
   const [levels, setLevels] = useState(new Set(["debug", "info", "warn", "error"]));
-  const [query, setQuery] = useState("");
+  const [queryLocal, setQueryLocal] = useState("");
+  const query = consulta ?? queryLocal;
+  const setQuery = (v) => { setQueryLocal(v); onConsulta?.(v); };
   const [open, setOpen] = useState(new Set());
   const [rate, setRate] = useState(0);
   const [ahora, setAhora] = useState(() => Date.now());
@@ -196,6 +228,16 @@ export function LogStream({
     if (el && ancla.current != null) { el.scrollTop = el.scrollHeight - ancla.current; ancla.current = null; }
   });
   const seen = useRef(new Set(initialLines.map((l) => l.id)));
+  const primeraVersion = useRef(version);
+  useEffect(() => {
+    if (version === primeraVersion.current) return;
+    primeraVersion.current = version;
+    seen.current = new Set(initialLines.map((l) => l.id));
+    setLines(initialLines);
+    setShownCount(initialLines.length);
+    setQuedan(hayAnteriores);
+    setFollow(true);
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -238,32 +280,39 @@ export function LogStream({
   const visible = paused ? lines.slice(0, Math.min(shownCount, lines.length)) : lines;
   const newWhilePaused = paused ? Math.max(0, lines.length - shownCount) : 0;
 
-  const q = query.trim().toLowerCase();
+  const q = sinAcentos(query.trim());
   const counts = useMemo(() => {
     const c = { debug: 0, info: 0, warn: 0, error: 0 };
     for (const l of visible) c[l.level]++;
     return c;
   }, [visible]);
 
+  const [ventanaLocal, setVentanaLocal] = useState(ventanas?.[0]?.id ?? null);
+  const ventana = ventanaFuera ?? ventanaLocal;
+  const setVentana = (id) => { if (cargando?.ventana) return; setVentanaLocal(id); onVentana?.(id); };
+  const filtroVentana = ventanas?.find((v) => v.id === ventana)?.filtro;
   const filtered = useMemo(
-    () => visible.filter((l) => levels.has(l.level) && (!q || l.message.toLowerCase().includes(q) || l.service.includes(q))),
-    [visible, levels, q],
+    () => visible.filter((l) => levels.has(l.level) && (!filtroVentana || filtroVentana(l)) && (!q || sinAcentos(`${l.message} ${l.service}`).includes(q))),
+    [visible, levels, q, filtroVentana],
   );
+  // Lo que hay en cada ventana, sobre TODO lo cargado (no sobre lo que filtra la búsqueda).
+  const cuentaVentana = useMemo(() => Object.fromEntries((ventanas ?? []).map((v) => [v.id, v.filtro ? lines.filter(v.filtro).length : lines.length])), [ventanas, lines]);
 
   const items = useMemo(() => {
     const out = [];
+    const filtered_ = natural ? [...filtered].reverse() : filtered;
     let i = 0;
-    while (i < filtered.length) {
-      const first = filtered[i];
+    while (i < filtered_.length) {
+      const first = filtered_[i];
       const key = `${first.level}|${first.service}|${template(first.message)}`;
       let j = i + 1;
-      while (j < filtered.length && `${filtered[j].level}|${filtered[j].service}|${template(filtered[j].message)}` === key) j++;
-      if (j - i >= foldAfter) out.push({ kind: "group", id: first.id, lines: filtered.slice(i, j) });
-      else for (let k = i; k < j; k++) out.push({ kind: "line", line: filtered[k] });
+      while (j < filtered_.length && `${filtered_[j].level}|${filtered_[j].service}|${template(filtered_[j].message)}` === key) j++;
+      if (j - i >= foldAfter) out.push({ kind: "group", id: first.id, lines: filtered_.slice(i, j) });
+      else for (let k = i; k < j; k++) out.push({ kind: "line", line: filtered_[k] });
       i = j;
     }
     return out;
-  }, [filtered, foldAfter]);
+  }, [filtered, foldAfter, natural]);
 
   const freshIds = useMemo(() => {
     const fresh = new Set();
@@ -338,13 +387,13 @@ export function LogStream({
       type="button"
     >
       {paused ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
-      <span className="w-11 text-start">{paused ? "Seguir" : "Pausar"}</span>
+      <span className="text-start">{paused ? (newWhilePaused ? `Seguir · ${newWhilePaused} ${newWhilePaused === 1 ? "nuevo" : "nuevos"}` : "Seguir") : "Pausar"}</span>
     </button>
   );
 
   return (
-    <div className={cn("flex w-full min-w-0 max-w-[640px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", className)} style={colsVars}>
-      {terminal && <BarraVentana titulo={terminal.titulo} derecha={terminal.control ? <BotonPausa ahora={ahora} control={terminal.control} />
+    <div className={cn("flex w-full min-w-0 max-w-[640px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", llena && "h-full min-h-0", className)} style={colsVars}>
+      {terminal && <BarraVentana titulo={ventanas && ventana !== ventanas[0]?.id ? `${terminal.titulo} · ${ventanas.find((v) => v.id === ventana)?.nombre}` : terminal.titulo} derecha={terminal.control ? <BotonPausa ahora={ahora} control={terminal.control} />
         : <span className="[&>button]:h-7 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:shadow-none">{pausar}</span>} />}
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5 sm:flex-nowrap">
         <div aria-label="Niveles" className="flex shrink-0 items-center gap-1" role="group">
@@ -390,12 +439,12 @@ export function LogStream({
         </div>
       </div>
 
-      <div className="relative">
+      <div className={cn("relative", llena && "min-h-0 flex-1")}>
         <div
           aria-label={title}
           aria-live="off"
-          className={cn("h-[var(--alto-log,320px)] overflow-y-auto overscroll-y-contain py-1 font-mono text-[11.5px] leading-[18px] outline-none [scrollbar-width:thin] focus-visible:shadow-[inset_0_0_0_2px_var(--color-ring)]", terminal && "bg-code")}
-          onWheel={(e) => { if (e.deltaY < 0 && e.currentTarget.scrollTop <= 0) traerAnteriores(); }}
+          className={cn(natural ? "" : llena ? "h-full overflow-y-auto" : "h-[var(--alto-log,320px)] overflow-y-auto", cargando && "[&>:not([role=status])]:opacity-35! [&>*]:transition-opacity", " overscroll-y-contain py-1 font-mono text-[11.5px] leading-[18px] outline-none [scrollbar-width:thin] focus-visible:shadow-[inset_0_0_0_2px_var(--color-ring)]", terminal && "bg-code")}
+          onWheel={(e) => { if (!natural && e.deltaY < 0 && e.currentTarget.scrollTop <= 0) traerAnteriores(); }}
           onScroll={(e) => {
             const el = e.currentTarget;
             if (el.scrollTop < 60) traerAnteriores();
@@ -432,6 +481,8 @@ export function LogStream({
               </div>
             </div>
           )}
+          {/* SIMDES: otra tanda (otra ventana, otra búsqueda) entra fundiéndose, sin desmontar nada. */}
+          <div key={version ?? "v"} className={cn(version != null && !reduce && "fade-in-0 slide-in-from-bottom-1 animate-in duration-300 ease-out")}>
           {items.map((item) => {
             if (item.kind === "line") return <Row fresh={freshIds.has(item.line.id)} girando={girando(item.line.id)} key={item.line.id} line={item.line} q={q} servicio={servicio} terminal={terminal} />;
             const isOpen = open.has(item.id);
@@ -495,8 +546,23 @@ export function LogStream({
               </div>
             );
           })}
+          </div>
+          {/* SIMDES: cambiando de ventana, la terminal dice qué está trayendo, girando (lo de antes, tenue). */}
+          {cargando && (
+            <div role="status" className={cn("sticky z-10 flex items-center gap-2 bg-code px-3 py-1.5", natural ? "top-0 border-b" : "bottom-0 border-t shadow-[0_-8px_16px_-12px_rgb(0_0_0/0.25)]")}>
+              <Spinner />
+              <span className="min-w-0 truncate text-foreground">{cargando.texto}</span>
+            </div>
+          )}
           {terminal && terminal.estado !== "corriendo" && (
             <div className="px-3 pt-1.5"><Prompt cwd={cwd} ok={terminal.estado !== "fallo"} /><Caret idle /></div>
+          )}
+          {/* SIMDES: sin caja propia no hay «subir hasta arriba» que pida lo de antes; va al final. */}
+          {natural && anteriores && quedan && (
+            <button type="button" onClick={traerAnteriores} disabled={trayendo}
+              className="mx-3 my-2 flex h-10 w-[calc(100%-1.5rem)] items-center justify-center rounded-lg border font-sans text-muted-foreground text-sm transition-colors enabled:hover:bg-accent disabled:opacity-60">
+              {trayendo ? "Trayendo lo de antes…" : "Traer lo de antes"}
+            </button>
           )}
         </div>
 
@@ -519,6 +585,25 @@ export function LogStream({
           )}
         </AnimatePresence>
       </div>
+
+      {/* SIMDES: la barra de ventanas de tmux, con la ventana en curso invertida. */}
+      {ventanas?.length > 1 && (
+        <nav aria-label="Ventanas de la bitácora" className={cn("flex items-center gap-px overflow-x-auto border-t px-1.5 py-1 font-mono text-[11.5px] [scrollbar-width:none]", terminal && "bg-code")}>
+          {ventanas.map((v, i) => {
+            const on = v.id === ventana;
+            return (
+              <button key={v.id} type="button" aria-pressed={on} onClick={() => setVentana(v.id)}
+                className={cn("relative isolate shrink-0 rounded-sm px-1.5 py-0.5 outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                  on ? "text-background" : "text-muted-foreground hover:bg-foreground/8 hover:text-foreground")}>
+                {on && <motion.span aria-hidden layoutId={`ventana-${uid}`} className="absolute inset-0 -z-0 rounded-sm bg-foreground" transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 40 }} />}
+                <span className="relative"><span className={on ? undefined : "text-muted-foreground/70"}>{i}:</span>{v.nombre}{on ? "*" : ""}</span>
+                {cargando?.ventana === v.id ? <Spinner className="relative ms-1 text-current" />
+                  : <span className={cn("relative ms-1 tabular-nums", on ? "opacity-70" : "text-muted-foreground/70")}>{(cuentas?.[v.id] ?? cuentaVentana[v.id] ?? 0).toLocaleString("es-MX")}</span>}
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {terminal ? (
         // `vivo`: una bitácora que no termina (Auditoría): dice si sigue o mira atrás, y cuántos renglones.

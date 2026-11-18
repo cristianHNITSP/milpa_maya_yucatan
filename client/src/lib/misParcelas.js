@@ -61,7 +61,7 @@ const pronto = () => { clearTimeout(espera); espera = setTimeout(() => recargarM
 let enEscucha = null
 function escuchar() {
   if (enEscucha) return
-  enEscucha = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', 'PARCELAS_CAMBIARON', RECONECTADO].map((e) => suscribir(e, pronto))
+  enEscucha = ['PROYECTO_GUARDADO', 'REPORTE_LISTO', 'REPORTE_PROGRESO', 'PARCELA_GUARDADA', 'PARCELAS_CAMBIARON', 'REGLAS_CAMBIARON', RECONECTADO].map((e) => suscribir(e, pronto))
 }
 const suscribirse = (f) => {
   oyentes.add(f)

@@ -5,7 +5,7 @@ import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
 import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
-import { RECURSOS, buscarMasTiendas, candidatosDeProducto, compararYAprobar, listarVersiones, restaurarVersion, useAlCambiarCandidatos, useBusquedas } from '@/lib/catalogo'
+import { RECURSOS, buscarMasTiendas, candidatosDeProducto, compararYAprobar, listarVersiones, restaurarVersion, useAlCambiarCandidatos, useBusqueda } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO } from '@/lib/catalogoCampos'
 import { Rele } from './BotTiendas'
 
@@ -65,9 +65,8 @@ export function VersionesProducto({ recurso, producto, alCambiar }) {
    Cada renglón es un dato; se toca la celda cuyo valor se quiere quedar (por omisión, el de
    ahora). Cada hallazgo se suma como tienda o se descarta. Todo en una sola llamada. */
 export function PorRevisarProducto({ recurso, producto, alCambiar }) {
-  const busquedas = useBusquedas()
   const clave = `${recurso}:${producto.id}`
-  const b = busquedas[clave]
+  const b = useBusqueda(clave)
   const [cands, setCands] = useState(null)
   const [eleccion, setEleccion] = useState({}) // campo -> 'ahora' | id candidato
   const [sumar, setSumar] = useState({}) // id -> bool

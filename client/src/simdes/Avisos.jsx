@@ -15,12 +15,16 @@ import { suscribir } from '@/lib/hub'
 import { avisoOk } from '@/lib/avisos'
 
 // Las pestañas por TIPO de aviso (las de tipo solo aparecen si hay alguno).
+// «Todos» se queda con lo TUYO; lo de la bitácora (solo el equipo técnico) va en sus dos pestañas.
+const DE_AUDITORIA = new Set(['atencion', 'cambio'])
 const PESTANAS = [
-  { value: 'all', label: 'Todos', siempre: true },
+  { value: 'all', label: 'Todos', siempre: true, filtro: (n) => !DE_AUDITORIA.has(n.tipo) },
   { value: 'unread', label: 'Sin leer', siempre: true, filtro: (n) => !n.read },
   { value: 'propuestas', label: 'Propuestas', filtro: (n) => n.tipo === 'propuesta' },
   { value: 'documentos', label: 'Documentos', filtro: (n) => n.tipo === 'documento' },
   { value: 'pasos', label: 'Para empezar', filtro: (n) => n.tipo === 'paso' },
+  { value: 'atencion', label: 'Atención', filtro: (n) => n.tipo === 'atencion' },
+  { value: 'cambios', label: 'Cambios', filtro: (n) => n.tipo === 'cambio' },
 ]
 
 const QUE_BUSCA = { bomba: 'bombas', panel_solar: 'paneles', controlador: 'controladores', tuberia: 'accesorios' }

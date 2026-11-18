@@ -423,12 +423,12 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
       {mapaVivo}{indicadorGiro}
       <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
       {/* La columna de controles abajo a la derecha, como en el teléfono (pedido). */}
-      <div className="pointer-events-none absolute right-4 bottom-4 z-[11]">{controles(false)}</div>
-      <div className="pointer-events-none absolute top-[17px] z-[11]" style={{ left: 'calc(clamp(360px, 30vw, 440px) + 28px)' }}>
+      <div data-tapa-mapa="" className="pointer-events-none absolute right-4 bottom-4 z-[11]">{controles(false)}</div>
+      <div data-tapa-mapa="" className="pointer-events-none absolute top-[17px] z-[11]" style={{ left: 'calc(clamp(360px, 30vw, 440px) + 28px)' }}>
         {/* También aquí el consejo brota de Hojita como líquido. */}
         <HudLiquido className="pointer-events-none relative"><Pieza className="pointer-events-auto relative">{hojita}</Pieza></HudLiquido>
       </div>
-      <div className="pointer-events-none absolute right-[72px] bottom-4 z-[11]">{botonCreditos}</div>
+      <div data-tapa-mapa="" className="pointer-events-none absolute right-[72px] bottom-4 z-[11]">{botonCreditos}</div>
       {hojaCreditos}
       <HojaEscalones movil={false} escalon={escalon} setEscalon={setEscalon} cabecera={<div className="py-3 ps-3 pe-14">{pestanas}</div>}>
         {cuerpo}
@@ -478,6 +478,8 @@ function TarjetaParcela({ p, fija, cerrar, detalle, abrir }) {
  */
 function DetalleParcela({ p, abrir, ver }) {
   const listo = p.tono === 'success'
+  // En cuántas zonas de riego se dividió (cada una con su pozo y su bomba): las cifras las suman.
+  const zonas = (p.zonas ?? []).filter((z) => z.punto_equipo).length
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
@@ -495,11 +497,20 @@ function DetalleParcela({ p, abrir, ver }) {
       {/* La cifra que decide, en grande; el costo, su segunda */}
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 rounded-2xl border bg-background p-4 dark:bg-input/16">
         <div className="min-w-0">
-          <small className="block font-medium text-muted-foreground text-xs">Potencia de paneles</small>
+          <small className="block font-medium text-muted-foreground text-xs">Potencia de paneles{zonas > 1 ? `, las ${zonas} zonas` : ''}</small>
           <b className="block truncate font-semibold text-[28px] leading-none tracking-tight tabular-nums">{p.cifras?.kwp != null ? <>{num(p.cifras.kwp, 2)}<span className="ms-1 font-medium text-base text-muted-foreground">kWp</span></> : <span className="text-lg text-muted-foreground">Sin calcular</span>}</b>
         </div>
         {p.cifras?.costo != null && <div className="text-right"><small className="block text-muted-foreground text-xs">Costo</small><b className="font-semibold text-lg tabular-nums leading-tight">${num(p.cifras.costo)}</b></div>}
       </div>
+      {zonas > 1 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-dashed px-3 py-2.5 text-sm">
+          <span aria-hidden className="mt-0.5 flex shrink-0 -space-x-1.5">
+            {Array.from({ length: Math.min(zonas, 4) }, (_, i) => <span key={i} className="grid size-5 place-items-center rounded-full bg-info/14 font-semibold text-[10px] text-info-foreground ring-2 ring-popover">{i + 1}</span>)}
+          </span>
+          <span className="min-w-0"><b className="block font-medium">Dividida en {zonas} zonas de riego</b>
+            <small className="block text-muted-foreground text-xs">Cada una con su pozo y su bomba. La potencia y el costo son de las {zonas} juntas.</small></span>
+        </div>
+      )}
       {/* Lo demás, en chico */}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-1 text-sm">
         <div className="flex items-center gap-2"><RulerIcon className="size-3.5 shrink-0 text-muted-foreground" /><dt className="sr-only">Superficie</dt><dd className="tabular-nums">{p.areaM2 ? `${num(p.areaM2 / 10000, 2)} ha` : '—'}</dd></div>

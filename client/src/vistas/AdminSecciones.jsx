@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { LockIcon, PlusIcon, Trash2Icon, Undo2Icon } from 'lucide-react'
+import { ArrowRightIcon, BoxesIcon, LayoutListIcon, LockIcon, PackageSearchIcon, PlusIcon, ScrollTextIcon, SlidersHorizontalIcon, Trash2Icon, Undo2Icon, UsersRoundIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
-import { CreditGauge } from '@/components/devl/credit-gauge'
+import { DonutLegend } from '@/components/devl/donut-legend'
+import { Funnel } from '@/components/devl/funnel'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { Facets } from '@/components/devl/facets'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
@@ -15,10 +16,11 @@ import { apiFetch } from '@/lib/apiCliente'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { ROLES, useAuth } from '@/lib/sesion'
-import { AMBITOS, renglonDeAuditoria, traerAuditoria, traerUsuarios, useDatos, usePanelVivo } from '@/lib/panel'
+import { AMBITOS, codigosQueDicen, renglonDeAuditoria, traerAuditoria, traerUsuarios, useDatos, usePanelVivo } from '@/lib/panel'
 import { Paginador, Tarjeta, ent } from '@/simdes/Tarjeta'
 import { FichaUsuario } from './FichaUsuario'
-import { Diferido } from '@/simdes/Diferido'
+import { DripTabs } from '@/components/devl/drip-tabs'
+import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { Fallo } from '@/simdes/Fallo'
 import { Carga } from '@/simdes/Carga'
 import { BarraEleccion, BotonElegir, MarcaEleccion, avisarFallidos, useEleccion } from '@/simdes/BarraEleccion'
@@ -40,8 +42,18 @@ const acceso = (iso) => {
   if (d < 31) return `Hace ${d} días`
   return new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })
 }
-const COLOR_ROL = { superadmin: 'var(--chart-5)', admin: 'var(--chart-4)', tecnico: 'var(--chart-2)', agricultor: 'var(--chart-1)', lectura: 'var(--chart-3)', invitado: 'var(--oro)', sin_rol: 'var(--muted-foreground)' }
+const COLOR_ROL = { superadmin: 'var(--chart-5)', admin: 'var(--chart-4)', tecnico: 'var(--chart-2)', agricultor: 'var(--chart-1)', lectura: 'var(--chart-3)', invitado: 'color-mix(in oklab, var(--muted-foreground) 38%, transparent)', sin_rol: 'var(--warning)' }
 const etiquetaRol = (r) => ROLES[r]?.label ?? r
+
+/**
+ * Último acceso como EMBUDO (el Funnel de devl): de las cuentas, cuántas entraron alguna vez,
+ * este mes, esta semana y hoy. Cada paso filtra a los que llegaron ahí, y cada tramo rayado
+ * (lo que se quedó en ese paso) es justo una de las cubetas: tocarlo filtra solo esa.
+ */
+const PASOS_ACCESO = [[], ['hoy', 'semana', 'mes', 'antes'], ['hoy', 'semana', 'mes'], ['hoy', 'semana'], ['hoy']]
+const CAIDAS_ACCESO = [null, ['nunca'], ['antes'], ['mes'], ['semana']]
+const NOMBRE_CAIDA = ['', 'Nunca han entrado', 'Hace más de un mes', 'Este mes, no esta semana', 'Esta semana, no hoy']
+const mismo = (a, b) => a.length === b.length && a.every((x) => b.includes(x))
 
 /** Una cuenta del API como fila de la lista (el original va en `u`, para la ficha). */
 const persona = (u) => ({
@@ -80,6 +92,9 @@ export function Usuarios({ alActualizar, movil }) {
   usePanelVivo(['usuario', 'usuario_rol'], recargarTodo)
   useEffect(() => { if (datos) alActualizar?.(new Date()) }, [datos]) // eslint-disable-line react-hooks/exhaustive-deps
   const [vistaLista, setVistaLista] = useState('cuentas') // 'cuentas' | 'papelera'
+  // En el teléfono la sección va en DOS: las personas (filtros y lista) y las estadísticas.
+  const [parte, setParte] = useState('personas')
+  const ver = (x) => !movil || parte === x
   const e = useEleccion()
   useEffect(() => { e.salir() }, [vistaLista]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -122,12 +137,29 @@ export function Usuarios({ alActualizar, movil }) {
   const alternar = (g, v) => { setPagina(1); setFiltro((f) => { const a = f[g] ?? []; return { ...f, [g]: a.includes(v) ? a.filter((x) => x !== v) : [...a, v] } }) }
   // Cada tarjeta cuenta a los MISMOS que muestra (con los demás filtros puestos): título, barra y leyenda cuadran.
   const enRoles = todos.filter((p) => pasa(p, 'rol'))
-  const rolesVista = [...roles, ...(sinRol ? ['sin_rol'] : [])].map((r) => ({ id: r, label: etiquetaRol(r), used: enRoles.filter((p) => p.rol === r).length, color: r === 'sin_rol' ? 'var(--warning)' : COLOR_ROL[r] ?? 'var(--chart-3)' }))
+  // Las cuentas por rol, después las que no tienen rol y al final las sesiones sin cuenta.
+  const PISTA_ROL = { sin_rol: 'Sin acceso aún', invitado: 'Sin cuenta' }
+  const NOMBRE_CORTO = { sin_rol: 'Sin rol' }
+  const rolesVista = [...roles.filter((r) => r !== 'invitado'), ...(sinRol ? ['sin_rol'] : []), ...(roles.includes('invitado') ? ['invitado'] : [])]
+    .map((r) => ({ id: r, label: NOMBRE_CORTO[r] ?? etiquetaRol(r), value: enRoles.filter((p) => p.rol === r).length, color: COLOR_ROL[r] ?? 'var(--chart-3)', hint: PISTA_ROL[r] ?? 'Con cuenta' }))
   const otrosFiltros = (sin) => Object.entries(filtro).some(([g, v]) => g !== sin && v?.length)
   const conCuentaVista = enRoles.filter((p) => !p.invitado).length
   const accesoVista = CUBETAS.map(([v, l]) => ({ v, l, n: cuentas.filter((p) => cubeta(p.ultimo) === v && pasa(p, 'acceso')).length }))
-  const maxAcceso = Math.max(1, ...accesoVista.map((a) => a.n))
   const totalAcceso = accesoVista.reduce((s, a) => s + a.n, 0)
+  const nAcceso = Object.fromEntries(accesoVista.map((a) => [a.v, a.n]))
+  const pasosAcceso = [
+    { id: 'cuentas', label: 'Con cuenta', value: totalAcceso },
+    { id: 'alguna', label: 'Alguna vez', value: totalAcceso - (nAcceso.nunca ?? 0) },
+    { id: 'mes', label: 'Este mes', value: (nAcceso.hoy ?? 0) + (nAcceso.semana ?? 0) + (nAcceso.mes ?? 0) },
+    { id: 'semana', label: 'Esta semana', value: (nAcceso.hoy ?? 0) + (nAcceso.semana ?? 0) },
+    { id: 'hoy', label: 'Hoy', value: nAcceso.hoy ?? 0 },
+  ]
+  const filtroAcceso = filtro.acceso ?? []
+  const accesoActivo = !filtroAcceso.length ? null
+    : PASOS_ACCESO.findIndex((x, i) => i > 0 && mismo(x, filtroAcceso)) > 0 ? { tipo: 'paso', i: PASOS_ACCESO.findIndex((x, i) => i > 0 && mismo(x, filtroAcceso)) }
+      : CAIDAS_ACCESO.findIndex((x) => x && mismo(x, filtroAcceso)) > 0 ? { tipo: 'caida', i: CAIDAS_ACCESO.findIndex((x) => x && mismo(x, filtroAcceso)) } : null
+  // Tocar lo que ya está puesto lo quita; el primer paso (todas) también.
+  const ponerAcceso = (arr) => { setPagina(1); setFiltro((f) => ({ ...f, acceso: !arr.length || mismo(arr, f.acceso ?? []) ? [] : arr })) }
   const entraronMes = accesoVista.filter((a) => ['hoy', 'semana', 'mes'].includes(a.v)).reduce((s, a) => s + a.n, 0)
   const POR = 8
   const paginas = Math.ceil(lista.length / POR)
@@ -171,44 +203,51 @@ export function Usuarios({ alActualizar, movil }) {
 
   return (
     <div className={cn(marco, '@4xl:grid-cols-12')}>
-      <motion.div {...ent(0)} className="@4xl:sticky @4xl:top-16 @4xl:col-span-4 @4xl:self-start">
-        <Facets className="max-w-none" groups={grupos} value={filtro} onValueChange={(v) => { setFiltro(v); setPagina(1) }}
-          summary={() => `${lista.length} de ${todos.length} personas`} />
-      </motion.div>
+      {movil && (
+        <LiquidSegments fullWidth aria-label="Qué ver de los usuarios" value={parte} onValueChange={setParte}
+          options={[{ value: 'personas', label: 'Personas', count: lista.length }, { value: 'estadisticas', label: 'Estadísticas' }]} />
+      )}
+      {/* Arriba, el mismo aire que el borde y el relleno de las tarjetas: «Filtros» en la fila de sus
+          títulos, el resumen en la de sus notas y la caja donde empiezan sus contenidos. */}
+      {ver('personas') && <div className="@4xl:sticky @4xl:top-16 @4xl:col-span-4 @4xl:self-start">
+        <Tarjeta i={0} titulo={<span className="inline-flex items-center gap-2">Filtros{conFiltros && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 font-mono text-[11px] text-primary-foreground tabular-nums">{Object.values(filtro).reduce((n, v) => n + (v?.length ?? 0), 0)}</span>}</span>}
+          nota={`${lista.length} de ${todos.length} personas`}
+          extra={conFiltros && <button type="button" onClick={() => { setFiltro({}); setPagina(1) }} className="rounded-md px-2 py-1 text-muted-foreground text-xs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">Quitar todos</button>}>
+          <Facets incrustada className="max-w-none" groups={grupos} value={filtro} onValueChange={(v) => { setFiltro(v); setPagina(1) }} />
+        </Tarjeta>
+      </div>}
       <div className="grid gap-3 @xl:grid-cols-2 @xl:gap-4 @4xl:col-span-8">
-        <Tarjeta i={1} titulo={otrosFiltros('rol') ? `${enRoles.length} de ${todos.length} personas con esos filtros` : `${conCuentaVista} con cuenta y ${enRoles.length - conCuentaVista} sin cuenta`} nota="Quiénes usan SIMDES, por rol. Toca uno para filtrar">
-          {/* La barra de almacenamiento de devl (credit-gauge): cada rol su tramo; tocarlo filtra. */}
-          <CreditGauge compacto sinLimite className="border-0 bg-transparent p-0 shadow-none" title="Por rol" unit="personas"
-            categories={rolesVista} onCategoria={(id) => alternar('rol', id)} categoriaActiva={filtro.rol?.length === 1 ? filtro.rol[0] : null} />
-          {sinRol > 0 && (
-            <button type="button" onClick={() => alternar('rol', 'sin_rol')} aria-pressed={filtro.rol?.includes('sin_rol')}
-              className="mt-3 flex items-center gap-2 rounded-xl bg-warning/12 px-3 py-2 text-left text-sm text-warning-foreground transition-colors hover:bg-warning/18">
-              <span className="flex-1"><b className="font-medium">{sinRol} {sinRol === 1 ? 'cuenta no tiene' : 'cuentas no tienen'} rol</b> y no pueden usar la app. Ábrelas para asignarles uno.</span>
-              <span className="shrink-0 text-xs underline underline-offset-2">{filtro.rol?.includes('sin_rol') ? 'Quitar filtro' : 'Ver'}</span>
-            </button>
-          )}
+        {ver('estadisticas') && <>
+        <Tarjeta i={1} titulo={otrosFiltros('rol') ? `${enRoles.length} de ${todos.length} personas con esos filtros` : `${conCuentaVista} con cuenta y ${enRoles.length - conCuentaVista} sin cuenta`} nota="Por rol. Toca uno para filtrar">
+          {/* El DonutLegend de devl (el mismo del costo de la parcela): la dona y su leyenda;
+              tocar una fila filtra la lista por ese rol. */}
+          <DonutLegend sinCabecera compacto tam={116} className="max-w-none border-0 bg-transparent p-0 shadow-none" title="Por rol" totalLabel="Personas"
+            slices={rolesVista} locale="es-MX" format={{ maximumFractionDigits: 0 }}
+            onSlice={(id) => alternar('rol', id)} activo={filtro.rol?.length === 1 ? filtro.rol[0] : null} />
+          {/* Su pie, al fondo y a la altura del de al lado («La mayor caída»). */}
+          <footer className="mt-auto flex items-center gap-1.5 pt-3 text-muted-foreground text-xs">
+            {sinRol > 0 ? (<>
+              <span className="inline-block size-2 shrink-0 rounded-full bg-warning" />
+              <span className="shrink-0">Por atender:</span>
+              <button type="button" onClick={() => alternar('rol', 'sin_rol')} className="truncate rounded font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{sinRol} {sinRol === 1 ? 'cuenta sin rol' : 'cuentas sin rol'}</button>
+              <span className="shrink-0">(no pueden usar la app)</span>
+            </>) : (<><span className="inline-block size-2 shrink-0 rounded-full bg-success" /><span>Todas las cuentas tienen su rol</span></>)}
+          </footer>
         </Tarjeta>
-        <Tarjeta i={2} titulo={cuentas.length ? `${entraronMes} de ${totalAcceso} cuentas entraron este mes${otrosFiltros('acceso') ? ', con esos filtros' : ''}` : 'Aún no hay cuentas'} nota="Último acceso de las cuentas. Toca una barra para filtrar">
-          <div className="flex h-[132px] items-end gap-2">
-            {accesoVista.map((a) => {
-              const on = filtro.acceso?.includes(a.v)
-              return (
-                <button key={a.v} type="button" onClick={() => alternar('acceso', a.v)} aria-pressed={on} aria-label={`${a.l}: ${a.n}`}
-                  className={cn('group/b flex h-full flex-1 flex-col items-center justify-end gap-1 rounded-lg outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring', filtro.acceso?.length && !on && 'opacity-60')}>
-                  <span className={cn('num text-xs', !a.n && 'text-muted-foreground')}>{a.n}</span>
-                  {/* El riel se ve aunque la barra esté en cero: así un 0 se lee como "nadie", no como hueco */}
-                  <span className="relative flex h-[72%] w-full items-end overflow-hidden rounded-md bg-muted/70">
-                    {/* Lo reciente en el color fuerte, «hace más» apagado y «nunca» en aviso: se lee de un vistazo cuántas están vivas. */}
-                    <motion.span className={cn('w-full rounded-md transition-colors', a.v === 'nunca' ? 'bg-warning' : a.v === 'antes' ? 'bg-muted-foreground/40' : 'bg-chart-1', on ? 'ring-2 ring-ring ring-inset' : 'group-hover/b:brightness-110')}
-                      initial={{ height: 0 }} animate={{ height: `${(a.n / maxAcceso) * 100}%` }} transition={{ type: 'spring', stiffness: 220, damping: 24 }} />
-                  </span>
-                  <span className="w-full truncate text-center text-[11px] text-muted-foreground">{a.l}</span>
-                </button>
-              )
-            })}
-          </div>
+        <Tarjeta i={2} titulo={cuentas.length ? `${entraronMes} de ${totalAcceso} cuentas entraron este mes${otrosFiltros('acceso') ? ', con esos filtros' : ''}` : 'Aún no hay cuentas'} nota="Toca un paso o lo rayado para filtrar">
+          <Funnel sinCabecera compacto className="flex-1" title="Último acceso" steps={pasosAcceso} activo={accesoActivo} caidaLabel={(i) => NOMBRE_CAIDA[i]}
+            onPaso={(i) => ponerAcceso(PASOS_ACCESO[i])} onCaida={(i) => ponerAcceso(CAIDAS_ACCESO[i])} />
         </Tarjeta>
-        <Tarjeta i={3} className="@xl:col-span-2"
+        {/* En el teléfono, lo que filtras aquí se ve en «Personas»: un paso directo. */}
+        {movil && (
+          <button type="button" onClick={() => setParte('personas')}
+            className="flex items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3 text-left text-sm outline-none transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring">
+            <span><b className="font-medium">{lista.length} {lista.length === 1 ? 'persona' : 'personas'}</b>{conFiltros ? ' con esos filtros' : ''}</span>
+            <span className="flex items-center gap-1 text-muted-foreground text-xs">Ver la lista<ArrowRightIcon className="size-3.5" /></span>
+          </button>
+        )}
+        </>}
+        {ver('personas') && <Tarjeta i={3} className="@xl:col-span-2"
           titulo={vistaLista === 'papelera' ? 'Papelera' : `${lista.length} ${lista.length === 1 ? 'persona' : 'personas'}${conFiltros ? ' con esos filtros' : ''}`}
           nota={vistaLista === 'papelera' ? 'Lo eliminado espera aquí: se restaura o se borra para siempre' : 'Toca a alguien para ver su ficha, editarla o cambiar su rol'}
           extra={(
@@ -252,7 +291,7 @@ export function Usuarios({ alActualizar, movil }) {
           </AltoSuave>
           <div className="mt-3"><Paginador pagina={pag} paginas={paginas} onCambio={setPagina} /></div>
           </>)}
-        </Tarjeta>
+        </Tarjeta>}
       </div>
       <AnimatePresence>
         {ficha && (
@@ -354,13 +393,147 @@ const haceCuanto = (ts) => {
 const COLOR_AMBITO = { parcelas: 'var(--chart-1)', proyectos: 'var(--chart-2)', reportes: 'var(--chart-5)', sesion: 'color-mix(in oklab, var(--muted-foreground) 60%, var(--card))', catalogo: 'var(--chart-3)', usuarios: 'var(--tierra)' }
 const PARTES = ['parcelas', 'proyectos', 'reportes', 'sesion', 'catalogo', 'usuarios'].map((c) => AMBITOS.find((a) => a.clave === c))
 
-export function Auditoria({ movil, alActualizar }) {
+/**
+ * El hueco que le queda a una pantalla, desde donde empieza hasta el pie de la ventana (o hasta
+ * el Dock, en el teléfono). Con esto Auditoría cabe ENTERA: la página no se desplaza nunca, solo
+ * la bitácora por dentro. Se vuelve a medir si cambia la ventana o si aparece o se va algo de
+ * arriba: el aviso «¿En qué municipio estás?» empuja todo unos 140 px, y con un alto fijo en el
+ * CSS (lo que había: `100dvh - 19.5rem`) eso bastaba para que la página tuviera que rodar.
+ */
+/**
+ * Los esqueletos de Auditoría, con el barrido de devl (skeleton-sweep): la MISMA silueta que
+ * tendrá cada panel (la ventana de la bitácora con sus filtros y renglones, los seis ámbitos),
+ * para que al llegar los datos nada salte. Antes salía Hojita cargando en medio de la nada.
+ */
+function EsqueletoBitacora() {
+  return (
+    <SkeletonSweep className="flex h-full min-h-80 flex-col gap-3 overflow-hidden rounded-2xl border bg-card p-4" aria-busy="true" aria-label="Cargando la bitácora">
+      <SkeletonSweepBlock className="h-3.5 w-40 self-center" />
+      <div className="flex gap-2">
+        {[0, 1, 2].map((k) => <SkeletonSweepBlock key={k} className="h-8 w-24 rounded-full" />)}
+        <SkeletonSweepBlock className="h-8 flex-1 rounded-lg" />
+      </div>
+      {Array.from({ length: 16 }, (_, i) => <SkeletonSweepBlock key={i} className="h-3" style={{ width: `${52 + ((i * 37) % 44)}%` }} />)}
+    </SkeletonSweep>
+  )
+}
+function EsqueletoAmbitos() {
+  return (
+    <SkeletonSweep className="grid content-start overflow-hidden rounded-xl border bg-card" aria-busy="true" aria-label="Cargando los ámbitos">
+      <div className="flex h-11 items-center border-b px-3"><SkeletonSweepBlock className="h-4 w-24" /></div>
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 border-b px-3 py-3 last:border-b-0">
+          <SkeletonSweepBlock className="size-2 rounded-full" />
+          <div className="grid flex-1 gap-1.5"><SkeletonSweepBlock className="h-3.5 w-24" /><SkeletonSweepBlock className="h-3 w-36" /></div>
+          <SkeletonSweepBlock className="h-5 w-20" />
+          <SkeletonSweepBlock className="h-4 w-6" />
+        </div>
+      ))}
+    </SkeletonSweep>
+  )
+}
+
+/**
+ * Las ventanas de la terminal de Auditoría, como las de tmux: la bitácora entera, lo que pide
+ * atención (avisos y graves) y lo que cambió en el catálogo y en las cuentas. Es la misma
+ * bitácora vista de otra forma, así que no ocupa sitio aparte ni satura la pantalla.
+ */
+const VENTANAS_BITACORA = [
+  { id: 'todo', nombre: 'bitácora' },
+  { id: 'atencion', nombre: 'atención', filtro: (l) => l.level === 'warn' || l.level === 'error' },
+  // Lo mismo que VISTAS_AUDITORIA del servidor (panel/routes.py): aquí solo filtra lo que entra en vivo.
+  { id: 'cambios', nombre: 'cambios', filtro: (l) => /^(ADMIN|CATALOGO|CULTIVO|METODO_RIEGO)_|^PARAMETRO_(EDITAR|CREAR|ELIMINAR)$/.test(l.codigo ?? '') },
+]
+
+/**
+ * «Ir a»: bajo los ámbitos, los sitios donde se ACTÚA sobre lo que cuenta la bitácora. Cada
+ * atajo dice por qué conviene ir (lo que hay por revisar, los avisos de ese ámbito) y lleva a
+ * su pestaña. Pequeño a propósito: una o dos filas, para no saturar ni hacer rodar la página.
+ */
+function IrA({ lineas, pendientes, irA }) {
+  const avisos = useMemo(() => {
+    const m = {}
+    for (const l of lineas ?? []) if (l.level === 'warn' || l.level === 'error') m[l.service] = (m[l.service] || 0) + 1
+    return m
+  }, [lineas])
+  const de = (n, una, varias) => (n ? `${n} ${n === 1 ? una : varias}` : null)
+  const atajos = [
+    { tab: 'candidatos', icono: <PackageSearchIcon />, label: 'Candidatos', nota: de(pendientes, 'por revisar', 'por revisar'), tono: 'warning' },
+    { tab: 'usuarios', icono: <UsersRoundIcon />, label: 'Usuarios', nota: de((avisos['sesión'] ?? 0) + (avisos.usuarios ?? 0), 'aviso', 'avisos'), tono: 'warning' },
+    { tab: 'catalogo', icono: <BoxesIcon />, label: 'Catálogo', nota: de(avisos['catálogo'], 'aviso', 'avisos'), tono: 'warning' },
+    { tab: 'agronomia', icono: <SlidersHorizontalIcon />, label: 'Parámetros del cálculo' },
+  ]
+  return (
+    <section aria-label="Ir a" className="rounded-xl border bg-card p-3">
+      <h2 className="mb-2 font-medium text-sm">Ir a</h2>
+      <div className="flex flex-wrap gap-2">
+        {atajos.map((a) => (
+          <button key={a.tab} type="button" onClick={() => irA?.(a.tab)}
+            className="group inline-flex h-8 items-center gap-1.5 rounded-full border bg-background px-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground">
+            {a.icono}
+            <span>{a.label}</span>
+            {a.nota && <span className="rounded-full bg-warning/12 px-1.5 text-[11px] text-warning-foreground tabular-nums">{a.nota}</span>}
+            <ArrowRightIcon className="transition-transform group-hover:translate-x-0.5" />
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function useHueco(ref) {
+  const [hueco, setHueco] = useState({ alto: null, ancho: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    let caja = el.parentElement
+    while (caja && !/(auto|scroll)/.test(getComputedStyle(caja).overflowY)) caja = caja.parentElement
+    caja ??= document.scrollingElement
+    const medir = () => {
+      const arriba = el.getBoundingClientRect().top - caja.getBoundingClientRect().top + caja.scrollTop
+      const dock = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--alto-dock')) || 0
+      const alto = Math.max(360, Math.floor(caja.clientHeight - arriba - dock))
+      const ancho = Math.round(el.getBoundingClientRect().width)
+      setHueco((h) => (h.alto === alto && h.ancho === ancho ? h : { alto, ancho }))
+    }
+    medir()
+    const ro = new ResizeObserver(medir)
+    ro.observe(caja)
+    if (caja.firstElementChild) ro.observe(caja.firstElementChild)
+    return () => ro.disconnect()
+  }, [ref])
+  return hueco
+}
+
+export function Auditoria({ movil, alActualizar, irA, pendientes }) {
   // En el teléfono, tandas más cortas: 200 renglones de golpe son 200 filas pintadas (y
   // animadas) en una pantalla donde caben seis, y eso es casi todo lo que cuesta abrir esta
   // pestaña. Lo de antes sigue llegando al subir, en tandas del mismo tamaño, así que no se
   // pierde nada del historial.
   const porTanda = movil ? 60 : 200
   const [ambito, setAmbito] = useState('todo')
+  // La ventana de la terminal (todo, atención, cambios): cada una se pide entera al servidor.
+  const [vista, setVista] = useState('todo')
+  // Lo que la terminal dice que está trayendo: { ventana?, texto } (otra ventana o una búsqueda).
+  const [trayendo, setTrayendo] = useState(null)
+  const [ventanas, setVentanas] = useState(null)
+  // La búsqueda va al SERVIDOR (toda la bitácora): lo escrito filtra al instante lo cargado y,
+  // a los 300 ms de dejar de teclear, se pide entero. `acciones` = los códigos que existen.
+  const [consulta, setConsulta] = useState('')
+  const [busca, setBusca] = useState('')
+  const acciones = useRef(null)
+  useEffect(() => {
+    const q = consulta.trim().slice(0, 80)
+    if (q === busca) return undefined
+    const t = setTimeout(() => {
+      setTrayendo(q ? { texto: `buscando «${q}» en toda la bitácora…` } : { texto: 'volviendo a la bitácora entera…' })
+      setBusca(q)
+    }, 300)
+    return () => clearTimeout(t)
+  }, [consulta, busca])
+  const busqueda = useMemo(() => (busca ? { q: busca, acciones: codigosQueDicen(busca, acciones.current) } : null), [busca])
+  // Ámbitos e «Ir a» cuentan la bitácora ENTERA, no la ventana que se está mirando.
+  const [lineasTodo, setLineasTodo] = useState(null)
   const [conteos, setConteos] = useState(null)
   const [porDia, setPorDia] = useState(null)
   const [base, setBase] = useState(null) // { lineas (viejas→nuevas), paginas, hayMas, version }
@@ -374,32 +547,46 @@ export function Auditoria({ movil, alActualizar }) {
     const mio = ++turno.current
     setError(null)
     try {
-      const rs = await Promise.all(Array.from({ length: PAGINAS_INICIALES }, (_, k) => traerAuditoria(ambito, k + 1, porTanda)))
+      const rs = await Promise.all(Array.from({ length: PAGINAS_INICIALES }, (_, k) => traerAuditoria(ambito, k + 1, porTanda, vista, busqueda)))
       if (mio !== turno.current) return
+      setTrayendo(null)
+      setVentanas(rs[0].auditoria_ventanas ?? null)
+      if (rs[0].auditoria_acciones) acciones.current = rs[0].auditoria_acciones
       // Sin repetidos: si entra algo nuevo mientras se piden las páginas, una fila puede venir en dos.
       const lineas = [...new Map(rs.flatMap((r) => r.auditoria ?? []).map(renglonDeAuditoria).map((l) => [l.id, l])).values()].reverse()
       vistos.current = new Set(lineas.map((l) => l.id))
+      if (vista === 'todo' && !busqueda) setLineasTodo(lineas)
       setConteos(rs[0].auditoria_conteos)
       if (rs[0].auditoria_por_dia) setPorDia(rs[0].auditoria_por_dia)
       setBase((b) => ({ lineas, paginas: PAGINAS_INICIALES, hayMas: (rs.at(-1).auditoria ?? []).length >= (rs[0].auditoria_por_pagina ?? 10), version: (b?.version ?? 0) + 1 }))
       alActualizar?.(new Date())
-    } catch (err) { if (mio === turno.current) setError(err) }
-  }, [ambito]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setBase(null); cargar() }, [cargar])
+    } catch (err) { if (mio === turno.current) { setError(err); setTrayendo(null) } }
+  }, [ambito, vista, busqueda]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Otro ámbito: esqueleto. Otra ventana: la terminal se queda y dice qué está trayendo.
+  useEffect(() => { setBase(null); setLineasTodo(null); setVista('todo') }, [ambito])
+  useEffect(() => { cargar() }, [cargar])
+  const cambiarVista = (v) => {
+    if (v === vista) return
+    const i = VENTANAS_BITACORA.findIndex((x) => x.id === v)
+    setTrayendo({ ventana: v, texto: `trayendo ${i}:${VENTANAS_BITACORA[i]?.nombre} entera, del servidor…` })
+    setVista(v)
+  }
 
   // En vivo: el hub avisa que cambió `auditoria`; se trae la primera página y
   // entra lo que no se había visto (sin recargar la bitácora ni mover el scroll).
   usePanelVivo(['auditoria'], async () => {
     const mio = turno.current
     let r
-    try { r = await traerAuditoria(ambito, 1) } catch { return }
+    try { r = await traerAuditoria(ambito, 1, undefined, vista, busqueda) } catch { return }
     if (mio !== turno.current) return
     setConteos(r.auditoria_conteos)
+    if (r.auditoria_ventanas) setVentanas(r.auditoria_ventanas)
     if (r.auditoria_por_dia) setPorDia(r.auditoria_por_dia)
     const nuevas = (r.auditoria ?? []).map(renglonDeAuditoria).filter((l) => !vistos.current.has(l.id)).reverse()
     if (!nuevas.length) return
     nuevas.forEach((l) => { vistos.current.add(l.id); emitir.current?.(l) })
     setBase((b) => b && { ...b, lineas: [...b.lineas, ...nuevas] })
+    if (vista === 'todo' && !busqueda) setLineasTodo((ls) => ls && [...ls, ...nuevas])
     alActualizar?.(new Date())
   })
   // El "hace X min" se mueve solo.
@@ -412,7 +599,7 @@ export function Auditoria({ movil, alActualizar }) {
   useEffect(() => { pagina.current = PAGINAS_INICIALES }, [base?.version])
   const anteriores = async () => {
     try {
-      const r = await traerAuditoria(ambito, pagina.current + 1, porTanda)
+      const r = await traerAuditoria(ambito, pagina.current + 1, porTanda, vista, busqueda)
       pagina.current += 1
       const viejas = (r.auditoria ?? []).map(renglonDeAuditoria).filter((l) => !vistos.current.has(l.id)).reverse()
       viejas.forEach((l) => vistos.current.add(l.id))
@@ -421,33 +608,43 @@ export function Auditoria({ movil, alActualizar }) {
   }
 
 
+  // Dos columnas cuando caben; si no, UNA a la vez con las pestañas de gota de devl. En el
+  // teléfono la bitácora era una caja que rueda dentro de una página que rueda: el dedo se
+  // quedaba atrapado en una o en otra y no se sabía cuál se iba a mover.
+  const raiz = useRef(null)
+  const { alto, ancho } = useHueco(raiz)
+  const dos = ancho >= 960
+  const [panel, setPanel] = useState('bitacora')
+
+  const bitacora = error && !base ? <Fallo error={error} reintentar={cargar} que="la bitácora" />
+    : !base ? <EsqueletoBitacora />
+      : <LogStream key={ambito} version={base.version} llena={!movil} natural={movil} ventanas={VENTANAS_BITACORA} ventana={vista} onVentana={cambiarVista} cuentas={ventanas} cargando={trayendo}
+                    consulta={consulta} onConsulta={setConsulta} className="max-w-none" title="Bitácora" initialLines={base.lineas} subscribe={subscribe} limit={2000} anteriores={anteriores} hayAnteriores={base.hayMas}
+                    terminal={{ vivo: true, titulo: `bitácora — ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? 'Todo').toLowerCase()}`, comando: `seguir la bitácora${ambito === 'todo' ? '' : ` de ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? '').toLowerCase()}`}${vista === 'todo' ? '' : ` --solo ${VENTANAS_BITACORA.find((v) => v.id === vista)?.nombre}`}`, estado: 'corriendo' }}
+                    vacio={{ titulo: 'Todavía no hay movimientos aquí', nota: 'Cuando alguien entre, trace una parcela o calcule, aparece al momento.', buscando: (q) => [`Nada en toda la bitácora dice «${q}»`, 'Prueba con otra palabra, o prende Aviso y Grave arriba.'] }} />
+  const irAtajos = <IrA lineas={lineasTodo ?? base?.lineas} pendientes={pendientes} irA={irA} />
+  const consola = conteos ? <ConsolaBitacora lateral conteos={conteos} porDia={porDia} lineas={lineasTodo ?? base?.lineas} ambito={ambito} setAmbito={setAmbito} ventanas={ventanas} onVentana={(v) => { cambiarVista(v); setPanel('bitacora') }} onBuscar={(q) => { setConsulta(q); setPanel('bitacora') }} /> : <EsqueletoAmbitos />
+
   return (
-    <div className={marco}>
-      {/* Dos columnas: la consola al inicio y los REGISTROS, lo importante, al final (y primero en pantalla
-          angosta); al lado, la consola (status-console de devl con datos reales). Tocar un ámbito
-          deja solo ése en los registros. */}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 @5xl:grid-cols-[minmax(300px,1fr)_minmax(0,1.75fr)]">
-        {/* La terminal cabe ENTERA en la pantalla y se queda fija bajo las pestañas: solo se desplaza su lista,
-            y la página no se lleva la barra ni el pie (antes medía 720 px y se perdía al bajar). */}
-        <motion.div {...ent(0)} className="grid content-start gap-2 @5xl:sticky @5xl:top-[4.25rem] @5xl:order-2">
-          {error && !base ? <Fallo error={error} reintentar={cargar} que="la bitácora" />
-            : !base ? <Carga texto="Cargando la bitácora" />
-              : (
-                <>
-                  <LogStream key={`${ambito}-${base.version}`} className="mb-[var(--alto-dock,0px)] max-w-none [--alto-log:min(560px,56dvh)] @5xl:mb-0 @5xl:[--alto-log:max(16rem,calc(100dvh-19.5rem))]" title="Bitácora" initialLines={base.lineas} subscribe={subscribe} limit={2000} anteriores={anteriores} hayAnteriores={base.hayMas}
-                    terminal={{ vivo: true, titulo: `bitácora — ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? 'Todo').toLowerCase()}`, comando: `seguir la bitácora${ambito === 'todo' ? '' : ` de ${(AMBITOS.find((a) => a.clave === ambito)?.label ?? '').toLowerCase()}`}`, estado: 'corriendo' }}
-                    vacio={{ titulo: 'Todavía no hay movimientos aquí', nota: 'Cuando alguien entre, trace una parcela o calcule, aparece al momento.', buscando: (q) => [`Nada dice «${q}»`, 'Prueba con otra palabra, o prende Aviso y Grave arriba.'] }} />
-                </>
-              )}
-        </motion.div>
-        <motion.div {...ent(1)} className="@5xl:sticky @5xl:top-3 @5xl:order-1">
-          {/* La consola va DEBAJO de la bitácora en el teléfono: se monta cuando asoma y el
-              navegador tiene un respiro, como las gráficas de Operación. */}
-          <Diferido alto={320} orden={0}>
-            <ConsolaBitacora lateral conteos={conteos} porDia={porDia} lineas={base?.lineas} ambito={ambito} setAmbito={setAmbito} />
-          </Diferido>
-        </motion.div>
-      </div>
+    // El alto es el hueco medido: la página no rueda, cada panel se las arregla dentro del suyo.
+    // En el teléfono no: ahí no cabe todo sin dejar la bitácora en un hilo, así que la página es
+    // la única que rueda (la bitácora va sin caja propia y con lo más nuevo arriba).
+    <div ref={raiz} className={cn(marco, !movil && (dos ? 'grid-rows-[minmax(0,1fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'))} style={alto && !movil ? { height: alto } : undefined}>
+      {!dos && (
+        <DripTabs orientation="horizontal" aria-label="Qué ver de la auditoría" value={panel} onValueChange={setPanel} className="shadow-none"
+          items={[
+            { value: 'bitacora', icon: <ScrollTextIcon className="size-4" />, label: 'Bitácora' },
+            { value: 'resumen', icon: <LayoutListIcon className="size-4" />, label: 'Ámbitos' },
+          ]} />
+      )}
+      {dos ? (
+        <div className="grid min-h-0 grid-cols-[minmax(300px,1fr)_minmax(0,1.75fr)] gap-3 @xl:gap-4">
+          <motion.div {...ent(0)} className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">{consola}{irAtajos}</motion.div>
+          <motion.div {...ent(1)} className="min-h-0">{bitacora}</motion.div>
+        </div>
+      ) : panel === 'bitacora'
+        ? <motion.div key="bitacora" {...ent(0)} className="min-h-0">{bitacora}</motion.div>
+        : <motion.div key="resumen" {...ent(0)} className={cn('flex min-h-0 flex-col gap-3', !movil && 'overflow-y-auto overscroll-contain')}>{consola}{irAtajos}</motion.div>}
     </div>
   )
 }

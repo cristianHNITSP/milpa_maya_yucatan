@@ -65,7 +65,28 @@ export function useDatos(cargar, deps) {
 
 export const traerEstadisticas = (meses = 12) => apiFetch(`/api/panel/estadisticas?meses=${meses}`)
 export const traerCandidatosPendientes = () => apiFetch('/api/catalogo/candidatos?estado=pendiente&pagina=1&por_pagina=1').then((r) => r.meta?.total ?? 0)
-export const traerAuditoria = (ambito = 'todo', pagina = 1, porPagina = 200) => apiFetch(`/api/panel/auditoria?ambito=${encodeURIComponent(ambito)}&pagina=${pagina}&por_pagina=${porPagina}`)
+/**
+ * Una página de la bitácora. `vista` = la ventana (todo, atencion, cambios); `busqueda` =
+ * { q, acciones } para buscar en TODA la bitácora (ver `codigosQueDicen`).
+ */
+export const traerAuditoria = (ambito = 'todo', pagina = 1, porPagina = 200, vista = 'todo', busqueda = null) => {
+  const p = new URLSearchParams({ ambito, pagina: String(pagina), por_pagina: String(porPagina) })
+  if (vista !== 'todo') p.set('vista', vista)
+  if (busqueda?.q) {
+    p.set('q', busqueda.q.slice(0, 80))
+    if (busqueda.acciones?.length) p.set('acciones', busqueda.acciones.slice(0, 60).join(','))
+  }
+  return apiFetch(`/api/panel/auditoria?${p}`)
+}
+
+/** Sin acentos ni mayúsculas, para comparar lo que se escribe con lo que se lee. */
+export const sinAcentos = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+/** Los códigos de acción cuyo texto dice lo buscado: «eliminó» → PARCELA_ELIMINAR, ADMIN_USUARIO_BAJA… */
+export const codigosQueDicen = (q, acciones) => {
+  const t = sinAcentos(q.trim())
+  if (!t) return []
+  return (acciones ?? []).filter((c) => { const a = leerAccion(c); return sinAcentos(`${a.texto} ${a.ambito}`).includes(t) })
+}
 
 /** Todas las cuentas registradas (las facetas cuentan sobre todas). Tope: 10 páginas de 100. */
 export async function traerUsuarios({ papelera = false } = {}) {
@@ -103,6 +124,7 @@ const EXCEPCIONES = {
   SESION_INVITADO: { texto: 'entró sin cuenta', ambito: 'sesion', tono: 'neutro' },
   SESION_INVITADO_RESUME: { texto: 'volvió a su sesión sin cuenta', ambito: 'sesion', tono: 'neutro' },
   CATALOGO_VERSION_RESTAURAR: { texto: 'restauró una versión del catálogo', ambito: 'catalogo', tono: 'aviso' },
+  PARAMETRO_SIMULAR_AJENA: { texto: 'probó un parámetro con la parcela de otra persona', ambito: 'todo', tono: 'neutro' },
 }
 const AMBITO_POR_PREFIJO = [['ADMIN_', 'usuarios'], ['CATALOGO_', 'catalogo'], ['PARCELA_', 'parcelas'], ['PROYECTO_', 'proyectos'], ['REPORTE_', 'reportes']]
 const VERBOS = [
@@ -148,7 +170,10 @@ export const renglonDeAuditoria = (f) => {
     id: `${f.created_at}|${f.accion}|${f.usuario}|${f.tabla_afectada ?? ''}`,
     ts: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
     level: NIVEL[a.tono] ?? 'info',
-    service: AMBITOS.find((x) => x.clave === a.ambito)?.label.toLowerCase() ?? 'sistema',
+    codigo: a.codigo,
+    quien: /@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema',
+    // Parámetros, cultivos y métodos de riego no son de ningún ámbito: son las reglas del cálculo.
+    service: /^(PARAMETRO|CULTIVO|METODO_RIEGO)_/.test(a.codigo) ? 'cálculo' : AMBITOS.find((x) => x.clave === a.ambito)?.label.toLowerCase() ?? 'sistema',
     // Las sesiones sin cuenta llegan con su correo interno (invitado-…@invitado.local).
     message: `${/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema'} ${a.texto}`,
   }

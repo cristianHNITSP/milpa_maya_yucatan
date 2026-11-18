@@ -78,16 +78,22 @@ export function DripTabs({
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    let size = `${list.offsetWidth}x${list.offsetHeight}`;
+    // SIMDES: se observa la lista Y cada pestaña. Mirando solo la lista, una pestaña que
+    // cambiaba de ancho sin mover la lista (llega su cuenta: «en calma» pasa a «4», o
+    // aparece el «64» de Seguridad) dejaba la gota con el tamaño viejo, encimada sobre
+    // la pestaña de al lado.
+    const medida = () => [list, ...tabRefs.current.values()].map((e) => `${e.offsetLeft},${e.offsetTop},${e.offsetWidth}x${e.offsetHeight}`).join("|");
+    let size = medida();
     const ro = new ResizeObserver(() => {
-      const next = `${list.offsetWidth}x${list.offsetHeight}`;
+      const next = medida();
       if (next === size) return;
       size = next;
       placeRef.current(true);
     });
     ro.observe(list);
+    for (const el of tabRefs.current.values()) ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [items.length]);
 
   const change = (next) => {
     if (valueProp === undefined) setInternal(next);
@@ -141,7 +147,9 @@ export function DripTabs({
             value={item.value}
           >
             {item.icon}
-            <span className={fila ? undefined : "sr-only @[26rem]/drip-tabs:not-sr-only"}>{item.label}</span>
+            {/* SIMDES: en fila, angosta y con más de tres, solo la elegida dice su nombre; las demás,
+                su icono (y el nombre para el lector de pantalla). Así cinco caben sin desplazarse. */}
+            <span className={fila ? (item.value === value || !item.icon || items.length <= 3 ? undefined : "sr-only @[34rem]/drip-tabs:not-sr-only") : "sr-only @[26rem]/drip-tabs:not-sr-only"}>{item.label}</span>
           </TabsPrimitive.Tab>
         ))}
       </TabsPrimitive.List>

@@ -1,9 +1,10 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileTextIcon, SproutIcon } from 'lucide-react'
+import { FileTextIcon, HistoryIcon, ShieldAlertIcon, SproutIcon } from 'lucide-react'
 import { suscribir, RECONECTADO } from './hub'
 import { apiFetch } from './apiCliente'
 import { useAuth } from './sesion'
 import { usePreferencias } from './preferencias'
+import { AMBITOS, leerAccion, traerAuditoria } from './panel'
 
 /**
  * Los avisos de la persona (la campana y /notificaciones), con datos reales:
@@ -46,6 +47,31 @@ const cuando = (iso) => {
   return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
 }
 const dinero = (n) => (n == null ? null : `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`)
+
+/**
+ * Para el equipo técnico: lo de la bitácora que pide atención (avisos y graves) y lo que
+ * cambió en el catálogo y en las cuentas. Antes era un panel dentro de Auditoría que repetía
+ * lo que ya se ve al lado; en la campana se llega desde cualquier pantalla y no ocupa sitio.
+ * Van como leídos: son para consultar, no para que la campana se quede con un número para siempre.
+ */
+const quienEnAuditoria = (f) => (/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema')
+const avisoDeAuditoria = (f) => {
+  const a = leerAccion(f.accion)
+  const grave = a.tono === 'grave'
+  const atencion = grave || a.tono === 'aviso' || a.tono === 'baja'
+  return {
+    id: `auditoria-${f.created_at}-${f.accion}-${f.usuario ?? ''}`, tipo: atencion ? 'atencion' : 'cambio',
+    group: grupoDe(f.created_at), kind: atencion ? 'alerta' : 'cambio',
+    actor: { name: quienEnAuditoria(f), tone: grave ? 'rose' : atencion ? 'amber' : 'sky', icono: createElement(atencion ? ShieldAlertIcon : HistoryIcon) },
+    action: a.texto, time: cuando(f.created_at), place: AMBITOS.find((x) => x.clave === a.ambito)?.label ?? 'Sistema',
+    read: true, ir: '/admin?pestana=auditoria',
+  }
+}
+const deAuditoria = (filas) => {
+  const avisos = [...filas].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at)).map(avisoDeAuditoria)
+  const cambios = avisos.filter((n) => n.tipo === 'cambio' && ['Catálogo', 'Usuarios'].includes(n.place))
+  return [...avisos.filter((n) => n.tipo === 'atencion').slice(0, 6), ...cambios.slice(0, 6)]
+}
 
 /** Los pasos que le faltan a la cuenta (mismos criterios que utils/primerosPasos.js de la app anterior). */
 function primerosPasos({ perfil, esInvitado, rol, nProyectos }) {
@@ -104,10 +130,22 @@ const avisoDeReporte = (r) => {
   }
 }
 
+// Las propuestas que quedaron atrás porque el equipo técnico cambió un parámetro o un Kc. Lo leído se
+// recuerda en este aparato por propuesta Y por cambio: otro cambio después vuelve a avisar.
+const CLAVE_ATRAS = 'simdes:avisos-reglas-vistos'
+const atrasVistos = () => { try { return new Set(JSON.parse(localStorage.getItem(CLAVE_ATRAS)) ?? []) } catch { return new Set() } }
+const claveAtras = (d) => `${d.proyecto_id}:${d.cambio_en}`
+const avisoDeAtras = (d, vistos) => ({
+  id: `reglas-${d.proyecto_id}`, tipo: 'propuesta', group: grupoDe(d.cambio_en), kind: 'propuesta', actor: HOJITA('pensativo'),
+  action: 'te sugiere volver a calcular', target: (d.nombre ?? '').replace(/^Proyecto /, '') || `la parcela #${d.parcela_id}`,
+  snippet: 'El equipo técnico ajustó los parámetros del cálculo o el Kc de uno de sus cultivos. Tu propuesta sigue guardada; al recalcular verás los números nuevos.',
+  time: cuando(d.cambio_en), place: 'Mis parcelas', read: vistos.has(claveAtras(d)), ir: '/parcelas',
+})
+
 export function useAvisosUsuario() {
-  const { perfil, esInvitado, rol, haySesion } = useAuth()
+  const { perfil, esInvitado, rol, haySesion, puedeAdministrar } = useAuth()
   const [prefs] = usePreferencias()
-  const [datos, setDatos] = useState({ proyectos: [], reportes: [], nProyectos: null, totalReportes: 0, cargando: true })
+  const [datos, setDatos] = useState({ proyectos: [], reportes: [], auditoria: [], nProyectos: null, totalReportes: 0, cargando: true })
   const vivo = useRef(true)
   // Encendido en CADA montaje: React (StrictMode) monta, desmonta y vuelve a montar,
   // y apagarlo solo al desmontar lo dejaba apagado para siempre (no llegaba ningún aviso).
@@ -118,17 +156,19 @@ export function useAvisosUsuario() {
       setDatos((d) => ({ ...d, cargando: false }))
       return
     }
-    const [sinVer, reportes, todos] = await Promise.all([
+    const [sinVer, reportes, todos, auditoria] = await Promise.all([
       apiFetch('/api/calculos/proyectos/sin-ver').catch(() => ({ proyectos: [] })),
       apiFetch(`/api/reportes?pagina=1&por_pagina=${POR_PAGINA}`).catch(() => ({ reportes: [], meta: { total: 0 } })),
       esInvitado ? Promise.resolve(null) : apiFetch('/api/calculos/proyectos?pagina=1&por_pagina=1').catch(() => null),
+      puedeAdministrar ? traerAuditoria('todo', 1, 80).catch(() => null) : Promise.resolve(null),
     ])
     if (!vivo.current) return
     setDatos({
+      atras: sinVer.desactualizadas ?? [],
       proyectos: sinVer.proyectos ?? [], reportes: reportes.reportes ?? [], totalReportes: reportes.meta?.total ?? 0,
-      nProyectos: todos?.meta?.total ?? null, cargando: false,
+      auditoria: auditoria?.auditoria ?? [], nProyectos: todos?.meta?.total ?? null, cargando: false,
     })
-  }, [haySesion, prefs.avisos, esInvitado])
+  }, [haySesion, prefs.avisos, esInvitado, puedeAdministrar])
 
   useEffect(() => { recargar() }, [recargar, perfil])
   // En vivo: el hub avisa cuando un documento avanza o termina, o se guarda una
@@ -136,7 +176,7 @@ export function useAvisosUsuario() {
   useEffect(() => {
     let t = 0
     const pronto = () => { clearTimeout(t); t = setTimeout(recargar, 400) }
-    const quitar = ['REPORTE_LISTO', 'REPORTE_PROGRESO', 'PROYECTO_GUARDADO', RECONECTADO].map((e) => suscribir(e, pronto))
+    const quitar = ['REPORTE_LISTO', 'REPORTE_PROGRESO', 'PROYECTO_GUARDADO', 'REGLAS_CAMBIARON', RECONECTADO].map((e) => suscribir(e, pronto))
     return () => { clearTimeout(t); quitar.forEach((q) => q()) }
   }, [recargar])
   // Al volver a la pestaña, por si terminó un documento mientras tanto.
@@ -149,9 +189,11 @@ export function useAvisosUsuario() {
   const items = useMemo(() => {
     if (!prefs.avisos) return []
     return [
+      ...(datos.atras ?? []).map((d) => avisoDeAtras(d, atrasVistos())),
       ...datos.proyectos.map(avisoDeProyecto),
       ...datos.reportes.map(avisoDeReporte),
       ...primerosPasos({ perfil, esInvitado, rol, nProyectos: datos.nProyectos }),
+      ...deAuditoria(datos.auditoria ?? []),
     ]
   }, [datos, perfil, esInvitado, rol, prefs.avisos])
   const sinLeer = items.filter((n) => !n.read).length
@@ -159,6 +201,11 @@ export function useAvisosUsuario() {
   /** Avisa al servidor de que ya se vio todo (reportes leídos y propuestas vistas). */
   const marcarVistos = useCallback(async () => {
     const ids = datos.proyectos.filter((p) => !p.visto).map((p) => p.proyecto_id)
+    if (datos.atras?.length) {
+      const vistos = atrasVistos()
+      datos.atras.forEach((d) => vistos.add(claveAtras(d)))
+      try { localStorage.setItem(CLAVE_ATRAS, JSON.stringify([...vistos].slice(-100))) } catch { /* solo esta visita */ }
+    }
     await Promise.all([
       datos.reportes.some((r) => !r.leido) ? apiFetch('/api/reportes/leidos', { method: 'POST' }).catch(() => {}) : null,
       ids.length ? apiFetch('/api/calculos/proyectos/marcar-vistos', { method: 'POST', body: JSON.stringify({ proyecto_ids: ids }) }).catch(() => {}) : null,

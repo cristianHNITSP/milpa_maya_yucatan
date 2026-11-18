@@ -8,6 +8,7 @@ import { avisosDelCalculo, costosPorPartida } from '@/lib/propuesta'
 import { cloneElement } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
 import { CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, SprayCanIcon, SunIcon } from 'lucide-react'
+import { PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon, BoxIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CompassIcon, EraserIcon, InfoIcon, LocateFixedIcon, MapPinIcon, MinusIcon, PaintRollerIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, ScissorsIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidProgress } from '@/components/devl/liquid-progress'
@@ -717,6 +718,10 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
     setCajon(false)
   }
   const [cajon, setCajon] = useState(false)
+  // Computadora: la columna de los pasos, ocultable para trazar con el mapa entero.
+  const [columna, setColumna] = useState(true)
+  // La guía señala cosas de la columna: si se pide, la columna vuelve.
+  useEffect(() => { if (guiando) setColumna(true) }, [guiando])
   const [pestana, setPestana] = useState('lugares')
   const panel = { pestana, setPestana, base, grupos, datos: datosMapa, industrial, buscar, alElegir }
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
@@ -755,7 +760,10 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           {/* `reiniciar` en vez de `key`: al cambiar de paso vuelve a su primer consejo sin olvidar si la minimizaste. */}
           <Recorrido reiniciar={paso} alFinal={paso < 5 ? 'minimizar' : undefined} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} etiqueta={`Guía del paso ${paso}`} />
           {movil ? <Movil mapa={mapa} panel={panel} hojita={hojita} cajon={cajon} setCajon={setCajon} onCerrar={salir} paso={paso} pantalla={guardada ? `guardada-${guardada.id ?? ""}` : "pasos"} plegar={plegar} subir={subir} onTapado={setTapadoAbajo}>{contenido}</Movil> : (
-            <div className="grid h-full grid-cols-[minmax(0,1fr)_440px]">
+            // La columna de los pasos se puede OCULTAR para trazar con el mapa entero (pedido: «no hay
+            // opción de cerrar el menú»). Se anima el ancho de la rejilla; el mapa sigue a su caja solo.
+            <div className={cn('grid h-full transition-[grid-template-columns] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+              columna ? 'grid-cols-[minmax(0,1fr)_440px]' : 'grid-cols-[minmax(0,1fr)_0px]')}>
               <div className="relative min-w-0">
                 {mapa}
                 {/* Arriba: salir (ícono), el panel del mapa y, al final, Hojita con su consejo. La columna
@@ -764,9 +772,17 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
                   <button type="button" onClick={salir} aria-label="Salir del trazado" title="Salir del trazado" className="pointer-events-auto grid size-12 shrink-0 place-items-center rounded-full border bg-card shadow-sm hover:bg-accent"><XIcon className="size-[18px]" /></button>
                   <PanelEscritorio {...panel} />
                   <div className="ms-auto">{hojita}</div>
+                  <button type="button" onClick={() => setColumna((c) => !c)} aria-expanded={columna} aria-controls="np-columna"
+                    title={columna ? 'Ocultar los pasos (ver el mapa entero)' : 'Mostrar los pasos'}
+                    className="pointer-events-auto flex h-12 shrink-0 items-center gap-2 rounded-full border bg-card px-3.5 text-sm shadow-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+                    {columna ? <PanelRightCloseIcon className="size-5" /> : <PanelRightOpenIcon className="size-5" />}
+                    <span className={cn(columna && 'sr-only')}>{columna ? 'Ocultar los pasos' : 'Mostrar los pasos'}</span>
+                  </button>
                 </div>
               </div>
-              <aside className="flex min-h-0 flex-col border-s bg-background pt-5">{contenido}</aside>
+              <aside id="np-columna" inert={!columna || undefined} className="flex min-h-0 min-w-0 flex-col overflow-hidden border-s bg-background pt-5">
+                <div className="flex min-h-0 w-[440px] flex-1 flex-col">{contenido}</div>
+              </aside>
             </div>
           )}
         </motion.div>

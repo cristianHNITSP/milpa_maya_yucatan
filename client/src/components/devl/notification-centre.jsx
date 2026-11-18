@@ -228,7 +228,10 @@ export function NotificationCentre({
               </div>
             </div>
             <Tabs onValueChange={(v) => setTab(v)} value={tab}>
-              <TabsList className="w-full justify-start gap-1 border-b px-2.5 py-0! *:data-[slot=tabs-tab]:grow-0" variant="underline">
+              {/* SIMDES: la tira se desplaza SOLA. Con más pestañas de las que caben, elegir la última
+                  desplazaba el panel entero (el navegador movía al antepasado con overflow) y todo
+                  el texto quedaba cortado por la izquierda. */}
+              <TabsList className="w-full justify-start gap-1 overflow-x-auto border-b px-2.5 py-0! [scrollbar-width:none] *:data-[slot=tabs-tab]:shrink-0 *:data-[slot=tabs-tab]:grow-0" variant="underline">
                 {pestanasVisibles.map(({ value: t, label: nombre }) => (
                   <TabsTab className="h-9 gap-1.5 px-2 text-[13px] sm:h-9 sm:text-[13px]" key={t} value={t}>
                     {nombre}

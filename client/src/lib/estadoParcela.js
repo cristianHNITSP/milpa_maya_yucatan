@@ -7,7 +7,8 @@
  *   Borrador · falta calcular     con pozo, sin cálculo
  *   Calculado sin guardar         hay precálculo (el servidor lo conserva) y no propuesta
  *   Calculado / Recalculado       propuesta guardada (Recalculado si se volvió a guardar)
- *   Conviene volver a calcular    propuesta guardada pero el motor mejoró (`desactualizado`)
+ *   Conviene volver a calcular    propuesta guardada pero el motor mejoró (`desactualizado`), o el equipo
+ *                                 técnico cambió un parámetro o el Kc de uno de sus cultivos (`reglas_cambiaron`)
  *   Hay que volver a calcular     cambió el trazo (`obsoleto` / `entradas_cambiaron`)
  *   Documento listo               además, su PDF ya está generado
  *
@@ -46,11 +47,13 @@ export function conEstado(p, docs = {}, { invitado = false } = {}) {
   const obsoleta = Boolean(prop && (prop.estado === 'obsoleto' || prop.entradas_cambiaron))
   const doc = prop ? docs[prop.proyecto_id] ?? null : null
   const recalculado = Boolean(prop?.creado_en && prop?.actualizado_en && new Date(prop.actualizado_en) - new Date(prop.creado_en) > MARGEN_RECALCULO_MS)
+  const atras = Boolean(prop?.desactualizado || prop?.reglas_cambiaron)
+  const porque = prop?.reglas_cambiaron ? 'Cambiaron los parámetros del cálculo: conviene volver a calcular' : 'Conviene volver a calcular'
   let e
   if (!p.punto_equipo) e = { etapa: 0, estado: 'Borrador', detalle: 'Falta ubicar el pozo', tono: 'warning', pendiente: 'Falta ubicar el pozo' }
   else if (obsoleta) e = { etapa: 2, estado: 'Hay que volver a calcular', detalle: 'Cambió el trazo de la parcela', tono: 'warning', pendiente: 'Cambió el trazo: vuelve a calcular' }
-  else if (prop && doc) e = { etapa: 4, estado: 'Documento listo', detalle: prop.desactualizado ? 'Conviene volver a calcular' : 'Propuesta guardada y su PDF', tono: 'success', pendiente: null }
-  else if (prop) e = { etapa: 3, estado: recalculado ? 'Recalculado' : 'Calculado', detalle: prop.desactualizado ? 'Conviene volver a calcular' : 'Falta generar su documento', tono: prop.desactualizado ? 'info' : 'success', pendiente: null }
+  else if (prop && doc) e = { etapa: 4, estado: 'Documento listo', detalle: atras ? porque : 'Propuesta guardada y su PDF', tono: 'success', pendiente: prop.reglas_cambiaron ? porque : null }
+  else if (prop) e = { etapa: 3, estado: recalculado ? 'Recalculado' : 'Calculado', detalle: atras ? porque : 'Falta generar su documento', tono: atras ? 'info' : 'success', pendiente: prop.reglas_cambiaron ? porque : null }
   // El invitado no puede guardar propuestas (es lo que se gana con una cuenta): su cálculo ES su propuesta
   // mientras dure la sesión, no algo «sin guardar» pendiente (reportado: «Mi resumen dice que no hay
   // propuestas y está todo calculado»).

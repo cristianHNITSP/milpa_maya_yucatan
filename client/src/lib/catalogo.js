@@ -382,12 +382,34 @@ export function useBusquedas() {
   useEffect(() => { oyentes.add(setB); setB(busquedas); return () => oyentes.delete(setB) }, [])
   return b
 }
+/**
+ * Solo la búsqueda de `clave`. Con `useBusquedas` cada paso de CUALQUIER búsqueda (varios por
+ * segundo mientras el bot trabaja) volvía a pintar la ficha del candidato entera, aunque la
+ * búsqueda fuera de otro. `escribir` solo cambia el objeto de la clave que avanza, así que con
+ * esto React ve el mismo objeto en las demás y no repinta.
+ */
+export function useBusqueda(clave) {
+  const [b, setB] = useState(() => busquedas[clave])
+  useEffect(() => {
+    const f = (todas) => setB(todas[clave])
+    oyentes.add(f)
+    setB(busquedas[clave])
+    return () => oyentes.delete(f)
+  }, [clave])
+  return b
+}
 
 /** Avisa cuando cambian los candidatos (el hub: PANEL_CAMBIO con producto_candidato, o fin de búsqueda). */
 export function useAlCambiarCandidatos(cb) {
   useEffect(() => {
-    const a = suscribir('PANEL_CAMBIO', (ev) => { if (!Array.isArray(ev?.tablas) || ev.tablas.includes('producto_candidato')) cb() })
-    const b = suscribir('BUSQUEDA_TIENDAS_LISTA', () => cb())
-    return () => { a?.(); b?.() }
+    // Juntados: con el bot guardando candidatos llega un PANEL_CAMBIO por cada uno, varios por
+    // segundo, y cada uno volvía a pedir la lista ENTERA y a pintarla otra vez. Eso era lo que
+    // ponía lenta la pestaña mientras estaba abierta (y por eso al salir todo volvía a ir bien).
+    // Ahora, una sola petición cada 2,5 s como mucho, con lo último que haya pasado.
+    let t = null
+    const pedir = () => { if (!t) t = setTimeout(() => { t = null; cb() }, 2500) }
+    const a = suscribir('PANEL_CAMBIO', (ev) => { if (!Array.isArray(ev?.tablas) || ev.tablas.includes('producto_candidato')) pedir() })
+    const b = suscribir('BUSQUEDA_TIENDAS_LISTA', pedir)
+    return () => { a?.(); b?.(); clearTimeout(t) }
   }, [cb])
 }

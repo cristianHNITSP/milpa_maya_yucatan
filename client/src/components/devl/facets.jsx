@@ -12,6 +12,9 @@ export function Facets({
   defaultValue = {},
   onValueChange,
   summary,
+  alineada = false,
+  // SIMDES: `incrustada` = dentro de una tarjeta que ya pone el título: sin cabecera ni caja propia.
+  incrustada = false,
   className
 }) {
   const [inner, setInner] = useState(defaultValue);
@@ -63,7 +66,8 @@ export function Facets({
 
   return (
     <div className={cn("grid w-full max-w-sm gap-3", className)}>
-      <div className="flex min-h-8 flex-wrap items-center gap-1.5">
+      {/* SIMDES: `alineada` = cabecera del alto de un título de tarjeta (se lee en la misma fila que ellas). */}
+      {!incrustada && <div className={cn("flex flex-wrap items-center gap-1.5", alineada ? "min-h-6" : "min-h-8")}>
         <span className="me-1 inline-flex items-center gap-1.5 font-medium text-sm">
           <ListFilterIcon className="size-4 text-muted-foreground" />
           Filtros
@@ -124,10 +128,10 @@ export function Facets({
             </motion.button>
           )}
         </AnimatePresence>
-      </div>
-      {summary && <div className="-mt-1 text-muted-foreground text-xs">{summary(value)}</div>}
+      </div>}
+      {summary && !incrustada && <div className="-mt-1 text-muted-foreground text-xs">{summary(value)}</div>}
 
-      <div className="overflow-hidden rounded-2xl border bg-card shadow-xs/5" onKeyDown={onKeyDown} ref={panelRef}>
+      <div className={cn("overflow-hidden", incrustada ? "-mx-2" : "rounded-2xl border bg-card shadow-xs/5")} onKeyDown={onKeyDown} ref={panelRef}>
         <label className="flex items-center gap-2 border-b px-3">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
           <input

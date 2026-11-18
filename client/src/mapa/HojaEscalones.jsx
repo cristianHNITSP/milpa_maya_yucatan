@@ -65,7 +65,7 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
     return (
       // Sin `layout`: escalaba el contenido mientras cambiaba de tamaño (se veía estirado). El cuerpo
       // crece y se recoge en alto con un resorte; la cabecera nunca se mueve.
-      <section ref={caja}
+      <section ref={caja} data-tapa-mapa=""
         className={cn('pointer-events-auto absolute top-4 left-4 z-10 flex max-h-[calc(100%-2rem)] w-[clamp(360px,30vw,440px)] flex-col overflow-hidden rounded-3xl border bg-popover shadow-lg/10', className)}>
         <div ref={tope} className="relative shrink-0">
           {cabecera}

@@ -55,16 +55,24 @@ function AvisoAsistente({ estado }) {
   const apagado = estado.desconocido || estado.worker === false
   const atrasado = !apagado && (estado.fila ?? 0) > 30
   if (!apagado && !atrasado) return null
-  const titulo = estado.desconocido ? 'No se pudo saber si el asistente está encendido'
-    : apagado ? 'El asistente que busca en tiendas está apagado' : `El asistente está atrasado: ${estado.fila} tareas en la fila`
-  const mensaje = apagado
-    ? 'Lo que pidas se queda en la fila y no corre hasta que lo enciendan. Avisa a quien administra el servidor (servicio simdes-worker).'
-    : 'Tu búsqueda se forma detrás de ellas: puede tardar varios minutos en arrancar. Aquí verás cuándo empiece.'
+  // En palabras de quien lo usa: qué pasa y qué puede hacer. Nada de «worker», «fila» ni
+  // nombres de servicios, y que quede claro que lo que pida no se pierde.
+  // Sin Redis no hay dónde guardar la búsqueda: ahí no se promete que «queda en espera».
+  const sinFila = estado.redis === false
+  const titulo = estado.desconocido ? 'No se pudo comprobar el buscador de tiendas'
+    : apagado ? 'El buscador de tiendas está detenido' : 'Hay búsquedas en espera'
+  const mensaje = estado.desconocido
+    ? 'Puede ser un problema de conexión. Si tu búsqueda no empieza en unos minutos, repórtalo al administrador del sistema.'
+    : sinFila
+      ? 'Por ahora no se pueden pedir búsquedas. Repórtalo al administrador del sistema.'
+      : apagado
+        ? 'Las búsquedas que pidas quedan en espera y empiezan automáticamente cuando el buscador vuelva a funcionar. Si sigue detenido, repórtalo al administrador del sistema.'
+        : `Hay ${estado.fila} búsquedas antes que la tuya. Empezará automáticamente cuando le toque.`
   return (
     <IncidentBanner incrustada dismissible={false} className="border-b"
-      etapas={[{ id: 'aviso', label: apagado ? 'Apagado' : 'Atrasado', tono: apagado ? 'destructive' : 'warning' }]}
+      etapas={[{ id: 'aviso', label: estado.desconocido ? 'Sin conexión' : apagado ? 'Detenido' : 'En espera', tono: apagado ? 'destructive' : 'warning' }]}
       updates={[{ id: 'estado', stage: 'aviso', at: 'ahora', message: mensaje }]}
-      title={titulo} subtitulo="se revisa cada 30 segundos" textoActualizaciones={() => 'detalle'} />
+      title={titulo} subtitulo="se revisa cada 30 segundos" textoActualizaciones={() => 'ver detalle'} />
   )
 }
 

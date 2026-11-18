@@ -134,10 +134,21 @@ export function DonutLegend({
   totalLabel = "Total",
   format = { style: "currency", currency: "USD", maximumFractionDigits: 0 },
   locale = "en-US",
+  // SIMDES: tocar una fila FILTRA (`onSlice(id)`) en vez de ocultarla, y `activo` es el filtro
+  // puesto (se queda resaltado). `sinCabecera` cuando la tarjeta de fuera ya pone el título.
+  onSlice,
+  activo = null,
+  sinCabecera = false,
+  // SIMDES: el lado de la dona en px (la geometría no cambia: se escala el SVG). Más chica cabe
+  // al lado de su leyenda en una tarjeta de media columna.
+  tam = SIZE,
+  // SIMDES: `compacto` = cada fila en un renglón (la pista va como título al pasar el puntero).
+  compacto = false,
   className
 }) {
   const reduce = useReducedMotion();
-  const [active, setActive] = useState(null);
+  const [hover, setActive] = useState(null);
+  const active = hover ?? activo;
   const [hidden, setHidden] = useState(() => new Set());
   const rowRefs = useRef([]);
   const fmt = useMemo(() => new Intl.NumberFormat(locale, format), [locale, format]);
@@ -184,14 +195,14 @@ export function DonutLegend({
       aria-label={title}
       className={cn("@container w-full max-w-[460px] rounded-2xl border bg-card p-5 text-card-foreground shadow-xs/5", className)}
     >
-      <header className="flex items-baseline justify-between gap-3">
+      {!sinCabecera && <header className="flex items-baseline justify-between gap-3">
         <h3 className="font-medium text-sm">{title}</h3>
         <span className="truncate text-muted-foreground text-xs">{caption}</span>
-      </header>
+      </header>}
 
-      <div className="mt-4 flex flex-col items-center gap-5 @min-[24rem]:flex-row @min-[24rem]:items-center">
-        <div className="relative shrink-0" onPointerLeave={() => setActive(null)} style={{ width: SIZE, height: SIZE }}>
-          <svg aria-hidden className="overflow-visible" height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} width={SIZE}>
+      <div className={cn("flex flex-col items-center gap-5", tam < SIZE ? "@min-[19rem]:flex-row @min-[19rem]:items-center" : "@min-[24rem]:flex-row @min-[24rem]:items-center", !sinCabecera && "mt-4")}>
+        <div className="relative shrink-0" onPointerLeave={() => setActive(null)} style={{ width: tam, height: tam }}>
+          <svg aria-hidden className="overflow-visible" height={tam} viewBox={`0 0 ${SIZE} ${SIZE}`} width={tam}>
             <circle className="fill-none stroke-muted" cx={C} cy={C} r={(R_OUT + R_IN) / 2} strokeWidth={R_OUT - R_IN} />
             {slices.map((s, i) => (
               <Slice
@@ -212,29 +223,30 @@ export function DonutLegend({
               instant={swapped}
               text={fmt.format(current?.value ?? total)}
             />
-            <span className="mt-1 text-muted-foreground text-xs tabular-nums">
-              {current ? `${share(current.value).toFixed(1)} % del total` : `${shown.length} de ${slices.length} a la vista`}
+            <span className={cn("mt-1 text-muted-foreground text-xs tabular-nums", compacto && !current && "hidden")}>
+              {current ? `${share(current.value).toFixed(1)} % del total` : onSlice ? "en total" : `${shown.length} de ${slices.length} a la vista`}
             </span>
           </div>
         </div>
 
-        <ul aria-label={`${title} breakdown`} className="flex w-full min-w-0 flex-col gap-0.5">
+        <ul aria-label={`${title}, reparto`} className={cn("flex w-full min-w-0 flex-col gap-0.5", compacto && "-me-2 self-start")}>
           {slices.map((s, i) => {
             const off = hidden.has(s.id);
             const on = active === s.id;
             return (
               <li key={s.id}>
                 <button
-                  aria-label={`${s.label}: ${fmt.format(s.value)}${off ? ", oculto" : `, ${share(s.value).toFixed(1)} %`}. Toca para ${off ? "mostrar" : "ocultar"}.`}
-                  aria-pressed={!off}
+                  aria-label={`${s.label}: ${fmt.format(s.value)}${off ? ", oculto" : `, ${share(s.value).toFixed(1)} %`}. Toca para ${onSlice ? (activo === s.id ? "quitar el filtro" : "filtrar") : off ? "mostrar" : "ocultar"}.`}
+                  aria-pressed={onSlice ? activo === s.id : !off}
                   className={cn(
-                    "group/row flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-[background-color,opacity,scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                    "group/row flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left outline-none transition-[background-color,opacity,scale] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                    compacto ? "py-1" : "py-1.5",
                     on && "bg-accent",
                     off && "opacity-45",
                     active !== null && !on && !off && "opacity-60",
                   )}
                   onBlur={() => setActive(null)}
-                  onClick={() => toggle(s.id)}
+                  onClick={() => (onSlice ? onSlice(s.id) : toggle(s.id))}
                   onFocus={() => setActive(s.id)}
                   onKeyDown={(e) => onKeyDown(e, i)}
                   onPointerEnter={() => setActive(s.id)}
@@ -252,11 +264,11 @@ export function DonutLegend({
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className={cn("truncate text-sm", off && "line-through decoration-muted-foreground/60")}>{s.label}</span>
-                    {s.hint ? <span className="truncate text-muted-foreground text-xs">{s.hint}</span> : null}
+                    {s.hint && !compacto ? <span className="truncate text-muted-foreground text-xs">{s.hint}</span> : null}
                   </span>
-                  <span className="flex shrink-0 flex-col items-end">
+                  <span className={cn("flex shrink-0", compacto ? "items-baseline gap-2" : "flex-col items-end")} title={compacto ? s.hint : undefined}>
                     <span className="font-medium text-sm tabular-nums">{fmt.format(s.value)}</span>
-                    <span className="text-muted-foreground text-xs tabular-nums">{off ? "oculto" : `${share(s.value).toFixed(1)} %`}</span>
+                    <span className={cn("text-muted-foreground text-xs tabular-nums", compacto && "w-11 text-right")}>{off ? "oculto" : `${share(s.value).toFixed(compacto ? 0 : 1)} %`}</span>
                   </span>
                 </button>
               </li>
