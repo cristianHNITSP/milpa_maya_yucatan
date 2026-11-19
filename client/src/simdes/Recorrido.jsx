@@ -39,6 +39,8 @@ const escribiendo = (e) => e.target instanceof Element && e.target.closest('inpu
  *    `'minimizar'`, la minimiza (el buscador: su lista sale donde iría el globo).
  *  - `bloquear: false`: no se bloquea nada (buscar: su lista de resultados sale fuera de lo señalado).
  *  - `alEntrar`: se corre cada vez que se enseña el paso (también al repetirlo o retomarlo).
+ *  - `dibujo` (un nodo) va debajo del texto, a todo el ancho del globo; `ancho`: el del globo en la
+ *    computadora (360 si no se dice), para que el dibujo se lea.
  * `onTerminar(completo)`: completo = llegó al final; false = «Salir de la guía».
  * `reiniciar`: al cambiar, vuelve al primer paso SIN reabrir si la persona la minimizó (el asistente, al
  *   cambiar de paso; antes se usaba `key` y perdía si estaba minimizada).
@@ -157,7 +159,7 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
   const hueco = caja && { x: caja.x - AIRE, y: caja.y - AIRE, w: caja.width + AIRE * 2, h: caja.height + AIRE * 2 }
   const movil = ancho < 640
   const alto = typeof window === 'undefined' ? 800 : window.innerHeight
-  const W = Math.min(movil ? ancho - MARGEN * 2 : 360, ancho - MARGEN * 2)
+  const W = Math.min(movil ? ancho - MARGEN * 2 : paso?.ancho ?? 360, ancho - MARGEN * 2)
   // El globo se pone con su alto MEDIDO, sin tapar la pieza (en el teléfono, sus botones tampoco).
   const pos = colocar({ hueco, ancho, alto, W, H: Math.min(altoGlobo || 220, alto - MARGEN * 2), movil, margen: MARGEN })
   const textoBoton = typeof paso?.boton === 'object' ? paso.boton.texto : paso?.boton ?? (ultimo && alFinal !== 'minimizar' ? 'Entendido' : <>Siguiente <ArrowRightIcon /></>)
@@ -214,6 +216,7 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
                 </AnimatePresence>
               </div>
             </div>
+            {paso.dibujo && !s.saliendo && <div className="mt-3">{paso.dibujo}</div>}
             {/* Arriba: empezar de nuevo, minimizar y salir (salir pregunta antes). */}
             <div className="absolute top-1.5 right-1.5 flex gap-0.5">
               {i > 0 && !s.saliendo && <button type="button" onClick={() => d({ tipo: 'inicio' })} aria-label="Empezar la guía desde el principio" title="Empezar de nuevo" className={icono}><RotateCcwIcon className="size-3.5" /></button>}

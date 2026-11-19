@@ -31,6 +31,8 @@ import { pedirDocumento } from '@/lib/documento'
 import { DocumentosEnCurso } from '@/simdes/DocumentosEnCurso'
 import { EsperaCalculo } from '@/simdes/EsperaCalculo'
 import { Hoja } from '@/simdes/Ficha'
+import { Ilustracion } from '@/simdes/Ilustracion'
+import { rutaDeZona } from '@/lib/ilustraciones'
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/coss/menu'
 import { AvisoCuenta } from '@/simdes/AvisoCuenta'
 import { Odometer } from '@/components/devl/odometer'
@@ -155,7 +157,7 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
               </div>
             )}
             {todas
-              ? <Todas zonas={calc.zonas} proyecto={p.proyecto} pestana={pestana} setPestana={setPestana} verZona={setZona} />
+              ? <Todas p={p} zonas={calc.zonas} proyecto={p.proyecto} pestana={pestana} setPestana={setPestana} verZona={setZona} />
               : <Zona z={z} proyecto={p.proyecto} p={p} alCambiar={alCambiar} numero={calc.zonas.length > 1 ? z.numero : null} pestana={pestana} setPestana={setPestana} />}
           </>
         )}
@@ -400,7 +402,7 @@ function Zona({ z, proyecto, p, alCambiar, numero = null, pestana, setPestana })
   const potenciaHidraulica = r.propuesta?.potencia_hidraulica_w ?? r.ingenieria?.potencia_hidraulica_w
   // Con varias zonas, lo de ESTA bomba (el del proyecto es de la parcela entera).
   const req = numero ? pr.requisitos : proyecto?.requisitos ?? pr.requisitos
-  const pozo = proyecto?.profundidad_pozo_m ?? r.hidraulica?.profundidad_estimada_m
+  const pozo = profundidadDe(proyecto, r, numero)
   return (
     <>
       {/* La navegación arriba y pegada al desplazar: así se cambia de sección sin bajar */}
@@ -435,15 +437,22 @@ function Zona({ z, proyecto, p, alCambiar, numero = null, pestana, setPestana })
         <NoIncluye className="@3xl:col-span-12" />
       </>)}
       {pestana === 'materiales' && (<>
-        <Sistema pr={pr} r={r} proyecto={proyecto} />
+        <Sistema pr={pr} r={r} proyecto={proyecto} zona={numero} />
         {req && <Bomba req={req} />}
+        <PlanoAspersores p={p} z={z} pr={pr} />
         <OtraFormaDeRegar className="@3xl:col-span-12" alternativa={r.alternativa_aspersion} zona={numero} eligiendo={eligiendo}
           onElegir={SOLO_LECTURA ? undefined : elegirForma('aspersion_alta')} />
         <OtraFormaDeRegar className="@3xl:col-span-12" variante="pesados" alternativa={r.aspersores_pesados} zona={numero} eligiendo={eligiendo}
           onElegir={SOLO_LECTURA ? undefined : elegirForma('aspersion_pesada')} />
       </>)}
-      {pestana === 'equipos' && <Equipos cumplen={pr.cumplen} />}
-      {pestana === 'riego' && (z.horario?.meses?.length > 0 ? <CuandoRegar h={z.horario} /> : <p className="text-muted-foreground text-sm @3xl:col-span-12">Este cálculo no trae su horario de riego.</p>)}
+      {pestana === 'equipos' && (<>
+        <ComoSeConecta p={p} z={z} pr={pr} pozo={r.hidraulica?.profundidad_estimada_m} />
+        <Equipos cumplen={pr.cumplen} />
+      </>)}
+      {pestana === 'riego' && (z.horario?.meses?.length > 0 ? (<>
+        <CuandoRegar h={z.horario} />
+        <UnDia p={p} z={z} pr={pr} />
+      </>) : <p className="text-muted-foreground text-sm @3xl:col-span-12">Este cálculo no trae su horario de riego.</p>)}
       {pestana === 'calculo' && (<>
         {z.memoria?.secciones?.length >= 6 && <Explicacion pr={pr} r={r} m={z.memoria} />}
         <ComoTrabaja pr={pr} r={r} potenciaHidraulica={potenciaHidraulica} />
@@ -491,7 +500,7 @@ function sumaDeZonas(zonas) {
   }
 }
 
-function Todas({ zonas, proyecto, pestana, setPestana, verZona }) {
+function Todas({ p, zonas, proyecto, pestana, setPestana, verZona }) {
   const t = useMemo(() => sumaDeZonas(zonas), [zonas])
   const n = zonas.length
   const hoy = new Date().getMonth() + 1
@@ -552,15 +561,24 @@ function Todas({ zonas, proyecto, pestana, setPestana, verZona }) {
             {[`${n} bombas`, `${n} controladores`, `${num(t.kwp)} kWp de paneles`, ...t.metros.map((m) => `${m.que}: ${num(m.metros, 0)} m`)].map((x) => <li key={x} className="rounded-full bg-primary/8 px-2.5 py-1 font-medium text-[13px]">{x}</li>)}
           </ul>
         </Tarjeta>
+        <Tarjeta className="@3xl:col-span-12" titulo="Dónde está cada pozo" nota="Cada color es una zona: su pozo y los mecates que riega; la línea oscura es su tubería. Es un croquis para ubicarse; las medidas buenas son las de las tablas">
+          <Ilustracion className="mx-auto w-full max-w-3xl" ruta={rutaDeZona(p, zonas[0], 'croquis')} proporcion={1.6} alt={`Croquis de la parcela con sus ${n} zonas, cada una con su pozo y su tubería`} titulo="Dónde está cada pozo" />
+        </Tarjeta>
         {zonas.map((z) => (
           <div key={z.numero} className="contents">
             <Sistema pr={z.p} r={z.resultado} proyecto={proyecto} zona={z.numero} />
             <Bomba req={z.p.requisitos} />
+            <PlanoAspersores p={p} z={z} pr={z.p} zona={z.numero} />
           </div>
         ))}
       </>)}
-      {pestana === 'equipos' && zonas.map((z) => <Equipos key={z.numero} cumplen={z.p.cumplen} zona={z.numero} />)}
-      {pestana === 'riego' && (meses.length ? (
+      {pestana === 'equipos' && zonas.map((z) => (
+        <div key={z.numero} className="contents">
+          <ComoSeConecta p={p} z={z} pr={z.p} zona={z.numero} pozo={z.resultado.hidraulica?.profundidad_estimada_m} />
+          <Equipos cumplen={z.p.cumplen} zona={z.numero} />
+        </div>
+      ))}
+      {pestana === 'riego' && (meses.length ? (<>
         <Tarjeta className="@3xl:col-span-12" titulo="El horario de cada zona" nota="Cada bomba prende cuando el sol ya le da su presión; el agua es la de todas juntas">
           <Table variant="card">
             <TableHeader><TableRow><TableHead>Mes</TableHead>{zonas.map((z) => <TableHead key={z.numero}><IrZona numero={z.numero} /></TableHead>)}<TableHead className="text-right">Agua, todas</TableHead></TableRow></TableHeader>
@@ -578,7 +596,11 @@ function Todas({ zonas, proyecto, pestana, setPestana, verZona }) {
             </TableBody>
           </Table>
         </Tarjeta>
-      ) : <p className="text-muted-foreground text-sm @3xl:col-span-12">Este cálculo no trae el horario de sus zonas.</p>)}
+        {/* El sol es el de la parcela: el mismo para todas las zonas (cada una tiene su día en su pestaña). */}
+        <Tarjeta className="@3xl:col-span-12" titulo="Las horas de sol de la parcela" nota="El mismo sol para todas las zonas; lo que cambia de una a otra es su bomba, sus paneles y su agua. Elige una zona para ver su día">
+          <Ilustracion ruta={rutaDeZona(p, zonas[0], 'sol')} proporcion={527 / 124} titulo="Las horas de sol de la parcela" alt="La potencia del sol a lo largo de un día claro del mes que más pide, con la franja de sol fuerte" />
+        </Tarjeta>
+      </>) : <p className="text-muted-foreground text-sm @3xl:col-span-12">Este cálculo no trae el horario de sus zonas.</p>)}
       {pestana === 'calculo' && (
         <Tarjeta className="@3xl:col-span-12" titulo="Cada zona se calcula aparte" nota="Su propio pozo, su tubería y lo que siembra. Elige una para ver su cálculo paso a paso">
           <Table variant="card">
@@ -743,6 +765,16 @@ function EnergiaAgua({ meses }) {
   )
 }
 
+/**
+ * La profundidad del pozo que se enseña. Con varias zonas, la de ESA zona (su pozo y su cálculo): la del
+ * proyecto es una sola para la parcela entera y no coincidía con el PDF ni con el dibujo, que usan la de la
+ * zona (39.8 m contra 39.7 m en la zona 1, reportado). Sin zona, la que guardó el proyecto (la que dio el
+ * usuario, si la dio) y si no, la estimada del cálculo.
+ */
+function profundidadDe(proyecto, r, zona) {
+  return (zona ? r.hidraulica?.profundidad_estimada_m : null) ?? proyecto?.profundidad_pozo_m ?? r.hidraulica?.profundidad_estimada_m
+}
+
 const ICONO_MATERIAL = { conduccion: RouteIcon, aspersores: SproutIcon, 'aspersores-no-caben': AlertTriangleIcon, goteo: DropletsIcon, laterales: CableIcon, estructura: LayersIcon }
 /**
  * "El sistema y sus materiales": en una tabla, cada pieza con CUÁNTO (resaltado)
@@ -750,11 +782,11 @@ const ICONO_MATERIAL = { conduccion: RouteIcon, aspersores: SproutIcon, 'asperso
  * más paneles, bomba y pozo. En el teléfono cada renglón es una tarjetita.
  */
 function Sistema({ pr, r, proyecto, zona = null }) {
-  const pozo = proyecto?.profundidad_pozo_m ?? r.hidraulica?.profundidad_estimada_m
+  const pozo = profundidadDe(proyecto, r, zona)
   const filas = [
     ['paneles', PanelTopIcon, 'Paneles solares', `${num(pr.potenciaFvKwp)} kWp`, pr.requisitos?.arreglos_posibles_kwp?.length ? `Cualquier arreglo desde ${num(pr.requisitos.arreglos_posibles_kwp[0])} kWp con los paneles del catálogo; ${num(pr.hsp, 1)} h de sol pico al día` : `Con ${num(pr.hsp, 1)} h de sol pico al día`],
     ['bomba', GaugeIcon, 'Bomba', `${num(pr.caudalM3h)} m³/h`, `Contra ${num(pr.cdtM, 1)} m de carga total${pr.horasBombeo ? `, ${num(pr.horasBombeo, 1)} h al día` : ''}`],
-    pozo != null && ['pozo', WavesIcon, 'Pozo', `${num(pozo, 1)} m`, { interpolado: 'Profundidad estimada de los pozos de CONAGUA cercanos', usuario: 'La profundidad que diste', medido: 'Medida' }[proyecto?.origen_profundidad ?? pr.origenProfundidad] ?? 'Profundidad hasta el agua'],
+    pozo != null && ['pozo', WavesIcon, 'Pozo', `${num(pozo, 1)} m`, { interpolado: 'Profundidad estimada de los pozos de CONAGUA cercanos', usuario: 'La profundidad que diste', medido: 'Medida' }[(zona ? pr.origenProfundidad : null) ?? proyecto?.origen_profundidad ?? pr.origenProfundidad] ?? 'Profundidad hasta el agua'],
     ...pr.materiales.map((m) => [m.clave, ICONO_MATERIAL[m.clave] ?? (m.clave.startsWith('sectores') ? ClockIcon : LayersIcon), m.que, m.cuanto, m.porque]),
   ].filter(Boolean)
   const metodo = [...new Set(pr.materiales.map((m) => (m.clave === 'goteo' ? 'Goteo' : m.clave === 'aspersores' ? 'Aspersión' : null)).filter(Boolean))].join(' y ')
@@ -776,6 +808,62 @@ function Sistema({ pr, r, proyecto, zona = null }) {
           ))}
         </TableBody>
       </Table>
+    </Tarjeta>
+  )
+}
+
+/**
+ * Las ilustraciones del PDF con los números de la zona (reportes/ilustraciones.py dibuja las MISMAS
+ * del documento). «Cómo se conecta»: el sistema armado, del pozo a los surcos.
+ */
+function ComoSeConecta({ p, z, pr, pozo, zona = null }) {
+  return (
+    <Tarjeta className="@3xl:col-span-12" titulo={zona ? `Zona ${zona}: cómo se conecta` : 'Cómo se conecta'}
+      nota="Del pozo a tus surcos con los números de este cálculo. El agua va por el tubo azul; la energía de los paneles, por la línea dorada">
+      <Ilustracion ruta={rutaDeZona(p, z, 'sistema')} proporcion={527 / 176} titulo={zona ? `Zona ${zona}: cómo se conecta` : 'Cómo se conecta'}
+        alt={`El sistema armado: ${pozo != null ? `el agua a ${num(pozo, 1)} m bajo tierra, ` : ''}la bomba en el pozo, ${num(pr.potenciaFvKwp)} kWp de paneles, el controlador y la tubería hasta los mecates`} />
+    </Tarjeta>
+  )
+}
+
+/** El plano de instalación de los aspersores (solo si la zona riega con aspersión). */
+function PlanoAspersores({ p, z, pr, zona = null }) {
+  if (!pr.materiales?.some((m) => m.clave === 'aspersores')) return null
+  const titulo = zona ? `Zona ${zona}: dónde va cada aspersor` : 'Dónde va cada aspersor'
+  return (
+    <Tarjeta className="@3xl:col-span-12" titulo={titulo} nota="El plano para instalarlos: cada círculo es lo que moja uno, y donde se enciman se ve más oscuro. Ese traslape es el que no deja esquinas secas">
+      <Ilustracion className="mx-auto w-full max-w-3xl" ruta={rutaDeZona(p, z, 'plano')} proporcion={1.5} titulo={titulo} alt="Plano de la zona con cada aspersor, lo que moja, sus laterales, la tubería principal y el pozo" />
+    </Tarjeta>
+  )
+}
+
+/**
+ * Un día del mes que dimensiona, en tres gráficas alineadas (las del PDF): el sol, los paneles contra
+ * lo que pide la bomba (cuándo prender y apagar) y el agua que se va juntando.
+ */
+function UnDia({ p, z, pr }) {
+  const mc = z.horario?.meses?.find((m) => m.mes === pr.mesCritico)
+  const mes = pr.mesCritico ? MES[pr.mesCritico - 1] : null
+  const horas = mc && !mc.sin_riego ? `Prender a las ${mc.arranque ?? 'sin hora'} y apagar ${mc.apagado ? `a las ${mc.apagado}` : 'al ponerse el sol'}` : null
+  const graficas = [
+    // Las horas ya van escritas en cada gráfica (sale, se pone, prender, apagar): no se repiten abajo.
+    ['sol', 'El sol del día', `La potencia del sol a lo largo del día y su franja de sol fuerte${mc?.salida_sol ? `; sale a las ${mc.salida_sol} y se pone a las ${mc.puesta_sol}` : ''}`, 124],
+    ['horas_pico', 'Paneles contra bomba', `Lo que dan los paneles a cada hora contra lo que pide la bomba${horas ? `. ${horas}` : ''}`, 150],
+    ['apagado', 'El agua del día', 'El agua que se va juntando durante el día y la hora en que ya juntó lo que pide el cultivo', 150,
+      'Donde se junta lo que pide el cultivo, se apaga aunque siga habiendo sol: regar de más encharca y lava el suelo.'],
+  ]
+  return (
+    <Tarjeta className="@3xl:col-span-12" titulo={mes ? `Un día de ${mes}, el mes que más pide` : 'Un día de riego'}
+      nota="Un día claro típico, no un pronóstico: nublado, todo se corre más tarde">
+      <div className="grid gap-5">
+        {graficas.map(([nombre, titulo, alt, alto, pie]) => (
+          <div key={nombre} className="grid gap-1.5">
+            <h3 className="font-medium text-sm">{titulo}</h3>
+            <Ilustracion ruta={rutaDeZona(p, z, nombre)} proporcion={527 / alto} titulo={titulo} alt={alt} />
+            {pie && <p className="text-muted-foreground text-xs leading-relaxed">{pie}</p>}
+          </div>
+        ))}
+      </div>
     </Tarjeta>
   )
 }

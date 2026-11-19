@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { AlertTriangleIcon, ArrowRightIcon, NotebookPenIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react'
+import { AlertTriangleIcon, ArrowRightIcon, ChevronDownIcon, NotebookPenIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
 import { cn } from '@/lib/utils'
@@ -19,6 +19,8 @@ import { LiquidSlider } from '@/components/devl/liquid-slider'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { SinceYouLeft } from '@/components/devl/since-you-left'
 import { VersusTable } from '@/components/devl/versus-table'
+import { Ilustracion } from '@/simdes/Ilustracion'
+import { rutaDeParcela, rutaGenerica } from '@/lib/ilustraciones'
 
 /**
  * Parámetros del cálculo. Pregunta de la pantalla: «si muevo este número, ¿qué le pasa
@@ -344,10 +346,42 @@ function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, set
             {valor !== fila.valor && <Button size="sm" variant="ghost" onClick={() => setValor(fila.valor)}><RotateCcwIcon />Volver a {fx(fila.valor)}</Button>}
             <Button size="sm" disabled={valor === fila.valor || simulando} loading={guardando} onClick={guardar}>Usar {fx(valor)} <ArrowRightIcon /></Button>
           </div>
+          {x.ficha?.grupo === 'Bomba y tubería' && <CargaTotal elegida={elegida} />}
           {fila.fuente && <p className="border-t px-1 pt-3 text-muted-foreground text-xs"><b className="font-medium text-foreground">De dónde sale: </b>{fila.fuente}</p>}
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * Los números de «Bomba y tubería» suman a la carga dinámica total: se explica sobre «Cómo se conecta»
+ * del PDF, con sus cotas (la parcela de «Probar con», o un ejemplo si no se eligió). Plegado: el dibujo
+ * se pide solo al abrirlo.
+ */
+function CargaTotal({ elegida }) {
+  const [abierta, setAbierta] = useState(false)
+  // Sin calcular (sin kWp) no hay medidas que dibujar: el ejemplo.
+  const conDatos = elegida?.kwp != null
+  const ruta = conDatos ? rutaDeParcela(elegida.id, 'sistema', elegida.actualizada_en) : rutaGenerica('sistema')
+  return (
+    <div className="rounded-xl border">
+      <button type="button" onClick={() => setAbierta((a) => !a)} aria-expanded={abierta}
+        className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-sm outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring">
+        Dónde entra en la carga total
+        <ChevronDownIcon className={cn('ms-auto size-4 text-muted-foreground transition-transform', abierta && 'rotate-180')} />
+      </button>
+      {abierta && (
+        <div className="grid gap-3 px-3 pb-3">
+          <p className="text-sm leading-relaxed">
+            La <b className="font-medium">carga dinámica total</b> es la altura que vence la bomba: la profundidad hasta el agua, lo que el nivel baja al bombear (el abatimiento), la presión que piden la cinta o los aspersores al final, y el roce del agua en los metros de tubería y sus uniones. Más diámetro, menos roce; más uniones o más tubería, más.
+          </p>
+          <Ilustracion ruta={ruta} proporcion={527 / 176} titulo="Cómo se conecta"
+            alt={`El sistema armado ${conDatos ? `de «${elegida.nombre}»` : 'de un ejemplo'}, con la profundidad al agua, lo que baja al bombear y los metros y el diámetro de la tubería`} />
+          <p className="text-muted-foreground text-xs">{conDatos ? `Las medidas de «${elegida.nombre}» con los valores de hoy, no con los que estás probando.` : `Un ejemplo${elegida ? `: «${elegida.nombre}» aún no tiene cálculo` : ''}. Elige una parcela calculada en «Probar con» para verlo con sus medidas.`}</p>
+        </div>
+      )}
+    </div>
   )
 }
 

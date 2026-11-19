@@ -532,6 +532,24 @@ def _diagrama_sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, k
                            kwp=kwp, tipo_bomba=tipo_bomba)
 
 
+def _sistema_de(res, ancho):
+    """«Cómo se conecta» con los números de UNA zona: lo usan el documento y
+    la pantalla (`ilustracion`), así los dos dibujan lo mismo."""
+    from app.calculos.por_zona import materiales_de
+    hid = res.get("hidraulica") or {}
+    ing = res.get("ingenieria") or {}
+    # El tipo de bomba que dibuja la escena: el de las que cumplen. Si las hay
+    # de los dos, se dibuja la sumergible (sirve a cualquier profundidad) y
+    # el rótulo lo dice.
+    tipos = {b.get("tipo_bomba") for b in ((res.get("propuesta") or {}).get("cumplen") or {}).get("bombas") or []}
+    tipo_bomba = ("superficie" if tipos == {"superficie"} else "sumergible" if tipos == {"sumergible"}
+                  else "ambas" if {"superficie", "sumergible"} <= tipos else None)
+    return _diagrama_sistema(
+        hid.get("profundidad_estimada_m"), materiales_de(res), ancho,
+        abatimiento_m=hid.get("abatimiento_m"), kwp=ing.get("potencia_fv_kwp"),
+        tipo_bomba=tipo_bomba)
+
+
 def _diagrama_riego(ancho, alto=140):
     """Aspersión y goteo lado a lado y a la misma escala, en dos trozos de
     terreno cortados: uno moja todo, el otro deja bulbos bajo cada cinta y
@@ -583,6 +601,16 @@ def _grafica_barras(valores, etiquetas, ancho, alto, destacar=None, unidad=""):
     `graficas.barras`)."""
     from app.reportes import graficas
     return graficas.barras(valores, etiquetas, ancho, alto, destacar, unidad)
+
+
+def _agua_por_mes_de(res, ancho):
+    """Las barras del agua de cada día, mes a mes, con el que dimensiona
+    destacado (documento y pantalla)."""
+    agro = res.get("agronomia") or {}
+    por_mes = {int(m.get("mes")): m for m in agro.get("desglose_mensual") or [] if m.get("mes")}
+    mes_c = int((agro.get("mes_critico") or {}).get("mes") or 0)
+    return _grafica_barras([(por_mes.get(i) or {}).get("demanda_m3_dia") for i in range(1, 13)],
+                           MESES, ancho, 120, destacar=mes_c - 1 if mes_c else None, unidad=" m³")
 
 
 def _hora(hhmm):
@@ -1185,10 +1213,7 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
             f"agua pide, sembrar el <b>{dd} de {NOMBRE_MES[mm - 1]}</b>. Sembrar fuera de esa "
             "temporada puede dejar el sistema corto.", "nota"))
     por_mes = {int(m.get("mes")): m for m in meses if m.get("mes")}
-    h.append(_figura("Agua que hay que dar cada día (m³)",
-                     _grafica_barras([(por_mes.get(i) or {}).get("demanda_m3_dia") for i in range(1, 13)],
-                                     MESES, ANCHO_UTIL, 120,
-                                     destacar=mes_c - 1 if mes_c else None, unidad=" m³")))
+    h.append(_figura("Agua que hay que dar cada día (m³)", _agua_por_mes_de(res, ANCHO_UTIL)))
     filas = [["Mes", "ET0\nmm/día", "Lluvia\nmm/mes", "Déficit\nmm/día", "Agua\nm³/día",
               "Sol pico\nh", "Energía que pide\nkWh/día", "Energía que hay\nkWh/día"]]
     for i in range(1, 13):
@@ -1272,16 +1297,7 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
             f"su punto de mejor rendimiento, gasta más energía por litro y le cuesta "
             f"arrancar con poco sol. Está en {_num(req.get('holgura_maxima'), 1, ' veces')} "
             "lo necesario.", "nota"))
-    # El tipo de bomba que dibuja la escena: el de las que cumplen. Si las hay
-    # de los dos, se dibuja la sumergible (sirve a cualquier profundidad) y
-    # el rótulo lo dice.
-    tipos = {b.get("tipo_bomba") for b in (prop.get("cumplen") or {}).get("bombas") or []}
-    tipo_bomba = ("superficie" if tipos == {"superficie"} else "sumergible" if tipos == {"sumergible"}
-                  else "ambas" if {"superficie", "sumergible"} <= tipos else None)
-    h.append(_figura("Cómo se conecta", _diagrama_sistema(
-        hid.get("profundidad_estimada_m"), mat, ANCHO_UTIL,
-        abatimiento_m=hid.get("abatimiento_m"), kwp=ing.get("potencia_fv_kwp"),
-        tipo_bomba=tipo_bomba)))
+    h.append(_figura("Cómo se conecta", _sistema_de(res, ANCHO_UTIL)))
 
     # ── Tubería y riego ────────────────────────────────────────────────
     h.append(cap.seccion("Tubería y riego"))
@@ -1458,6 +1474,27 @@ def _meses_de_referencia(res) -> tuple[int, int | None]:
     return critico, (int(lluvioso["mes"]) if lluvioso else None)
 
 
+def _horas_del_eje(elegidos) -> tuple[float, float]:
+    """De la hora entera antes de que salga el sol a la de después de que
+    se ponga, en el mes que más madruga y el que más tarde se pone."""
+    return (min(_hora(m["salida_sol"]) for m in elegidos) // 1,
+            -(-max(_hora(m["puesta_sol"]) for m in elegidos) // 1))
+
+
+def _ejes_del_horario(res, horario):
+    """Lo que comparten las gráficas de horas de una zona (las del documento
+    y las de la pantalla): el mes que dimensiona y el de más lluvia, el eje
+    de horas, los supuestos y el tope de potencia."""
+    meses = horario["meses"]
+    critico, lluvioso = _meses_de_referencia(res)
+    elegidos = [meses[critico - 1]] + ([meses[lluvioso - 1]] if lluvioso else [])
+    h0, h1 = _horas_del_eje(elegidos)
+    sup = horario["supuestos"]
+    p_max = max([float(sup.get("potencia_bomba_w") or 0)]
+                + [float(m.get("potencia_pico_w") or 0) for m in elegidos]) * 1.1 or 1
+    return elegidos, h0, h1, sup, p_max
+
+
 def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
     """Cuándo prender y apagar la bomba de UNA zona, con su nombre en cada
     título, gráfica y tabla: sin él, tres horarios seguidos parecían cifras
@@ -1477,13 +1514,8 @@ def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
         return h, None
 
     meses = horario["meses"]
-    critico, lluvioso = _meses_de_referencia(res)
-    elegidos = [meses[critico - 1]] + ([meses[lluvioso - 1]] if lluvioso else [])
-    h0 = min(_hora(m["salida_sol"]) for m in elegidos) // 1
-    h1 = -(-max(_hora(m["puesta_sol"]) for m in elegidos) // 1)
-    sup = horario["supuestos"]
-    p_max = max([float(sup.get("potencia_bomba_w") or 0)]
-                + [float(m.get("potencia_pico_w") or 0) for m in elegidos]) * 1.1 or 1
+    critico, _ = _meses_de_referencia(res)
+    elegidos, h0, h1, sup, p_max = _ejes_del_horario(res, horario)
     mc = meses[critico - 1]
     metodo = "aspersión" if horario["metodo"] == "aspersion" else "goteo"
 
@@ -1584,8 +1616,7 @@ def _cap_horario(cap, zonas, principal, con_rotulo) -> list:
     if sol:
         critico, lluvioso = _meses_de_referencia(primera)
         elegidos = [sol[critico - 1]] + ([sol[lluvioso - 1]] if lluvioso else [])
-        h0 = min(_hora(m["salida_sol"]) for m in elegidos) // 1
-        h1 = -(-max(_hora(m["puesta_sol"]) for m in elegidos) // 1)
+        h0, h1 = _horas_del_eje(elegidos)
         h.append(cap.seccion("Las horas de sol de la parcela"))
         h.append(_p(
             "Los paneles no dan lo mismo todo el día: la potencia sube desde que sale el sol, "

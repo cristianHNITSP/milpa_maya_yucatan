@@ -21,7 +21,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 from sqlalchemy import or_, text
 
-from app import db
+from app import db, limiter
 from app.calculos.models import ProyectoDimensionamiento
 from app.common.audit import log_accion
 from app.common.decorators import NIVEL_INVESTIGADOR
@@ -589,3 +589,132 @@ def eliminar_varios_permanente():
     resultado = ejecutar_masivo(ids, lambda i: _purgar_reporte(i, rutas))
     _borrar_archivos(rutas)
     return jsonify(resultado), 200
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Ilustraciones del documento, para la app (SVG)
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Los dibujos del PDF («Cómo se conecta», el plano de aspersores, las horas
+# del día…) con los números de una zona, o los genéricos con un ejemplo. La
+# app los pinta como imagen; ver `ilustraciones.py`.
+
+def _solo_svg(vista):
+    """CSP propia para el SVG: ni scripts ni nada de fuera, solo sus estilos
+    en línea. Talisman lee `talisman_view_options` de la vista registrada."""
+    vista.talisman_view_options = {"content_security_policy": {
+        "default-src": "'none'", "style-src": "'unsafe-inline'"}}
+    return vista
+
+
+def _respuesta_svg(contenido: bytes, segundos: int):
+    import gzip
+
+    from flask import Response
+    # Flask-Compress no comprime image/svg+xml (y un dibujo pesa ~300 KB, con
+    # sus texturas); comprimido baja a la décima parte.
+    comprimir = "gzip" in request.headers.get("Accept-Encoding", "")
+    resp = Response(gzip.compress(contenido, 6) if comprimir else contenido,
+                    content_type="image/svg+xml; charset=utf-8")
+    if comprimir:
+        resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Vary"] = "Accept-Encoding"
+    resp.headers["Cache-Control"] = f"private, max-age={segundos}"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+def _paleta_pedida():
+    from app.reportes.generador import PALETAS_VALIDAS
+    paleta = request.args.get("paleta") or "default"
+    return paleta if paleta in PALETAS_VALIDAS else None
+
+
+def _ilustracion_de_calculo(calculo, nombre, parcela):
+    """Valida lo pedido y dibuja. `calculo` con la forma de
+    `por_zona.calculo_de_proyecto` (o del precálculo, que es la misma)."""
+    from app.calculos.modelos_parametro import ESCENARIOS
+    from app.reportes import ilustraciones
+
+    if nombre not in ilustraciones.DE_ZONA:
+        return jsonify({"error": "Ilustración desconocida",
+                        "validas": list(ilustraciones.DE_ZONA)}), 404
+    paleta = _paleta_pedida()
+    if paleta is None:
+        return jsonify({"error": "Paleta inválida"}), 400
+    numero = request.args.get("zona", 1, type=int)
+    escenario = request.args.get("escenario") or "neutro"
+    if escenario not in ESCENARIOS:
+        return jsonify({"error": f"Escenario inválido. Use uno de: {', '.join(ESCENARIOS)}"}), 400
+    zona = next((z for z in calculo.get("zonas") or [] if z["numero"] == numero), None)
+    resultados = (zona or {}).get("resultados") or {}
+    # Guardado con un solo escenario: el que hay (igual que el detalle de la zona).
+    res = resultados.get(escenario) or next(iter(resultados.values()), None)
+    if res is None:
+        return jsonify({"error": f"La zona {numero} no tiene cálculo"}), 404
+    svg = ilustraciones.de_zona(nombre, res, parcela, numero, paleta)
+    if svg is None:
+        return jsonify({"error": "Esta zona no lleva esa ilustración"}), 404
+    return _respuesta_svg(svg, 600)
+
+
+@reportes_bp.get("/proyectos/<int:proyecto_id>/ilustraciones/<nombre>")
+@_solo_svg
+@limiter.limit("60 per minute")
+@jwt_required()
+def ilustracion_de_proyecto(proyecto_id: int, nombre: str):
+    """Una ilustración del documento con los números de una zona guardada.
+    ?zona=N&escenario=neutro|estudio&paleta=default|selva|deep"""
+    from app.calculos.por_zona import calculo_de_proyecto
+    proyecto = _proyecto_visible(proyecto_id)
+    if proyecto is None:
+        # 404 y no 403, como el resto de este archivo: no decir qué ids existen.
+        return jsonify({"error": "Proyecto no encontrado"}), 404
+    return _ilustracion_de_calculo(calculo_de_proyecto(proyecto), nombre, proyecto.parcela)
+
+
+@reportes_bp.get("/parcelas/<int:parcela_id>/ilustraciones/<nombre>")
+@_solo_svg
+@limiter.limit("60 per minute")
+@jwt_required()
+def ilustracion_de_precalculo(parcela_id: int, nombre: str):
+    """Lo mismo, de una parcela: su precálculo vigente (calculada sin guardar;
+    el invitado no puede guardar y su detalle se lee de ahí) o, sin él, su
+    última propuesta guardada (el «Probar con» de los técnicos)."""
+    from app.calculos import por_zona
+    from app.parcelas.models import Parcela
+    parcela = db.session.get(Parcela, parcela_id)
+    if (parcela is None or parcela.deleted_at is not None
+            or not (_es_investigador() or str(parcela.usuario_id) == str(get_jwt_identity()))):
+        return jsonify({"error": "Parcela no encontrada"}), 404
+    calculo = por_zona.leer_precalculo(parcela)
+    if calculo is None:
+        proyecto = (ProyectoDimensionamiento.query
+                    .filter(ProyectoDimensionamiento.parcela_id == parcela.id,
+                            ProyectoDimensionamiento.deleted_at.is_(None))
+                    .order_by(ProyectoDimensionamiento.updated_at.desc()).first())
+        if proyecto is None:
+            return jsonify({"error": "La parcela no tiene un cálculo vigente. Vuelve a calcular.",
+                            "codigo": "sin_calculo"}), 404
+        calculo = por_zona.calculo_de_proyecto(proyecto)
+    return _ilustracion_de_calculo(calculo, nombre, parcela)
+
+
+@reportes_bp.get("/ilustraciones/<nombre>")
+@_solo_svg
+@limiter.limit("60 per minute")
+@jwt_required()
+def ilustracion_generica(nombre: str):
+    """Una ilustración con un ejemplo fijo (la bienvenida, el asistente, la
+    guía de los técnicos). ?paleta=default|selva|deep&forma=ancha|angosta"""
+    from app.reportes import ilustraciones
+    if nombre not in ilustraciones.GENERICAS:
+        return jsonify({"error": "Ilustración desconocida",
+                        "validas": list(ilustraciones.GENERICAS)}), 404
+    paleta = _paleta_pedida()
+    if paleta is None:
+        return jsonify({"error": "Paleta inválida"}), 400
+    forma = request.args.get("forma") or "ancha"
+    if forma not in ilustraciones.FORMAS:
+        return jsonify({"error": f"forma debe ser una de: {', '.join(ilustraciones.FORMAS)}"}), 400
+    return _respuesta_svg(ilustraciones.generica(nombre, paleta, forma), 86400)

@@ -4,6 +4,8 @@ import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
 import { useTierras } from '@/lib/tierras'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
+import { Ilustracion } from '@/simdes/Ilustracion'
+import { rutaGenerica } from '@/lib/ilustraciones'
 import { avisosDelCalculo, costosPorPartida } from '@/lib/propuesta'
 import { cloneElement } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
@@ -2471,6 +2473,12 @@ function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros,
               <b className="font-medium text-sm">Aspersión</b>
               <small className="text-muted-foreground text-xs"><Marcado texto="Moja todo el mecate como lluvia: menos material, **más presión y más agua**." tono="aviso" /></small>
             </div>
+          </div>
+          {/* La escena del PDF («Aspersión y goteo, a la misma escala»): la diferencia, antes de escoger. */}
+          <div className="grid gap-1.5">
+            <Ilustracion ruta={rutaGenerica('riego')} proporcion={527 / 140} titulo="Aspersión y goteo, a la misma escala"
+              alt="Dos trozos de tierra cortados a la misma escala: con aspersión se moja toda; con goteo, un bulbo húmedo bajo cada cinta y tierra seca entre ellas" />
+            <p className="text-muted-foreground text-xs">Así se moja la tierra con cada uno. Lo seco entre cintas es agua que no hay que bombear.</p>
           </div>
           <p className="text-muted-foreground text-sm">De cómo riegas cada cultivo salen la presión, los emisores y <Marcado texto="**la mitad del presupuesto**" tono="aviso" />.</p>
       {usados.map((u) => {

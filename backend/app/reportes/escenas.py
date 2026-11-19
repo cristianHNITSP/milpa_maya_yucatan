@@ -229,7 +229,7 @@ def panel_solar(d, P, x0, x1, y0, y1, z0, z1, filas=3, cols=6):
 # ── El sistema armado ───────────────────────────────────────────────────
 
 def sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, kwp=None,
-            tipo_bomba=None):
+            tipo_bomba=None, de_quien="las de esta propuesta"):
     """Bloque diagrama: un trozo de terreno cortado de frente. En el corte se
     ve el pozo atravesando la tierra roja y la laja hasta el agua, el cono que
     se forma al bombear y la bomba; arriba, los paneles con su estructura, el
@@ -242,6 +242,8 @@ def sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, kwp=None,
 
     `tipo_bomba`: 'sumergible', 'superficie', 'ambas' (cumplen de los dos: se
     dibuja la sumergible y el rótulo lo dice) o None (sumergible, «Bomba»).
+    `de_quien`: de dónde son las medidas («de un ejemplo» en la pantalla de
+    bienvenida, que no es de ninguna parcela).
     """
     rng = random.Random(11)
     d = Drawing(ancho, alto)
@@ -546,7 +548,7 @@ def sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, kwp=None,
     rotulo(d, 34, ly, "Agua", t, g.TINTA)
     trazo(d, [(62, ly + 2), (80, ly + 2)], energia["color"], 1.0, energia["guiones"])
     rotulo(d, 84, ly, "Energía", t, g.TINTA)
-    rotulo(d, 122, ly, "Dibujo sin escala, las medidas son las de esta propuesta", 6.2, GRIS)
+    rotulo(d, 122, ly, f"Dibujo sin escala, las medidas son {de_quien}", 6.2, GRIS)
 
     # ── Detalle de la cinta, de cerca ──
     if cintas:

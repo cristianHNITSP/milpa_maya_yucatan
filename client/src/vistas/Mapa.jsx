@@ -31,6 +31,8 @@ import { HojaEscalones } from '@/mapa/HojaEscalones'
 import { CajonMapa } from '@/mapa/CajonMapa'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { Creditos } from '@/mapa/Creditos'
+import { Ilustracion } from '@/simdes/Ilustracion'
+import { precargarIlustracion, rutaGenerica } from '@/lib/ilustraciones'
 
 // Sin WebGL, el mapa básico en 2D (Leaflet): solo lo descarga quien lo necesita.
 const MapaBasico = lazy(() => import('@/mapa/MapaBasico'))
@@ -59,8 +61,16 @@ const CONSEJOS = [
 // Cada paso que habla de una herramienta la SEÑALA y dice en una frase cómo se usa (reportado: el de
 // «Busca» no enseñaba el buscador ni el botón de «mi ubicación»). `abrirBuscar`: en la computadora el
 // buscador vive en el panel, que puede estar plegado o en otra pestaña.
-const bienvenida = (movil, abrirBuscar) => [
-  { titulo: '¡Hola! Bienvenido a SIMDES', animo: 'saludo', tono: 'bien', texto: 'Aquí **planeas el riego solar** de tu milpa: dibujas tu parcela, dices qué siembras y te digo **qué bomba y cuántos paneles** necesita, y cuánto cuesta.' },
+const bienvenida = (movil, abrirBuscar) => {
+  // «Cómo se conecta» del PDF, con un ejemplo: en el teléfono la forma angosta (letra más grande; en el
+  // globo no hay cómo ampliarla). Se pide desde el saludo para que al llegar ya esté.
+  const sistema = rutaGenerica('sistema', movil ? 'angosta' : undefined)
+  return [
+  { titulo: '¡Hola! Bienvenido a SIMDES', animo: 'saludo', tono: 'bien', alEntrar: () => precargarIlustracion(sistema), texto: 'Aquí **planeas el riego solar** de tu milpa: dibujas tu parcela, dices qué siembras y te digo **qué bomba y cuántos paneles** necesita, y cuánto cuesta.' },
+  { titulo: 'Así funciona el riego solar', animo: 'contento', tono: 'info', ancho: 620,
+    texto: 'El sol le da a **los paneles**, el controlador mueve **la bomba** dentro del pozo y el agua sube por la tubería hasta tus surcos: **riega mientras hay sol**. Este es un ejemplo; cuando calcules tu parcela, el dibujo sale con sus medidas.',
+    dibujo: <Ilustracion ruta={sistema} ampliable={false} proporcion={movil ? 420 / 205 : 527 / 176}
+      alt="Un sistema de riego solar armado: los paneles, el controlador, la bomba dentro del pozo bajo el nivel del agua y la tubería hasta los surcos con su cinta de goteo" /> },
   { objetivo: movil ? '#cabecera-mapa' : 'input[placeholder^="Buscar"]', bloquear: false, alTocar: 'minimizar', alEntrar: movil ? undefined : abrirBuscar, titulo: 'Busca tu terreno',
     texto: 'Toca **este buscador** y escribe el nombre de **tu pueblo, tu comisaría o un negocio** cercano. Elige uno de la lista y el mapa te lleva; mientras buscas me hago a un lado. Tus parcelas también salen aquí.' },
   { objetivo: '[aria-label="Mi ubicación"]', tocable: true, titulo: 'O ve a donde estás', tono: 'info',
@@ -70,7 +80,8 @@ const bienvenida = (movil, abrirBuscar) => [
   { objetivo: 'nav-resumen', titulo: 'Mi resumen', texto: 'Toca aquí para ver lo que le falta a cada parcela, sus propuestas y **los PDF** para llevar al banco o a la reunión del ejido.' },
   { objetivo: 'hojita', titulo: 'Si te atoras, tócame', animo: 'feliz', tono: 'bien', texto: 'Tócame y te doy **consejos de lo que estás viendo**; desde ahí repites esta guía con **Guíame paso a paso**.' },
   { objetivo: 'nav-nueva', titulo: '¿Marcamos tu primera parcela?', animo: 'festejando', tono: 'bien', alTocar: true, boton: 'Ahora no', texto: 'Toca **Nueva parcela**: marcas las esquinas de tu terreno y en cinco pasos sale su riego. Te acompaño.' },
-]
+  ]
+}
 const ESTADOS_PARCELA = [['var(--chart-1)', 'Con propuesta'], ['var(--chart-3)', 'Borrador, sin pozo'], ['var(--agua)', 'Pozo', 'punto']]
 const num = (v, d = 0) => Number(v).toLocaleString('es-MX', { maximumFractionDigits: d })
 // El consejo de Hojita y la tarjeta del mapa conviven mientras no se encimen; si se enciman, cede
