@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './mapaBasico.css'
@@ -13,6 +14,7 @@ import { crecerConResorte } from './crecerConResorte'
 import { HojaMapa } from './HojaMapa'
 import { GAMA } from './gama'
 import { leerCamara } from './vista'
+import { usePreferencias } from '@/lib/preferencias'
 
 /**
  * El mapa BÁSICO, en 2D, para quien no tiene WebGL (aceleración gráfica apagada o equipo viejo):
@@ -49,7 +51,7 @@ function guardar(m) {
   } catch { /* sin almacenamiento: solo esta visita */ }
 }
 
-export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', grupos = GRUPOS_POR_DEFECTO, parcelas, selId, onSel, renderParcela, onTarjeta, tarjetaInicial = null, acercarAlTocar = false, className, children, claseLetrero, onListo }, ref) {
+export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', grupos = GRUPOS_POR_DEFECTO, parcelas, selId, onSel, renderParcela, onTarjeta, tarjetaInicial = null, acercarAlTocar = false, className, children, claseLetrero, huecoLetrero = null, onListo }, ref) {
   const caja = useRef(null)
   const mapa = useRef(null)
   const [listo, setListo] = useState(false)
@@ -103,6 +105,19 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
     if (import.meta.env.DEV) window.__mapaBasico = m // solo en desarrollo: para el arnés
     return () => { roCaja.disconnect(); m.remove(); mapa.current = null }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Panel de rendimiento (Preferencias → Mapa, o `?rendimiento`), igual que en el mapa normal: la
+  // pastilla con los cuadros que mueve Leaflet y la RAM, en su hueco del HUD. Antes solo existía con MapLibre
+  // y en el modo básico (Brave sin aceleración) no salía (reportado).
+  const [prefs, fijarPref] = usePreferencias()
+  useEffect(() => { if (new URLSearchParams(location.search).has('rendimiento')) fijarPref('mapaRendimiento', true) }, [fijarPref])
+  useEffect(() => {
+    const m = mapa.current
+    if (!listo || !m || !prefs.mapaRendimiento) return undefined
+    let quitar = null, vivo = true
+    import('./panelRendimiento').then(({ montarPanelRendimiento }) => { if (vivo && mapa.current === m) quitar = montarPanelRendimiento(m) })
+    return () => { vivo = false; quitar?.() }
+  }, [listo, prefs.mapaRendimiento])
 
   // ── Base ──
   useEffect(() => {
@@ -266,7 +281,7 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
             <span aria-hidden className="mb-tarjeta__gota" />
           </div>
         )}
-      <LetreroBasico className={claseLetrero} />
+      <LetreroBasico className={claseLetrero} hueco={huecoLetrero} />
       {children}
     </div>
   )
@@ -276,16 +291,29 @@ export default MapaBasico
 const lngLatDe = (c) => (c ? { lng: c[0], lat: c[1] } : null)
 const margenes = (r) => ({ paddingTopLeft: [r.left, r.top], paddingBottomRight: [r.right, r.bottom] })
 
-/** El aviso discreto de que este es el mapa básico, con cómo encender la aceleración gráfica. */
-function LetreroBasico({ className = 'bottom-4 max-sm:top-[68px] max-sm:bottom-auto' }) {
+/** El aviso discreto de que este es el mapa básico, con cómo encender la aceleración gráfica.
+ *  Con `hueco` (el mapa grande, vistas/Mapa.jsx) va en la fila de «Créditos», como otra ficha de lo que es
+ *  el mapa: suelto bajo la fila de arriba flotaba sin estar anclado a nada (reportado). Sin hueco (el
+ *  asistente), centrado abajo como antes. */
+function LetreroBasico({ className = 'bottom-4 max-sm:top-[68px] max-sm:bottom-auto', hueco = null }) {
   const [ayuda, setAyuda] = useState(false)
-  return (
-    <>
+  const nota = hueco
+    ? createPortal(
+      <p role="note" className="pointer-events-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full border bg-card/90 ps-2.5 pe-0.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur">
+        <MonitorIcon aria-hidden className="size-3 shrink-0" />
+        <span className="min-w-0 truncate"><b className="font-medium text-foreground">Modo básico</b><span className="max-sm:hidden">: tu navegador no tiene aceleración gráfica</span></span>
+        <button type="button" onClick={() => setAyuda(true)} className="h-6 shrink-0 rounded-full px-2 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>
+      </p>, hueco)
+    : (
       <p role="note" className={`pointer-events-auto absolute inset-x-4 z-[11] mx-auto flex w-fit max-w-max items-center gap-2 rounded-full border bg-card/92 py-1 ps-2.5 pe-1 text-muted-foreground text-xs shadow-sm backdrop-blur ${className}`}>
         <MonitorIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0"><b className="whitespace-nowrap font-medium text-foreground">Modo básico</b><span className="max-sm:hidden">: tu navegador no tiene aceleración gráfica</span></span>
         <button type="button" onClick={() => setAyuda(true)} className="h-7 shrink-0 rounded-full px-2.5 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>
       </p>
+    )
+  return (
+    <>
+      {nota}
       <Hoja abierta={ayuda} onCerrar={() => setAyuda(false)} titulo="Activar la aceleración gráfica"
         nota="Tu navegador no tiene la aceleración gráfica encendida, por eso ves el mapa básico. Con ella encendida verás el mapa completo, con relieve, árboles y tu riego en 3D.">
         <div className="grid gap-5 p-4 text-sm">

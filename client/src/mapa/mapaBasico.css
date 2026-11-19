@@ -2,6 +2,11 @@
 /* isolate: las capas de Leaflet (z 400 a 1000) se quedan DENTRO del mapa; si no, tapaban el panel y los botones. */
 .mapa-basico.leaflet-container { isolation: isolate; z-index: 0; background: var(--muted); font: inherit; outline: none; }
 .mapa-basico .leaflet-tile-pane { filter: saturate(0.92); }
+/* Leaflet junta las teselas con `mix-blend-mode: plus-lighter` (su arreglo de las rendijas en Chromium), pero
+   cuando el mapa queda en una posición con fracción de píxel (la letra grande, una cabecera en rem, el zoom
+   del navegador) las orillas se SUMAN dos veces y salían rayas claras de lado a lado cada 256 px (reportado
+   en Brave: «líneas blancas que cruzan el mapa»). Con la mezcla normal no queda raya (medido con letra al 140 %). */
+.mapa-basico img.leaflet-tile { mix-blend-mode: normal; }
 
 /* Parcelas: borde y relleno del color de su estado (estilo.js: propuesta = chart-1, borrador = chart-3). */
 .mb-parcela { stroke: var(--chart-1); fill: var(--chart-1); transition: stroke-width 0.2s ease, fill-opacity 0.2s ease; }

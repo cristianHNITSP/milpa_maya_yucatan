@@ -25,10 +25,9 @@ export const salidaDeslizada = (d, y0 = 0) => {
   return { x: x * 420, y: y0 + y * 420, rotate: x * 14, opacity: 0, transition: { type: 'spring', stiffness: 420, damping: 40 } }
 }
 
-// Una pieza del HUD líquido (mapa/HudLiquido.jsx) es transparente y su fondo es una forma con goo que la
-// SIGUE con un resorte: al arrastrarla, el texto iba al dedo y el fondo llegaba tarde, y se veían dos
-// contenedores y una estela (reportado). Mientras se arrastra (y si sale volando) deja el líquido y es UNA
-// tarjeta sólida; si vuelve a su lugar, vuelve a ser líquida.
+// Una pieza del HUD líquido (mapa/HudLiquido.jsx) es transparente y su fondo es una forma con goo pegada
+// a ella (ya sin resorte; solo los cuellos lo llevan). Mientras se arrastra (y si sale volando) deja el
+// líquido y es UNA tarjeta sólida: así ningún cuello se estira detrás del dedo; si vuelve, vuelve a ser líquida.
 const soltarDelLiquido = (e) => {
   const el = e?.target?.closest?.('[data-cuerpo-liquido]')
   if (!el) return null

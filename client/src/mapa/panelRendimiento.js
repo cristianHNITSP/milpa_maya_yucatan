@@ -5,6 +5,10 @@
  *
  * En reposo el mapa no dibuja (0 cuadros, a propósito). El contador principal («MAPA») cuenta los
  * cuadros DEL MAPA de cada segundo y por eso marca 0 quieto; tócalo para ver FPS, ms y memoria.
+ *
+ * También sirve al mapa BÁSICO (Leaflet, sin WebGL: MapaBasico.jsx), que pasa su mapa de Leaflet: ahí
+ * solo van la pastilla, el contador (los cuadros que Leaflet mueve al arrastrar o hacer zoom) y la RAM;
+ * lo de MapLibre y three (calidad, árboles, capas, lectura de la GPU) no existe y no se monta.
  */
 import Stats from 'three/addons/libs/stats.module.js'
 import GUI from 'three/addons/libs/lil-gui.module.min.js'
@@ -23,7 +27,9 @@ function memoria() {
 }
 
 export function montarPanelRendimiento(map) {
-  const caja = map.getContainer()
+  const basico = typeof map.getLayer !== 'function' // Leaflet (mapa básico) y no MapLibre
+  // En el básico, fuera del contenedor de Leaflet: dentro quedaba bajo sus capas (z 200 a 1000).
+  const caja = basico ? map.getContainer().parentElement : map.getContainer()
   const gui = new GUI({ container: caja, title: 'Rendimiento (beta)' })
   vestir(gui.domElement)
   // Minimizado es una PASTILLA (ícono y cuadros por segundo del mapa), no una barra de 18rem: el
@@ -68,8 +74,13 @@ export function montarPanelRendimiento(map) {
   // el menú abierto. Abierto sube a la raíz del asistente (encima de la hoja); minimizado vuelve al mapa.
   // Las coordenadas no cambian: en el teléfono el mapa del asistente ocupa toda la pantalla.
   const dialogo = caja.closest('[role="dialog"][aria-label="Nueva parcela"]')
-  const subir = () => { if (telefono && dialogo && gui.domElement.parentElement !== dialogo) dialogo.append(gui.domElement) }
-  const bajar = () => { if (gui.domElement.parentElement !== caja) caja.append(gui.domElement) }
+  // Minimizado, en el mapa grande, la pastilla vive en el HUD líquido de su vista (vistas/Mapa.jsx deja
+  // el hueco `data-hueco-rendimiento`): así se funde con el botón del panel y con el consejo de Hojita
+  // en vez de quedar debajo de ellos (reportado: el consejo se le encimaba). Abierto vuelve al mapa.
+  const hueco = () => (dialogo ? null : caja.closest('[data-vista-mapa]')?.querySelector('[data-hueco-rendimiento]') ?? null)
+  const abiertoEn = () => (telefono && dialogo ? dialogo : caja)
+  const subir = () => { const a = abiertoEn(); if (gui.domElement.parentElement !== a) a.append(gui.domElement) }
+  const bajar = () => { const a = hueco() ?? caja; if (gui.domElement.parentElement !== a) a.append(gui.domElement) }
   let anim = null, quiere = !gui._closed // a dónde va (abierto o no), aunque la animación siga en curso
   const quieto = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('sin-movimiento')
   const alternar = (abrir = !quiere) => {
@@ -83,9 +94,15 @@ export function montarPanelRendimiento(map) {
     fondo.hidden = !(abrir && telefono)
     rotular()
     try { localStorage.setItem(CLAVE_ABIERTO, abrir ? '1' : '0') } catch { /* sin almacenamiento */ }
+    // Las piezas del mapa que se encimen con el menu ceden (el consejo de Hojita se guarda): lo nuevo gana.
+    if (abrir) caja.dispatchEvent(new CustomEvent('simdes:pieza-abre', { bubbles: true, detail: el.getBoundingClientRect() }))
     if (quieto()) { if (!abrir) bajar(); return }
+    // Al plegarse, la pastilla se mide YA en su hueco (donde va a quedar); se recoge en el mapa.
+    const enHueco = !abrir && hueco()
+    if (enHueco) bajar()
     const despues = el.getBoundingClientRect()
     const pastilla = abrir ? antes : despues, menu = abrir ? despues : antes
+    if (enHueco) subir()
     if (!abrir) gui.open(true) // se queda abierto mientras se recoge
     const L = Math.min(Math.max(pastilla.left - menu.left, 0), Math.max(0, menu.width - pastilla.width))
     const enPastilla = { transform: `translate(${pastilla.left - menu.left - L}px, ${pastilla.top - menu.top}px)`, clipPath: `inset(0px ${Math.max(0, menu.width - pastilla.width - L)}px ${Math.max(0, menu.height - pastilla.height)}px ${L}px round ${pastilla.height / 2}px)` }
@@ -112,6 +129,10 @@ export function montarPanelRendimiento(map) {
   // (`esquinaLibre`), mirando a Hojita y no a su consejo: Hojita no se mueve, su consejo sí, y seguirlo lo
   // hacía saltar a cada rato (reportado).
   const ESCRITORIO = { left: '', right: '12px', top: '12px', bottom: '', width: '18rem', maxHeight: 'max(120px, calc(100% - 350px))' }
+  // Angosto con su hueco a la DERECHA (el mapa de la computadora en una ventana chica): abre bajo la
+  // pastilla, a la derecha; a la izquierda quedaba debajo del panel del mapa.
+  const TELEFONO_DERECHA = { ...TELEFONO, left: '', right: '12px' }
+  const huecoADerecha = () => { const h = hueco()?.getBoundingClientRect(), c = caja.getBoundingClientRect(); return Boolean(h) && h.left > c.left + c.width / 2 }
   const ESCRITORIO_ABAJO = { left: '12px', right: '', top: '', bottom: '56px', width: '18rem', maxHeight: 'min(60%, calc(100% - 140px))' }
   // ¿Hay una Hojita en la esquina de arriba a la derecha de este mapa? (su figura, no su tarjeta)
   const hojitaArribaDerecha = () => {
@@ -125,17 +146,17 @@ export function montarPanelRendimiento(map) {
   let telefono = null, lugar = null, pendiente = null
   const acomodar = () => {
     const t = caja.clientWidth < 640
-    const quiere = t ? 'telefono' : hojitaArribaDerecha() ? 'abajo' : 'arriba'
+    const quiere = t ? (huecoADerecha() ? 'telefono-derecha' : 'telefono') : hojitaArribaDerecha() ? 'abajo' : 'arriba'
     // Dos lecturas iguales seguidas antes de moverse (mientras entra la Hojita no hay un vaivén).
     if (quiere !== lugar && lugar != null && quiere !== pendiente) { pendiente = quiere; return }
     pendiente = null
     if (quiere === lugar) return
     lugar = quiere
-    Object.assign(gui.domElement.style, quiere === 'telefono' ? TELEFONO : quiere === 'abajo' ? ESCRITORIO_ABAJO : ESCRITORIO)
+    Object.assign(gui.domElement.style, { telefono: TELEFONO, 'telefono-derecha': TELEFONO_DERECHA, abajo: ESCRITORIO_ABAJO, arriba: ESCRITORIO }[quiere])
     if (t !== telefono) { telefono = t; gui.domElement.classList.toggle('gui-telefono', t); fondo.hidden = !(t && !gui._closed) }
   }
   acomodar()
-  if (!gui._closed) subir()
+  if (gui._closed) bajar(); else subir()
   const alCambiarTamano = new ResizeObserver(acomodar)
   alCambiarTamano.observe(caja)
   // Sin `minHeight`: minimizado queda solo su barra de título (con 120 px quedaba una caja vacía).
@@ -155,6 +176,9 @@ export function montarPanelRendimiento(map) {
   const refrescar = () => gui.controllersRecursive().forEach((c) => { if (c.object === lee) c.updateDisplay() })
   const reloj = setInterval(() => {
     acomodar() // la esquina, viva: si aparece o se va una Hojita en la de arriba a la derecha
+    // Su hueco puede cambiar (el mapa pasa de teléfono a computadora y React rehace el HUD con la
+    // pastilla dentro): vuelve a su casa.
+    if (!anim) { if (quiere) subir(); else bajar() }
     refrescar()
     const ahora = performance.now()
     while (cuadros.length && ahora - cuadros[0] > 1000) cuadros.shift()
@@ -163,6 +187,7 @@ export function montarPanelRendimiento(map) {
     lee.estado = cuadros.length ? 'Moviéndose' : 'Quieto (no dibuja)'
     lee.ram = memoria()
     if (!ramPastilla.hidden) { const mb = `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB`; if (ramPastilla.textContent !== mb) { ramPastilla.textContent = mb; rotular() } }
+    if (basico) return
     lee.arbolesCpu = gobierno.arboles < 1 ? `${Math.round(gobierno.arboles * 100)} % (el procesador no da para más)` : 'Todos los del preset'
     // Lo que decidió el gobernador (gobernador.js), sin pedir cuadros: se lee cada medio segundo.
     if (dice.textContent !== gobierno.decision) dice.textContent = gobierno.decision
@@ -174,99 +199,104 @@ export function montarPanelRendimiento(map) {
     if (ctl.auto !== gobierno.automatico) { ctl.auto = gobierno.automatico; cAuto.updateDisplay() }
   }, 500)
 
-  const arboles = () => map.getLayer('arboles-3d')?.implementation
+  const arboles = () => map.getLayer?.('arboles-3d')?.implementation
   const renderer = () => arboles()?.renderer // uno solo para todas las capas 3D (rendererCompartido.js)
-  const remuestrear = () => map.fire('moveend')
-
   const lee = { estado: '', ram: '', arbolesCpu: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
-  const ctl = {
-    tope: map.__fpsTope ?? 0,
-    resolucion: map.getPixelRatio(),
-    arbolesEnVista: ajustesVivos.topeArboles ?? Math.min(TOPE_ARBOLES, arboles()?._ultimosPuntos?.length || 6000),
-    automatico: ajustesVivos.topeArboles == null,
-    animar: !arboles()?.sinAnimacion,
-  }
-  gui.add(ctl, 'tope', { 'Como en Preferencias': 0, '30': 30, '60': 60, '120': 120, 'Sin tope': Infinity }).name('Tope de cuadros')
-    .onChange((v) => { map.__fpsTope = v || undefined; map.triggerRepaint() })
-  // Calidad al moverse: el gobernador decide solo; mover una perilla lo pasa a «a mano».
-  const fCalidad = gui.addFolder('Calidad al moverse')
-  ctl.auto = gobierno.automatico
-  ctl.nitidez = enMovimiento.escala
-  ctl.suavizado = enMovimiento.suavizado
-  const cAuto = fCalidad.add(ctl, 'auto').name('Automático').onChange((v) => (v ? map.__gobierno?.automatico() : map.__gobierno?.aMano()))
-  // Qué está haciendo el automático y por qué, en una frase a todo lo ancho (antes «Sobra; sube en 1»).
-  const dice = Object.assign(document.createElement('p'), { textContent: gobierno.decision })
-  Object.assign(dice.style, { margin: '0', padding: '4px var(--padding) 6px', fontSize: '0.75rem', lineHeight: '1.35', color: 'var(--muted-foreground)', whiteSpace: 'normal' })
-  fCalidad.$children.prepend(dice)
-  fCalidad.add(lee, 'cuadro').name('Cada cuadro tarda').disable()
-  fCalidad.add(lee, 'cpu').name('En el procesador').disable()
-  fCalidad.add(lee, 'gpu').name('En la gráfica').disable()
-  // Árboles, tuberías y cultivos se dibujan más chicos al mover la cámara (mapa/dibujoABaja.js): 1 = nítidos.
-  const cNitidez = fCalidad.add(ctl, 'nitidez', 0.2, 1, 0.05).name('Nitidez al moverse')
-    .onChange((v) => { map.__gobierno?.aMano(); enMovimiento.escala = v })
-  const cResolucion = fCalidad.add(ctl, 'resolucion', 0.5, Math.max(2, window.devicePixelRatio), 0.25).name('Resolución del mapa')
-    .onFinishChange((v) => { map.__gobierno?.aMano(); map.setPixelRatio(v) })
-  fCalidad.add(ctl, 'suavizado').name('Suavizar al moverse').onChange((v) => { enMovimiento.suavizado = v })
+  // Lo de MapLibre y three (en el básico no hay): controles de calidad, árboles, capas y lectura de la GPU.
+  const { ctl, dice, cNitidez, cResolucion, cAuto, quitarRestablecer } = basico ? {} : controlesMapLibre()
+  function controlesMapLibre() {
+    const remuestrear = () => map.fire('moveend')
 
-  const fArboles = gui.addFolder('Árboles')
-  // Moverlo a mano apaga «Automático» (antes quedaba deshabilitado y no se veía cómo bajarlo).
-  let auto = null
-  fArboles.add(ctl, 'arbolesEnVista', 500, TOPE_ARBOLES, 250).name('Cuántos en vista')
-    .onFinishChange((v) => { ctl.automatico = false; auto?.updateDisplay(); ajustesVivos.topeArboles = v; remuestrear() })
-  auto = fArboles.add(ctl, 'automatico').name('Como en Preferencias').onChange((v) => {
-    ajustesVivos.topeArboles = v ? null : ctl.arbolesEnVista
-    remuestrear()
-  })
-  fArboles.add(ctl, 'animar').name('Animar al nacer y morir').onChange((v) => { const c = arboles(); if (c) c.sinAnimacion = !v })
-
-  // Capas 3D y edificios: encender y apagar para ver cuánto cuesta cada una.
-  // Las 3D se agregan tarde (al cargar sus módulos): la lista se completa cada vez que se abre.
-  const fCapas = gui.addFolder('Capas')
-  const vis = {}, apagadas = new Set() // las que apagó el panel (Restablecer solo enciende esas)
-  const listarCapas = () => {
-    // getLayersOrder y no getStyle(): las capas `custom` no se serializan y getStyle() las omite.
-    for (const id of map.getLayersOrder()) {
-      const l = map.getLayer(id)
-      if ((l?.type !== 'custom' && l?.type !== 'fill-extrusion') || id in vis) continue
-      vis[l.id] = map.getLayoutProperty(l.id, 'visibility') !== 'none'
-      fCapas.add(vis, l.id).onChange((v) => { v ? apagadas.delete(l.id) : apagadas.add(l.id); if (map.getLayer(l.id)) map.setLayoutProperty(l.id, 'visibility', v ? 'visible' : 'none') })
+    const ctl = {
+      tope: map.__fpsTope ?? 0,
+      resolucion: map.getPixelRatio(),
+      arbolesEnVista: ajustesVivos.topeArboles ?? Math.min(TOPE_ARBOLES, arboles()?._ultimosPuntos?.length || 6000),
+      automatico: ajustesVivos.topeArboles == null,
+      animar: !arboles()?.sinAnimacion,
     }
+    gui.add(ctl, 'tope', { 'Como en Preferencias': 0, '30': 30, '60': 60, '120': 120, 'Sin tope': Infinity }).name('Tope de cuadros')
+      .onChange((v) => { map.__fpsTope = v || undefined; map.triggerRepaint() })
+    // Calidad al moverse: el gobernador decide solo; mover una perilla lo pasa a «a mano».
+    const fCalidad = gui.addFolder('Calidad al moverse')
+    ctl.auto = gobierno.automatico
+    ctl.nitidez = enMovimiento.escala
+    ctl.suavizado = enMovimiento.suavizado
+    const cAuto = fCalidad.add(ctl, 'auto').name('Automático').onChange((v) => (v ? map.__gobierno?.automatico() : map.__gobierno?.aMano()))
+    // Qué está haciendo el automático y por qué, en una frase a todo lo ancho (antes «Sobra; sube en 1»).
+    const dice = Object.assign(document.createElement('p'), { textContent: gobierno.decision })
+    Object.assign(dice.style, { margin: '0', padding: '4px var(--padding) 6px', fontSize: '0.75rem', lineHeight: '1.35', color: 'var(--muted-foreground)', whiteSpace: 'normal' })
+    fCalidad.$children.prepend(dice)
+    fCalidad.add(lee, 'cuadro').name('Cada cuadro tarda').disable()
+    fCalidad.add(lee, 'cpu').name('En el procesador').disable()
+    fCalidad.add(lee, 'gpu').name('En la gráfica').disable()
+    // Árboles, tuberías y cultivos se dibujan más chicos al mover la cámara (mapa/dibujoABaja.js): 1 = nítidos.
+    const cNitidez = fCalidad.add(ctl, 'nitidez', 0.2, 1, 0.05).name('Nitidez al moverse')
+      .onChange((v) => { map.__gobierno?.aMano(); enMovimiento.escala = v })
+    const cResolucion = fCalidad.add(ctl, 'resolucion', 0.5, Math.max(2, window.devicePixelRatio), 0.25).name('Resolución del mapa')
+      .onFinishChange((v) => { map.__gobierno?.aMano(); map.setPixelRatio(v) })
+    fCalidad.add(ctl, 'suavizado').name('Suavizar al moverse').onChange((v) => { enMovimiento.suavizado = v })
+
+    const fArboles = gui.addFolder('Árboles')
+    // Moverlo a mano apaga «Automático» (antes quedaba deshabilitado y no se veía cómo bajarlo).
+    let auto = null
+    fArboles.add(ctl, 'arbolesEnVista', 500, TOPE_ARBOLES, 250).name('Cuántos en vista')
+      .onFinishChange((v) => { ctl.automatico = false; auto?.updateDisplay(); ajustesVivos.topeArboles = v; remuestrear() })
+    auto = fArboles.add(ctl, 'automatico').name('Como en Preferencias').onChange((v) => {
+      ajustesVivos.topeArboles = v ? null : ctl.arbolesEnVista
+      remuestrear()
+    })
+    fArboles.add(ctl, 'animar').name('Animar al nacer y morir').onChange((v) => { const c = arboles(); if (c) c.sinAnimacion = !v })
+
+    // Capas 3D y edificios: encender y apagar para ver cuánto cuesta cada una.
+    // Las 3D se agregan tarde (al cargar sus módulos): la lista se completa cada vez que se abre.
+    const fCapas = gui.addFolder('Capas')
+    const vis = {}, apagadas = new Set() // las que apagó el panel (Restablecer solo enciende esas)
+    const listarCapas = () => {
+      // getLayersOrder y no getStyle(): las capas `custom` no se serializan y getStyle() las omite.
+      for (const id of map.getLayersOrder()) {
+        const l = map.getLayer(id)
+        if ((l?.type !== 'custom' && l?.type !== 'fill-extrusion') || id in vis) continue
+        vis[l.id] = map.getLayoutProperty(l.id, 'visibility') !== 'none'
+        fCapas.add(vis, l.id).onChange((v) => { v ? apagadas.delete(l.id) : apagadas.add(l.id); if (map.getLayer(l.id)) map.setLayoutProperty(l.id, 'visibility', v ? 'visible' : 'none') })
+      }
+    }
+    fCapas.close()
+    fCapas.$title.addEventListener('click', listarCapas)
+
+    // Restablecer (también desde Preferencias): lo de gobernador.js más lo que solo vive en este panel.
+    const quitarRestablecer = alRestablecerRendimiento(() => {
+      delete map.__fpsTope
+      ajustesVivos.topeArboles = null
+      const c = arboles(); if (c) c.sinAnimacion = false
+      for (const id of apagadas) { vis[id] = true; if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible') }
+      apagadas.clear()
+      Object.assign(ctl, { tope: 0, automatico: true, animar: true, auto: gobierno.automatico, nitidez: enMovimiento.escala, suavizado: enMovimiento.suavizado, resolucion: map.getPixelRatio(),
+        arbolesEnVista: Math.min(TOPE_ARBOLES, c?._ultimosPuntos?.length || 6000) })
+      gui.controllersRecursive().forEach((k) => k.updateDisplay())
+      remuestrear()
+    })
+    // «Restablecer todo» ARRIBA, junto al contador (al final del panel no se veía: reportado).
+    const botonRestablecer = gui.add({ restablecer: restablecerRendimiento }, 'restablecer').name('↺ Restablecer todo')
+    botonRestablecer.domElement.classList.add('gui-restablecer')
+    stats.dom.after(botonRestablecer.domElement)
+
+    // Lectura de cada cuadro (las capas de three; MapLibre no expone las suyas).
+    const fLee = gui.addFolder('Lectura (three.js)')
+    fLee.add(lee, 'llamadas').name('Llamadas a la GPU').disable()
+    fLee.add(lee, 'triangulos').name('Triángulos').disable()
+    fLee.add(lee, 'geometrias').name('Geometrías').disable()
+    fLee.add(lee, 'texturas').name('Texturas').disable()
+    fLee.add(lee, 'arboles').name('Árboles dibujados').disable()
+    fLee.add(lee, 'tocados').name('Árboles reescritos (último)').disable()
+    if (telefono) fLee.close()
+    return { ctl, dice, cNitidez, cResolucion, cAuto, quitarRestablecer }
   }
-  fCapas.close()
-  fCapas.$title.addEventListener('click', listarCapas)
-
-  // Restablecer (también desde Preferencias): lo de gobernador.js más lo que solo vive en este panel.
-  const quitarRestablecer = alRestablecerRendimiento(() => {
-    delete map.__fpsTope
-    ajustesVivos.topeArboles = null
-    const c = arboles(); if (c) c.sinAnimacion = false
-    for (const id of apagadas) { vis[id] = true; if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible') }
-    apagadas.clear()
-    Object.assign(ctl, { tope: 0, automatico: true, animar: true, auto: gobierno.automatico, nitidez: enMovimiento.escala, suavizado: enMovimiento.suavizado, resolucion: map.getPixelRatio(),
-      arbolesEnVista: Math.min(TOPE_ARBOLES, c?._ultimosPuntos?.length || 6000) })
-    gui.controllersRecursive().forEach((k) => k.updateDisplay())
-    remuestrear()
-  })
-  // «Restablecer todo» ARRIBA, junto al contador (al final del panel no se veía: reportado).
-  const botonRestablecer = gui.add({ restablecer: restablecerRendimiento }, 'restablecer').name('↺ Restablecer todo')
-  botonRestablecer.domElement.classList.add('gui-restablecer')
-  stats.dom.after(botonRestablecer.domElement)
-
-  // Lectura de cada cuadro (las capas de three; MapLibre no expone las suyas).
-  const fLee = gui.addFolder('Lectura (three.js)')
+  // Mapa y RAM en claro (pedido), bajo el contador; en los dos mapas.
   const cEstado = gui.add(lee, 'estado').name('Mapa').disable()
-  stats.dom.after(cEstado.domElement) // bajo el contador
-  // La RAM, en claro (pedido): debajo de «Mapa».
+  stats.dom.after(cEstado.domElement)
   const cRam = gui.add(lee, 'ram').name('Memoria (RAM)').disable()
   cEstado.domElement.after(cRam.domElement)
-  cRam.domElement.after(gui.add(lee, 'arbolesCpu').name('Árboles en vista').disable().domElement)
-  fLee.add(lee, 'llamadas').name('Llamadas a la GPU').disable()
-  fLee.add(lee, 'triangulos').name('Triángulos').disable()
-  fLee.add(lee, 'geometrias').name('Geometrías').disable()
-  fLee.add(lee, 'texturas').name('Texturas').disable()
-  fLee.add(lee, 'arboles').name('Árboles dibujados').disable()
-  fLee.add(lee, 'tocados').name('Árboles reescritos (último)').disable()
-  if (telefono) fLee.close()
+  if (!basico) cRam.domElement.after(gui.add(lee, 'arbolesCpu').name('Árboles en vista').disable().domElement)
 
   let r = null
   const alDibujar = () => {
@@ -283,7 +313,9 @@ export function montarPanelRendimiento(map) {
     lee.arboles = c?._lugares?.porClave.size ?? 0
     lee.tocados = c?.__conteo?.tocados ?? 0
   }
-  map.on('render', alDibujar)
+  // Leaflet no tiene «render»: cuenta cada paso que mueve el mapa (arrastrar, inercia, volar).
+  const EVENTO = basico ? 'move zoom' : 'render'
+  map.on(EVENTO, alDibujar)
 
   return () => {
     alCambiarTamano.disconnect()
@@ -291,8 +323,8 @@ export function montarPanelRendimiento(map) {
     document.removeEventListener('pointerdown', tocarFuera, true)
     anim?.cancel()
     fondo.remove()
-    quitarRestablecer()
-    map.off('render', alDibujar)
+    quitarRestablecer?.()
+    map.off(EVENTO, alDibujar)
     clearInterval(reloj)
     if (r) r.info.autoReset = true
     delete map.__fpsTope
@@ -355,6 +387,10 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema [data-estado='fair'] { --carga: color-mix(in srgb, var(--success) 50%, var(--warning)); }
 .lil-gui.gui-tema [data-estado='serious'] { --carga: var(--warning); }
 .lil-gui.gui-tema [data-estado='critical'] { --carga: var(--destructive); }
+/* En el hueco del HUD líquido del mapa (vistas/Mapa.jsx) va en su fila, no en una esquina del mapa. */
+[data-hueco-rendimiento] > .lil-gui.gui-tema.root.closed { position: relative !important; inset: auto !important; width: fit-content !important; max-width: 100%; }
+/* Sin sitio (teléfono con la letra grande): solo los cuadros por segundo; la memoria sigue en el menú. */
+@container (max-width: 13rem) { [data-hueco-rendimiento] .lil-gui.gui-tema .gui-ram { display: none; } }
 .gui-fondo { position: absolute; inset: 0; z-index: 4; }
 .gui-fondo[hidden] { display: none; }`
 // Los estados de la Compute Pressure API, como los lee la persona.

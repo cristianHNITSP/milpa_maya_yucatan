@@ -37,6 +37,17 @@ const MapaBasico = lazy(() => import('@/mapa/MapaBasico'))
 const ElMapa = HAY_WEBGL ? MapaVivo : MapaBasico
 
 // Los consejos del mapa (los de la gota de ayuda de la app).
+// El consejo de Hojita: la tarjeta (y su cuerpo líquido) crece y se encoge; su contenido se enciende y se apaga.
+const TARJETA_CONSEJO = {
+  brota: { scale: 0.35 },
+  vivo: { scale: 1, transition: { type: 'spring', stiffness: 420, damping: 32 } },
+  sale: { scale: 0.2, transition: { duration: 0.24, ease: [0.4, 0, 0.8, 0.4] } },
+}
+const CONTENIDO_CONSEJO = {
+  brota: { opacity: 0 },
+  vivo: { opacity: 1, transition: { duration: 0.16, delay: 0.08 } },
+  sale: { opacity: 0, transition: { duration: 0.1 } },
+}
 const CONSEJOS = [
   ['Toca una parcela', 'Su propuesta se abre en el panel: **potencia, costo** y si ya tiene pozo.'],
   ['Busca lo que sea', 'Tus parcelas, un pueblo, una comisaría o un negocio: **escríbelo arriba** de la hoja.'],
@@ -189,6 +200,8 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   // Teléfono: el panel lateral (empuja el mapa a la derecha, como Preferencias).
   const [cajon, setCajon] = useState(false)
   const [creditos, setCreditos] = useState(false)
+  // Sin WebGL, el aviso de «Modo básico» va en la fila de «Créditos» (MapaBasico lo pone aquí).
+  const [huecoBasico, setHuecoBasico] = useState(null)
   const abrirCajon = (tab) => { if (tab) setPestana(tab); setCajon(true) }
   // Cuánto se compactan las pestañas (teléfono y computadora): las que caben en el ancho real.
   const [cajaPestanas, opcionesPestanas] = usePestanasQueQuepan()
@@ -197,6 +210,19 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const [altoMapa, setAltoMapa] = useState(800)
   const caja = useRef(null)
   useEffect(() => { const el = caja.current; if (!el) return undefined; const ro = new ResizeObserver(() => setAltoMapa(el.clientHeight)); ro.observe(el); return () => ro.disconnect() }, [])
+  // Se abre el menú de rendimiento (panelRendimiento.js): si se encima con el consejo, el consejo se guarda
+  // (lo nuevo gana). En el teléfono siempre: al salir la pastilla de la fila el consejo vuelve a subir, justo
+  // donde abre el menú.
+  useEffect(() => {
+    const el = caja.current
+    if (!el) return undefined
+    const ceder = (e) => {
+      const a = e.detail, b = el.querySelector('[data-tarjeta-hud]')?.getBoundingClientRect()
+      if (b && (movil || (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top))) setAyuda(false)
+    }
+    el.addEventListener('simdes:pieza-abre', ceder)
+    return () => el.removeEventListener('simdes:pieza-abre', ceder)
+  }, [movil])
   const dockPx = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--alto-dock')) || 92
 
   // El mapa centra lo que se busca en la parte libre: arriba del panel (teléfono) o a su derecha (computadora).
@@ -259,20 +285,51 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   // Tocar una parcela en el mapa: la hoja sube con su ficha abierta.
   const alTocarParcela = (id) => { setSelId(id); setPestana('buscar'); if (movil) setCajon(true); else setEscalon((e) => (e === 'asomada' ? 'media' : e)) }
 
+  // Computadora angosta (barra lateral + ventana de menos de ~1000 px): a la derecha de Hojita no cabe el
+  // consejo (a 860 px se salía 148 px del mapa). Entonces baja DEBAJO de ella, unido con su cola hacia
+  // arriba y del ancho del hueco que queda hasta la orilla; si ni así cabe, se corre a la izquierda sobre
+  // el panel. Se mide al abrirlo y cuando el mapa cambia de tamaño (no en cada cuadro).
+  const cajaHojita = useRef(null)
+  const [bajo, setBajo] = useState(null) // null = a la derecha de Hojita; { ancho, corre } = debajo
+  useLayoutEffect(() => {
+    if (movil || !ayuda) return undefined
+    const medir = () => {
+      const m = caja.current?.getBoundingClientRect(), h = cajaHojita.current?.getBoundingClientRect()
+      if (!m || !h) return
+      const hueco = m.right - 16 - h.left
+      if (hueco - 70 >= 290) { setBajo(null); return }
+      const ancho = Math.round(Math.max(220, Math.min(290, hueco)))
+      setBajo((b) => (b?.ancho === ancho ? b : { ancho, corre: Math.min(0, Math.round(hueco - ancho)) }))
+    }
+    medir()
+    const ro = new ResizeObserver(medir)
+    ro.observe(caja.current)
+    return () => ro.disconnect()
+  }, [movil, ayuda])
+  const abajo = !movil && bajo
   const consejoUI = (
     <AnimatePresence>
       {ayuda && (
-        // `data-sin-liquido`: el consejo es UNA tarjeta sólida. En el líquido (HudLiquido) su fondo era una forma
-        // aparte que lo seguía con resorte y se quedaba a medio crecer (medido: 197×115 bajo una tarjeta de
-        // 290×165) o atrás al arrastrarla: se veían dos contenedores y una estela (reportado).
-        <motion.div role="status" data-tarjeta-hud="" data-sin-liquido="" initial={{ opacity: 0, scale: 0.9, x: movil ? 8 : -8 }} animate={{ opacity: 1, scale: 1, x: 0 }} exit={salidaConsejo ?? { opacity: 0, scale: 0.9, x: movil ? 8 : -8 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 30 }} style={{ transformOrigin: movil ? '100% 20px' : '0% 20px' }}
+        // El consejo es parte del líquido del HUD (HudLiquido): su cuerpo es la forma con goo, que va EXACTA sobre
+        // la tarjeta (antes la seguía con resorte y se quedaba a medio crecer o atrás al arrastrarla: dos
+        // contenedores y una estela, reportado). Se une por cuellos a Hojita y a lo que tenga cerca (el botón
+        // del panel, la pastilla de rendimiento) y, si su lugar cae encima de otra pieza, cede (`data-cede`): baja
+        // hasta quedar bajo ella, unida. Al arrastrarlo (lib/gestoCerrar.js) sale del líquido y es una tarjeta sólida.
+        // Brota de Hojita y vuelve a ella: la tarjeta crece desde (y se encoge hacia) la orilla de Hojita
+        // (transformOrigin) SIN apagarse, para que su cuerpo líquido la acompañe entero hasta reabsorberse
+        // (HudLiquido sigue su caja real; una pieza transparente sale del líquido); lo que se apaga es su
+        // contenido, adentro (CONTENIDO_CONSEJO). Antes se apagaba la tarjeta y el cuerpo se iba antes que el texto.
+        <motion.div role="status" data-tarjeta-hud="" data-cede=""
+          variants={TARJETA_CONSEJO} initial="brota" animate="vivo" exit={salidaConsejo ?? 'sale'}
+          style={abajo ? { transformOrigin: `${32 - abajo.corre}px 0%`, top: 'calc(100% + 8px)', left: abajo.corre, width: abajo.ancho } : { transformOrigin: movil ? '100% 20px' : '0% 20px' }}
           // Lanzarlo hacia cualquier lado lo guarda en Hojita: el mismo gesto que cierra los avisos (lib/gestoCerrar.js).
           {...gestoConsejo}
-          // Teléfono: Hojita a la derecha, el consejo a su izquierda. Computadora: Hojita junto al panel, el consejo hacia el mapa.
+          // Teléfono: Hojita a la derecha, el consejo a su izquierda (y sin llegar a la columna de botones, que
+          // con la letra grande sube hasta aquí). Computadora: Hojita junto al panel, el consejo hacia el mapa.
           // Brota de Hojita (su gota escondida) y se queda unido a ella por un cuello, como un globo
           // de diálogo; sin tocar el botón del panel.
-          className={cn('absolute top-1 z-10 rounded-2xl border bg-popover p-3 text-sm shadow-lg/10', movil ? 'right-[50px] w-[min(290px,calc(100vw-150px))]' : 'top-3 left-[70px] w-[min(290px,calc(100vw-96px))]')}>
+          className={cn('absolute top-1 z-10 rounded-2xl border bg-card p-3 text-sm shadow-lg/10', movil ? 'right-[max(50px,calc(2.5rem+6px))] w-[min(290px,calc(100vw-150px))]' : 'top-3 left-[70px] w-[min(290px,calc(100vw-96px))]')}>
+          <motion.div variants={CONTENIDO_CONSEJO}>
           <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={consejo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}>
@@ -287,6 +344,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
           <div className="mt-1 border-t pt-2">
             <button type="button" onClick={() => { setAyuda(false); setGuia(true); setLlamarGuia((n) => n + 1) }} className="flex h-7 items-center gap-1.5 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ChevronRightIcon className="size-3.5" /></button>
           </div>
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
@@ -294,6 +352,8 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
 
   // Sin transición CSS de `transform` ni active:scale: el prensado lo hace motion (BotonMapa), y las
   // dos a la vez suavizaban cada cuadro dos veces (se sentía lento, como si respirara).
+  // Los redondos del mapa con la misma textura que los botones de la app (coss/button.jsx): blancos como un
+  // objeto claro de los dibujos de devl; el encendido, con el relieve del principal.
   const boton = (activo) => cn('grid size-10 place-items-center rounded-full border shadow-sm transition-colors', activo ? 'border-primary bg-primary text-primary-foreground' : 'bg-card hover:bg-accent')
   const pestanas = (
     <div ref={cajaPestanas} className="min-w-0">
@@ -316,7 +376,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
         </SeccionesDeslizables>
   )
   const mapaVivo = (<>
-    {vivo && <Suspense fallback={null}><ElMapa ref={ponerMapa} acercarAlTocar tarjetaInicial={tarjetaGuardada.current} className="absolute inset-0" base={capa} grupos={grupos} datos={datos} parcelas={parcelas} selId={selId}
+    {vivo && <Suspense fallback={null}><ElMapa ref={ponerMapa} acercarAlTocar tarjetaInicial={tarjetaGuardada.current} huecoLetrero={huecoBasico} className="absolute inset-0" base={capa} grupos={grupos} datos={datos} parcelas={parcelas} selId={selId}
       industrial={industrial} onSel={alTocarParcela} onClima={setClima} onInclinado={setEn3d} onRumbo={(b) => rumbo.set(b)} onInclinacion={(x) => inclinacion.set(x)}
       // Se revisa varias veces: la tarjeta entra con resorte y crece (y se reacomoda) cuando llegan los
       // datos de su riego, así que a los 80 ms todavía no se sabe dónde va a quedar.
@@ -339,7 +399,7 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   // En la computadora, del alto de la barra del panel (se lee alineada con ella); en el teléfono, del
   // tamaño de los botones.
   const hojita = (
-    <div className="relative">
+    <div ref={cajaHojita} className="relative">
       {/* Hojita fuera del líquido (respira); su consejo SÍ entra: se funde con lo que tenga cerca. */}
       <div data-sin-liquido="" data-gota="" data-guia="hojita">
       {/* Pedirle ayuda cierra la tarjeta del mapa que esté abierta (no se enciman: cede la más antigua). */}
@@ -349,9 +409,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
     </div>
   )
   const controles = (conHojita) => (
-    <HudLiquido className="pointer-events-none">
-      {/* La columna no se funde entre sí (pedido): fuera del líquido. */}
-      <Pieza data-sin-liquido="" className="pointer-events-auto relative grid gap-1.5">
+    <HudLiquido className="pointer-events-none flex h-full flex-col justify-end">
+      {/* La columna no se funde entre sí (pedido): fuera del líquido. Si no cabe en el alto (teléfono con la
+          letra grande: llegaba hasta Hojita y la tapaba), lo que sobra sigue en otra columna a su izquierda. */}
+      <Pieza data-sin-liquido="" className="pointer-events-auto relative flex min-h-0 flex-col flex-wrap-reverse content-start justify-end gap-1.5">
         {conHojita && hojita}
         <BotonMantener aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapa.current?.acercar()} seguido={() => mapa.current?.zoomSeguido(1) ?? (() => {})} className={boton(false)}><PlusIcon className="size-4" /></BotonMantener>
         <BotonMantener aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapa.current?.alejar()} seguido={() => mapa.current?.zoomSeguido(-1) ?? (() => {})} className={boton(false)}><MinusIcon className="size-4" /></BotonMantener>
@@ -379,24 +440,32 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   if (movil) {
     const elegida = parcelas?.find((x) => x.id === selId)
     return (
-      <div ref={caja} className="relative h-full min-h-[480px] overflow-hidden">
+      <div ref={caja} data-vista-mapa="" className="relative h-full min-h-[480px] overflow-hidden">
         <CajonMapa abierto={cajon} setAbierto={setCajon} titulo="Panel del mapa" cabecera={pestanas} panel={cuerpo}>
           {mapaVivo}{indicadorGiro}
           <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
           {/* Hojita arriba a la derecha; el menú del panel arriba a la izquierda; los controles abajo,
               encima del Dock; los créditos abajo a la izquierda. */}
-          {/* La fila de arriba es UN líquido: el botón del panel y Hojita con su consejo; cuando el
-              consejo se acerca al botón, se unen en vez de encimarse. */}
+          {/* La fila de arriba es UN líquido: el botón del panel, la pastilla de rendimiento (si está
+              encendida, panelRendimiento.js la mete en su hueco) y Hojita con su consejo. Lo que queda
+              cerca se une por un cuello; el consejo, si cae encima de la pastilla, baja y se une a ella. */}
           <div className="pointer-events-none absolute inset-x-3 top-3 z-[11]">
-            <HudLiquido className="pointer-events-none relative flex items-start justify-between">
-              <div className="pointer-events-auto ms-2">
-                <BotonMapa aria-label="Abrir el panel del mapa: parcelas, capas y leyenda" aria-expanded={cajon} onClick={() => abrirCajon()} className={cn(boton(false), 'size-11')}><PanelLeftOpenIcon className="size-[18px]" /></BotonMapa>
+            <HudLiquido className="pointer-events-none relative flex items-start justify-between gap-2">
+              {/* El hueco toma lo que queda hasta Hojita (es contenedor: con poco sitio, la letra grande, la
+                  pastilla deja solo los cuadros por segundo; panelRendimiento.js) y nunca se le encima. */}
+              <div className="ms-2 flex min-w-0 flex-1 items-start gap-2">
+                <Pieza className="pointer-events-auto">
+                  <BotonMapa aria-label="Abrir el panel del mapa: parcelas, capas y leyenda" aria-expanded={cajon} onClick={() => abrirCajon()} className={cn(boton(false), 'size-11')}><PanelLeftOpenIcon className="size-[18px]" /></BotonMapa>
+                </Pieza>
+                <Pieza data-hueco-rendimiento="" className="@container pointer-events-auto min-w-0 flex-1" />
               </div>
-              <Pieza className="pointer-events-auto relative">{hojita}</Pieza>
+              <Pieza className="pointer-events-auto relative shrink-0">{hojita}</Pieza>
             </HudLiquido>
           </div>
-          <div className="pointer-events-none absolute right-3 bottom-[calc(var(--alto-dock,92px)+12px)] z-[11]">{controles(false)}</div>
-          <div className="pointer-events-none absolute bottom-[calc(var(--alto-dock,92px)+14px)] left-5 z-[11]">{botonCreditos}</div>
+          {/* Arriba se detiene bajo la fila de Hojita (su alto: el botón del panel o Hojita, lo mayor). */}
+          <div className="pointer-events-none absolute top-[calc(1.25rem+max(2.75rem,56px))] right-3 bottom-[calc(var(--alto-dock,92px)+12px)] z-[11]">{controles(false)}</div>
+          {/* Con la letra grande, si no caben juntos, el aviso del modo básico sube sobre «Créditos». */}
+          <div className="pointer-events-none absolute bottom-[calc(var(--alto-dock,92px)+14px)] left-5 z-[11] flex max-w-[calc(100%-5.5rem)] flex-wrap-reverse items-center gap-2">{botonCreditos}{!HAY_WEBGL && <div ref={setHuecoBasico} className="contents" />}</div>
         </CajonMapa>
         {/* Lo que abre el panel (buscar, capas y leyenda, o la parcela elegida) va en la cabecera de
             la app, como un buscador: App.jsx deja el hueco #cabecera-mapa. */}
@@ -419,16 +488,21 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
 
   // ── Computadora: el panel a la izquierda, el mapa y la columna de controles ──
   return (
-    <div ref={caja} className="relative h-full min-h-[480px] overflow-hidden bg-background">
+    <div ref={caja} data-vista-mapa="" className="relative h-full min-h-[480px] overflow-hidden bg-background">
       {mapaVivo}{indicadorGiro}
       <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
       {/* La columna de controles abajo a la derecha, como en el teléfono (pedido). */}
       <div data-tapa-mapa="" className="pointer-events-none absolute right-4 bottom-4 z-[11]">{controles(false)}</div>
-      <div data-tapa-mapa="" className="pointer-events-none absolute top-[17px] z-[11]" style={{ left: 'calc(clamp(360px, 30vw, 440px) + 28px)' }}>
-        {/* También aquí el consejo brota de Hojita como líquido. */}
-        <HudLiquido className="pointer-events-none relative"><Pieza className="pointer-events-auto relative">{hojita}</Pieza></HudLiquido>
+      {/* La fila de arriba, UN líquido de la orilla del panel a la derecha: Hojita con su consejo y, al otro
+          lado, la pastilla de rendimiento (su hueco). En una ventana angosta el consejo llega a la pastilla:
+          se unen por un cuello y, si se enciman, el consejo baja. Lo que tapa el mapa son las piezas, no la fila. */}
+      <div className="pointer-events-none absolute top-[17px] right-4 z-[11]" style={{ left: 'calc(clamp(360px, 30vw, 440px) + 28px)' }}>
+        <HudLiquido className="pointer-events-none relative flex items-start justify-between gap-4">
+          <Pieza data-tapa-mapa="" className="pointer-events-auto relative">{hojita}</Pieza>
+          <Pieza data-tapa-mapa="" data-hueco-rendimiento="" className="pointer-events-auto shrink-0" />
+        </HudLiquido>
       </div>
-      <div data-tapa-mapa="" className="pointer-events-none absolute right-[72px] bottom-4 z-[11]">{botonCreditos}</div>
+      <div data-tapa-mapa="" className="pointer-events-none absolute right-[72px] bottom-4 z-[11] flex flex-row-reverse items-center gap-2">{botonCreditos}{!HAY_WEBGL && <div ref={setHuecoBasico} className="contents" />}</div>
       {hojaCreditos}
       <HojaEscalones movil={false} escalon={escalon} setEscalon={setEscalon} cabecera={<div className="py-3 ps-3 pe-14">{pestanas}</div>}>
         {cuerpo}
