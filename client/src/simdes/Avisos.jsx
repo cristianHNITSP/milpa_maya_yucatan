@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { StoreIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
@@ -153,13 +153,24 @@ export default function Avisos({ verMas }) {
     const [t] = b.clave.split(':')
     navegar(t === 'candidato' || (t === 'categoria' && b.terminadaEn && b.nuevos) ? '/admin?pestana=candidatos' : '/admin?pestana=catalogo')
   }
+  // Las búsquedas del bot tienen su pestaña («Asistente», con todas). En «Todos» van solo las 3 más recientes
+  // (antes iban TODAS encima de cualquier pestaña y tapaban los avisos filtrados: «sin importar el filtro todo
+  // se ve igual», reportado); en «Sin leer», las que siguen trabajando o no has visto; en las demás, ninguna.
+  const enCurso = (lista) => (lista.length ? <EnCurso lista={lista} alAbrir={abrirBusqueda} /> : null)
+  const arriba = (tab) => (tab === 'all' ? enCurso(busquedas.slice(0, 3))
+    : tab === 'unread' ? enCurso(busquedas.filter((b) => !b.terminadaEn || !b.vista))
+      : tab === 'asistente' ? enCurso(busquedas) : null)
+  const pestanas = useMemo(() => {
+    const conBot = PESTANAS.map((p) => (p.value === 'unread' ? { ...p, extra: busquedas.filter((b) => !b.terminadaEn || !b.vista).length } : p))
+    return busquedas.length ? [...conBot.slice(0, 2), { value: 'asistente', label: 'Asistente', cuenta: busquedas.length, soloArriba: true }, ...conBot.slice(2)] : conBot
+  }, [busquedas.length, busquedas.filter((b) => !b.terminadaEn || !b.vista).length]) // eslint-disable-line react-hooks/exhaustive-deps
   const vacio = apagados
     ? { titulo: 'Tienes los avisos silenciados', texto: 'Toca la campana tachada de arriba para volver a recibirlos.' }
     : { titulo: 'Estás al día', texto: 'Cuando tu propuesta esté lista o falte algo en tu cuenta, te aviso aquí.' }
   return (
-    <NotificationCentre notifications={items} onVerMas={verMas} abierto={abierto} onAbiertoChange={setAbierto} onAbrirAviso={abrirAviso} onMarcarTodo={marcarVistos} pestanas={PESTANAS}
+    <NotificationCentre notifications={items} onVerMas={verMas} abierto={abierto} onAbiertoChange={setAbierto} onAbrirAviso={abrirAviso} onMarcarTodo={marcarVistos} pestanas={pestanas}
       silencio={{ apagados, alternar: () => fijarPreferencia('avisos', apagados) }}
-      ocupado={ocupado} extraSinLeer={botSinLeer} arriba={busquedas.length ? <EnCurso lista={busquedas} alAbrir={abrirBusqueda} /> : null}
+      ocupado={ocupado} extraSinLeer={botSinLeer} arriba={arriba}
       vacio={vacio} hojita={(animo, tam) => <Hojita animo={animo} tam={tam} sombra={false} />}
       className="size-9 rounded-full border-0 bg-transparent text-muted-foreground shadow-none hover:bg-accent hover:text-foreground sm:size-9 dark:bg-transparent" />
   )

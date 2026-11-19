@@ -61,7 +61,7 @@ const avisoDeAuditoria = (f) => {
   const atencion = grave || a.tono === 'aviso' || a.tono === 'baja'
   return {
     id: `auditoria-${f.created_at}-${f.accion}-${f.usuario ?? ''}`, tipo: atencion ? 'atencion' : 'cambio',
-    group: grupoDe(f.created_at), kind: atencion ? 'alerta' : 'cambio',
+    group: grupoDe(f.created_at), en: Date.parse(f.created_at) || 0, kind: atencion ? 'alerta' : 'cambio',
     actor: { name: quienEnAuditoria(f), tone: grave ? 'rose' : atencion ? 'amber' : 'sky', icono: createElement(atencion ? ShieldAlertIcon : HistoryIcon) },
     action: a.texto, time: cuando(f.created_at), place: AMBITOS.find((x) => x.clave === a.ambito)?.label ?? 'Sistema',
     read: true, ir: '/admin?pestana=auditoria',
@@ -107,7 +107,7 @@ const avisoDeProyecto = (p) => {
     dinero(p.costo_total_mxn),
   ].filter(Boolean).join(' · ')
   return {
-    id: `proyecto-${p.proyecto_id}`, tipo: 'propuesta', group: grupoDe(fecha), kind: 'propuesta', actor: PROPUESTA,
+    id: `proyecto-${p.proyecto_id}`, tipo: 'propuesta', group: grupoDe(fecha), en: Date.parse(fecha) || 0, kind: 'propuesta', actor: PROPUESTA,
     action: 'lista para', target: p.nombre || `la parcela #${p.parcela_id}`,
     snippet: detalle || undefined, time: cuando(fecha), place: 'Mis parcelas', read: Boolean(p.visto), ir: '/parcelas',
   }
@@ -125,7 +125,7 @@ const avisoDeReporte = (r) => {
   const detalle = [NOMBRE_TIPO[r.tipo] && r.tipo !== 'propuesta' && NOMBRE_TIPO[r.tipo], r.version > 1 && `versión ${r.version}`, r.zona_numero != null && `zona ${r.zona_numero}`,
     !listo && !fallo && (r.paso || (r.progreso ? `${r.progreso} %` : null)), fallo && r.error_mensaje].filter(Boolean).join(' · ')
   return {
-    id: `reporte-${r.id}`, tipo: 'documento', group: grupoDe(fecha), kind: 'documento', actor: DOCUMENTO(fallo ? 'rose' : listo ? 'sky' : 'amber'), action: accion,
+    id: `reporte-${r.id}`, tipo: 'documento', group: grupoDe(fecha), en: Date.parse(fecha) || 0, kind: 'documento', actor: DOCUMENTO(fallo ? 'rose' : listo ? 'sky' : 'amber'), action: accion,
     target: de, snippet: detalle || undefined, time: cuando(fecha), place: 'Reportes', read: Boolean(r.leido), ir: '/resumen',
   }
 }
@@ -136,7 +136,7 @@ const CLAVE_ATRAS = 'simdes:avisos-reglas-vistos'
 const atrasVistos = () => { try { return new Set(JSON.parse(localStorage.getItem(CLAVE_ATRAS)) ?? []) } catch { return new Set() } }
 const claveAtras = (d) => `${d.proyecto_id}:${d.cambio_en}`
 const avisoDeAtras = (d, vistos) => ({
-  id: `reglas-${d.proyecto_id}`, tipo: 'propuesta', group: grupoDe(d.cambio_en), kind: 'propuesta', actor: HOJITA('pensativo'),
+  id: `reglas-${d.proyecto_id}`, tipo: 'propuesta', group: grupoDe(d.cambio_en), en: Date.parse(d.cambio_en) || 0, kind: 'propuesta', actor: HOJITA('pensativo'),
   action: 'te sugiere volver a calcular', target: (d.nombre ?? '').replace(/^Proyecto /, '') || `la parcela #${d.parcela_id}`,
   snippet: 'El equipo técnico ajustó los parámetros del cálculo o el Kc de uno de sus cultivos. Tu propuesta sigue guardada; al recalcular verás los números nuevos.',
   time: cuando(d.cambio_en), place: 'Mis parcelas', read: vistos.has(claveAtras(d)), ir: '/parcelas',
@@ -194,7 +194,9 @@ export function useAvisosUsuario() {
       ...datos.reportes.map(avisoDeReporte),
       ...primerosPasos({ perfil, esInvitado, rol, nProyectos: datos.nProyectos }),
       ...deAuditoria(datos.auditoria ?? []),
-    ]
+    // Lo más reciente arriba, sin importar de qué tipo sea: venían juntos por tipo y los grupos salían
+    // «Ayer, Esta semana, Antes, Hoy» (reportado). «Para empezar» (sin fecha) va primero.
+    ].sort((a, b) => (b.tipo === 'paso') - (a.tipo === 'paso') || (b.en ?? 0) - (a.en ?? 0))
   }, [datos, perfil, esInvitado, rol, prefs.avisos])
   const sinLeer = items.filter((n) => !n.read).length
 

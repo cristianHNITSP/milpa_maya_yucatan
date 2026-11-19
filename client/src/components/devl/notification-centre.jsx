@@ -102,13 +102,17 @@ export function NotificationCentre({
 
   const unreadLista = items.filter((n) => !n.read).length;
   const unread = unreadLista + extraSinLeer;
-  const counts = Object.fromEntries(pestanas.map((p) => [p.value, p.filtro ? items.filter(p.filtro).length : items.length]));
+  // SIMDES: `cuenta` fija la cifra de una pestaña cuyo contenido no viene de la lista (la del asistente);
+  // `extra` suma lo que cuenta aparte (búsquedas del bot sin ver en «Sin leer»).
+  const counts = Object.fromEntries(pestanas.map((p) => [p.value, p.cuenta ?? ((p.filtro ? items.filter(p.filtro).length : items.length) + (p.extra ?? 0))]));
   // Una pestaña de tipo sin avisos no se enseña (Todos y Sin leer, siempre).
   const pestanasVisibles = pestanas.filter((p) => p.siempre || counts[p.value] > 0 || p.value === tab);
+  const arribaVisible = typeof arriba === "function" ? arriba(tab) : arriba;
 
   const visible = useMemo(() => {
-    const filtro = pestanas.find((p) => p.value === tab)?.filtro;
-    const list = filtro ? items.filter(filtro) : items;
+    const pestana = pestanas.find((p) => p.value === tab);
+    // Una pestaña que solo enseña lo de arriba (`soloArriba`: el asistente) no lleva avisos de la lista.
+    const list = pestana?.soloArriba ? [] : pestana?.filtro ? items.filter(pestana.filtro) : items;
     const groups = [];
     for (const n of list) {
       const g = groups.find((x) => x.title === n.group);
@@ -241,8 +245,10 @@ export function NotificationCentre({
               </TabsList>
             </Tabs>
             <div className="relative h-[min(420px,60vh)] overflow-y-auto overscroll-contain" role="tabpanel">
-              {arriba}
-              {visible.length === 0 ? (
+              {/* SIMDES: lo de arriba depende de la pestaña (función): antes salía en TODAS y, largo, empujaba los
+                  avisos filtrados fuera de la vista: cambiar de pestaña parecía no hacer nada (reportado). */}
+              {arribaVisible}
+              {visible.length === 0 && arribaVisible && pestanas.find((p) => p.value === tab)?.soloArriba ? null : visible.length === 0 ? (
                 <div className={cn("flex flex-col items-center justify-center gap-1 px-8 text-center", arriba ? "py-10" : "h-full")}>
                   <span className="mb-2">{hojita ? hojita("feliz", 56) : <BellOffIcon className="size-4.5" />}</span>
                   <p className="font-medium text-sm">{vacio?.titulo ?? "Estás al día"}</p>

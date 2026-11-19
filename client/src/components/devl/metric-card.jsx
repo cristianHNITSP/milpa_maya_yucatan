@@ -385,7 +385,9 @@ export function MetricCard({
               animate={{ d: paths[i].line, opacity: visible[i] ? 1 : 0, pathLength: 1 }}
               d={paths[i].line}
               fill="none"
-              initial={{ pathLength: 0 }}
+              // SIMDES: `d` también en `initial`. Se anima `d`, y sin valor de partida motion lo arrancaba en
+              // undefined y lo escribía así en el primer cuadro («<path> attribute d: Expected moveto… "undefined"»).
+              initial={{ pathLength: 0, d: paths[i].line }}
               key={`line-${s.name}`}
               stroke={s.color ?? CHART_COLORS[i % 5]}
               strokeLinecap="round"
