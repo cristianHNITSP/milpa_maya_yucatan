@@ -77,7 +77,7 @@ def test_dos_zonas_un_capitulo_cada_una_y_la_lista_de_compra(app, cliente):
         # nombre en sus gráficas, sus turnos, su lluvia y su tabla.
         for rotulo in ("Cuándo regar", "Las horas de sol de la parcela",
                        "Zona 1: cuándo prender y apagar", "Zona 2: cuándo prender y apagar",
-                       "Zona 1 · Agua del día y hora de apagar", "Zona 2 · El horario, mes a mes",
+                       "Zona 1. Agua del día y hora de apagar", "Zona 2. El horario, mes a mes",
                        "Si llueve en la Zona 1", "Si cayó la mitad",
                        "Toda la parcela: cuándo queda todo apagado"):
             assert rotulo in texto, f"falta «{rotulo}»"
@@ -86,8 +86,8 @@ def test_dos_zonas_un_capitulo_cada_una_y_la_lista_de_compra(app, cliente):
         # no debe volver a traerlo.
         assert "El plus ecológico" not in texto, "el bloque ecológico se retiró y no debe reaparecer"
         assert texto.count("Las horas de sol de la parcela") == 2, "el sol va una sola vez (más el índice)"
-        assert "Riego de " in texto and "Apagar a las " in texto, (
-            "los diagramas tienen que decir la ventana de riego y la hora de apagar")
+        assert "Prender a las " in texto and "Apagar a las " in texto, (
+            "los diagramas tienen que decir la hora de prender y la de apagar")
         # Sin memoria en la propuesta; con ella en el técnico.
         assert "Memoria de cálculo" not in texto
         assert len(lector.pages) <= tope_de_paginas(2, "propuesta"), len(lector.pages)

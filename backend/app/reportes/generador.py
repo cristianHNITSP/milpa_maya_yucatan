@@ -513,50 +513,6 @@ def _dibujar_hoja(c, x, y, lado):
 # un backend que hay que forzar dentro del contenedor, para dibujos que aquí
 # son unas cuantas primitivas. Y así escalan sin pixelarse al imprimir.
 
-def _lienzo(d, ancho, alto, tono=None, radio=9):
-    """El fondo de una ilustración: una tarjeta de esquinas redondas con un
-    tinte de la paleta y su filo, como las tarjetas de la app. Se dibuja
-    PRIMERO; lo demás va encima."""
-    from reportlab.graphics.shapes import Rect
-
-    d.add(Rect(0.5, 0.5, ancho - 1, alto - 1, rx=radio, ry=radio,
-               fillColor=_transparente(tono or AZUL, 0.045),
-               strokeColor=_transparente(FILO, 0.9), strokeWidth=0.6))
-
-
-def _suave(d, x, y, w, h, color, radio=3, brillo=True):
-    """Una pieza redondeada con sombra suave y un brillo a la izquierda: el
-    volumen de los dibujos de la app (devl), sin degradados que el PDF no
-    dibuja en formas sueltas."""
-    from reportlab.graphics.shapes import Rect
-
-    r = min(radio, w / 2, h / 2)
-    d.add(Rect(x + 0.6, y - 1.1, w, h, rx=r, ry=r,
-               fillColor=_transparente(TINTA, 0.07), strokeColor=None))
-    d.add(Rect(x, y, w, h, rx=r, ry=r, fillColor=color, strokeColor=None))
-    if brillo and w > 3 and h > 3:
-        d.add(Rect(x + w * 0.14, y + h * 0.06, w * 0.24, h * 0.88, rx=r * 0.6, ry=r * 0.6,
-                   fillColor=_transparente(colors.white, 0.22), strokeColor=None))
-
-
-def _gota(d, cx, cy, tam, color):
-    """Una gota de agua (punta arriba), el motivo de la app."""
-    from reportlab.graphics.shapes import Circle, Polygon
-
-    d.add(Polygon([cx, cy + tam * 1.35, cx - tam * 0.78, cy + tam * 0.25,
-                   cx + tam * 0.78, cy + tam * 0.25], fillColor=color, strokeColor=None))
-    d.add(Circle(cx, cy, tam * 0.82, fillColor=color, strokeColor=None))
-    d.add(Circle(cx - tam * 0.28, cy + tam * 0.1, tam * 0.24,
-                 fillColor=_transparente(colors.white, 0.45), strokeColor=None))
-
-
-def _texto(d, x, y, cadena, tam=7.5, color=None, fuente=None, ancla="start"):
-    color = color or TINTA  # a la hora de llamar, no al importar: así sigue a la paleta elegida
-    from reportlab.graphics.shapes import String
-    d.add(String(x, y, cadena, fontName=fuente or REGULAR, fontSize=tam,
-                 fillColor=color, textAnchor=ancla))
-
-
 # La tubería de PVC (clara, con filo) y la manguera (azul): los mismos que el
 # mapa y el diagrama de la app (RIEGO_PVC / RIEGO_TUBO en paleta.js). Iban
 # las dos en el mismo azul y "24 m de tubería" con las cintas colgando se
@@ -565,289 +521,37 @@ PVC = colors.HexColor("#DCDED9")
 PVC_FILO = colors.HexColor("#5F635E")
 
 
-def _cota_al_lado(d, x0, y0, x1, y1, texto, tam=6.5, lado=1):
-    """Una cota con la medida AL LADO (la `_cota` del plano la pone encima de
-    la línea, y aquí taparía las cintas)."""
-    from reportlab.graphics.shapes import Line
-    d.add(Line(x0, y0, x1, y1, strokeColor=TINTA, strokeWidth=0.6))
-    vertical = abs(x1 - x0) < abs(y1 - y0)
-    for x, y in ((x0, y0), (x1, y1)):
-        if vertical:
-            d.add(Line(x - 2.5, y, x + 2.5, y, strokeColor=TINTA, strokeWidth=0.6))
-        else:
-            d.add(Line(x, y - 2.5, x, y + 2.5, strokeColor=TINTA, strokeWidth=0.6))
-    if vertical:
-        _texto(d, x0 + 4 * lado, (y0 + y1) / 2 - 2, texto, tam=tam, ancla="start" if lado > 0 else "end")
-    else:
-        _texto(d, (x0 + x1) / 2, y0 - 9 if lado > 0 else y0 + 4, texto, tam=tam, ancla="middle")
+def _diagrama_sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, kwp=None,
+                      tipo_bomba=None):
+    """El sistema armado con SUS cantidades: un bloque de terreno cortado de
+    frente con el pozo, el nivel del agua y lo que baja al bombear, la bomba,
+    los paneles, el controlador, la tubería con sus metros y los surcos con
+    la cinta o los aspersores. El dibujo vive en `escenas.sistema`."""
+    from app.reportes import escenas
+    return escenas.sistema(profundidad_m, mat, ancho, alto, abatimiento_m=abatimiento_m,
+                           kwp=kwp, tipo_bomba=tipo_bomba)
 
 
-def _diagrama_sistema(profundidad_m, mat, ancho, alto=150):
-    """El sistema dibujado con SUS cantidades, en dos vistas.
-
-    De lado: panel, pozo con su profundidad, la TUBERÍA (PVC, del pozo a la
-    orilla de los mecates) y la MANGUERA que sigue dentro de lo sembrado,
-    cada una con sus metros. Desde arriba: las cintas (o los aspersores) con
-    la separación ENTRE CINTAS y la separación ENTRE GOTEROS rotuladas
-    aparte, que son dos medidas distintas y se confundían (reportado: "una
-    línea cada 1.5 m… un gotero cada 50 cm"). Un dibujo con las cifras de
-    esta zona se puede llevar al campo y comprobar."""
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect
-
-    d = Drawing(ancho, alto)
-    suelo = 62
-    corte = ancho * 0.6
-    _lienzo(d, ancho, alto)
-    # La tierra: una banda tintada bajo la línea del suelo, con el pozo adentro.
-    d.add(Rect(1, 1, corte - 8, suelo - 1, rx=0, ry=0,
-               fillColor=_transparente(SUELO, 0.9), strokeColor=None))
-    d.add(Line(1, suelo, corte - 8, suelo, strokeColor=FILO, strokeWidth=1.2, strokeLineCap=1))
-
-    # Un panel, siempre: el dibujo enseña cómo se conectan las piezas, no
-    # cuántas hay de cada una. Para eso está la tabla.
-    panel_x = 20
-    d.add(Line(panel_x + 14, suelo, panel_x + 14, suelo + 18,
-               strokeColor=TINTA, strokeWidth=1.4))
-    d.add(Polygon([panel_x, suelo + 22, panel_x + 30, suelo + 34,
-                   panel_x + 34, suelo + 27, panel_x + 4, suelo + 15],
-                  fillColor=AZUL, strokeColor=TINTA, strokeWidth=0.7, strokeLineJoin=1))
-    d.add(Polygon([panel_x + 3, suelo + 21, panel_x + 14, suelo + 26,
-                   panel_x + 16, suelo + 22, panel_x + 6, suelo + 17.5],
-                  fillColor=_transparente(colors.white, 0.28), strokeColor=None))
-    _texto(d, panel_x - 4, suelo + 42, "Paneles", fuente=NEGRITA, color=AZUL)
-
-    pozo_x = panel_x + 62
-    d.add(Rect(pozo_x, suelo - 34, 15, 34, rx=2.5, ry=2.5, fillColor=GRIS_SUAVE,
-               strokeColor=FILO, strokeWidth=0.6))
-    d.add(Rect(pozo_x + 3, suelo - 26, 9, 15, rx=2, ry=2, fillColor=TINTA, strokeColor=None))
-    _gota(d, pozo_x + 7.5, suelo - 40, 2.4, AGUA)
-    _texto(d, pozo_x + 20, suelo - 22, "Bomba", tam=7, color=GRIS)
-    if profundidad_m is not None:
-        d.add(Line(pozo_x - 9, suelo, pozo_x - 9, suelo - 34,
-                   strokeColor=TINTA, strokeWidth=0.6))
-        _texto(d, pozo_x - 12, suelo - 20, f"{float(profundidad_m):.1f} m", tam=7,
-               ancla="end")
-
-    # ── Tubería: del pozo a la orilla ──────────────────────────────────
-    y = suelo + 9
-    tubo_ini = pozo_x + 15
-    orilla = tubo_ini + (corte - 8 - tubo_ini) * 0.48
-    d.add(Line(tubo_ini, y, orilla, y, strokeColor=PVC_FILO, strokeWidth=5))
-    d.add(Line(tubo_ini, y, orilla, y, strokeColor=PVC, strokeWidth=3.4))
-    _texto(d, (tubo_ini + orilla) / 2, y + 7,
-           f"{float(mat['tuberia_m']):.0f} m de tubería" if mat.get("tuberia_m") else "Tubería",
-           tam=7, ancla="middle", fuente=NEGRITA)
-    _texto(d, (tubo_ini + orilla) / 2, suelo - 10, "del pozo a la orilla", tam=6.5,
-           ancla="middle", color=GRIS)
-
-    # ── Manguera: dentro de los mecates ────────────────────────────────
-    fin = corte - 10
-    d.add(Rect(orilla, suelo - 6, fin - orilla, 6, fillColor=SUELO,
-               strokeColor=None))
-    x = orilla + 8
-    while x < fin - 4:
-        d.add(Polygon([x - 3, suelo, x + 3, suelo, x, suelo + 7],
-                      fillColor=MILPA, strokeColor=None))
-        x += 11
-    d.add(Line(orilla, y, fin, y, strokeColor=MANGUERA, strokeWidth=2))
-    d.add(Circle(orilla, y, 2.6, fillColor=PVC_FILO, strokeColor=None))
-    manguera_m = mat.get("manguera_m")
-    _texto(d, (orilla + fin) / 2, y + 7,
-           f"{float(manguera_m):.0f} m de manguera" if manguera_m else "Manguera",
-           tam=7, ancla="middle", fuente=NEGRITA)
-    _texto(d, (orilla + fin) / 2, suelo - 16, "dentro de los mecates", tam=6.5,
-           ancla="middle", color=GRIS)
-
-    # ── Visto desde arriba ─────────────────────────────────────────────
-    x0, x1 = corte + 6, ancho - 8
-    techo, piso = alto - 16, 18
-    _texto(d, x0, alto - 8, "Visto desde arriba", tam=6.5, color=GRIS)
-    d.add(Line(x0 + 6, piso, x0 + 6, techo, strokeColor=MANGUERA, strokeWidth=2))
-    if mat.get("separacion_cintas_m"):
-        paso_y = (techo - piso) / 4
-        filas = [techo - paso_y * (k + 0.5) for k in range(4)]
-        fin_cinta = x1 - 46
-        for fy in filas:
-            d.add(Line(x0 + 6, fy, fin_cinta, fy, strokeColor=AZUL, strokeWidth=0.9))
-            gx = x0 + 16
-            while gx < fin_cinta - 2:
-                d.add(Circle(gx, fy, 1.4, fillColor=TINTA, strokeColor=None))
-                gx += 13
-        _texto(d, fin_cinta + 3, filas[2] - 2, "cinta", tam=6, color=AZUL)
-        _cota_al_lado(d, x1 - 40, filas[0], x1 - 40, filas[1],
-                      f"{float(mat['separacion_cintas_m']):.2f} m", lado=1)
-        _texto(d, x1 - 36, (filas[0] + filas[1]) / 2 - 10, "entre cintas", tam=6, color=GRIS)
-        sg = mat.get("separacion_goteros_m")
-        _cota_al_lado(d, x0 + 68, filas[-1] - 7, x0 + 81, filas[-1] - 7,
-                      (f"{float(sg) * 100:.0f} cm entre goteros" if sg
-                       else "goteros cada 30 cm (supuesto)"), lado=1)
-        _texto(d, x0 + 2, piso - 9, "manguera", tam=6, color=AZUL)
-    elif mat.get("marco_m"):
-        for fy in (techo - 18, piso + 22):
-            d.add(Line(x0 + 6, fy, x1 - 10, fy, strokeColor=MANGUERA, strokeWidth=1.2))
-            for ax in (x0 + 30, x0 + 70):
-                d.add(Circle(ax, fy, 8, fillColor=None, strokeColor=AZUL, strokeWidth=0.5,
-                             strokeDashArray=[2, 2]))
-                d.add(Circle(ax, fy, 2, fillColor=TINTA, strokeColor=None))
-        _cota_al_lado(d, x0 + 30, piso + 8, x0 + 70, piso + 8,
-              f"un aspersor cada {float(mat['marco_m']):.1f} m", lado=1)
-    return d
-
-
-def _diagrama_riego(ancho, alto=104):
-    """Aspersión y goteo lado a lado y a la misma escala: uno moja el cuadro
-    entero y el otro deja seco entre franjas. De esa diferencia sale cuánta
-    agua hay que mover, y de ahí el tamaño de la bomba. Equivalente impreso
-    de `frontend/src/components/DiagramaRiego.jsx`."""
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Rect
-
-    d = Drawing(ancho, alto)
-    lado, base, hueco = 74, 16, 44
-    x_asp = max(10, (ancho - lado * 2 - hueco) / 2)
-    x_got = x_asp + lado + hueco
-    for x0, titulo in ((x_asp, "Aspersión"), (x_got, "Goteo")):
-        d.add(Rect(x0, base, lado, lado, rx=7, ry=7, fillColor=GRIS_SUAVE,
-                   strokeColor=FILO, strokeWidth=0.8))
-        _texto(d, x0, base + lado + 8, titulo, fuente=NEGRITA)
-
-    # Translúcidos para que se vea el solape: por eso el marco es MENOR que
-    # el alcance del aspersor, sin encimarse quedarían esquinas secas.
-    paso = lado / 2
-    for fila in (0, 1):
-        for col in (0, 1):
-            cx = x_asp + paso * (col + 0.5)
-            cy = base + paso * (fila + 0.5)
-            d.add(Circle(cx, cy, paso * 0.72, fillColor=_transparente(AGUA, 0.2),
-                         strokeColor=_transparente(AGUA, 0.5), strokeWidth=0.5))
-            d.add(Circle(cx, cy, paso * 0.4, fillColor=_transparente(AGUA, 0.16), strokeColor=None))
-            _gota(d, cx, cy - 1.2, 2.3, AGUA)
-
-    n = 5
-    paso_g = lado / n
-    for i in range(n):
-        y = base + paso_g * (i + 0.5)
-        d.add(Rect(x_got + 1, y - paso_g * 0.21, lado - 2, paso_g * 0.42, rx=3, ry=3,
-                   fillColor=_transparente(AGUA, 0.3), strokeColor=None))
-        d.add(Line(x_got + 1, y, x_got + lado - 1, y, strokeColor=_transparente(TINTA, 0.55), strokeWidth=0.5))
-
-    _texto(d, x_asp, 5, "Moja toda la tierra", tam=7, color=GRIS)
-    _texto(d, x_got, 5, "Moja franjas, en medio queda seco", tam=7, color=GRIS)
-    return d
+def _diagrama_riego(ancho, alto=140):
+    """Aspersión y goteo lado a lado y a la misma escala, en dos trozos de
+    terreno cortados: uno moja todo, el otro deja bulbos bajo cada cinta y
+    tierra seca entre ellas. De esa diferencia sale cuánta agua hay que
+    mover, y de ahí el tamaño de la bomba."""
+    from app.reportes import escenas
+    return escenas.riego(ancho, alto)
 
 
 def _croquis_de_zonas(parcela, ancho):
-    """El trazo de la parcela con los pozos, sus tuberías y los mecates de
-    cada zona, coloreados por zona. Lo único del documento que enseña de un
-    golpe QUÉ riega cada bomba. `None` si no hay geometría que dibujar."""
-    import math
-
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon
-    from sqlalchemy import text as _sql
-
-    from app import db
-
-    filas = db.session.execute(_sql("""
-        SELECT zona_numero, ST_AsText(ST_ExteriorRing(geom::geometry)) AS anillo
-          FROM parcelas.parcela_celda
-         WHERE parcela_id = :p
-    """), {"p": parcela.id}).all()
-
-    def _puntos(wkt):
-        try:
-            dentro = wkt[wkt.index("(") + 1:wkt.rindex(")")]
-            return [tuple(float(v) for v in par.strip().split()[:2])
-                    for par in dentro.split(",")]
-        except (ValueError, AttributeError):
-            return []
-
-    celdas = [(f.zona_numero or 1, _puntos(f.anillo)) for f in filas]
-    celdas = [(z, p) for z, p in celdas if len(p) >= 3]
-    pozos, tuberias = {}, {}
-    for zv in parcela.todas_las_zonas():
-        punto = zv.punto_equipo_lnglat()
-        if punto is not None:
-            pozos[zv.numero] = (float(punto[0]), float(punto[1]))
-        for tramo in ((zv.red_conduccion or {}).get("tramos") or []):
-            if len(tramo) >= 2:
-                tuberias.setdefault(zv.numero, []).append(tramo)
-    if not celdas or not pozos:
-        return None
-
-    todos = [p for _, ps in celdas for p in ps] + list(pozos.values())
-    for tramos in tuberias.values():
-        for tramo in tramos:
-            todos.extend((float(x), float(y)) for x, y in tramo)
-    xs = [p[0] for p in todos]
-    ys = [p[1] for p in todos]
-    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    if x1 - x0 <= 0 or y1 - y0 <= 0:
-        return None
-
-    # Alto proporcional al terreno con tope, y corregido por el coseno: los
-    # grados de longitud miden menos que los de latitud.
-    coseno = max(math.cos(math.radians((y0 + y1) / 2)), 0.2)
-    alto = min(max(ancho * (y1 - y0) / ((x1 - x0) * coseno), 90), 260)
-    margen = 22
-    escala = min((ancho - 2 * margen) / ((x1 - x0) * coseno),
-                 (alto - 2 * margen) / (y1 - y0))
-    dx = margen + ((ancho - 2 * margen) - (x1 - x0) * coseno * escala) / 2
-    dy = margen + ((alto - 2 * margen) - (y1 - y0) * escala) / 2
-
-    def px(x, y):
-        return dx + (x - x0) * coseno * escala, dy + (y - y0) * escala
-
-    def color_de(numero):
-        return COLORES_ZONA[(numero - 1) % len(COLORES_ZONA)]
-
-    d = Drawing(ancho, alto)
-    _lienzo(d, ancho, alto, tono=MILPA)
-    for numero, puntos in celdas:
-        plano = [v for x, y in puntos for v in px(x, y)]
-        col = color_de(numero)
-        # Cada mecate, una baldosa: relleno de su zona y un filo blanco entre vecinos.
-        d.add(Polygon(plano, fillColor=_transparente(col, 0.26), strokeColor=colors.white,
-                      strokeWidth=0.9, strokeLineJoin=1))
-    # La tubería en TINTA con un filo blanco debajo: del color de su zona se
-    # perdía sobre los mecates de esa misma zona (reportado con captura).
-    for numero, tramos in tuberias.items():
-        for tramo in tramos:
-            for (ax, ay), (bx, by) in zip(tramo, tramo[1:]):
-                a, b = px(float(ax), float(ay)), px(float(bx), float(by))
-                d.add(Line(*a, *b, strokeColor=colors.white, strokeWidth=3, strokeLineCap=1))
-                d.add(Line(*a, *b, strokeColor=TINTA, strokeWidth=1.3, strokeLineCap=1))
-    for numero, (x, y) in sorted(pozos.items()):
-        cx, cy = px(x, y)
-        col = color_de(numero)
-        d.add(Circle(cx, cy, 9, fillColor=_transparente(col, 0.18), strokeColor=None))
-        d.add(Circle(cx, cy, 4.6, fillColor=col, strokeColor=colors.white,
-                     strokeWidth=1.4))
-        _texto(d, cx + 7, cy - 3, f"Zona {numero}", fuente=NEGRITA, color=col)
-    return d
+    """Planta de la parcela con cada zona en su tinte y su trama, su pozo y
+    su tubería: lo único del documento que enseña de un golpe QUÉ riega cada
+    bomba. `None` si no hay geometría que dibujar."""
+    from app.reportes import escenas
+    return escenas.croquis_de_zonas(parcela, ancho)
 
 
 def _hex(color) -> str:
     """'#RRGGBB' de un color del documento, para el marcado de un párrafo."""
     return "#" + color.hexval()[2:].upper()
-
-
-def _cota(d, x0, y0, x1, y1, texto, vertical=False):
-    """Una cota de plano: línea con topes y la medida en medio."""
-    from reportlab.graphics.shapes import Group, Line, String
-
-    d.add(Line(x0, y0, x1, y1, strokeColor=GRIS, strokeWidth=0.5))
-    t = 2.6
-    for x, y in ((x0, y0), (x1, y1)):
-        if vertical:
-            d.add(Line(x - t, y, x + t, y, strokeColor=GRIS, strokeWidth=0.5))
-        else:
-            d.add(Line(x, y - t, x, y + t, strokeColor=GRIS, strokeWidth=0.5))
-    if vertical:
-        g = Group(String(0, 0, texto, fontName=REGULAR, fontSize=6.5,
-                         fillColor=TINTA, textAnchor="middle"))
-        g.transform = (0, 1, -1, 0, x0 - 3, (y0 + y1) / 2)
-        d.add(g)
-    else:
-        _texto(d, (x0 + x1) / 2, y0 + 3, texto, tam=6.5, ancla="middle")
 
 
 def _aspersor_sin_marca(modelos_texto) -> str:
@@ -867,257 +571,18 @@ def _aspersor_sin_marca(modelos_texto) -> str:
 
 
 def _plano_aspersores(trazado, parcela, zona_numero, ancho):
-    """El plano de instalación de la aspersión, como lo entrega un
-    instalador: cada aspersor en su sitio con su turno, los laterales que
-    los unen, la tubería principal, un alcance de muestra y las cotas que
-    hacen falta para replantearlo en campo (separación entre aspersores,
-    entre filas y el total). Vectorial: escala sin pixelarse al imprimir.
-
-    `None` si la zona no riega con aspersores. Devuelve (dibujo, leyenda).
-    Los laterales salen de `trazado.laterales_de_aspersores`, la MISMA
-    cuenta que los cotiza: el dibujo y el presupuesto no pueden diferir.
-    """
-    import math
-
-    from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect
-    from sqlalchemy import text as _sql
-
-    from app import db
-    from app.calculos.trazado import laterales_de_aspersores, marco_de_rejilla
-
-    emisores = ((trazado or {}).get("emisores") or {}).get("features") or []
-    asp = [f for f in emisores if (f.get("properties") or {}).get("tipo") == "aspersor"
-           and (f.get("geometry") or {}).get("type") == "Point"]
-    if not asp:
-        return None
-    props = asp[0].get("properties") or {}
-    marco = float(props.get("marco_m") or 0) or None
-    alcance = float(props.get("alcance_m") or props.get("radio_mojado_m") or 0) or None
-    angulo = float((getattr(parcela, "rejilla_meta", None) or {}).get("angulo") or 0.0)
-
-    equipo = ((trazado or {}).get("equipo") or {}).get("features") or []
-    tuberia = []
-    bomba = None
-    for f in equipo:
-        tipo = (f.get("properties") or {}).get("tipo")
-        g = f.get("geometry") or {}
-        if tipo == "tuberia":
-            tuberia += (g.get("coordinates") or []) if g.get("type") == "MultiLineString" \
-                else [g.get("coordinates") or []]
-        elif tipo == "bomba" and g.get("type") == "Point":
-            bomba = g["coordinates"]
-    # Con varias zonas, la tubería y el pozo de ESTA zona salen de la zona
-    # misma (lo que se marcó en "Marca tu pozo"): el trazado podía traer la
-    # tubería de otra, y el plano de la Zona 2 dibujaba la de la Zona 1,
-    # despegada de sus mecates (reportado con captura).
-    if parcela is not None and zona_numero:
-        for zv in parcela.todas_las_zonas():
-            if zv.numero != zona_numero:
-                continue
-            propios = [t for t in ((zv.red_conduccion or {}).get("tramos") or []) if len(t) >= 2]
-            if propios:
-                tuberia = propios
-            punto = zv.punto_equipo_lnglat()
-            if punto is not None:
-                bomba = [float(punto[0]), float(punto[1])]
-    laterales = laterales_de_aspersores(asp, tuberia, angulo) or {"tramos": [], "longitud_m": 0}
-
-    lngs = [f["geometry"]["coordinates"][0] for f in asp]
-    lats = [f["geometry"]["coordinates"][1] for f in asp]
-    a_plano, _ = marco_de_rejilla(sum(lngs) / len(lngs), sum(lats) / len(lats), angulo)
-
-    # Los mecates de la zona: el contorno de lo que se riega.
-    anillos = []
-    if parcela is not None:
-        filas = db.session.execute(_sql("""
-            SELECT ST_AsText(ST_ExteriorRing(geom::geometry)) AS anillo
-              FROM parcelas.parcela_celda
-             WHERE parcela_id = :p AND COALESCE(zona_numero, 1) = :z
-        """), {"p": parcela.id, "z": zona_numero or 1}).all()
-        for f in filas:
-            try:
-                dentro = f.anillo[f.anillo.index("(") + 1:f.anillo.rindex(")")]
-                anillos.append([a_plano(*(float(v) for v in par.split()[:2]))
-                                for par in dentro.split(",")])
-            except (ValueError, AttributeError):
-                continue
-
-    pts = [a_plano(*f["geometry"]["coordinates"][:2]) for f in asp]
-    turnos = [(f.get("properties") or {}).get("sector") for f in asp]
-    tub = [[a_plano(*c[:2]) for c in t] for t in tuberia if len(t) >= 2]
-    lat_pl = [[a_plano(*c[:2]) for c in t] for t in laterales["tramos"]]
-    bomba_pl = a_plano(*bomba[:2]) if bomba else None
-
-    todos = pts + [p for a in anillos for p in a] + [p for t in tub for p in t]
-    if bomba_pl:
-        todos.append(bomba_pl)
-    x0 = min(p[0] for p in todos); x1 = max(p[0] for p in todos)
-    y0 = min(p[1] for p in todos); y1 = max(p[1] for p in todos)
-    if alcance:  # que el círculo de muestra quepa
-        x0 = min(x0, min(p[0] for p in pts) - alcance)
-        y1 = max(y1, max(p[1] for p in pts) + alcance)
-    w, hgt = max(x1 - x0, 1.0), max(y1 - y0, 1.0)
-    m_izq, m_der, m_aba, m_arr = 30, 30, 26, 18
-    alto = min(max((ancho - m_izq - m_der) * hgt / w + m_aba + m_arr, 150), 330)
-    k = min((ancho - m_izq - m_der) / w, (alto - m_aba - m_arr) / hgt)
-    ox = m_izq + ((ancho - m_izq - m_der) - w * k) / 2
-    oy = m_aba + ((alto - m_aba - m_arr) - hgt * k) / 2
-
-    def px(p):
-        return ox + (p[0] - x0) * k, oy + (p[1] - y0) * k
-
-    d = Drawing(ancho, alto)
-    _lienzo(d, ancho, alto, tono=MILPA)
-    for a in anillos:
-        # Cada mecate, una baldosa tintada con su filo blanco entre vecinos.
-        d.add(Polygon([v for p in a for v in px(p)], fillColor=_transparente(MILPA, 0.13),
-                      strokeColor=colors.white, strokeWidth=0.9, strokeLineJoin=1))
-    for t in lat_pl:
-        (ax, ay), (bx, by) = px(t[0]), px(t[1])
-        d.add(Line(ax, ay, bx, by, strokeColor=AGUA, strokeWidth=1.1, strokeLineCap=1))
-    for t in tub:
-        for a, b in zip(t, t[1:]):
-            # Con un filo blanco debajo: se lee también sobre los laterales.
-            d.add(Line(*px(a), *px(b), strokeColor=colors.white, strokeWidth=3.4, strokeLineCap=1))
-            d.add(Line(*px(a), *px(b), strokeColor=AZUL, strokeWidth=1.8, strokeLineCap=1))
-    if bomba_pl:
-        bx, by = px(bomba_pl)
-        d.add(Circle(bx, by, 8, fillColor=_transparente(AZUL, 0.16), strokeColor=None))
-        d.add(Rect(bx - 3.5, by - 3.5, 7, 7, rx=1.8, ry=1.8, fillColor=AZUL, strokeColor=colors.white,
-                   strokeWidth=0.9))
-        # Con fondo: la tubería sale justo de aquí y el rótulo caía encima.
-        d.add(Rect(bx + 5, by - 4.5, 50, 9, fillColor=colors.white, strokeColor=None))
-        _texto(d, bx + 6, by - 2.5, "Pozo y bomba", tam=6.5, color=AZUL, fuente=NEGRITA)
-
-    # Un alcance de muestra, rayado, en el aspersor de arriba a la izquierda.
-    if alcance:
-        mx, my = min(pts, key=lambda p: (-round(p[1], 1), p[0]))
-        cx, cy = px((mx, my))
-        r = alcance * k
-        d.add(Circle(cx, cy, r, fillColor=_transparente(AGUA, 0.10),
-                     strokeColor=AZUL, strokeWidth=0.6))
-        d.add(Circle(cx, cy, r * 0.55, fillColor=_transparente(AGUA, 0.12), strokeColor=None))
-        paso = max(r / 6, 2.5)
-        c = -2 * r
-        while c <= 2 * r:  # rectas x - y = c a 45°, recortadas al círculo
-            disc = 2 * r * r - c * c
-            if disc > 0:
-                raiz = math.sqrt(disc)
-                xa, xb = (c - raiz) / 2, (c + raiz) / 2
-                d.add(Line(cx + xa, cy + xa - c, cx + xb, cy + xb - c,
-                           strokeColor=_transparente(AZUL, 0.45), strokeWidth=0.4))
-            c += paso
-        ang = math.radians(-35)
-        d.add(Line(cx, cy, cx + r * math.cos(ang), cy + r * math.sin(ang),
-                   strokeColor=TINTA, strokeWidth=0.5))
-        _texto(d, cx + r * math.cos(ang) + 2, cy + r * math.sin(ang) - 7,
-               f"R{_num(alcance, 0)} m", tam=6.5, fuente=NEGRITA)
-
-    rad = 2.2 if len(pts) <= 120 else 1.4
-    con_numero = len(pts) <= 90
-    for (x, y), t in zip(pts, turnos):
-        cx, cy = px((x, y))
-        # El color del punto es su turno (la paleta de zonas, en ciclo): de un
-        # vistazo se ve qué se riega junto.
-        col = COLORES_ZONA[(int(t) - 1) % len(COLORES_ZONA)] if t is not None else TINTA
-        d.add(Circle(cx, cy, rad + 1.6, fillColor=_transparente(col, 0.2), strokeColor=None))
-        d.add(Circle(cx, cy, rad, fillColor=col, strokeColor=colors.white, strokeWidth=0.6))
-        if con_numero and t is not None:
-            _texto(d, cx + rad + 1.4, cy + rad + 0.6, str(t), tam=5.5, color=TINTA,
-                   fuente=NEGRITA)
-
-    # Cotas: separación en la fila de arriba, entre las dos filas de arriba
-    # y el total de lo regado.
-    filas_y = sorted({round(p[1], 1) for p in pts}, reverse=True)
-    arriba = sorted(p[0] for p in pts if round(p[1], 1) == filas_y[0])
-    if len(arriba) >= 2:
-        # Las dos ÚLTIMAS de la fila: las primeras quedan bajo el círculo
-        # de muestra, que va arriba a la izquierda.
-        xa, ya = px((arriba[-2], filas_y[0]))
-        xb, _ = px((arriba[-1], filas_y[0]))
-        _cota(d, xa, min(ya + 9, alto - 9), xb, min(ya + 9, alto - 9),
-              f"{_num(arriba[-1] - arriba[-2], 1)} m")
-    if len(filas_y) >= 2:
-        xd = px((x1, 0))[0] + 10
-        _cota(d, xd, px((0, filas_y[1]))[1], xd, px((0, filas_y[0]))[1],
-              f"{_num(filas_y[0] - filas_y[1], 1)} m", vertical=True)
-    if anillos:
-        ax0 = min(p[0] for a in anillos for p in a); ax1 = max(p[0] for a in anillos for p in a)
-        ay0 = min(p[1] for a in anillos for p in a); ay1 = max(p[1] for a in anillos for p in a)
-        _cota(d, px((ax0, 0))[0], 10, px((ax1, 0))[0], 10, f"{_num(ax1 - ax0, 0)} m")
-        xi = 12
-        _cota(d, xi, px((0, ay0))[1], xi, px((0, ay1))[1], f"{_num(ay1 - ay0, 0)} m",
-              vertical=True)
-
-    n_turnos = len({t for t in turnos if t is not None})
-    # En una zona MIXTA los turnos van seguidos y no se mezclan métodos: el
-    # goteo riega primero y los aspersores empiezan después (p. ej. del 3 al
-    # 8). Sin decirlo, un plano que empieza en el turno 3 parecía un error.
-    con_turno = [int(t) for t in turnos if t is not None]
-    primero = min(con_turno) if con_turno else 1
-    antes = ("" if primero <= 1 else
-             (f"El turno 1 es del goteo de esta zona" if primero == 2
-              else f"Los turnos 1 a {primero - 1} son del goteo de esta zona")
-             + f": los aspersores van del {primero} al {max(con_turno)}. ")
-    leyenda = (
-        f"<b>●</b> Aspersor ({len(pts)}): {escape(_aspersor_sin_marca(props.get('modelos_texto')))}"
-        + (f", a {_num(marco, 1)} m como máximo entre sí: dentro de cada mecate se "
-           "reparten parejos, así que la separación real es la de las cotas" if marco else "")
-        + ". "
-        + (f"El color y el número de cada uno son su <b>turno</b> ({n_turnos} de aspersores): los del mismo color se riegan juntos. " if con_numero and n_turnos else "")
-        + antes
-        + f"<font color='{_hex(AGUA)}'><b>—</b></font> Laterales: "
-        f"{_num(laterales['longitud_m'], 0)} m (una línea por fila hasta el cabezal). "
-        f"<font color='{_hex(AZUL)}'><b>—</b></font> Tubería principal desde el pozo. "
-        "El círculo rayado es el alcance de un aspersor. Las cotas son de centro a centro.")
-    return d, leyenda
+    """El plano de instalación de la aspersión, como lo entrega un instalador.
+    `None` si la zona no riega con aspersores; si no, (dibujo, leyenda). El
+    dibujo vive en `escenas.plano_aspersores`."""
+    from app.reportes import escenas
+    return escenas.plano_aspersores(trazado, parcela, zona_numero, ancho)
 
 
 def _grafica_barras(valores, etiquetas, ancho, alto, destacar=None, unidad=""):
-    """Barras de los doce meses. El mes que dimensiona lleva su etiqueta en
-    negrita: es el que decide el equipo y tiene que encontrarse de un
-    vistazo."""
-    from reportlab.graphics.shapes import Drawing, Line, Rect
-
-    maximo = max([v for v in valores if v is not None] or [0])
-    if maximo <= 0:
-        # Sin datos no se dibuja un eje vacío que parezca una gráfica rota.
-        d = Drawing(ancho, 16)
-        _texto(d, 0, 4, "Sin datos mensuales registrados", tam=8, color=GRIS)
-        return d
-    d = Drawing(ancho, alto)
-    izq, inf, sup = 44, 16, 6
-    util_ancho = ancho - izq
-    util_alto = alto - inf - sup
-    for i in range(4):
-        y = inf + util_alto * i / 3
-        d.add(Line(izq, y, ancho, y, strokeColor=FILO, strokeWidth=0.4,
-                   strokeDashArray=None if i == 0 else [1.5, 2.5]))
-        _texto(d, izq - 4, y - 3, f"{maximo * i / 3:,.1f}{unidad}", tam=6.5,
-               color=GRIS, ancla="end")
-    paso = util_ancho / len(valores)
-    for i, v in enumerate(valores):
-        x = izq + i * paso
-        if v is not None and v > 0:
-            # El mes que dimensiona, a todo color; los demás, más suaves: se
-            # encuentra de un vistazo sin pintar nada de otro color.
-            fuerte = destacar is None or i == destacar
-            _suave(d, x + paso * 0.18, inf, paso * 0.64, max(util_alto * v / maximo, 1.5),
-                   AZUL if fuerte else _transparente(AZUL, 0.55), radio=2.6)
-        _texto(d, x + paso * 0.5, inf - 10, etiquetas[i], tam=7,
-               fuente=NEGRITA if i == destacar else REGULAR,
-               color=TINTA if i == destacar else GRIS, ancla="middle")
-    return d
-
-
-def _eje_de_horas(d, x_de, h0, h1, y, alto_util):
-    from reportlab.graphics.shapes import Line
-    for h in range(int(h0), int(h1) + 1):
-        if h % 2:
-            continue
-        x = x_de(h)
-        d.add(Line(x, y, x, y + alto_util, strokeColor=FILO, strokeWidth=0.3))
-        _texto(d, x, y - 10, f"{h:02d}:00", tam=6.5, color=GRIS, ancla="middle")
+    """Barras de los doce meses, con el mes que dimensiona destacado (ver
+    `graficas.barras`)."""
+    from app.reportes import graficas
+    return graficas.barras(valores, etiquetas, ancho, alto, destacar, unidad)
 
 
 def _hora(hhmm):
@@ -1129,118 +594,18 @@ def _hora(hhmm):
 
 
 def _diagrama_horas_pico(mes, supuestos, ancho, h0, h1, p_max, alto=150):
-    """La potencia del arreglo a lo largo del día, contra lo que pide la
-    bomba.
-
-    Dos líneas horizontales cuentan la historia: la potencia de la bomba
-    (por encima, la bomba va a tope y lo que sobra no se usa) y el umbral de
-    presión (por debajo, la bomba da agua pero sin fuerza para repartirla).
-    El sombreado es la ventana de riego: de la hora de arrancar a la de
-    apagar."""
-    from reportlab.graphics.shapes import Drawing, Line, PolyLine, Rect
-
-    d = Drawing(ancho, alto)
-    izq, der, inf, sup = 44, 6, 16, 8
-    ux, uy = ancho - izq - der, alto - inf - sup
-
-    def X(h):
-        return izq + (h - h0) / (h1 - h0) * ux
-
-    def Y(p):
-        return inf + min(p, p_max) / p_max * uy
-
-    for i in range(3):
-        y = inf + uy * i / 2
-        d.add(Line(izq, y, izq + ux, y, strokeColor=FILO, strokeWidth=0.3))
-        _texto(d, izq - 4, y - 3, f"{p_max * i / 2:,.0f} W", tam=6.5, color=GRIS,
-               ancla="end")
-    _eje_de_horas(d, X, h0, h1, inf, uy)
-
-    arranque, apagado = _hora(mes.get("arranque")), _hora(mes.get("apagado"))
-    if arranque is not None:
-        fin = apagado if apagado is not None else _hora(mes.get("puesta_sol")) or h1
-        d.add(Rect(X(arranque), inf, X(fin) - X(arranque), uy, rx=3, ry=3,
-                   fillColor=_transparente(AZUL, 0.12), strokeColor=None))
-        _texto(d, (X(arranque) + X(fin)) / 2, inf + 6,
-               f"Riego de {mes['arranque']} a {mes.get('apagado') or 'la puesta del sol'}",
-               tam=7, fuente=NEGRITA, color=AZUL, ancla="middle")
-
-    puntos = [v for c in mes.get("curva") or [] for v in (X(c["hora"]), Y(c["potencia_w"]))]
-    if len(puntos) >= 4:
-        from reportlab.graphics.shapes import Polygon
-
-        d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
-                      fillColor=_transparente(AZUL, 0.14), strokeColor=None))
-        d.add(PolyLine(puntos, strokeColor=AZUL, strokeWidth=1.8, strokeLineCap=1, strokeLineJoin=1))
-
-    pb = float(supuestos.get("potencia_bomba_w") or 0)
-    umbral = float(mes.get("umbral_potencia_w") or 0)
-    for valor, color, rayas, rotulo in (
-            (pb, TINTA, [4, 2], f"La bomba a toda su potencia: {pb:,.0f} W"),
-            (umbral, NARANJA, [1.5, 2], f"Desde aquí sale con presión: {umbral:,.0f} W")):
-        if valor <= 0:
-            continue
-        d.add(Line(izq, Y(valor), izq + ux, Y(valor), strokeColor=color,
-                   strokeWidth=0.8, strokeDashArray=rayas))
-        _texto(d, izq + ux - 2, Y(valor) + 3, rotulo, tam=7, color=color, ancla="end")
-    return d
+    """La potencia de los paneles a lo largo del día contra lo que pide la
+    bomba, con las horas de prender y apagar (ver `graficas.horas_pico`)."""
+    from app.reportes import graficas
+    return graficas.horas_pico(mes, supuestos, ancho, h0, h1, p_max, alto)
 
 
-def _diagrama_apagado(meses, ancho, h0, h1, alto=160):
-    """El agua acumulada del día contra la hora, con la línea de lo que pide
-    el cultivo. Donde la curva la toca, se apaga la bomba aunque siga
-    habiendo sol. `agua_m3` sale de `horario_riego`, con la misma
-    integración que decide la hora de apagar: el papel y la pantalla dibujan
-    lo mismo."""
-    from reportlab.graphics.shapes import Circle, Drawing, Line, PolyLine
-
-    d = Drawing(ancho, alto)
-    izq, der, inf, sup = 44, 6, 16, 22
-    ux, uy = ancho - izq - der, alto - inf - sup
-    tope = max([float(m.get("demanda_m3_dia") or 0) for m, _ in meses] + [0.01]) * 1.15
-
-    def X(h):
-        return izq + (h - h0) / (h1 - h0) * ux
-
-    def Y(v):
-        return inf + min(v, tope) / tope * uy
-
-    for i in range(3):
-        y = inf + uy * i / 2
-        d.add(Line(izq, y, izq + ux, y, strokeColor=FILO, strokeWidth=0.3))
-        _texto(d, izq - 4, y - 3, f"{tope * i / 2:,.1f} m³", tam=6.5, color=GRIS,
-               ancla="end")
-    _eje_de_horas(d, X, h0, h1, inf, uy)
-
-    x_leyenda = izq
-    for (mes, color), rayas in zip(meses, (None, [3, 2])):
-        demanda = float(mes.get("demanda_m3_dia") or 0)
-        d.add(Line(x_leyenda, alto - 6, x_leyenda + 16, alto - 6, strokeColor=color,
-                   strokeWidth=1.6, strokeDashArray=rayas))
-        leyenda = f"{mes['nombre'].capitalize()}: pide {demanda:,.2f} m³ al día"
-        _texto(d, x_leyenda + 20, alto - 9, leyenda, tam=7, color=color)
-        x_leyenda += 30 + pdfmetrics.stringWidth(leyenda, REGULAR, 7)
-        if demanda <= 0:
-            continue
-        d.add(Line(izq, Y(demanda), izq + ux, Y(demanda), strokeColor=color,
-                   strokeWidth=0.5, strokeDashArray=[1, 2]))
-        puntos = [v for c in mes.get("curva") or []
-                  for v in (X(c["hora"]), Y(float(c.get("agua_m3") or 0)))]
-        if len(puntos) >= 4:
-            if rayas is None:
-                from reportlab.graphics.shapes import Polygon
-
-                d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
-                              fillColor=_transparente(color, 0.1), strokeColor=None))
-            d.add(PolyLine(puntos, strokeColor=color, strokeWidth=1.8,
-                           strokeDashArray=rayas, strokeLineCap=1, strokeLineJoin=1))
-        apagado = _hora(mes.get("apagado"))
-        if apagado is not None:
-            d.add(Circle(X(apagado), Y(demanda), 6.5, fillColor=_transparente(color, 0.2), strokeColor=None))
-            d.add(Circle(X(apagado), Y(demanda), 3.2, fillColor=color, strokeColor=colors.white, strokeWidth=1))
-            _texto(d, X(apagado) + 5, Y(demanda) + 4, f"Apagar a las {mes['apagado']}",
-                   tam=7, fuente=NEGRITA, color=color)
-    return d
+def _diagrama_apagado(meses, ancho, h0, h1, alto=150):
+    """El agua acumulada del día y la hora en que ya juntó lo que pide el
+    cultivo (ver `graficas.apagado`). `agua_m3` sale de `horario_riego`,
+    con la misma integración que decide la hora de apagar."""
+    from app.reportes import graficas
+    return graficas.apagado(meses, ancho, h0, h1, alto)
 
 
 # ── Textos fijos ────────────────────────────────────────────────────────
@@ -1823,7 +1188,7 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
     h.append(_figura("Agua que hay que dar cada día (m³)",
                      _grafica_barras([(por_mes.get(i) or {}).get("demanda_m3_dia") for i in range(1, 13)],
                                      MESES, ANCHO_UTIL, 120,
-                                     destacar=mes_c - 1 if mes_c else None)))
+                                     destacar=mes_c - 1 if mes_c else None, unidad=" m³")))
     filas = [["Mes", "ET0\nmm/día", "Lluvia\nmm/mes", "Déficit\nmm/día", "Agua\nm³/día",
               "Sol pico\nh", "Energía que pide\nkWh/día", "Energía que hay\nkWh/día"]]
     for i in range(1, 13):
@@ -1907,8 +1272,16 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
             f"su punto de mejor rendimiento, gasta más energía por litro y le cuesta "
             f"arrancar con poco sol. Está en {_num(req.get('holgura_maxima'), 1, ' veces')} "
             "lo necesario.", "nota"))
-    h.append(_figura("Cómo se conecta", _diagrama_sistema(hid.get("profundidad_estimada_m"),
-                                                          mat, ANCHO_UTIL)))
+    # El tipo de bomba que dibuja la escena: el de las que cumplen. Si las hay
+    # de los dos, se dibuja la sumergible (sirve a cualquier profundidad) y
+    # el rótulo lo dice.
+    tipos = {b.get("tipo_bomba") for b in (prop.get("cumplen") or {}).get("bombas") or []}
+    tipo_bomba = ("superficie" if tipos == {"superficie"} else "sumergible" if tipos == {"sumergible"}
+                  else "ambas" if {"superficie", "sumergible"} <= tipos else None)
+    h.append(_figura("Cómo se conecta", _diagrama_sistema(
+        hid.get("profundidad_estimada_m"), mat, ANCHO_UTIL,
+        abatimiento_m=hid.get("abatimiento_m"), kwp=ing.get("potencia_fv_kwp"),
+        tipo_bomba=tipo_bomba)))
 
     # ── Tubería y riego ────────────────────────────────────────────────
     h.append(cap.seccion("Tubería y riego"))
@@ -2068,52 +1441,12 @@ def _cap_zona(cap, zona, principal, otro, con_rotulo, primera, parcela=None) -> 
     return h
 
 
-def _diagrama_sol(sol, ancho, h0, h1, alto=120):
-    """La irradiancia del día claro típico del mes (W/m²) y su franja de sol
-    fuerte. Es el sol de la PARCELA: el mismo para todas sus zonas."""
-    from reportlab.graphics.shapes import Drawing, Line, PolyLine, Rect
-
-    d = Drawing(ancho, alto)
-    izq, der, inf, sup = 44, 6, 16, 14
-    ux, uy = ancho - izq - der, alto - inf - sup
-    tope = max([1000.0] + [float(c.get("irradiancia_w_m2") or 0) for c in sol.get("curva") or []]) * 1.08
-
-    def X(h):
-        return izq + (h - h0) / (h1 - h0) * ux
-
-    def Y(v):
-        return inf + min(v, tope) / tope * uy
-
-    for valor in (0, 500, 1000):
-        d.add(Line(izq, Y(valor), izq + ux, Y(valor), strokeColor=FILO, strokeWidth=0.3))
-        _texto(d, izq - 4, Y(valor) - 3, f"{valor:,.0f} W/m²", tam=6.5, color=GRIS, ancla="end")
-    _eje_de_horas(d, X, h0, h1, inf, uy)
-    desde, hasta = _hora(sol.get("pico_desde")), _hora(sol.get("pico_hasta"))
-    if desde is not None and hasta is not None:
-        d.add(Rect(X(desde), inf, X(hasta) - X(desde), uy, rx=3, ry=3,
-                   fillColor=_transparente(ORO, 0.16), strokeColor=None))
-        _texto(d, (X(desde) + X(hasta)) / 2, alto - 10,
-               f"Sol fuerte de {sol['pico_desde']} a {sol['pico_hasta']}",
-               tam=7, fuente=NEGRITA, color=NARANJA, ancla="middle")
-    puntos = [v for c in sol.get("curva") or []
-              for v in (X(c["hora"]), Y(float(c.get("irradiancia_w_m2") or 0)))]
-    if len(puntos) >= 4:
-        from reportlab.graphics.shapes import Polygon
-
-        # El área bajo la curva, tintada: el día se lee como una masa de luz.
-        d.add(Polygon([puntos[0], inf] + puntos + [puntos[-2], inf],
-                      fillColor=_transparente(ORO, 0.24), strokeColor=None))
-        d.add(PolyLine(puntos, strokeColor=NARANJA, strokeWidth=1.8, strokeLineCap=1, strokeLineJoin=1))
-        # El sol en lo más alto de la curva.
-        from reportlab.graphics.shapes import Circle
-        cima = max(range(1, len(puntos), 2), key=lambda k: puntos[k])
-        d.add(Circle(puntos[cima - 1], puntos[cima], 7, fillColor=_transparente(ORO, 0.25), strokeColor=None))
-        d.add(Circle(puntos[cima - 1], puntos[cima], 3.6, fillColor=ORO, strokeColor=colors.white, strokeWidth=1))
-    for clave, rotulo in (("salida_sol", "Sale"), ("puesta_sol", "Se pone")):
-        h = _hora(sol.get(clave))
-        if h is not None:
-            _texto(d, X(h), inf + 4, f"{rotulo} {sol[clave]}", tam=6.5, color=GRIS, ancla="middle")
-    return d
+def _diagrama_sol(sol, ancho, h0, h1, alto=124):
+    """El sol del día claro típico del mes (W/m²) y su franja de sol fuerte
+    (ver `graficas.sol`). Es el sol de la PARCELA: el mismo para todas sus
+    zonas."""
+    from app.reportes import graficas
+    return graficas.sol(sol, ancho, h0, h1, alto)
 
 
 def _meses_de_referencia(res) -> tuple[int, int | None]:
@@ -2135,7 +1468,7 @@ def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
     horario = horario_de_riego(res)
     n = zona["numero"]
     de = f" de la Zona {n}" if varias else ""
-    rot = f"Zona {n} · " if varias else ""
+    rot = f"Zona {n}. " if varias else ""
     h = [cap.seccion(f"Zona {n}: cuándo prender y apagar" if varias else "Cuándo prender y apagar la bomba")]
     if not horario:
         h.append(_p("No se puede calcular el horario: al cálculo guardado le falta la "
@@ -2158,12 +1491,13 @@ def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
         h.append(_p(f"En {mc['nombre']} la lluvia cubre lo que pide el cultivo{de}: no hace falta prender la bomba."))
     else:
         texto = (f"La bomba{de} riega por {metodo}. En <b>{mc['nombre']}</b>, el mes que más pide, "
-                 f"se prende a las <b>{mc.get('arranque')}</b> y se apaga a las "
+                 f"se prende a las <b>{mc.get('arranque')}</b> y se apaga "
+                 # Sin hora de apagado es al ponerse el sol: «a las» solo va con una hora.
                  # La HORA es la instrucción; los m³ son el motivo, no una
                  # orden ("apágala al completar 6.7 m³" pedía un contador
                  # que nadie tiene en el pozo). Mismo criterio que la
                  # pantalla de "Cuándo regar" (HorarioRiego.jsx).
-                 f"<b>{mc.get('apagado') or 'puesta del sol'}</b>, que es cuando ya juntó "
+                 f"<b>{('a las ' + mc['apagado']) if mc.get('apagado') else 'al ponerse el sol'}</b>, que es cuando ya juntó "
                  f"{_num(mc.get('demanda_m3_dia'), 1, ' m³')}")
         if mc.get("horas_bombeo"):
             texto += f": son {_num(mc['horas_bombeo'], 1, ' horas')}"
@@ -2177,7 +1511,8 @@ def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
 
     for m, que in zip(elegidos, ("el mes que dimensiona", "el mes de más lluvia")):
         pie = ("Este mes no hace falta regar." if m.get("sin_riego") else
-               f"Prender a las {m.get('arranque')}, apagar a las {m.get('apagado') or 'puesta del sol'}. ")
+               f"Prender a las {m.get('arranque')}, apagar "
+               + (f"a las {m['apagado']}. " if m.get("apagado") else "al ponerse el sol. "))
         if not m.get("sin_riego") and m.get("agua_sin_presion_m3") and not m.get("desde_primera_agua"):
             pie += (f"Antes de prender, la bomba ya podría sacar {_num(m['agua_sin_presion_m3'], 2, ' m³')} "
                     "sin fuerza: si hay tanque, se llena en ese rato.")
@@ -2209,8 +1544,8 @@ def _bloque_horario(zona, principal, cap, varias) -> tuple[list, dict | None]:
         lluvia += "."
         if mc.get("apagado_si_llovio_media"):
             lluvia += (f" Si cayó la mitad ({_num(mc.get('lluvia_media_mm'), 1, ' mm')}), se riega la mitad: "
-                       f"se apaga a las <b>{mc['apagado_si_llovio_media']}</b> en vez de las "
-                       f"{mc.get('apagado') or 'puesta del sol'}. Para medirla basta un vaso recto de boca "
+                       f"se apaga a las <b>{mc['apagado_si_llovio_media']}</b> en vez de "
+                       f"{('a las ' + mc['apagado']) if mc.get('apagado') else 'al ponerse el sol'}. Para medirla basta un vaso recto de boca "
                        "ancha al descubierto: los milímetros de agua en el fondo son los de la lluvia.")
         h.append(_p(lluvia))
 
