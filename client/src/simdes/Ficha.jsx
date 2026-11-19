@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
 import { ExternalLinkIcon, PlusIcon, XIcon } from 'lucide-react'
@@ -12,12 +12,71 @@ import { cn } from '@/lib/utils'
  * La hoja que se abre al lado (en el teléfono, desde abajo) para ver, crear o editar
  * una fila del catálogo, un cultivo, un método de riego o un parámetro del cálculo.
  * Va por portal al body: así no la recorta ningún contenedor con overflow.
+ *
+ * Es el Sheet de devl (coss ui) en columna: cabecera fija, cuerpo con SU scroll y pie fijo.
+ * El pie es hermano del cuerpo, nunca hijo: el contenido termina antes de él y no asoma nada
+ * por debajo (antes la ficha del candidato pegaba su propio pie `sticky` DENTRO del scroll
+ * y por debajo se veía la tarjeta siguiente).
  */
 export function Hoja({ abierta, onCerrar, titulo, nota, encabezado, pie, children }) {
   return createPortal(
     <AnimatePresence>{abierta && <HojaAbierta onCerrar={onCerrar} titulo={titulo} nota={nota} encabezado={encabezado} pie={pie}>{children}</HojaAbierta>}</AnimatePresence>,
     document.body,
   )
+}
+
+// undefined: no hay hoja alrededor; null: la hoja aún no monta su pie.
+const PieContexto = createContext(undefined)
+
+/**
+ * Para los botones que nacen DENTRO del contenido (los de la ficha del candidato, que dependen
+ * de lo que se corrigió en ella): se van al pie de la hoja más cercana. Fuera de una hoja se
+ * pintan donde están.
+ */
+export function PieDeHoja({ children }) {
+  const nodo = useContext(PieContexto)
+  if (nodo === undefined) return children
+  return nodo && createPortal(children, nodo)
+}
+
+/**
+ * El alto es el de lo que de verdad se ve. En el iPhone `fixed; inset: 0` mide la pantalla
+ * entera aunque la barra de Safari o el teclado tapen el fondo, y el pie quedaba debajo de
+ * ellos. `100dvh` cubre la barra; el teclado solo lo dice visualViewport (con el teclado
+ * abierto, iOS además desplaza la vista: por eso también `top`). Se escribe en el estilo,
+ * sin pasar por React, y solo cuando el navegador avisa: en reposo no cuesta nada.
+ */
+function useAltoVisible(ref) {
+  useLayoutEffect(() => {
+    const vv = window.visualViewport, el = ref.current
+    if (!vv || !el) return undefined
+    const ajustar = () => {
+      // Con zoom de dos dedos la vista visible es un recorte: ahí manda el CSS.
+      const zoom = Math.abs(vv.scale - 1) > 0.01
+      el.style.top = zoom ? '' : `${vv.offsetTop}px`
+      el.style.height = zoom ? '' : `${vv.height}px`
+    }
+    ajustar()
+    vv.addEventListener('resize', ajustar); vv.addEventListener('scroll', ajustar)
+    return () => { vv.removeEventListener('resize', ajustar); vv.removeEventListener('scroll', ajustar) }
+  }, [ref])
+}
+
+/**
+ * El pie lleva línea y sombra solo si hay contenido DEBAJO de él (falta desplazar); al llegar
+ * al final se funde con la hoja. Atributo puesto a mano al cruzar el umbral: ni un render por scroll.
+ */
+function useContenidoDetras(cuerpo, contenido, pie) {
+  useEffect(() => {
+    const c = cuerpo.current
+    if (!c || !pie) return undefined
+    const medir = () => pie.toggleAttribute('data-detras', c.scrollHeight - c.scrollTop - c.clientHeight > 1)
+    medir()
+    c.addEventListener('scroll', medir, { passive: true })
+    const ro = new ResizeObserver(medir)
+    ro.observe(c); if (contenido.current) ro.observe(contenido.current)
+    return () => { c.removeEventListener('scroll', medir); ro.disconnect() }
+  }, [cuerpo, contenido, pie])
 }
 
 /**
@@ -27,7 +86,11 @@ export function Hoja({ abierta, onCerrar, titulo, nota, encabezado, pie, childre
  * vuelve a su lugar con un resorte; el fondo se aclara conforme se aleja.
  */
 function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
-  const caja = useRef(null)
+  const raiz = useRef(null), caja = useRef(null), cuerpo = useRef(null), contenido = useRef(null)
+  // El nodo del pie en estado (no en ref): PieDeHoja necesita re-pintarse cuando ya existe.
+  const [nodoPie, setNodoPie] = useState(null)
+  useAltoVisible(raiz)
+  useContenidoDetras(cuerpo, contenido, nodoPie)
   const arrastre = useDragControls()
   const x = useMotionValue(0), y = useMotionValue(0)
   const fondo = useTransform([x, y], ([a, b]) => 1 - Math.min(1, Math.max(a / (caja.current?.offsetWidth || 400), b / (caja.current?.offsetHeight || 700)) * 1.4))
@@ -44,7 +107,7 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
     return () => removeEventListener('keydown', k)
   }, [onCerrar])
   return (
-        <div className="fixed inset-0 z-[70]">
+        <div ref={raiz} className="fixed inset-x-0 top-0 z-[70] h-dvh">
           <motion.div className="absolute inset-0" style={{ opacity: fondo }}>
             <motion.button type="button" aria-label="Cerrar" onClick={onCerrar} className="absolute inset-0 bg-foreground/20"
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
@@ -54,10 +117,10 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
             initial={{ x: innerWidth }} animate={{ x: 0 }} exit={{ x: innerWidth }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
             drag dragControls={arrastre} dragListener={false} dragDirectionLock dragConstraints={{ left: 0, top: 0 }}
             dragElastic={{ left: 0, top: 0, right: 1, bottom: 1 }} dragMomentum={false} onDragEnd={soltar} style={{ x, y }}
-            className="absolute inset-y-0 right-0 flex w-full flex-col bg-card shadow-2xl/10 sm:w-[min(600px,100vw)] sm:rounded-l-3xl sm:border-l">
+            className="absolute inset-y-0 right-0 flex w-full flex-col overflow-hidden bg-card shadow-2xl/10 sm:w-[min(600px,100vw)] sm:rounded-l-3xl sm:border-l">
             {/* La orilla para arrastrarla, y la manija que lo dice */}
             <span aria-hidden onPointerDown={empezar} className="absolute inset-y-0 left-0 z-10 w-4 touch-none" />
-            <header onPointerDown={empezar} className="relative flex touch-none items-start gap-3 border-b px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+            <header onPointerDown={empezar} className="relative flex shrink-0 touch-none items-start gap-3 border-b px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
               <span aria-hidden className="absolute top-1.5 left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-foreground/15 sm:hidden" />
               <div className="min-w-0 flex-1">
                 <h2 className="font-semibold text-lg leading-tight tracking-tight">{titulo}</h2>
@@ -66,8 +129,18 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
               </div>
               <Button size="icon-sm" variant="ghost" aria-label="Cerrar" onClick={onCerrar} onPointerDown={(e) => e.stopPropagation()}><XIcon /></Button>
             </header>
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start overflow-y-auto overflow-x-hidden px-5 py-4">{children}</div>
-            {pie && <footer className="flex flex-wrap items-center justify-end gap-2 border-t px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{pie}</footer>}
+            <div ref={cuerpo} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+              <div ref={contenido} className="grid grid-cols-[minmax(0,1fr)] content-start px-5 py-4">
+                <PieContexto.Provider value={nodoPie}>{children}</PieContexto.Provider>
+              </div>
+            </div>
+            {/* El pie de devl (SheetFooter): a la derecha en computadora; en el teléfono los
+                botones se reparten la fila según lo que dicen y, si no caben (letra al 140 %),
+                bajan de renglón enteros. Vacío (sin `pie` ni PieDeHoja) no ocupa nada. */}
+            <footer ref={setNodoPie}
+              className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-transparent bg-card px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[border-color,box-shadow] duration-200 empty:hidden max-sm:*:grow data-detras:border-border data-detras:shadow-[0_-10px_20px_-14px_color-mix(in_oklab,var(--foreground)_30%,transparent)]">
+              {pie}
+            </footer>
           </motion.aside>
         </div>
   )

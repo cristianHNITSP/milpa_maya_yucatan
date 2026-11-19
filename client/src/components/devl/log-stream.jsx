@@ -52,7 +52,10 @@ function BotonPausa({ control, ahora }) {
       aria-busy={transito}
       aria-label={espera > 0 && !transito ? `${pausada ? "Reanudar" : "Pausar"}: espera ${espera} segundos` : etiqueta}
       aria-pressed={pausada}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-none transition-[background-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:text-muted-foreground [@media(hover:hover)]:enabled:hover:bg-accent"
+      title={etiqueta}
+      // Angosta: solo el ícono (el título de la ventana necesita ese lugar), salvo mientras dice algo que
+      // importa leer («Pausando…», «Espera 12 s»).
+      className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-none transition-[background-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:text-muted-foreground [@media(hover:hover)]:enabled:hover:bg-accent", !(transito || espera > 0) && "@max-[24rem]/log:size-8 @max-[24rem]/log:justify-center @max-[24rem]/log:px-0")}
       disabled={transito || espera > 0}
       onClick={() => alternar(!pausada)}
       type="button"
@@ -61,7 +64,7 @@ function BotonPausa({ control, ahora }) {
         {transito ? <Spinner /> : pausada ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
       </span>
       <AnimatePresence initial={false} mode="popLayout">
-        <motion.span animate={{ opacity: 1, y: 0 }} className="min-w-[5.5rem] text-start tabular-nums" exit={{ opacity: 0, y: -5 }} initial={{ opacity: 0, y: 5 }} key={etiqueta} transition={{ duration: 0.15 }}>
+        <motion.span animate={{ opacity: 1, y: 0 }} className={cn("min-w-[5.5rem] text-start tabular-nums", !(transito || espera > 0) && "@max-[24rem]/log:sr-only")} exit={{ opacity: 0, y: -5 }} initial={{ opacity: 0, y: 5 }} key={etiqueta} transition={{ duration: 0.15 }}>
           {etiqueta}
         </motion.span>
       </AnimatePresence>
@@ -355,6 +358,8 @@ export function LogStream({
     });
 
   const pending = paused ? newWhilePaused : behind;
+  // «Detalle» solo sale si hubo detalle. Cuántas fichas hay decide dónde dejan de caber sus nombres.
+  const niveles = LEVELS.filter((l) => l.id !== "debug" || counts.debug > 0);
 
   // Columnas: el glifo (terminal), la hora (con fecha si hay de otro día) y el servicio solo si hay más de uno.
   const servicio = useMemo(() => new Set(lines.map((l) => l.service)).size > 1, [lines]);
@@ -392,33 +397,38 @@ export function LogStream({
   );
 
   return (
-    <div className={cn("flex w-full min-w-0 max-w-[640px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", llena && "h-full min-h-0", className)} style={colsVars}>
+    <div className={cn("@container/log flex w-full min-w-0 max-w-[640px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", llena && "h-full min-h-0", className)} style={colsVars}>
       {terminal && <BarraVentana titulo={ventanas && ventana !== ventanas[0]?.id ? `${terminal.titulo} · ${ventanas.find((v) => v.id === ventana)?.nombre}` : terminal.titulo} derecha={terminal.control ? <BotonPausa ahora={ahora} control={terminal.control} />
         : <span className="[&>button]:h-7 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:shadow-none">{pausar}</span>} />}
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5 sm:flex-nowrap">
-        <div aria-label="Niveles" className="flex shrink-0 items-center gap-1" role="group">
-          {LEVELS.filter((l) => l.id !== "debug" || counts.debug > 0).map((l) => {
+      {/* SIMDES: la fila se acomoda al ANCHO DE LA BITÁCORA, no al de la pantalla (vive en hojas
+          y columnas angostas). Consultas en rem: el corte crece con la letra (140 %). Angosta, el
+          buscador baja de renglón; más angosta, los niveles quedan en glifo y cifra (el nombre
+          sigue para el lector de pantalla); y si ni así caben, bajan de renglón, nunca se cortan. */}
+      <div className="flex flex-nowrap items-center gap-2 border-b px-3 py-2.5 @max-[34rem]/log:flex-wrap">
+        <div aria-label="Niveles" className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1" role="group">
+          {niveles.map((l) => {
             const on = levels.has(l.id);
             return (
               <button
                 aria-pressed={on}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none transition-[background-color,border-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none @max-[21rem]/log:px-2 transition-[background-color,border-color,color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97]",
                   on ? "border-border bg-background text-foreground shadow-xs/5 dark:bg-input/32" : "border-transparent text-muted-foreground/70 [@media(hover:hover)]:hover:text-foreground",
                 )}
                 key={l.id}
+                title={l.label}
                 onClick={() => toggleLevel(l.id)}
                 type="button"
               >
                 {terminal ? <span aria-hidden className={cn("font-mono transition-opacity", GLIFO[l.id][1], !on && "opacity-40")}>{GLIFO[l.id][0]}</span>
-                  : <span className={cn("size-1.5 rounded-full transition-opacity max-sm:hidden", l.dot, !on && "opacity-40")} />}
-                {l.label}
+                  : <span className={cn("size-1.5 rounded-full transition-opacity", niveles.length > 3 ? "max-sm:@min-[27rem]/log:hidden" : "max-sm:@min-[21rem]/log:hidden", l.dot, !on && "opacity-40")} />}
+                <span className={niveles.length > 3 ? "@max-[27rem]/log:sr-only" : "@max-[21rem]/log:sr-only"}>{l.label}</span>
                 <span className="text-muted-foreground tabular-nums">{counts[l.id]}</span>
               </button>
             );
           })}
         </div>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:basis-full">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 @max-[34rem]/log:basis-full">
           <label className="relative flex h-8 min-w-0 flex-1 items-center rounded-lg border border-input bg-background shadow-xs/5 ring-ring/24 transition-shadow has-focus-visible:border-ring has-focus-visible:ring-[3px] dark:bg-input/32">
             <SearchIcon className="ms-2 size-3.5 shrink-0 text-muted-foreground" />
             <input

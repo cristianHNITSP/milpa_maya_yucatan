@@ -88,16 +88,21 @@ export function Prompt({ cwd, branch, ok = true }) {
   );
 }
 
-/** Las tres bolitas de la ventana y el título al centro; `derecha` va en la orilla. */
+/**
+ * Las tres bolitas de la ventana y el título al centro; `derecha` va en la orilla.
+ * Angosta (bitácora del bot dentro de una hoja en el teléfono, o letra al 140 %): las bolitas son
+ * solo adorno y se van, y el título toma ese lugar entero (antes se leía «asisten…»). La consulta es
+ * del contenedor `log` (log-stream.jsx) y en rem: crece con la letra.
+ */
 export function BarraVentana({ titulo, derecha }) {
   return (
-    <div className="grid h-10 grid-cols-[1fr_auto_1fr] items-center border-b ps-3.5 pe-1.5">
-      <div aria-hidden className="flex gap-1.5">
+    <div className="grid h-10 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b ps-3.5 pe-1.5 @max-[24rem]/log:grid-cols-[minmax(0,1fr)_auto]">
+      <div aria-hidden className="flex gap-1.5 @max-[24rem]/log:hidden">
         <span className="size-2.5 rounded-full bg-muted-foreground/20" />
         <span className="size-2.5 rounded-full bg-muted-foreground/20" />
         <span className="size-2.5 rounded-full bg-muted-foreground/20" />
       </div>
-      <span className="truncate font-mono text-muted-foreground text-xs">{titulo}</span>
+      <span title={typeof titulo === "string" ? titulo : undefined} className="min-w-0 truncate font-mono text-muted-foreground text-xs">{titulo}</span>
       <div className="flex justify-end">{derecha}</div>
     </div>
   );
