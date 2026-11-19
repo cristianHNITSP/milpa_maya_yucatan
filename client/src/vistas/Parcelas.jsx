@@ -2,7 +2,7 @@ import { navegar } from '@/lib/ruta'
 import { colorDeZona, pozosDeParcela } from '@/lib/zonaColor'
 import { camaraEnParcela } from '@/mapa/vista'
 import { useAuth } from '@/lib/sesion'
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useEffect, useMemo, useState } from 'react'
 import frontera from '@/mapa/yucatan-frontera.json'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useDragControls } from 'motion/react'
@@ -90,6 +90,9 @@ const ubicar = (p) => { camaraEnParcela(p); navegar(`/mapa/${encodeURIComponent(
 const FILTROS = ['todas', 'listas', 'borradores', 'eliminadas']
 
 export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar }) {
+  // Teléfono: «Lista | Mapa». «Dónde están» (el mapita) quedaba hasta abajo, después de todas las tarjetas
+  // (pedido: en su propia pestaña). En la computadora va al lado de las tarjetas, como siempre.
+  const [verTel, setVerTel] = useState('lista')
   const { datos, error, recargar } = useMisParcelas()
   const { esInvitado } = useAuth()
   const [filtro, setFiltro] = useState('todas')
@@ -218,7 +221,11 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
         {filtradas.error && <p className="mb-3 rounded-xl bg-destructive/10 px-3 py-2 text-destructive-foreground text-sm">No se pudo filtrar en el servidor: se muestran todas. {filtradas.error?.data?.error ?? ''}</p>}
         {/* Dos columnas: tus parcelas (lo importante) a la izquierda; lo que sigue y dónde están, al lado. */}
         <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', filtro === 'todas' && !q.trim() && parcelas.length > 0 && '@5xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,1fr)]')}>
-        <motion.ul layout className={cn('grid grid-cols-1 content-start gap-3 transition-opacity @xl:grid-cols-2', filtradas.cargando && 'opacity-60')}>
+        {movil && filtro === 'todas' && !q.trim() && parcelas.length > 0 && (
+          <LiquidSegments size="sm" aria-label="Ver tus parcelas en lista o en el mapa" value={verTel} onValueChange={setVerTel} className="order-first touch-pan-x justify-self-start"
+            options={[{ value: 'lista', label: <><SproutIcon className="size-3.5" />Lista</> }, { value: 'mapa', label: <><MapPinIcon className="size-3.5" />Dónde están</> }]} />
+        )}
+        <motion.ul layout className={cn('grid grid-cols-1 content-start gap-3 transition-opacity @xl:grid-cols-2', filtradas.cargando && 'opacity-60', movil && verTel === 'mapa' && filtro === 'todas' && !q.trim() && 'hidden')}>
           <AnimatePresence initial={false} mode="popLayout">
             {lista.map((p, i) => (
               <motion.li key={p.id} layout initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
@@ -227,6 +234,8 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
                     importa a la derecha (dónde y en qué va, el nombre, la cifra y su camino). El
                     mismo layoutId que el detalle: crece desde aquí y regresa aquí. */}
                 <motion.button layoutId={`parcela-${p.id}`} type="button" onClick={() => (eligiendo ? alternarElegida(p.id) : setAbierta(p.id))} style={{ borderRadius: 18 }}
+                  // Teléfono: al tocarla se hunde un poco (acuse inmediato) mientras sube su detalle desde abajo.
+                  whileTap={movil && !eligiendo ? { scale: 0.97 } : undefined} transition={{ type: 'spring', stiffness: 520, damping: 34 }}
                   aria-pressed={eligiendo ? elegidas.has(p.id) : undefined}
                   className={cn('group/pc relative flex h-full w-full items-stretch gap-3.5 border bg-card p-3 pe-11 text-left outline-none transition-[box-shadow,border-color] focus-visible:ring-2 focus-visible:ring-ring active:bg-accent/30 [@media(hover:hover)]:hover:border-primary/30 [@media(hover:hover)]:hover:shadow-lg/5', p.pendiente && 'border-warning/45', eligiendo && elegidas.has(p.id) && 'border-primary ring-2 ring-primary')}>
                   {eligiendo && <MarcaEleccion elegida={elegidas.has(p.id)} className="absolute top-2 left-2 z-10" />}
@@ -281,7 +290,7 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
           </AnimatePresence>
           {lista.length === 0 && libres === 0 && !filtradas.cargando && <li className="py-10 text-center text-muted-foreground text-sm @xl:col-span-2">{q.trim() ? `Ninguna parcela se llama o está en «${q.trim()}».` : 'Ninguna parcela en este filtro.'}</li>}
         </motion.ul>
-        {filtro === 'todas' && !q.trim() && parcelas.length > 0 && <Panorama parcelas={parcelas} abrir={setAbierta} />}
+        {filtro === 'todas' && !q.trim() && parcelas.length > 0 && <Panorama parcelas={parcelas} abrir={setAbierta} partes={!movil ? 'ambas' : verTel === 'mapa' ? 'mapa' : 'sigue'} />}
         </div>
         </div>
       )}
@@ -298,24 +307,26 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
  * Debajo de las tarjetas, lo que las une (para que la pantalla no quede vacía y diga algo útil):
  * lo que sigue en cada parcela (de la más atrasada a la más avanzada) y dónde está cada una.
  */
-function Panorama({ parcelas, abrir }) {
+function Panorama({ parcelas, abrir, partes = 'ambas' }) {
   const pendientes = parcelas.filter((p) => (p.etapa ?? 0) < 4).sort((a, b) => (a.etapa ?? 0) - (b.etapa ?? 0))
   return (
     <>
       {/* Como antes (pedido): el mapita al lado de las tarjetas y «Lo que sigue» abajo a todo lo
           ancho, pero COMPACTO para que todo quepa sin desplazar. El mapita no estira los renglones de
           tarjetas (h-0 + min-h-full: toma la altura de la fila sin aportarle). */}
-      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12, type: 'spring', stiffness: 260, damping: 30 }} className="grid @5xl:h-0 @5xl:min-h-full">
+      {partes !== 'sigue' && <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12, type: 'spring', stiffness: 260, damping: 30 }} className="grid @5xl:h-0 @5xl:min-h-full">
         <DondeEstan parcelas={parcelas} abrir={abrir} />
-      </motion.div>
-      <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2, type: 'spring', stiffness: 260, damping: 30 }}
-        className="col-span-full flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[18px] border bg-card px-4 py-2.5">
+      </motion.div>}
+      {partes !== 'mapa' && <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2, type: 'spring', stiffness: 260, damping: 30 }}
+        // En el teléfono (una columna) va ARRIBA de las tarjetas: abajo había que bajar hasta el final para
+        // verlo (reportado). Ahí sus parcelas van en una sola fila que se desliza de lado.
+        className="order-first col-span-full flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[18px] border bg-card px-4 py-2.5 @max-5xl:px-3 @5xl:order-none">
         <header className="flex shrink-0 items-baseline gap-2"><h2 className="font-semibold text-[15px]">Lo que sigue</h2>
           <span className="text-muted-foreground text-xs">{pendientes.length ? `${pendientes.length} de ${parcelas.length}` : 'todo listo'}</span></header>
         {pendientes.length ? (
-          <ul className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          <ul className="-mx-3 flex min-w-0 flex-1 gap-1.5 px-3 @max-5xl:basis-full @max-5xl:overflow-x-auto @max-5xl:[scrollbar-width:none] @5xl:mx-0 @5xl:flex-wrap @5xl:px-0">
             {pendientes.map((p) => (
-              <li key={p.id} className="min-w-0">
+              <li key={p.id} className="min-w-0 @max-5xl:max-w-[80%] @max-5xl:shrink-0">
                 <button type="button" onClick={() => abrir(p.id)} title={p.pendiente ?? p.detalle}
                   className="flex max-w-full items-center gap-2 rounded-full border bg-background py-1 ps-2.5 pe-2 text-left text-sm transition-colors hover:bg-accent">
                   <span className={cn('size-2 shrink-0 rounded-full', p.tono === 'info' ? 'bg-info' : p.tono === 'success' ? 'bg-success' : 'bg-warning')} />
@@ -327,7 +338,7 @@ function Panorama({ parcelas, abrir }) {
             ))}
           </ul>
         ) : <p className="text-muted-foreground text-sm">Cada parcela tiene su propuesta y su documento.</p>}
-      </motion.section>
+      </motion.section>}
     </>
   )
 }
@@ -469,22 +480,38 @@ function Detalle({ p, onCerrar, movil, onEliminar, alCambiar, onEditar }) {
   // Se cierra arrastrando hacia abajo SOLO desde la barrita de arriba. Con `drag="y"` en todo el
   // artículo, motion le ponía `touch-action: pan-x` y en el teléfono ya no había scroll vertical.
   const arrastre = useDragControls()
+  // Teléfono: el cuerpo del detalle (croquis, cálculo, materiales…) se arma DESPUÉS de que la hoja empieza
+  // a subir, como transición de React (interrumpible): antes se armaba en el mismo toque y el teléfono se
+  // trababa ~0.8 s (tareas largas de 515 y 295 ms medidas) antes de que se moviera nada: «se siente lento».
+  const [armado, setArmado] = useState(!movil)
+  const [visto, setVisto] = useState(!movil) // el cuerpo ya se pintó: el esqueleto se va en el mismo cuadro en que él entra
+  useEffect(() => { if (!armado) startTransition(() => setArmado(true)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Al cerrarse, el Dock vuelve (si se escondió al bajar por el detalle: App.jsx, useDockQueSeAparta).
+  useEffect(() => () => dispatchEvent(new Event('simdes:ver-dock')), [])
+  // En el teléfono sube desde abajo y baja al cerrarse (solo transform: lo mueve el compositor, sin medir
+  // nada). La tarjeta que crece hasta la pantalla (layoutId) se queda para la computadora: en el teléfono
+  // re-medía todo el contenido en cada cuadro y al cerrar se encogía de regreso de forma rara (reportado).
+  const subir = { type: 'tween', duration: 0.34, ease: [0.32, 0.72, 0, 1] }
   const contenido = (
     <motion.div className={cn('pointer-events-auto inset-0 z-30', capa ? 'absolute' : 'fixed')} initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
       <motion.div className="absolute inset-0 bg-black/20" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onCerrar} />
       {/* `layoutDependency`: la animación compartida (tarjeta → hoja) se mide al abrir y al cerrar, no en cada
             render. Antes cada dato que llegaba (el cálculo, la lista que se recarga) la volvía a disparar
             y el croquis y la cabecera daban un salto: «no aparece debidamente». */}
-      <motion.article layoutId={`parcela-${p.id}`} layoutDependency={p.id} style={{ borderRadius: movil ? 0 : 20 }}
-        drag={movil ? 'y' : false} dragListener={false} dragControls={arrastre} dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 0.6 }}
-        onDragEnd={(_, i) => { if (i.offset.y > 120 || i.velocity.y > 600) onCerrar() }}
+      <motion.article layoutId={movil ? undefined : `parcela-${p.id}`} layoutDependency={p.id} style={{ borderRadius: movil ? 0 : 20 }}
+        {...(movil ? { initial: { y: innerHeight }, animate: { y: 0, transition: subir }, exit: { y: innerHeight, transition: { ...subir, duration: 0.26 } } } : {})}
+        drag={movil ? 'y' : false} dragListener={false} dragControls={arrastre} dragConstraints={{ top: 0, bottom: 0 }} dragElastic={{ top: 0, bottom: 1 }}
+        onDragEnd={(_, i) => { if (i.offset.y > 110 || i.velocity.y > 500) onCerrar() }}
         // En el teléfono SIN recorte: en iOS, `overflow: hidden` + esquinas sobre un elemento que se
         // transforma (layoutId, arrastre) crea una capa de máscara que dejaba el desplazable sin
         // repintar al volver a subir (reportado: «regreso y se queda en blanco»). Ocupa toda la
         // pantalla y sin esquinas, así que no hay nada que recortar.
         className={cn('absolute inset-0 bg-background', !movil && 'inset-3 overflow-hidden')} transition={{ type: 'spring', stiffness: 300, damping: 32 }}>
         {movil && (
-          <span aria-hidden="true" onPointerDown={(e) => arrastre.start(e)} className="absolute inset-x-0 top-0 z-10 flex h-6 touch-none justify-center pt-2">
+          // La manija para bajarla: una franja PROPIA de 28 px, con fondo, arriba de todo. Antes flotaba encima
+          // de la barra del detalle (atrás, mapa, ayuda, documento, papelera) y al querer bajarla se tocaban esos
+          // botones (reportado). El desplazable empieza debajo de ella (top-7): nada queda bajo la manija.
+          <span aria-hidden="true" onPointerDown={(e) => arrastre.start(e)} className="absolute inset-x-0 top-0 z-10 flex h-7 touch-none justify-center bg-background pt-2.5">
             <span className="h-1 w-10 rounded-full bg-foreground/25" />
           </span>
         )}
@@ -494,11 +521,49 @@ function Detalle({ p, onCerrar, movil, onEliminar, alCambiar, onEditar }) {
         {/* `layoutScroll`: adentro hay piezas con animación compartida (el croquis viene de su tarjeta). Sin él, motion
             no descuenta el desplazamiento al medirlas y, si el contenido cambia de alto mientras bajas (llega el
             cálculo), las recolocaba fuera de su sitio: la parte de arriba se quedaba en blanco al volver a subir. */}
-        <motion.div layoutScroll data-scroll-detalle="" className={cn('@container absolute inset-0 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain', movil && 'pb-28')}>
-          <CuerpoDetalle p={p} Croquis={Croquis} onCerrar={onCerrar} irMapa={() => ubicar(p)} onEliminar={onEliminar} alCambiar={alCambiar} onEditar={onEditar} />
+        <motion.div layoutScroll data-scroll-detalle="" className={cn('@container absolute inset-0 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain', movil && 'top-7 pb-28')}>
+          {/* Mientras se arma: el mismo esqueleto que el detalle (la barra de botones, el croquis, los segmentos),
+              y el detalle entra fundiéndose cuando YA está pintado (ver EntraDetalle). Antes el contenido aparecía
+              de golpe, sin animación (reportado). */}
+          {armado && <EntraDetalle movil={movil} onVisto={() => setVisto(true)}><CuerpoDetalle p={p} Croquis={Croquis} onCerrar={onCerrar} irMapa={() => ubicar(p)} onEliminar={onEliminar} alCambiar={alCambiar} onEditar={onEditar} /></EntraDetalle>}
+          <AnimatePresence>{movil && !visto && <EsqueletoDetalle key="esqueleto" />}</AnimatePresence>
         </motion.div>
       </motion.article>
     </motion.div>
   )
   return capa ? createPortal(contenido, capa) : contenido
+}
+
+/**
+ * El cuerpo del detalle entra fundiéndose, pero SOLO después de su primer cuadro pintado: armarlo (el croquis,
+ * el cálculo, los materiales) cuesta un cuadro largo de ~400 ms en un teléfono, y si el fundido empezaba al
+ * montarse, el reloj de la animación corría durante esa traba y ya llegaba terminado (no se veía). Con dos
+ * rAF el primer cuadro pesado pasa invisible y el fundido se ve completo. En la computadora no hay fundido:
+ * ahí entra con la tarjeta que crece (layoutId).
+ */
+function EntraDetalle({ movil, onVisto, children }) {
+  const [ver, setVer] = useState(!movil)
+  useEffect(() => {
+    if (ver) return undefined
+    let b = 0
+    const a = requestAnimationFrame(() => { b = requestAnimationFrame(() => { setVer(true); onVisto?.() }) })
+    return () => { cancelAnimationFrame(a); cancelAnimationFrame(b) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <motion.div initial={false} animate={ver ? { opacity: 1, y: 0 } : { opacity: 0, y: 10 }} transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}>
+      {children}
+    </motion.div>
+  )
+}
+
+/** El esqueleto del detalle en el teléfono: la misma forma que su cabecera; se funde al entrar el cuerpo. */
+function EsqueletoDetalle() {
+  return (
+    <motion.div aria-busy="true" data-esqueleto-detalle="" exit={{ opacity: 0, transition: { duration: 0.2 } }} className="pointer-events-none absolute inset-x-0 top-0 grid gap-4 bg-background px-4 pt-2">
+      <div className="flex items-center gap-2"><span className="size-10 rounded-full bg-muted" /><span className="ms-auto size-10 rounded-full bg-muted" /><span className="size-10 rounded-full bg-muted" /><span className="h-10 w-16 rounded-full bg-primary/25" /><span className="size-10 rounded-full bg-muted" /></div>
+      <div className="mx-auto h-52 w-3/5 rounded-xl bg-muted/70" />
+      <div className="h-10 w-36 rounded-full bg-muted" />
+      <div className="flex gap-2"><span className="h-10 w-24 rounded-full bg-muted" /><span className="h-10 w-20 rounded-full bg-muted/60" /><span className="h-10 w-20 rounded-full bg-muted/60" /></div>
+    </motion.div>
+  )
 }
