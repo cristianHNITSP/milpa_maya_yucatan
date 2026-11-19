@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { VIGENTE_MS } from '@/lib/panel'
+import { isPlatform } from '@ionic/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { AtSignIcon, CheckIcon, EyeIcon, EyeOffIcon, LaptopIcon, LockIcon, ShieldCheckIcon, SmartphoneIcon, TabletIcon, UserRoundIcon } from 'lucide-react'
+import { AtSignIcon, CheckIcon, EyeIcon, EyeOffIcon, LaptopIcon, LockIcon, MonitorSmartphoneIcon, ShieldCheckIcon, SmartphoneIcon, TabletIcon, UserRoundIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Input } from '@/components/coss/input'
 import { Label } from '@/components/coss/label'
@@ -17,8 +19,17 @@ import { navegar } from '@/lib/ruta'
 import { ROLES, useAuth, useCuenta } from '@/lib/sesion'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
+import { Fila, Seccion, SubPantalla } from './perfil/movil'
 
 const PESTANAS = [{ value: 'datos', label: 'Tus datos', icon: UserRoundIcon }, { value: 'contacto', label: 'Contacto', icon: AtSignIcon }, { value: 'seguridad', label: 'Seguridad', icon: ShieldCheckIcon }]
+// En el teléfono las sesiones van en su propia sección: junto a la contraseña la pantalla se hacía larguísima.
+const PESTANAS_TELEFONO = [...PESTANAS, { value: 'sesiones', label: 'Sesiones', icon: MonitorSmartphoneIcon }]
+// Qué edita cada pantalla de edición del teléfono (los mismos campos y el mismo PATCH que en la computadora).
+const EDICION = {
+  datos: { titulo: 'Tu usuario', nota: 'Con él entras a SIMDES. Para cambiarlo te pido tu contraseña.' },
+  contacto: { titulo: 'Contacto', nota: 'Para avisarte cuando tu propuesta esté lista. Si cambias el correo te pido tu contraseña.' },
+  clave: { titulo: 'Cambiar contraseña', nota: 'Al cambiarla se cierran tus demás sesiones.' },
+}
 const PASSWORD_MAX = 128
 
 // El usuario del API (GET /api/auth/me, snake_case) ↔ el formulario.
@@ -33,6 +44,12 @@ const mensajeDe = (err, porOmision) => {
   const detalle = err?.data?.detalle && Object.values(err.data.detalle)[0]
   return (Array.isArray(detalle) ? detalle[0] : detalle) || err?.data?.error || (err?.sinRespuesta ? 'Sin respuesta del servidor. Revisa tu conexión.' : porOmision)
 }
+
+// ¿Teléfono? La misma regla que el armazón (App.jsx, useMovil): ventana angosta, plataforma móvil o
+// el marco `?telefono`. En el teléfono cada grupo se lee como lista y se edita en su propia pantalla.
+const ANGOSTO = '(max-width: 767px)'
+const suscribirAncho = (fn) => { const m = matchMedia(ANGOSTO); m.addEventListener('change', fn); return () => m.removeEventListener('change', fn) }
+const useTelefono = () => useSyncExternalStore(suscribirAncho, () => matchMedia(ANGOSTO).matches, () => false) || isPlatform('mobile') || new URLSearchParams(location.search).has('telefono')
 
 const FORMATO = new Intl.RelativeTimeFormat('es-MX', { numeric: 'auto' })
 const hace = (iso) => {
@@ -87,6 +104,19 @@ function PerfilCuenta() {
   const [confirmacion, setConfirmacion] = useState('')
   const [resumen, setResumen] = useState(null)
   const [totalSesiones, setTotalSesiones] = useState(null)
+  const telefono = useTelefono()
+  const pestanas = telefono ? PESTANAS_TELEFONO : PESTANAS
+  // Al volver a la computadora (la ventana se ensancha) las sesiones son parte de Seguridad.
+  const vista = !telefono && pestana === 'sesiones' ? 'seguridad' : pestana
+  // La pantalla de edición del teléfono es una entrada del historial: el «atrás» del navegador
+  // (o el gesto de Safari, o el botón de Android) la cierra en vez de sacarte de Mi perfil.
+  // Al volver desde otra vista a esa entrada, se reabre donde estabas.
+  const [editor, setEditor] = useState(() => (telefono ? history.state?.perfilEditor ?? null : null))
+  useEffect(() => {
+    const f = () => setEditor(history.state?.perfilEditor ?? null)
+    addEventListener('popstate', f)
+    return () => removeEventListener('popstate', f)
+  }, [])
 
   // Si el perfil cambia desde fuera (otra pestaña, al volver a la app) y no hay
   // nada editándose, el formulario lo sigue.
@@ -96,9 +126,25 @@ function PerfilCuenta() {
     setForm((f) => (Object.keys(EDITABLES).some((k) => f[k] !== original[k]) ? f : nuevo))
   }, [perfil]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Mi perfil se queda montado y oculto (App.jsx, <Activity>) y al volver este efecto corre otra vez:
+  // las cifras solo se vuelven a pedir si ya son viejas.
+  const resumenEn = useRef(0)
   useEffect(() => {
+    if (Date.now() - resumenEn.current < VIGENTE_MS) return
+    resumenEn.current = Date.now()
     apiFetch('/api/auth/me/resumen').then(({ resumen: r }) => setResumen(Object.fromEntries(r.map((x) => [x.clave, x.valor])))).catch(() => setResumen({}))
   }, [])
+
+  const abrirEditor = (que) => {
+    descartar()
+    history.pushState({ ...history.state, perfilEditor: que }, '')
+    setEditor(que)
+  }
+  const cerrarEditor = () => {
+    descartar()
+    if (history.state?.perfilEditor) history.back()
+    else setEditor(null)
+  }
 
   const set = (k) => (e) => { setGuardado(false); setErrorGuardar(null); setForm((f) => ({ ...f, [k]: e.target.value })) }
   const payload = cambiosDe(form, original)
@@ -106,8 +152,10 @@ function PerfilCuenta() {
   // Cambiar el usuario o el correo es un dato sensible: el servidor pide tu contraseña.
   const pideClave = 'username' in payload || 'email' in payload
 
+  // true si quedó guardado (la pantalla de edición del teléfono regresa sola).
   const guardar = async () => {
-    if (pideClave && !confirmacion) { setErrorGuardar('Escribe tu contraseña para confirmar el cambio de usuario o correo.'); return }
+    if (!cambios) return true
+    if (pideClave && !confirmacion) { setErrorGuardar('Escribe tu contraseña para confirmar el cambio de usuario o correo.'); return false }
     setGuardando(true)
     setErrorGuardar(null)
     try {
@@ -120,8 +168,10 @@ function PerfilCuenta() {
       setGuardado(true)
       setTimeout(() => setGuardado(false), 2400)
       avisoOk('Perfil actualizado.')
+      return true
     } catch (err) {
       setErrorGuardar(err.status === 403 ? 'La contraseña no es correcta.' : err.status === 423 ? 'Demasiados intentos. Espera unos minutos.' : mensajeDe(err, 'No se pudo guardar. Intenta de nuevo.'))
+      return false
     } finally {
       setGuardando(false)
     }
@@ -137,6 +187,7 @@ function PerfilCuenta() {
       <Input id={`pf-${k}`} value={form[k]} onChange={set(k)} {...props} />
     </div>
   )
+
 
   return (
     <div className="mx-auto grid max-w-6xl gap-3 p-3 pb-24 @xl:gap-4 @xl:p-4 @3xl:p-6 @4xl:grid-cols-12">
@@ -155,7 +206,9 @@ function PerfilCuenta() {
           </div>
         </div>
         <div className="border-t px-3 pb-3 pt-3 @3xl:px-5">
-          <Cifras columnas={3} cifras={[
+          {/* Las tres en una fila también en el teléfono (en dos columnas la tercera dejaba un hueco o, a
+              lo ancho, un número más grande que sus vecinas). A letra grande no caben: una columna. */}
+          <Cifras columnas={3} className="@[20rem]:[&_.auto-rows-fr]:grid-cols-3 @[20rem]:@max-3xl:[&_button]:px-3" cifras={[
             { etiqueta: 'Parcelas', valor: n('parcelas'), nota: 'trazadas por ti', color: 'var(--chart-1)', onClick: () => navegar('/parcelas') },
             { etiqueta: 'Propuestas', valor: n('propuestas'), nota: 'calculadas', color: 'var(--chart-2)', onClick: () => navegar('/resumen') },
             { etiqueta: 'Borradores', valor: n('borradores'), nota: 'sin terminar', color: 'var(--oro)', onClick: () => navegar('/parcelas') },
@@ -165,20 +218,20 @@ function PerfilCuenta() {
             viajar y deja una gota que la alcanza. No es un `segment` más, y sobre todo mide
             su posición DENTRO de la barra, así que ya no llega en diagonal cuando la página
             está desplazada (el subrayado anterior usaba `layoutId`, que mide en pantalla). */}
-        <DripTabs orientation="horizontal" aria-label="Secciones de tu perfil" value={pestana} onValueChange={setPestana}
+        <DripTabs orientation="horizontal" aria-label="Secciones de tu perfil" value={vista} onValueChange={setPestana}
           className="rounded-none border-0 border-t bg-transparent shadow-none"
-          items={PESTANAS.map(({ value, label, icon: I }) => ({
+          items={pestanas.map(({ value, label, icon: I }) => ({
             value,
             icon: <I className="size-4" />,
-            label: value === 'seguridad' && totalSesiones != null
+            label: value === (telefono ? 'sesiones' : 'seguridad') && totalSesiones != null
               ? <span className="flex items-center gap-1.5">{label}<span className="rounded-full bg-muted px-1.5 text-[11px] tabular-nums">{totalSesiones}</span></span>
               : label,
           }))} />
       </motion.section>
 
       <div className="@4xl:col-span-12">
-        <SeccionesDeslizables valor={pestana} valores={PESTANAS.map((x) => x.value)} onCambiar={setPestana}>
-            {pestana === 'datos' && (
+        <SeccionesDeslizables valor={vista} valores={pestanas.map((x) => x.value)} onCambiar={setPestana}>
+            {vista === 'datos' && (
               <div className="grid gap-3 @xl:gap-4 @4xl:grid-cols-12">
                 <Tarjeta i={1} className="@4xl:col-span-4" titulo={faltan.length ? `Tu perfil va al ${completo} %` : 'Tu perfil está completo'} nota={faltan.length ? `Falta ${faltan.join(' y ')}.` : 'Gracias: así el equipo técnico puede ubicarte.'}>
                   <div className="flex items-center gap-4">
@@ -191,19 +244,36 @@ function PerfilCuenta() {
                   </div>
                   {faltan.length > 0 && <Consejo className="mt-4" animo="pensativo" tam={40}>Con tu teléfono te aviso por mensaje cuando una propuesta esté lista.</Consejo>}
                 </Tarjeta>
-                <Tarjeta i={2} className="@4xl:col-span-8" titulo="Datos personales" nota="Tu nombre viene del registro: para corregirlo, pídelo al administrador.">
-                  <div className="grid gap-3 @xl:grid-cols-2">
-                    {campo('usuario', 'Usuario', { autoComplete: 'username', maxLength: 150 })}
-                    {campo('nombres', 'Nombres', { disabled: true })}
-                    {campo('apellidoPaterno', 'Apellido paterno', { disabled: true })}
-                    {campo('apellidoMaterno', 'Apellido materno', { disabled: true })}
-                  </div>
-                </Tarjeta>
+                {telefono ? (
+                  <Seccion i={2} titulo="Datos personales" nota="Tu nombre viene del registro: para corregirlo, pídelo al administrador."
+                    onEditar={() => abrirEditor('datos')} etiquetaEditar="Editar tu usuario">
+                    <Fila etiqueta="Usuario" valor={original.usuario} onEditar={() => abrirEditor('datos')} />
+                    <Fila etiqueta="Nombres" valor={original.nombres} />
+                    <Fila etiqueta="Apellido paterno" valor={original.apellidoPaterno} />
+                    <Fila etiqueta="Apellido materno" valor={original.apellidoMaterno} vacio="Sin apellido materno" />
+                  </Seccion>
+                ) : (
+                  <Tarjeta i={2} className="@4xl:col-span-8" titulo="Datos personales" nota="Tu nombre viene del registro: para corregirlo, pídelo al administrador.">
+                    <div className="grid gap-3 @xl:grid-cols-2">
+                      {campo('usuario', 'Usuario', { autoComplete: 'username', maxLength: 150 })}
+                      {campo('nombres', 'Nombres', { disabled: true })}
+                      {campo('apellidoPaterno', 'Apellido paterno', { disabled: true })}
+                      {campo('apellidoMaterno', 'Apellido materno', { disabled: true })}
+                    </div>
+                  </Tarjeta>
+                )}
               </div>
             )}
-            {pestana === 'contacto' && (
+            {vista === 'contacto' && (
               <div className="grid gap-3 @xl:gap-4 @4xl:grid-cols-12">
-                <Tarjeta i={3} className="@4xl:col-span-7" titulo="Contacto" nota="Para avisarte cuando tu propuesta esté lista.">
+                {telefono ? (
+                  <Seccion i={3} titulo="Contacto" nota="Para avisarte cuando tu propuesta esté lista." onEditar={() => abrirEditor('contacto')} etiquetaEditar="Editar tu contacto">
+                    <Fila etiqueta="Correo electrónico" valor={original.correo} vacio="Sin correo" onEditar={() => abrirEditor('contacto')} />
+                    <Fila etiqueta="Teléfono" valor={original.telefono} vacio="Sin teléfono" onEditar={() => abrirEditor('contacto')} />
+                    <Fila etiqueta="Organización" valor={original.organizacion} vacio="Sin organización" onEditar={() => abrirEditor('contacto')} />
+                    <Fila etiqueta="Municipio" valor={perfil?.municipio} vacio="Sin municipio" nota="Se detecta en el mapa." />
+                  </Seccion>
+                ) : <Tarjeta i={3} className="@4xl:col-span-7" titulo="Contacto" nota="Para avisarte cuando tu propuesta esté lista.">
                   <div className="grid gap-3">
                     {campo('correo', 'Correo electrónico', { type: 'email', autoComplete: 'email', maxLength: 254 })}
                     {campo('telefono', 'Teléfono', { type: 'tel', inputMode: 'tel', placeholder: '10 dígitos', autoComplete: 'tel', maxLength: 20 })}
@@ -212,22 +282,28 @@ function PerfilCuenta() {
                       <p className="flex h-9 items-center rounded-lg border border-dashed px-3 text-sm">{perfil?.municipio ?? 'Sin municipio'}<small className="ms-auto text-muted-foreground text-xs">se detecta en el mapa</small></p>
                     </div>
                   </div>
-                </Tarjeta>
+                </Tarjeta>}
                 <Ayuda texto="Tu correo y tu teléfono solo los ve el equipo técnico que revisa tus propuestas." />
               </div>
             )}
-            {pestana === 'seguridad' && (
+            {vista === 'seguridad' && (telefono ? (
+              <Seccion i={4} titulo="Seguridad" nota="Si alguien más la conoce, cámbiala: se cierran tus demás sesiones." onEditar={() => abrirEditor('clave')} etiquetaEditar="Cambiar tu contraseña">
+                <Fila etiqueta="Contraseña" valor="••••••••" onEditar={() => abrirEditor('clave')} />
+              </Seccion>
+            ) : (
               <div className="grid gap-3 @xl:gap-4 @4xl:grid-cols-12">
-                <Seguridad onTotal={setTotalSesiones} />
+                <Seguridad onTotal={setTotalSesiones} conClave />
                 <Ayuda texto="Si perdiste tu teléfono, cierra aquí su sesión: tendrá que volver a entrar con tu contraseña." />
               </div>
-            )}
+            ))}
+            {vista === 'sesiones' && <Seguridad onTotal={setTotalSesiones} />}
         </SeccionesDeslizables>
       </div>
 
       {/* Guardar solo existe cuando hay algo que guardar */}
+      {/* El teléfono no lleva barra de guardar: cada cosa se guarda en su pantalla de edición. */}
       <AnimatePresence>
-        {(cambios || guardado) && (
+        {!telefono && (cambios || guardado) && (
           <motion.div initial={{ y: 80, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 80, opacity: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 34 }}
             className="sticky bottom-4 z-10 mx-auto grid w-full max-w-md gap-2 rounded-2xl border bg-popover p-2 ps-4 shadow-lg/10 @4xl:col-span-12">
             {pideClave && cambios && (
@@ -245,6 +321,31 @@ function PerfilCuenta() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Fuera de SeccionesDeslizables a propósito: va por portal, pero los eventos de React suben por
+          el árbol de componentes, y dentro de ella arrastrar un campo deslizaba la sección de atrás. */}
+      <AnimatePresence>
+        {telefono && (editor === 'datos' || editor === 'contacto') && (
+          <SubPantalla key={editor} titulo={EDICION[editor].titulo} nota={EDICION[editor].nota} onCerrar={cerrarEditor} onGuardar={guardar}>
+            {editor === 'datos'
+              ? campo('usuario', 'Usuario', { autoComplete: 'username', maxLength: 150 })
+              : <>
+                {campo('correo', 'Correo electrónico', { type: 'email', autoComplete: 'email', maxLength: 254 })}
+                {campo('telefono', 'Teléfono', { type: 'tel', inputMode: 'tel', placeholder: '10 dígitos', autoComplete: 'tel', maxLength: 20 })}
+                {campo('organizacion', 'Organización', { placeholder: 'Opcional', maxLength: 200 })}
+              </>}
+            {pideClave && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="pf-confirmacion" className="text-muted-foreground text-xs">Tu contraseña, para confirmar</Label>
+                <Input id="pf-confirmacion" type="password" autoComplete="current-password" value={confirmacion} maxLength={PASSWORD_MAX}
+                  onChange={(e) => { setConfirmacion(e.target.value); setErrorGuardar(null) }} />
+              </div>
+            )}
+            {errorGuardar && <p role="alert" className="text-destructive-foreground text-sm">{errorGuardar}</p>}
+          </SubPantalla>
+        )}
+        {telefono && editor === 'clave' && <EdicionClave key="clave" onCerrar={cerrarEditor} onCambio={() => setTotalSesiones(null)} />}
+      </AnimatePresence>
     </div>
   )
 }
@@ -257,7 +358,7 @@ const POR_PAGINA = 5
  * llegar al final (o con "Ver más"): con muchos aparatos no se baja todo de golpe.
  * "Cerrar las demás" va arriba y pide confirmación.
  */
-function Seguridad({ onTotal }) {
+function Seguridad({ onTotal, conClave = false }) {
   const [lista, setLista] = useState([])
   const [pagina, setPagina] = useState(0)
   const [total, setTotal] = useState(null)
@@ -278,7 +379,14 @@ function Seguridad({ onTotal }) {
       setTotal((t) => t ?? 0)
     } finally { setCargando(false) }
   }, [])
-  useEffect(() => { traer(1) }, [traer])
+  // Igual que las cifras: entrar y salir de Mi perfil no vuelve a pedir las sesiones (cerrar una ya
+  // actualiza la lista aquí mismo).
+  const traidasEn = useRef(0)
+  useEffect(() => {
+    if (Date.now() - traidasEn.current < VIGENTE_MS) return
+    traidasEn.current = Date.now()
+    traer(1)
+  }, [traer])
   useEffect(() => { if (total != null) onTotal(total) }, [total, onTotal])
   // La página siguiente, al asomarse el final de la lista.
   useEffect(() => {
@@ -315,7 +423,7 @@ function Seguridad({ onTotal }) {
   }
 
   return (
-    <Tarjeta i={4} className="@4xl:col-span-7" titulo="Seguridad"
+    <Tarjeta i={4} className="@4xl:col-span-7" titulo={conClave ? 'Seguridad' : 'Sesiones abiertas'}
       nota={total == null ? 'Trayendo tus sesiones…' : `${total} ${total === 1 ? 'sesión abierta' : 'sesiones abiertas'}. Cierra la que no reconozcas.`}>
       {total > 1 && (
         <div className="-mt-1 mb-2 flex justify-end">
@@ -343,66 +451,95 @@ function Seguridad({ onTotal }) {
           <Button variant="ghost" size="sm" loading={cargando} onClick={() => traer(pagina + 1)}>Ver más sesiones</Button>
         </div>
       )}
-      <CambiarClave onCambio={() => traer(1)} />
+      {conClave && <CambiarClave onCambio={() => traer(1)} />}
     </Tarjeta>
   )
 }
 
-/** El cambio de contraseña (POST /api/auth/password): cierra las demás sesiones. */
-function CambiarClave({ onCambio }) {
-  const [abierto, setAbierto] = useState(false)
+/** El cambio de contraseña (POST /api/auth/password): cierra las demás sesiones. `enviar()` da true si se cambió. */
+function useCambioClave(onCambio) {
   const [ver, setVer] = useState(false)
   const [f, setF] = useState({ actual: '', nueva: '', confirma: '' })
   const [error, setError] = useState(null)
   const [enviando, setEnviando] = useState(false)
   const fuerza = !f.nueva ? 0 : Math.min(4, (f.nueva.length >= 8) + /[0-9]/.test(f.nueva) + /[A-Z]/.test(f.nueva) + /[^A-Za-z0-9]/.test(f.nueva) + (f.nueva.length >= 12))
+  const campo = (k, v) => { setError(null); setF((x) => ({ ...x, [k]: v })) }
 
   const enviar = async () => {
     setError(null)
-    if (!f.actual || !f.nueva) return setError('Escribe tu contraseña actual y la nueva.')
-    if (f.nueva.length < 8) return setError('La nueva contraseña necesita al menos 8 caracteres.')
-    if (f.nueva === f.actual) return setError('La nueva contraseña debe ser diferente de la actual.')
-    if (f.nueva !== f.confirma) return setError('Las contraseñas no coinciden.')
+    const falla = !f.actual || !f.nueva ? 'Escribe tu contraseña actual y la nueva.'
+      : f.nueva.length < 8 ? 'La nueva contraseña necesita al menos 8 caracteres.'
+        : f.nueva === f.actual ? 'La nueva contraseña debe ser diferente de la actual.'
+          : f.nueva !== f.confirma ? 'Las contraseñas no coinciden.' : null
+    if (falla) { setError(falla); return false }
     setEnviando(true)
     try {
       await apiFetch('/api/auth/password', { method: 'POST', body: JSON.stringify({ actual: f.actual, nueva: f.nueva }) })
       setF({ actual: '', nueva: '', confirma: '' })
-      setAbierto(false)
       avisoOk('Contraseña actualizada.', { descripcion: 'Tus demás sesiones se cerraron.' })
       onCambio()
+      return true
     } catch (err) {
       setError(err.status === 423 ? 'Demasiados intentos. Espera unos minutos.' : mensajeDe(err, 'No se pudo cambiar la contraseña.'))
+      return false
     } finally { setEnviando(false) }
   }
+  return { f, campo, ver, setVer, fuerza, error, enviando, enviar }
+}
+
+/** Los tres campos, la fuerza de la nueva y el error; «Mostrar» va con `boton` a su lado. */
+function CamposClave({ c, boton }) {
+  return (
+    <div className="grid gap-2.5">
+      {[['actual', 'Contraseña actual', 'current-password'], ['nueva', 'Nueva contraseña', 'new-password'], ['confirma', 'Confirmar nueva contraseña', 'new-password']].map(([k, e, ac]) => (
+        <div key={k} className="grid gap-1.5"><Label htmlFor={`pw-${k}`} className="text-muted-foreground text-xs">{e}</Label>
+          <Input id={`pw-${k}`} type={c.ver ? 'text' : 'password'} autoComplete={ac} maxLength={PASSWORD_MAX} value={c.f[k]} onChange={(ev) => c.campo(k, ev.target.value)} />
+          {k === 'nueva' && c.f.nueva && (
+            <div className="grid gap-1">
+              <div className="flex gap-1">{[1, 2, 3, 4].map((i) => <motion.span key={i} className="h-1.5 flex-1 rounded-full" animate={{ backgroundColor: i <= c.fuerza ? ['var(--destructive)', 'var(--warning)', 'var(--chart-3)', 'var(--success)'][c.fuerza - 1] : 'var(--muted)' }} />)}</div>
+              <small className="text-muted-foreground text-xs">{['Muy corta: usa 8 letras o más', 'Débil: mezcla letras y números', 'Bien: agrega un símbolo', 'Fuerte'][c.fuerza - 1] ?? 'Muy corta'}</small>
+            </div>
+          )}
+        </div>
+      ))}
+      {c.error && <p role="alert" className="text-destructive-foreground text-xs">{c.error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => c.setVer((v) => !v)} className="flex h-9 items-center gap-1.5 rounded-lg px-2 text-muted-foreground text-xs hover:bg-accent">{c.ver ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}{c.ver ? 'Ocultar' : 'Mostrar'}</button>
+        {boton}
+      </div>
+    </div>
+  )
+}
+
+/** En la computadora: se despliega dentro de la tarjeta de Seguridad. */
+function CambiarClave({ onCambio }) {
+  const [abierto, setAbierto] = useState(false)
+  const c = useCambioClave(onCambio)
+  const enviar = async () => { if (await c.enviar()) setAbierto(false) }
 
   return (
     <div className="mt-3 border-t pt-3">
-      <button type="button" onClick={() => setAbierto((c) => !c)} aria-expanded={abierto} className="flex w-full items-center gap-2 rounded-lg py-1.5 text-left font-medium text-sm"><LockIcon className="size-4 text-muted-foreground" />Cambiar contraseña</button>
+      <button type="button" onClick={() => setAbierto((x) => !x)} aria-expanded={abierto} className="flex w-full items-center gap-2 rounded-lg py-1.5 text-left font-medium text-sm"><LockIcon className="size-4 text-muted-foreground" />Cambiar contraseña</button>
       <AnimatePresence initial={false}>
         {abierto && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="grid gap-2.5 pt-2">
-              {[['actual', 'Contraseña actual', 'current-password'], ['nueva', 'Nueva contraseña', 'new-password'], ['confirma', 'Confirmar nueva contraseña', 'new-password']].map(([k, e, ac]) => (
-                <div key={k} className="grid gap-1.5"><Label htmlFor={`pw-${k}`} className="text-muted-foreground text-xs">{e}</Label>
-                  <Input id={`pw-${k}`} type={ver ? 'text' : 'password'} autoComplete={ac} maxLength={PASSWORD_MAX} value={f[k]} onChange={(ev) => { setError(null); setF((x) => ({ ...x, [k]: ev.target.value })) }} />
-                  {k === 'nueva' && f.nueva && (
-                    <div className="grid gap-1">
-                      <div className="flex gap-1">{[1, 2, 3, 4].map((i) => <motion.span key={i} className="h-1.5 flex-1 rounded-full" animate={{ backgroundColor: i <= fuerza ? ['var(--destructive)', 'var(--warning)', 'var(--chart-3)', 'var(--success)'][fuerza - 1] : 'var(--muted)' }} />)}</div>
-                      <small className="text-muted-foreground text-xs">{['Muy corta: usa 8 letras o más', 'Débil: mezcla letras y números', 'Bien: agrega un símbolo', 'Fuerte'][fuerza - 1] ?? 'Muy corta'}</small>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {error && <p role="alert" className="text-destructive-foreground text-xs">{error}</p>}
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setVer((v) => !v)} className="flex h-9 items-center gap-1.5 rounded-lg px-2 text-muted-foreground text-xs hover:bg-accent">{ver ? <EyeOffIcon className="size-4" /> : <EyeIcon className="size-4" />}{ver ? 'Ocultar' : 'Mostrar'}</button>
-                <DropletButton size="sm" className="ms-auto" onClick={enviar} disabled={enviando}>{enviando ? 'Actualizando…' : 'Actualizar contraseña'}</DropletButton>
-              </div>
+            <div className="pt-2">
+              <CamposClave c={c} boton={<DropletButton size="sm" className="ms-auto" onClick={enviar} disabled={c.enviando}>{c.enviando ? 'Actualizando…' : 'Actualizar contraseña'}</DropletButton>} />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
+  )
+}
+
+/** En el teléfono: su propia pantalla de edición, con «Guardar» arriba. */
+function EdicionClave({ onCerrar, onCambio }) {
+  const c = useCambioClave(onCambio)
+  return (
+    <SubPantalla titulo={EDICION.clave.titulo} nota={EDICION.clave.nota} onCerrar={onCerrar} onGuardar={c.enviar}>
+      <CamposClave c={c} />
+    </SubPantalla>
   )
 }
 
