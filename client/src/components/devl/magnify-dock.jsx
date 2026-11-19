@@ -28,7 +28,10 @@ export function MagnifyDock({
   magnification = magnification * k;
   const reduce = useReducedMotion();
   const pointerX = useMotionValue(Number.POSITIVE_INFINITY);
-  const [running, setRunning] = useState(() => new Set([...apps, ...trailing].filter((a) => a.running).map((a) => a.id)));
+  // SIMDES: el puntito es la pantalla EN LA QUE ESTÁS (lo dice `app.running`), no «las que ya abriste»: como
+  // en macOS se iban sumando y, con las pantallas guardadas ocultas (App.jsx, <Activity>), parecía que todas
+  // seguían corriendo (reportado). Las ocultas no gastan: sin efectos, sin cuadros, solo su estado.
+  const running = new Set([...apps, ...trailing].filter((a) => a.running).map((a) => a.id));
   const [launching, setLaunching] = useState(null);
   const [label, setLabel] = useState(null);
   const [focusIndex, setFocusIndex] = useState(0);
@@ -62,13 +65,11 @@ export function MagnifyDock({
 
   const open = (app) => {
     if (running.has(app.id) || reduce) {
-      setRunning((s) => new Set(s).add(app.id));
       onOpen?.(app);
       return;
     }
     // SIMDES: la pantalla se abre YA (antes esperaba a que terminara el rebote: se sentía retraso);
     // el saltito se queda como acuse, corto, mientras cambia la pantalla.
-    setRunning((s) => new Set(s).add(app.id));
     onOpen?.(app);
     setLaunching(app.id);
     clearTimeout(launchTimer.current);
@@ -199,7 +200,7 @@ function DockTile({
         {label && !launching && (
           <motion.span
             animate={{ opacity: 1, y: 0 }}
-            className="pointer-events-none absolute bottom-full mb-2 whitespace-nowrap rounded-md border bg-popover px-2 py-0.5 font-medium text-popover-foreground text-xs shadow-md/5"
+            className="pointer-events-none absolute bottom-full z-10 mb-2.5 inline-flex h-6 items-center whitespace-nowrap rounded-md border bg-popover px-2.5 font-medium text-popover-foreground text-xs leading-none shadow-md/5"
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             initial={labelAnimated && !reduce ? { opacity: 0, y: 3 } : false}
             transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}

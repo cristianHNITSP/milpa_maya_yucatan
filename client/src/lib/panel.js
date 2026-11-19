@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from './apiCliente'
-import { RECONECTADO, suscribir } from './hub'
+import { RECONECTADO, pulsosDelHub, suscribir } from './hub'
 
 /**
  * Lo común del panel de administración (técnico y administrador):
@@ -34,21 +34,40 @@ export function usePanelVivo(tablas, fn) {
   }, [clave])
 }
 
+/**
+ * Lo traído sigue valiendo, al volver a una pantalla, si no llegó ningún aviso del hub y es más nuevo
+ * que esto. Es la red de seguridad por si el hub calló algo; lo normal es que el aviso llegue.
+ */
+export const VIGENTE_MS = 2 * 60 * 1000
+
 /** `cargar()` devuelve una promesa; `datos` es el último resultado que llegó a tiempo. */
 export function useDatos(cargar, deps) {
   const [estado, setEstado] = useState({ datos: null, error: null, cargando: true })
   const turno = useRef(0)
+  // La última carga que salió bien: con qué `recargar` (los mismos deps), cuándo y en qué pulso del hub.
+  const ultima = useRef({ recargar: null, en: 0, pulso: -1 })
   const recargar = useCallback(async ({ silencioso = false } = {}) => {
     const mio = ++turno.current
+    // El pulso se toma ANTES de pedir: un aviso que llegue mientras vuela ya cuenta como «algo cambió».
+    const pulso = pulsosDelHub()
     if (!silencioso) setEstado((e) => ({ ...e, cargando: true }))
     try {
       const datos = await cargar()
-      if (mio === turno.current) setEstado({ datos, error: null, cargando: false })
+      if (mio === turno.current) { setEstado({ datos, error: null, cargando: false }); Object.assign(ultima.current, { en: Date.now(), pulso }) }
     } catch (error) {
       if (mio === turno.current) setEstado((e) => ({ ...e, error, cargando: false }))
     }
   }, deps) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { recargar() }, [recargar])
+  // Las pantallas se quedan montadas y ocultas (App.jsx, <Activity>): al volver, React vuelve a correr este
+  // efecto. Entrar y salir NO vuelve a pedir todo: solo si cambiaron los deps, si el hub avisó de algo
+  // mientras no se veía o si ya es viejo; y entonces en silencio, con lo de antes a la vista.
+  useEffect(() => {
+    const u = ultima.current
+    const mismo = u.recargar === recargar
+    if (mismo && u.pulso === pulsosDelHub() && Date.now() - u.en < VIGENTE_MS) return
+    u.recargar = recargar
+    recargar({ silencioso: mismo })
+  }, [recargar])
   // Si la PRIMERA carga falló (no hay nada que enseñar), se reintenta sola: a los 3, 6, 12… s (tope 30) y
   // al volver la red o el foco a la ventana. Antes la pantalla se quedaba en el fallo hasta salir y volver.
   const sinNada = Boolean(estado.error) && estado.datos == null

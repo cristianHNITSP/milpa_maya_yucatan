@@ -44,6 +44,13 @@ export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLay
   const k = valores.indexOf(valor)
 
   const empezar = (e) => {
+    // Solo la caja de secciones MÁS CERCANA en el DOM toma el gesto. React hace burbujear los eventos
+    // por SU árbol, no por el DOM: lo que va por portal (una hoja a pantalla completa, la ficha de una
+    // cuenta, el detalle de una parcela) le pasaba el toque a las secciones del fondo, y deslizar dentro
+    // de la hoja cambiaba la pestaña de atrás, que ni se veía (reportado). Igual con unas secciones
+    // dentro de otras: se movían las dos. Las secciones de la propia hoja siguen deslizando: son las
+    // más cercanas a su toque.
+    if (e.target.closest?.('[data-secciones]') !== e.currentTarget) return
     if (e.pointerType === 'mouse' || !e.isPrimary || usaArrastreLateral(e.target, e.currentTarget)) return
     // A media entrada o salida (x ≠ 0) no se arrastra: el arrastre detenía esa animación y, si el
     // navegador se quedaba el gesto para desplazar (pointercancel), la sección quedaba corrida 40 px

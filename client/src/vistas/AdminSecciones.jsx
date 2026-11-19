@@ -16,7 +16,8 @@ import { apiFetch } from '@/lib/apiCliente'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { ROLES, useAuth } from '@/lib/sesion'
-import { AMBITOS, codigosQueDicen, renglonDeAuditoria, traerAuditoria, traerUsuarios, useDatos, usePanelVivo } from '@/lib/panel'
+import { AMBITOS, codigosQueDicen, renglonDeAuditoria, traerAuditoria, traerUsuarios, useDatos, usePanelVivo, VIGENTE_MS } from '@/lib/panel'
+import { pulsosDelHub } from '@/lib/hub'
 import { Paginador, Tarjeta, ent } from '@/simdes/Tarjeta'
 import { FichaUsuario } from './FichaUsuario'
 import { DripTabs } from '@/components/devl/drip-tabs'
@@ -545,6 +546,7 @@ export function Auditoria({ movil, alActualizar, irA, pendientes }) {
 
   const cargar = useCallback(async () => {
     const mio = ++turno.current
+    const pulso = pulsosDelHub()
     setError(null)
     try {
       const rs = await Promise.all(Array.from({ length: PAGINAS_INICIALES }, (_, k) => traerAuditoria(ambito, k + 1, porTanda, vista, busqueda)))
@@ -559,12 +561,27 @@ export function Auditoria({ movil, alActualizar, irA, pendientes }) {
       setConteos(rs[0].auditoria_conteos)
       if (rs[0].auditoria_por_dia) setPorDia(rs[0].auditoria_por_dia)
       setBase((b) => ({ lineas, paginas: PAGINAS_INICIALES, hayMas: (rs.at(-1).auditoria ?? []).length >= (rs[0].auditoria_por_pagina ?? 10), version: (b?.version ?? 0) + 1 }))
+      Object.assign(ultimaCarga.current, { en: Date.now(), pulso })
       alActualizar?.(new Date())
     } catch (err) { if (mio === turno.current) { setError(err); setTrayendo(null) } }
   }, [ambito, vista, busqueda]) // eslint-disable-line react-hooks/exhaustive-deps
   // Otro ámbito: esqueleto. Otra ventana: la terminal se queda y dice qué está trayendo.
-  useEffect(() => { setBase(null); setLineasTodo(null); setVista('todo') }, [ambito])
-  useEffect(() => { cargar() }, [cargar])
+  // La pantalla se queda montada y oculta (App.jsx, <Activity>): al volver, React vuelve a correr estos
+  // efectos. Ni se borra la bitácora ni se vuelve a pedir, salvo otro ámbito o ventana, un aviso del hub
+  // mientras no se veía, o que ya sea vieja (como useDatos en lib/panel.js).
+  const ambitoPrevio = useRef(ambito)
+  useEffect(() => {
+    if (ambitoPrevio.current === ambito) return
+    ambitoPrevio.current = ambito
+    setBase(null); setLineasTodo(null); setVista('todo')
+  }, [ambito])
+  const ultimaCarga = useRef({ cargar: null, en: 0, pulso: -1 })
+  useEffect(() => {
+    const u = ultimaCarga.current
+    if (u.cargar === cargar && u.pulso === pulsosDelHub() && Date.now() - u.en < VIGENTE_MS) return
+    u.cargar = cargar
+    cargar()
+  }, [cargar])
   const cambiarVista = (v) => {
     if (v === vista) return
     const i = VENTANAS_BITACORA.findIndex((x) => x.id === v)

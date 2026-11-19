@@ -2,6 +2,7 @@ import { pointInRing } from '@/mapa/geo'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { apiFetch } from './apiCliente'
 import { RECONECTADO, avisarLocal, suscribir } from './hub'
+import { VIGENTE_MS } from './panel'
 import { conEstado, docsPorProyecto } from './estadoParcela'
 import { esInvitadoAhora } from './sesion'
 import { resultadoAPropuesta } from './propuesta'
@@ -39,12 +40,17 @@ let tienda = { datos: null, error: null, cargando: true }
 const oyentes = new Set()
 const poner = (nuevo) => { tienda = nuevo; oyentes.forEach((f) => f()) }
 let turno = 0
+// Cuándo se trajo la lista y si algo la cambió mientras nadie miraba (todas las pantallas que la usan
+// ocultas, ver `pronto`): así, volver a Mis parcelas o al mapa no la pide otra vez si sigue valiendo.
+let traidaEn = 0
+let vieja = false
 export async function recargarMisParcelas({ silencioso = false } = {}) {
   const mio = ++turno
+  vieja = false
   if (!silencioso) poner({ ...tienda, cargando: true })
   try {
     const datos = await cargar()
-    if (mio === turno) poner({ datos, error: null, cargando: false })
+    if (mio === turno) { detalles.clear(); poner({ datos, error: null, cargando: false }); traidaEn = Date.now() }
   } catch (error) {
     if (mio === turno) poner({ ...tienda, error, cargando: false })
   }
@@ -56,8 +62,14 @@ export function olvidarMisParcelas() {
   if (oyentes.size) recargarMisParcelas() // alguien la está mirando: la de la cuenta nueva
 }
 let espera = 0
-const pronto = () => { clearTimeout(espera); espera = setTimeout(() => recargarMisParcelas({ silencioso: true }), 400) }
-// Lo que cambia la lista, venga del servidor (hub) o de este aparato (avisarLocal).
+// Sin nadie mirando (las pantallas ocultas también sueltan su suscripción) no se pide nada: solo se anota
+// que ya no vale, y la primera pantalla que vuelva la pide.
+const pronto = () => {
+  if (!oyentes.size) { vieja = true; return }
+  clearTimeout(espera); espera = setTimeout(() => recargarMisParcelas({ silencioso: true }), 400)
+}
+// Lo que cambia la lista, venga del servidor (hub) o de este aparato (avisarLocal). Se escucha SIEMPRE
+// desde la primera vez (antes se soltaba sin oyentes y lo que pasaba entretanto se perdía).
 let enEscucha = null
 function escuchar() {
   if (enEscucha) return
@@ -66,16 +78,16 @@ function escuchar() {
 const suscribirse = (f) => {
   oyentes.add(f)
   escuchar()
-  return () => {
-    oyentes.delete(f)
-    if (!oyentes.size && enEscucha) { enEscucha.forEach((q) => q()); enEscucha = null }
-  }
+  return () => { oyentes.delete(f) }
 }
 
 export function useMisParcelas() {
   const estado = useSyncExternalStore(suscribirse, () => tienda)
-  // Quien monta pide la versión fresca (en silencio si ya hay algo que enseñar).
-  useEffect(() => { recargarMisParcelas({ silencioso: tienda.datos != null }) }, [])
+  // Quien monta (o vuelve a verse, con <Activity>) la pide solo si no hay, si cambió mientras no se
+  // miraba o si ya es vieja; en silencio si ya hay algo que enseñar.
+  useEffect(() => {
+    if (tienda.datos == null || vieja || Date.now() - traidaEn > VIGENTE_MS) recargarMisParcelas({ silencioso: tienda.datos != null })
+  }, [])
   return { ...estado, recargar: recargarMisParcelas }
 }
 
@@ -160,8 +172,14 @@ export function formaSvg(vertices, margen = 6) {
  * (lib/propuesta.js, copia de la app).
  *   { estado: 'cargando' | 'listo' | 'error', zonas: [{ numero, resultado, memoria, horario, p }] }
  */
+// Los detalles ya traídos, por firma (ruta, zonas y la firma del cálculo): abrir otra vez la misma parcela, o
+// volver a Mis parcelas con su detalle a medio cerrar (la pantalla oculta lo termina al verse), no los vuelve
+// a pedir. Se vacía cada vez que llega la lista nueva (algo cambió) y guarda pocos: son pesados (memoria
+// de cálculo, horario) y el piloto deja 6 parcelas por cuenta.
+const detalles = new Map()
+const DETALLES_MAX = 6
+
 export function useDetalleCalculo(proyecto, zonas, parcela = null) {
-  const [res, setRes] = useState({ estado: 'cargando', zonas: [] })
   const numeros = (zonas?.length ? zonas.map((z) => z.numero) : [1]).join(',')
   // Sin propuesta guardada pero con PRECÁLCULO (lo calculado sin guardar; el invitado no puede guardar):
   // el mismo detalle, leído de /calculo/zonas/<n>. La firma lo vuelve a pedir si se recalcula.
@@ -172,15 +190,21 @@ export function useDetalleCalculo(proyecto, zonas, parcela = null) {
   const idProyecto = proyecto?.id ?? null
   // Recalcular y volver a guardar lo cambia (la propuesta de la parcela trae cuándo se actualizó).
   const firmaProyecto = proyecto ? `${proyecto.id}|${parcela?.propuesta?.actualizado_en ?? ''}|${proyecto.created_at ?? ''}` : null
+  const ruta = idProyecto ? `/api/calculos/proyectos/${idProyecto}/zonas` : pre ? `/api/calculos/parcelas/${pre.split('|')[0]}/calculo/zonas` : null
+  const clave = `${ruta}|${numeros}|${firmaProyecto ?? pre}`
+  // Si ya se trajo, nace listo: sin un cuadro de esqueleto al reabrir.
+  const [res, setRes] = useState(() => (detalles.has(clave) ? { estado: 'listo', zonas: detalles.get(clave) } : { estado: 'cargando', zonas: [] }))
   useEffect(() => {
-    if (!idProyecto && !pre) { setRes({ estado: 'listo', zonas: [] }); return undefined }
-    const ruta = idProyecto ? `/api/calculos/proyectos/${idProyecto}/zonas` : `/api/calculos/parcelas/${pre.split('|')[0]}/calculo/zonas`
+    if (!ruta) { setRes({ estado: 'listo', zonas: [] }); return undefined }
+    if (detalles.has(clave)) { setRes({ estado: 'listo', zonas: detalles.get(clave) }); return undefined }
     let vivo = true
     // Lo que ya se ve se QUEDA mientras llega lo nuevo; el esqueleto solo si aún no hay nada.
     setRes((r) => (r.zonas.length ? r : { estado: 'cargando', zonas: [] }))
     Promise.all(numeros.split(',').map((n) => apiFetch(`${ruta}/${n}`).catch(() => null))).then((rs) => {
       if (!vivo) return
       const zs = rs.filter((r) => r?.resultado).map((r) => ({ numero: r.numero, escenario: r.escenario, resultado: r.resultado, memoria: r.memoria ?? null, horario: r.horario ?? null, p: resultadoAPropuesta(r.resultado) }))
+      // Solo lo completo se guarda (una zona que falló se vuelve a pedir la próxima vez).
+      if (zs.length === rs.length) { detalles.delete(clave); detalles.set(clave, zs); if (detalles.size > DETALLES_MAX) detalles.delete(detalles.keys().next().value) }
       setRes({ estado: zs.length ? 'listo' : 'error', zonas: zs })
     })
     return () => { vivo = false }

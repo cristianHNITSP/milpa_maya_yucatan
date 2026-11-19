@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { perezoso } from '@/lib/perezoso'
 import { avisoInfo } from '@/lib/avisos'
 import { AvisoUbicacion } from '@/simdes/AvisoUbicacion'
@@ -54,10 +54,22 @@ function useMovil(forzado) {
 }
 
 export default function App() {
-  const { cargando, haySesion, esInvitado, puedeAdministrar, inicio, inicioExterno, salir, enRegistro, pedirRegistro, cancelarRegistro } = useAuth()
+  const { cargando, sesion, haySesion, esInvitado, puedeAdministrar, inicio, inicioExterno, salir, enRegistro, pedirRegistro, cancelarRegistro } = useAuth()
   const [{ vista: vistaHash, parcela }, setRuta] = useState(() => leerRuta(NOMBRE))
   // Sin dirección en la URL, cada rol aterriza donde le toca (técnico: administración).
   const vista = vistaHash || inicio
+  // Las pantallas ya visitadas se quedan montadas y OCULTAS (<Activity mode="hidden">, React 19.2): al
+  // volver está todo como lo dejaste (filtro, pestaña, búsqueda, desplazamiento) y no se vuelve a pedir
+  // todo al servidor (useDatos y misParcelas solo revalidan si el hub avisó de algo o ya es viejo).
+  // Oculta, React le quita sus efectos (escuchas, relojes, el MapLibre del mapa: se suelta como antes al
+  // salir) y la pinta con display: none; solo se vuelve a renderizar, con baja prioridad, si cambian sus
+  // props. Por cuenta: al cambiar quién está dentro, nada de la anterior se queda montado.
+  // https://react.dev/reference/react/Activity
+  const quien = sesion ? `${sesion.tipo}:${sesion.perfil?.id ?? ''}` : null
+  const [visitadas, setVisitadas] = useState({ quien, vistas: [] })
+  if (haySesion && (visitadas.quien !== quien || !visitadas.vistas.includes(vista))) {
+    setVisitadas({ quien, vistas: visitadas.quien !== quien ? [vista] : [...visitadas.vistas, vista] })
+  }
   const [direccion, setDireccion] = useState(1)
   // La barra plegada se recuerda en este aparato (si el navegador no deja guardar, arranca abierta).
   const [plegada, setPlegadaCruda] = useState(() => { try { return localStorage.getItem('simdes:barra-plegada') === '1' } catch { return false } })
@@ -103,9 +115,14 @@ export default function App() {
   }
   const tema = { modo, setModo }
 
+  // La `?pestana=…` con la que dejaste cada pantalla: oculta, conserva su pestaña, así que al volver por
+  // el menú la dirección la repite (si no, decía /admin mostrando Auditoría y recargar te cambiaba de sección).
+  const busquedas = useRef({})
   const ir = useCallback((v, p = null) => {
-    setDireccion(ORDEN.indexOf(v) >= ORDEN.indexOf(leerRuta(NOMBRE).vista) ? 1 : -1)
-    navegar(`/${v}${p ? `/${encodeURIComponent(p)}` : ''}`)
+    const actual = leerRuta(NOMBRE).vista
+    busquedas.current[actual] = location.search
+    setDireccion(ORDEN.indexOf(v) >= ORDEN.indexOf(actual) ? 1 : -1)
+    navegar(`/${v}${p ? `/${encodeURIComponent(p)}` : v !== actual ? busquedas.current[v] ?? '' : ''}`)
   }, [])
   useEffect(() => {
     const f = () => setRuta(leerRuta(NOMBRE))
@@ -140,28 +157,27 @@ export default function App() {
   if (!haySesion || (esInvitado && enRegistro)) return <Suspense fallback={<Carga entera />}><Acceso enRegistro={enRegistro} onRegistro={pedirRegistro} onVolver={cancelarRegistro} /></Suspense>
   if (inicioExterno) { location.replace(inicio); return <Carga entera texto="Abriendo el panel de administración" /> }
 
-  const contenido = {
+  // La dirección (`parcela`) es de la pantalla que se ve: una oculta no abre el detalle de /mapa/<id>.
+  const vistaDe = (v) => ({
     // Suelto, el mapa se va pero la vista sigue montada (lo elegido y la tarjeta vuelven; ver Mapa.jsx).
     mapa: <Mapa movil={movil} suelto={mapaSuelto} abrirParcela={(id) => ir('parcelas', id)} parcelaInicial={vistaHash === 'mapa' ? parcela : null} />,
-    parcelas: <Parcelas movil={movil} abierta={parcela} setAbierta={(id) => ir('parcelas', id)} onNueva={abrirNueva} onEditar={editarParcela} />,
+    parcelas: <Parcelas movil={movil} abierta={vista === 'parcelas' ? parcela : null} setAbierta={(id) => ir('parcelas', id)} onNueva={abrirNueva} onEditar={editarParcela} />,
     resumen: <Resumen ir={ir} onNueva={abrirNueva} />,
     admin: puedeAdministrar ? <Administracion movil={movil} /> : <NoExiste ir={ir} />,
     perfil: <Perfil />,
     notificaciones: <Notificaciones />,
     hojita: <MuestraHojita />,
     'no-existe': <NoExiste ir={ir} />,
-  }[vista]
-  const pantalla = (
-    <AnimatePresence mode="popLayout" initial={false} custom={direccion}>
-      <motion.div key={vista} custom={direccion} className={cn('@container', vista === 'mapa' ? 'h-full' : 'min-h-full')}
-        variants={{ entra: (d) => ({ opacity: 0, y: d * 24 }), quieta: { opacity: 1, y: 0 }, sale: (d) => ({ opacity: 0, y: d * -24 }) }}
-        initial="entra" animate="quieta" exit="sale" transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}>
+  }[v])
+  const pantalla = visitadas.vistas.map((v) => (
+    <Activity key={v} mode={v === vista ? 'visible' : 'hidden'}>
+      <Entrada direccion={direccion} className={cn('@container', v === 'mapa' ? 'h-full' : 'min-h-full')}>
         {/* «¿En qué municipio estás?»: solo donde cambia lo que se ve (como en la app anterior). */}
-        {['parcelas', 'resumen', 'perfil', 'admin'].includes(vista) && !parcela && <AvisoUbicacion ir={ir} />}
-        <LimiteDeError donde={`vista:${vista}`} llave={vista} onSalir={vista !== 'mapa' ? () => ir('mapa') : undefined}><Suspense fallback={<Carga />}>{contenido}</Suspense></LimiteDeError>
-      </motion.div>
-    </AnimatePresence>
-  )
+        {['parcelas', 'resumen', 'perfil', 'admin'].includes(v) && !(v === vista && parcela) && <AvisoUbicacion ir={ir} />}
+        <LimiteDeError donde={`vista:${v}`} llave={v} onSalir={v !== 'mapa' ? () => ir('mapa') : undefined}><Suspense fallback={<Carga />}>{vistaDe(v)}</Suspense></LimiteDeError>
+      </Entrada>
+    </Activity>
+  ))
   const boton = 'grid size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
   // UN solo botón para los tres modos (pedido): cada toque pasa al siguiente
   // (claro → oscuro → sistema) y el icono gira al cambiar.
@@ -206,7 +222,11 @@ export default function App() {
           con la pantalla (92 % del ancho, entre 1 480 y 2 560 px): en 1 920 deja ~77 px por lado en
           vez de los ~220 del tope fijo de antes (reportado); en pantallas chicas llena todo. */}
       <div className="mx-auto flex h-full max-w-[clamp(1480px,92vw,2560px)]">
-        <motion.aside animate={{ width: plegada ? 60 : 252 }} initial={false} transition={{ type: 'spring', stiffness: 420, damping: 40 }} className="relative h-full shrink-0 overflow-hidden">
+        {/* Plegada mide JUSTO la celda del ícono más su margen (Barra.jsx: px-2 + size-10 = 3.5rem) y crece con
+            la letra (× escala). Con 60 px fijos los íconos quedaban 2 px a la izquierda del centro y, al 140 %,
+            9 px corridos con el sello y las iniciales cortados (las celdas miden en rem). Así quedan al centro
+            a cualquier tamaño y en la misma columna al plegar y desplegar. Desplegada se queda en 252. */}
+        <motion.aside animate={{ width: plegada ? 56 * escala : 252 }} initial={false} transition={{ type: 'spring', stiffness: 420, damping: 40 }} className="relative h-full shrink-0 overflow-hidden supports-[overflow:clip]:overflow-clip">
           <Barra vista={vista} ir={ir} plegada={plegada} onPlegar={() => setPlegada((p) => !p)} sub={sub} setSub={setSub} />
         </motion.aside>
         {/* Preferencias se despliega como un segundo panel junto a la barra y
@@ -226,7 +246,7 @@ export default function App() {
             </motion.section>
           )}
         </AnimatePresence>
-        <main className="relative my-2 me-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-background shadow-[0_0_0_1px_var(--border),0_1px_2px_color-mix(in_srgb,var(--foreground)_5%,transparent)]">
+        <main className="relative my-2 me-2 flex min-w-0 flex-1 flex-col overflow-hidden supports-[overflow:clip]:overflow-clip rounded-2xl bg-background shadow-[0_0_0_1px_var(--border),0_1px_2px_color-mix(in_srgb,var(--foreground)_5%,transparent)]">
           <header className="flex h-14 shrink-0 items-center gap-2 border-b px-5">
             <nav aria-label="Ruta" className="flex min-w-0 items-center gap-1.5 text-sm">
               <span className="text-muted-foreground">SIMDES</span><ChevronRightIcon className="size-3.5 text-muted-foreground/60" />
@@ -238,7 +258,8 @@ export default function App() {
               {campana}{accionTema}
               {/* El asistente crece desde este botón y regresa a él (ver NuevaParcela: `data-origen-nueva`). */}
               <span data-origen-nueva="" data-guia="nav-nueva" className="ms-2 inline-flex rounded-full">
-                <DropletButton onClick={abrirNueva}><PlusIcon /> Nueva parcela</DropletButton>
+                {/* La acción principal de la cabecera: la misma gota con más luz, más hondo y en negritas. */}
+                <DropletButton onClick={abrirNueva} className="font-semibold"><PlusIcon /> Nueva parcela</DropletButton>
               </span>
             </div>
           </header>
@@ -247,7 +268,7 @@ export default function App() {
               perdería su filo de sombra). */}
           {/* layoutScroll: motion sabe que este contenedor se desplaza. Sin él, lo que se desliza con
               layoutId (el subrayado de las pestañas) medía mal tras bajar y caía desde arriba. */}
-          <motion.div layoutScroll className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden [clip-path:inset(0_round_0_0_var(--radius-2xl)_var(--radius-2xl))]' : 'overflow-x-hidden overflow-y-auto')}>{pantalla}</motion.div>
+          <motion.div layoutScroll data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden supports-[overflow:clip]:overflow-clip [clip-path:inset(0_round_0_0_var(--radius-2xl)_var(--radius-2xl))]' : 'overflow-x-hidden overflow-y-auto')}>{pantalla}</motion.div>
           {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela) se pinta
               aquí, por portal: cubre el área visible de la hoja, bajo el encabezado,
               sin importar cuánto mida la lista ni por dónde vaya el scroll. */}
@@ -257,6 +278,34 @@ export default function App() {
       {comunes}
     </div>
   )
+}
+
+/**
+ * Cada pantalla entra subiendo o bajando según hacia dónde quedó (la dirección del menú), y al volver a
+ * una que estaba oculta regresa al desplazamiento donde la dejaste. Con <Activity> ya no hay salida
+ * animada (la que se va se oculta de golpe): queda la entrada, que es la que se mira.
+ *
+ * Los efectos de layout se quitan al ocultarse y vuelven al mostrarse (https://react.dev/reference/react/Activity),
+ * así que este corre en CADA entrada. La animación es del navegador (WAAPI), sin estado de React ni
+ * cuadros después de terminar. La primera pantalla de la app no anima (como antes, `initial={false}`).
+ */
+let primeraPantalla = true
+function Entrada({ direccion, className, children }) {
+  const caja = useRef(null)
+  const desplazado = useRef(0)
+  const dir = useRef(direccion)
+  dir.current = direccion
+  useLayoutEffect(() => {
+    const el = caja.current
+    const lienzo = el?.closest('[data-scroll-app]')
+    if (lienzo) lienzo.scrollTop = desplazado.current
+    const quieto = document.documentElement.classList.contains('sin-movimiento') || matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (primeraPantalla) primeraPantalla = false
+    else if (!quieto) el?.animate([{ opacity: 0, transform: `translateY(${dir.current * 24}px)` }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    // Al ocultarse: dónde ibas (se lee ANTES de que React la oculte, todavía con su alto).
+    return () => { if (lienzo) desplazado.current = lienzo.scrollTop }
+  }, [])
+  return <div ref={caja} className={className}>{children}</div>
 }
 
 /**
@@ -277,14 +326,20 @@ function useDockQueSeAparta(refLienzo, vista) {
   // Al cambiar de pantalla vuelve: el recorrido de la anterior no dice nada de esta.
   useEffect(() => setOculto(false), [vista])
   useEffect(() => {
-    const el = refLienzo.current
-    if (!el) return undefined
-    let anterior = Math.max(0, el.scrollTop)
+    const lienzo = refLienzo.current
+    if (!lienzo) return undefined
+    // No solo la pantalla: también lo que se desplaza a pantalla completa encima de ella (el detalle de una
+    // parcela, `data-scroll-detalle`). Antes al bajar por el detalle el Dock se quedaba encima (reportado).
+    // `scroll` no burbujea, pero sí se ve en la fase de captura del documento: un solo oyente para todos.
+    const cuenta = (el) => el === lienzo || el.matches?.('[data-scroll-detalle]')
+    const anteriores = new WeakMap()
     let seguido = 0
-    const alDesplazar = () => {
+    const alDesplazar = (e) => {
+      const el = e.target
+      if (!cuenta(el)) return
       const y = Math.max(0, el.scrollTop) // iOS rebota a negativo al estirar
-      const d = y - anterior
-      anterior = y
+      const d = y - (anteriores.get(el) ?? y)
+      anteriores.set(el, y)
       if (Math.abs(d) < 2) return // ruido del dedo quieto
       // Pantalla que apenas se desplaza: esconder el Dock ahí solo despista.
       if (el.scrollHeight - el.clientHeight < el.clientHeight) { setOculto(false); return }
@@ -293,8 +348,11 @@ function useDockQueSeAparta(refLienzo, vista) {
       if (seguido > OCULTAR_TRAS) setOculto(true)
       else if (seguido < -MOSTRAR_TRAS) setOculto(false)
     }
-    el.addEventListener('scroll', alDesplazar, { passive: true })
-    return () => el.removeEventListener('scroll', alDesplazar)
+    // Lo que se cierra (el detalle) devuelve el Dock: su desplazable ya no existe para decir «subí».
+    const ver = () => { seguido = 0; setOculto(false) }
+    document.addEventListener('scroll', alDesplazar, { capture: true, passive: true })
+    addEventListener('simdes:ver-dock', ver)
+    return () => { document.removeEventListener('scroll', alDesplazar, { capture: true }); removeEventListener('simdes:ver-dock', ver) }
   }, [refLienzo, vista])
   return oculto
 }
@@ -328,25 +386,27 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
     return () => { ro.disconnect(); document.documentElement.style.removeProperty('--alto-dock') }
   }, [])
   const apps = [
-    { id: 'mapa', name: 'Mapa', icon: <MapIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_16%,var(--card))] text-info-foreground' },
-    { id: 'parcelas', name: 'Mis parcelas', icon: <SproutIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-1)_16%,var(--card))] text-success-foreground' },
+    { id: 'mapa', running: vista === 'mapa', name: 'Mapa', icon: <MapIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_16%,var(--card))] text-info-foreground' },
+    { id: 'parcelas', running: vista === 'parcelas', name: 'Mis parcelas', icon: <SproutIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-1)_16%,var(--card))] text-success-foreground' },
     // El asistente se abre creciendo desde aquí hacia arriba y al cerrar regresa (`origen`).
     { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', origen: true },
-    { id: 'resumen', name: 'Mi resumen', icon: <GaugeIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-3)_22%,var(--card))] text-warning-foreground' },
+    { id: 'resumen', running: vista === 'resumen', name: 'Mi resumen', icon: <GaugeIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-3)_22%,var(--card))] text-warning-foreground' },
     // Solo el técnico ve Administración; los demás (agricultor, invitado), en ese lugar, su perfil:
     // abre el menú de cuenta y Preferencias.
     puedeAdministrar
-      ? { id: 'admin', name: 'Administración', icon: <BarChart3Icon />, tile: 'bg-[color-mix(in_srgb,var(--chart-4)_18%,var(--card))] text-foreground', badge: conteos.pendientes || undefined }
-      : { id: 'perfil', name: 'Mi perfil', icon: <UserRoundIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_14%,var(--card))] text-info-foreground' },
+      ? { id: 'admin', running: vista === 'admin', name: 'Administración', icon: <BarChart3Icon />, tile: 'bg-[color-mix(in_srgb,var(--chart-4)_18%,var(--card))] text-foreground', badge: conteos.pendientes || undefined }
+      : { id: 'perfil', running: vista === 'perfil', name: 'Mi perfil', icon: <UserRoundIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_14%,var(--card))] text-info-foreground' },
   ].map((a) => ({ ...a, running: a.id === vista }))
   return (
-    <div className={cn('relative flex h-full w-full flex-col overflow-hidden bg-background', enMarco && 'h-[min(844px,calc(100vh-32px))] w-[390px] rounded-[46px] border-[10px] border-foreground/85 shadow-2xl')}>
+    <div className={cn('relative flex h-full w-full flex-col overflow-hidden supports-[overflow:clip]:overflow-clip bg-background', enMarco && 'h-[min(844px,calc(100vh-32px))] w-[390px] rounded-[46px] border-[10px] border-foreground/85 shadow-2xl')}>
       <header className={cn('z-20 shrink-0 bg-background/95 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 transition-[border-color] duration-200', encogido || vista === 'mapa' ? 'border-b' : 'border-b border-transparent')}>
         <div className="flex h-9 items-center gap-1">
           <Sello className="size-7" tecnico={puedeAdministrar} />
           <AnimatePresence>{encogido && vista !== 'mapa' && <motion.b initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="ms-2 font-semibold">{NOMBRE[vista]}</motion.b>}</AnimatePresence>
           {/* En el mapa, su buscador (vistas/Mapa.jsx lo pone aquí con un portal). */}
-          {vista === 'mapa' && <div id="cabecera-mapa" className="mx-2 flex min-w-0 flex-1" />}
+          {/* Siempre montado (oculto fuera del mapa): el mapa se queda montado y oculto (<Activity>) con su
+              portal aquí, y un hueco nuevo en cada visita dejaba un cuadro sin buscador al volver. */}
+          <div id="cabecera-mapa" className={cn('mx-2 flex min-w-0 flex-1', vista !== 'mapa' && 'hidden')} />
           <span className="ms-auto flex shrink-0 items-center">{campana}{accionTema}
             <button type="button" onClick={onPrefs} aria-label="Tu cuenta y preferencias" className="ms-1 grid size-8 place-items-center rounded-full bg-info/14 font-semibold text-[11px] text-info-foreground">{cuenta.iniciales}</button>
           </span>
@@ -356,7 +416,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
       {/* overflow-x-hidden: nada que se pase de ancho deja recorrer la pantalla de lado (Mi resumen se movía). */}
       {/* En el marco de teléfono, el mapa redondeado con el marco (clip-path: el WebGL se salía del radio). */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <motion.div layoutScroll ref={lienzo} data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain pb-32', vista === 'mapa' && enMarco && '[clip-path:inset(0_round_0_0_36px_36px)]')}>
+      <motion.div layoutScroll ref={lienzo} data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden supports-[overflow:clip]:overflow-clip' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain pb-32', vista === 'mapa' && enMarco && '[clip-path:inset(0_round_0_0_36px_36px)]')}>
         {vista !== 'mapa' && <h1 ref={titulo} key={vista} className="px-4 pt-1 font-semibold text-[30px] leading-[44px] tracking-tight">{NOMBRE[vista]}</h1>}
         {pantalla}
       </motion.div>
@@ -402,7 +462,11 @@ function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
   }
   const cerrar = () => setAbierto(false)
   return (
-    <div className="relative h-full overflow-hidden bg-sidebar">
+    // `overflow: clip` (no `hidden`): un contenedor `hidden` sigue siendo desplazable por código, y un foco o un
+    // scrollIntoView sobre algo fuera de la vista (el «Salir» del menú cerrado, una guía) lo corría de lado:
+    // la app entera quedaba movida ~70 px a la izquierda, sin que nadie deslizara (reportado en 390 px).
+    // `clip` recorta igual pero no se deja desplazar. Donde no existe (Safari < 16) queda `hidden`.
+    <div className="relative h-full overflow-hidden supports-[overflow:clip]:overflow-clip bg-sidebar">
       <motion.nav aria-label="Menú de la cuenta" style={{ x: menuX, opacity: menuOp, width: ancho }}
         // `isolate`: abierto, el menú queda sin transformación ni opacidad (sin contexto de apilamiento propio)
         // y el z-10 de la barra fija de Preferencias le pintaba ENCIMA a la sombra de la app: la cortaba.
@@ -423,7 +487,7 @@ function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
         </div>
       </motion.nav>
 
-      <motion.div style={{ x, scale: escala, borderRadius: radio, transformOrigin: '100% 50%' }} className="absolute inset-0 overflow-hidden bg-background">
+      <motion.div style={{ x, scale: escala, borderRadius: radio, transformOrigin: '100% 50%' }} className="absolute inset-0 overflow-hidden supports-[overflow:clip]:overflow-clip bg-background">
         {children}
         {/* Esquinas tapadas (no recortadas): el mapa WebGL se salía del radio al transformarse. */}
         {/* 1 px más afuera que la tarjeta: el lienzo escalado se suaviza un píxel más allá de su orilla y asomaba
@@ -441,8 +505,12 @@ function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
           quedaba cortado por una esquina clara (reportado: «se queda con una franjita blanca»). Una sombra
           solo se pinta por fuera de su forma redondeada, así que encima no tapa nada del contenido. */}
       <motion.div aria-hidden="true" style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '100% 50%' }} className="pointer-events-none absolute inset-0" />
-      {/* Cerrado: la orilla derecha abre el menú siguiendo al dedo */}
-      {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 right-0 z-40 w-4 touch-none"
+      {/* Cerrado: la orilla derecha abre el menú siguiendo al dedo. Va DEBAJO de lo que se abre a pantalla
+          completa (#capa-hoja es z-19, la cabecera y el Dock z-20): con z-40 quedaba encima del detalle de
+          una parcela o de la ficha de una cuenta, y deslizar desde la orilla para pasar a SU pestaña vecina
+          abría este menú del armazón, el que está detrás (reportado). Encima de la pantalla normal sí queda:
+          lo que ella tiene adentro vive en su propio `isolate`. */}
+      {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 right-0 z-[18] w-4 touch-none"
         onPan={(_, i) => p.set(Math.max(0, Math.min(1, -i.offset.x / ancho)))} onPanEnd={soltar} />}
     </div>
   )

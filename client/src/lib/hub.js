@@ -23,7 +23,14 @@ export const RECONECTADO = 'HUB_RECONECTADO'
 /** Algo que pasó en ESTE aparato (p. ej. se guardó una parcela): mismo reparto que lo que llega del servidor. */
 export const avisarLocal = (tipo, payload) => repartir(tipo, payload)
 
+// Cuántos avisos se han repartido (del servidor o de este aparato). Una pantalla oculta (React <Activity>)
+// no escucha al hub; al volver compara este número con el de su última carga para saber si algo pasó
+// mientras no miraba (lib/panel.js: useDatos). Sin aviso de por medio, lo que tenía sigue valiendo.
+let pulsos = 0
+export const pulsosDelHub = () => pulsos
+
 function repartir(tipo, payload) {
+  pulsos += 1
   suscriptores.get(tipo)?.forEach((fn) => {
     try { fn(payload) } catch (err) { console.warn('[hub] suscriptor de', tipo, 'falló:', err) }
   })
