@@ -31,8 +31,12 @@ function etapasDe(r, inicios) {
   return ETAPAS.map((e, i) => {
     const status = r.estado === 'listo' || i < k ? 'success' : i > k ? 'queued' : r.estado === 'error' ? 'failed' : 'running'
     const clave = `${r.id}:${e.id}`
-    if (status === 'running' && !inicios.has(clave)) inicios.set(clave, Date.now())
-    const nota = e.id === 'fila' && status === 'running' && r.lugar_en_fila ? `lugar ${r.lugar_en_fila}` : undefined
+    // La fila empieza cuando se PIDIÓ (la hora del servidor): así su reloj es el real y sobrevive a salir,
+    // volver o recargar. Antes empezaba cuando esta pantalla lo veía por primera vez y al reabrir el detalle
+    // volvía a cero, como si los tiempos estuvieran inventados (reportado).
+    if (e.id === 'fila' && r.created_at) inicios.set(clave, Date.parse(r.created_at))
+    else if (status === 'running' && !inicios.has(clave)) inicios.set(clave, Date.now())
+    const nota = e.id === 'fila' && status === 'running' ? (r.sin_worker ? 'puede tardar' : r.lugar_en_fila ? `lugar ${r.lugar_en_fila}` : undefined) : undefined
     return { ...e, status, startedAt: inicios.get(clave), nota }
   })
 }
@@ -40,6 +44,10 @@ function etapasDe(r, inicios) {
 function lineaDe(r) {
   if (r.estado === 'listo') return `Listo${r.tamano_bytes ? `, ${Math.round(r.tamano_bytes / 1024)} KB` : ''}.`
   if (!r.progreso) {
+    // Nadie lo está tomando (el servicio que arma los documentos no responde) o ya lleva un rato en la fila:
+    // se dice con franqueza que puede tardar, sin prometer «en un momento». Queda guardado y llega el aviso.
+    const espera = r.created_at ? Date.now() - Date.parse(r.created_at) : 0
+    if (r.sin_worker || espera > 3 * 60_000) return 'Tu documento puede tardar un tiempo en salir: está guardado en la fila y te avisamos cuando esté listo. Puedes seguir usando la app.'
     const antes = (r.lugar_en_fila ?? 1) - 1
     return antes > 0 ? `Hay ${antes === 1 ? 'un documento' : `${antes} documentos`} antes que el tuyo. Ya casi te toca.` : 'Es el siguiente: empieza en un momento.'
   }

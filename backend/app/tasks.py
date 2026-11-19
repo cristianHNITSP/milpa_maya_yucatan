@@ -69,6 +69,16 @@ def _latir():
         time.sleep(LATIDO_CADA_S)
 
 
+def worker_vivo() -> bool | None:
+    """¿Late el worker? True / False; None si no se pudo preguntar (sin Redis).
+    Para que la pantalla diga «está apagado» en vez de dejar algo «en fila» para siempre."""
+    import redis
+    try:
+        return redis.from_url(REDIS_URL, socket_timeout=1).get(LLAVE_LATIDO) is not None
+    except Exception:  # noqa: BLE001 — sin Redis tampoco hay worker que atienda
+        return None
+
+
 from celery.signals import worker_ready  # noqa: E402
 
 

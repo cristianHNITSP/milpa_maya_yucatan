@@ -18,7 +18,7 @@ import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { croquisSvg, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
+import { croquisSvg, recargarMisParcelas, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
 import { PasosMini } from '@/simdes/PasosMini'
 import { QuotaRing } from '@/components/devl/quota-ring'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
@@ -245,8 +245,19 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
                   <span className="grid min-w-0 flex-1 content-between gap-2 py-0.5">
                     <span className="grid gap-0.5">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className={cn('size-1.5 shrink-0 rounded-full', p.tono === 'success' ? 'bg-success' : p.tono === 'info' ? 'bg-info' : 'bg-warning')} />
-                        <span className="truncate text-muted-foreground text-xs">{p.municipio ?? 'Sin municipio'} · <span className={cn(p.pendiente && 'font-medium text-warning-foreground')}>{p.estado}</span></span>
+                        {/* Si su documento se está preparando, la tarjeta lo dice (antes solo se veía al abrirla). */}
+                        {(() => {
+                          const doc = p.reportes?.find((r) => r.estado === 'generando')
+                          if (!doc) return (<>
+                            <span className={cn('size-1.5 shrink-0 rounded-full', p.tono === 'success' ? 'bg-success' : p.tono === 'info' ? 'bg-info' : 'bg-warning')} />
+                            <span className="truncate text-muted-foreground text-xs">{p.municipio ?? 'Sin municipio'} · <span className={cn(p.pendiente && 'font-medium text-warning-foreground')}>{p.estado}</span></span>
+                          </>)
+                          const texto = doc.sin_worker ? 'su PDF puede tardar' : doc.progreso ? 'preparando su PDF' : 'su PDF en fila'
+                          return (<>
+                            <span className={cn('size-1.5 shrink-0 rounded-full bg-info', !doc.sin_worker && 'animate-pulse motion-reduce:animate-none')} />
+                            <span className="truncate text-muted-foreground text-xs">{p.municipio ?? 'Sin municipio'} · <span className="font-medium text-info-foreground">{texto}</span></span>
+                          </>)
+                        })()}
                       </span>
                       <b className="truncate font-semibold text-base leading-snug">{p.nombre}</b>
                       <span className="truncate text-muted-foreground text-xs">{[p.cultivo, ha(p.areaM2)].filter(Boolean).join(' · ')}</span>
@@ -488,6 +499,16 @@ function Detalle({ p, onCerrar, movil, onEliminar, alCambiar, onEditar }) {
   useEffect(() => { if (!armado) startTransition(() => setArmado(true)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Al cerrarse, el Dock vuelve (si se escondió al bajar por el detalle: App.jsx, useDockQueSeAparta).
   useEffect(() => () => dispatchEvent(new Event('simdes:ver-dock')), [])
+  // Su documento en preparación se LEE al abrir el detalle (no lo que quedó en la lista de antes) y, mientras
+  // siga preparándose, cada 30 s: si el servicio que lo arma no avisa por el hub (apagado o reiniciándose),
+  // el estado se quedaba congelado en «En fila» (reportado: «al abrir la parcela no muestra el estado actual»).
+  const preparando = p.reportes?.some((r) => r.estado === 'generando')
+  useEffect(() => {
+    if (!preparando) return undefined
+    recargarMisParcelas({ silencioso: true })
+    const t = setInterval(() => recargarMisParcelas({ silencioso: true }), 30_000)
+    return () => clearInterval(t)
+  }, [preparando])
   // En el teléfono sube desde abajo y baja al cerrarse (solo transform: lo mueve el compositor, sin medir
   // nada). La tarjeta que crece hasta la pantalla (layoutId) se queda para la computadora: en el teléfono
   // re-medía todo el contenido en cada cuadro y al cerrar se encogía de regreso de forma rara (reportado).

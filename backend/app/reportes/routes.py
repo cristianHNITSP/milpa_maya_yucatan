@@ -297,12 +297,17 @@ def listar():
                AND created_at > now() - interval '2 hours'
         """)).fetchall()
         lugares = {fila[0]: int(fila[1]) for fila in antes}
+    # Si nadie late, lo que espera NO va a salir: se dice en vez de dejarlo «en fila»
+    # para siempre (pasó: el worker llevaba días apagado y el PDF esperaba en silencio).
+    from app.tasks import worker_vivo
+    apagado = bool(esperando) and worker_vivo() is False
 
     salida = []
     for r in filas:
         d = r.to_dict()
         d["version"] = versiones.get(r.id)
         d["lugar_en_fila"] = lugares.get(r.id)
+        d["sin_worker"] = apagado and r in esperando
         # `archivo_url` es una ruta del sistema de archivos del contenedor:
         # se quita de la respuesta y se sustituye por el endpoint. Devolverla
         # tal cual filtraría la estructura interna del servidor sin darle
