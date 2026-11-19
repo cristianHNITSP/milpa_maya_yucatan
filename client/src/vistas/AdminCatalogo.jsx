@@ -20,7 +20,7 @@ import { Paginador, ent } from '@/simdes/Tarjeta'
 import { Carga } from '@/simdes/Carga'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
-import { Hoja, Formulario, FormularioPlegado, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
+import { Hoja, PieDeHoja, Formulario, FormularioPlegado, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
 import { DesempenoEquipo } from '@/simdes/DesempenoEquipo'
 import { CAMPOS_VISUALES, Dato, FichaVisual } from '@/simdes/FichaVisual'
 import { MetodoVisual } from '@/simdes/MetodoVisual'
@@ -640,6 +640,8 @@ export function Candidatos({ movil }) {
 function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
   const b = useBusqueda(`candidato:${c.id}`)
   const buscando = b && !b.terminadaEn
+  // Acaba de terminar: hasta que se pueda repetir, el botón espera (y la línea dice hasta cuándo).
+  const enEspera = Boolean(b?.esperaHasta)
   const [ocupado, setOcupado] = useState(null)
   const extra = (c.fuentes_adicionales ?? []).filter((f) => f.url && f.url !== c.url)
   const filas = [{ id: 'origen', url: c.url, tienda: c.tienda, precio_mxn: c.precio_mxn, activo: true, origen: true }, ...extra.map((f) => ({ ...f, activo: f.activo !== false }))]
@@ -672,7 +674,7 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
           <h3 className="font-medium text-sm">Dónde se vende</h3>
           <p className="text-muted-foreground text-xs">{activas === 1 ? 'Una tienda.' : `${activas} tiendas${min != null && max > min ? `, de ${pesos(min)} a ${pesos(max)}` : ''}.`} Las que se quedan se suman al producto al aprobarlo.</p>
         </div>
-        {filas.length > 1 && <DropletButton size="sm" disabled={buscando} onClick={buscar}><SearchIcon />{buscando ? 'Buscando…' : 'Buscar en más tiendas'}</DropletButton>}
+        {filas.length > 1 && <DropletButton size="sm" disabled={buscando || enEspera} onClick={buscar}><SearchIcon />{buscando ? 'Buscando…' : 'Buscar en más tiendas'}</DropletButton>}
       </div>
       {/* Con una sola tienda, buscar en otras es lo siguiente que hay que hacer: va al frente, no escondido. */}
       {/* Rejilla y no flex: con `flex-1` el texto se encogía hasta su palabra más larga y
@@ -684,7 +686,7 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
           <SearchIcon className="size-5 shrink-0 text-primary" />
           <p className="min-w-0 text-sm"><b className="font-medium">Solo se conoce en esta tienda.</b> <span className="text-muted-foreground">Búscalo en otras para comparar precio y datos, y quedarte con lo mejor de cada una.</span></p>
           {/* Con letra grande no cabe en una línea: puede partirse y crecer (no salirse). */}
-          <DropletButton disabled={buscando} onClick={buscar} className="col-span-2 h-auto min-h-9 w-full whitespace-normal py-1.5 text-center @md:col-span-1 @md:w-auto"><SearchIcon />Buscar en más tiendas</DropletButton>
+          <DropletButton disabled={buscando || enEspera} onClick={buscar} className="col-span-2 h-auto min-h-9 w-full whitespace-normal py-1.5 text-center @md:col-span-1 @md:w-auto"><SearchIcon />Buscar en más tiendas</DropletButton>
         </div>
       )}
       {/* La búsqueda en una línea (status-pill de devl); el relé completo, solo si lo quieres ver. */}
@@ -693,7 +695,7 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 text-xs [&::-webkit-details-marker]:hidden">
             {b.error ? <span className="font-medium text-destructive-foreground">La búsqueda {queHace(b)}</span>
               : <StatusPill size="sm" phases={[queHace(b)]} done={Boolean(b.terminadaEn)} doneLabel={b.nuevos ? `${b.nuevos} ${b.nuevos === 1 ? 'tienda más' : 'tiendas más'}` : 'sin tiendas nuevas'} />}
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{b.error ?? (b.terminadaEn ? (b.nuevos ? 'Guardado en la lista de abajo' : 'Sin nada nuevo') : b.paso ?? 'Esperando turno')}</span>
+            <span className={cn('min-w-0 flex-1 text-muted-foreground', !b.nota && 'truncate')}>{b.error ?? b.nota ?? (b.terminadaEn ? (b.nuevos ? 'Guardado en la lista de abajo' : 'Sin nada nuevo') : b.paso ?? 'Esperando turno')}</span>
             <span className="shrink-0 text-muted-foreground underline-offset-2 group-open:hidden hover:underline">Ver cómo va</span>
             <span className="hidden shrink-0 text-muted-foreground group-open:inline">Ocultar</span>
           </summary>
@@ -892,17 +894,20 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         )}
       </AnimatePresence>
 
-      {/* En la hoja del teléfono el pie se queda PEGADO abajo mientras se lee la ficha, como el de
-          la hoja del catálogo: antes Aprobar y Descartar estaban al final de todo y había que
-          bajar la ficha entera para llegar a ellos. */}
-      <footer className={cn('flex flex-wrap items-center justify-end gap-3 border-t pt-4',
-        enHoja && 'sticky bottom-0 z-[2] -mx-5 -mb-4 bg-card px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]')}>
-        {/* En la hoja del teléfono no hay teclado que explicar ni cabecera que deslizar:
-            el consejo se partía en tres renglones y no decía nada útil. */}
-        {!enHoja && <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>}
-        <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
-        <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
-      </footer>
+      {/* En la hoja del teléfono, Aprobar y Descartar van al pie de la hoja (PieDeHoja): siempre
+          a la vista sin bajar la ficha entera, y el contenido termina antes que ellos. */}
+      {enHoja ? (
+        <PieDeHoja>
+          <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
+          <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
+        </PieDeHoja>
+      ) : (
+        <footer className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+          <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>
+          <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
+          <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
+        </footer>
+      )}
     </motion.article>
   )
 }

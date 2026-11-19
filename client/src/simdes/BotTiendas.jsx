@@ -183,9 +183,9 @@ export function Rele({ b }) {
       <WebhookRelay hue="emerald" className="max-w-none" estado={estado} endpoints={endpoints}
         source="SIMDES" event={b.consulta ? `«${b.consulta}»` : b.clave.startsWith('categoria:') ? `${NOMBRE_TIPO[tipo]?.toLowerCase() ?? ''} en tiendas de México` : 'más tiendas de este equipo'}
         relayName="Asistente" relayDetail="revisando páginas"
-        title={terminada ? (b.error ? ({ sin_arranque: 'Búsqueda sin arrancar', perdida: 'Asistente sin responder', servidor: 'Búsqueda rechazada por el servidor' }[b.motivo] ?? 'Búsqueda detenida') : b.nuevos ? `${b.nuevos} ${b.nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'}` : 'Sin candidatos nuevos') : b.fase === 'cola' ? 'Esperando turno' : b.fase === 'buscadores' ? 'Buscando tiendas' : (b.paso ?? 'Revisando tiendas')}
+        title={terminada ? (b.error ? ({ sin_arranque: 'Búsqueda sin arrancar', perdida: 'Asistente sin responder', servidor: 'No se pudo lanzar la búsqueda' }[b.motivo] ?? 'Búsqueda detenida') : b.nuevos ? `${b.nuevos} ${b.nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'}` : 'Sin candidatos nuevos') : b.fase === 'cola' ? 'Esperando turno' : b.fase === 'buscadores' ? 'Buscando tiendas' : (b.paso ?? 'Revisando tiendas')}
         description={terminada
-          ? (b.error ?? (typeof b.quedan === 'number' ? (b.quedan > 0 ? `Consulta ${b.consultaN} de ${b.consultas} · faltan ${b.quedan}` : `Las ${b.consultas} consultas, hechas`) : 'Guardado en Candidatos'))
+          ? (b.error ?? b.nota ?? (typeof b.quedan === 'number' ? (b.quedan > 0 ? `Consulta ${b.consultaN} de ${b.consultas} · faltan ${b.quedan}` : `Las ${b.consultas} consultas, hechas`) : 'Guardado en Candidatos'))
           : b.fase === 'cola' ? 'En la fila del servidor' : (b.tiendas ?? []).length ? `${(b.tiendas ?? []).length} ${(b.tiendas ?? []).length === 1 ? 'tienda revisada' : 'tiendas revisadas'}${(b.tiendas ?? []).some((t) => t.estado === 'descartada') ? ` · ${(b.tiendas ?? []).filter((t) => t.estado === 'descartada').length} descartadas` : ''}` : 'Ninguna tienda todavía'} />
       <div className="grid min-w-0 gap-2">
         {(b.tiendas ?? []).length > 0 && (

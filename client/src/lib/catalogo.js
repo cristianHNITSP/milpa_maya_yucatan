@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from './apiCliente'
-import { avisoError, avisoOk } from './avisos'
+import { avisoAdvertencia, avisoError, avisoOk } from './avisos'
 import { RECONECTADO, suscribir } from './hub'
 
 /**
@@ -128,7 +128,9 @@ function aplicarFila(fila, ahoraServidor) {
   if (!fila?.clave) return
   if (ahoraServidor) sesgo = Date.parse(ahoraServidor) - Date.now()
   if (!VIVOS.includes(fila.estado)) { alHistorial(fila); return }
-  const b = busquedas[fila.clave]
+  let b = busquedas[fila.clave]
+  // Viene con su bitácora (al recargar, o al volver a pedir la que ya corría): se parte de ella.
+  if (!b && fila.pasos) { b = desdeServidor(fila); busquedas = { ...busquedas, [fila.clave]: b } }
   const cambio = b?.estado !== fila.estado
   const campos = {
     busquedaId: fila.id, estado: fila.estado, terminadaEn: null,
@@ -151,6 +153,12 @@ export async function cargarBusquedas() {
     historial = (r.busquedas ?? []).filter((f) => !VIVOS.includes(f.estado))
     avisarHistorial()
     for (const f of r.busquedas ?? []) if (VIVOS.includes(f.estado)) aplicarFila(f)
+    // Las de «más tiendas» que terminaron hace nada (el servidor les pone su bitácora): la hoja
+    // de ese candidato o producto enseña lo que encontró aunque se haya recargado entre tanto.
+    // Las de categoría no: el bot de arriba arranca limpio, como siempre.
+    for (const f of r.busquedas ?? []) {
+      if (f.pasos && !VIVOS.includes(f.estado) && !f.clave.startsWith('categoria:') && !busquedas[f.clave]) poner(f.clave, desdeServidor(f))
+    }
   } catch { /* sin permiso o sin red: la campana sigue con lo demás */ }
 }
 suscribir('BUSQUEDA_TIENDAS_ESTADO', (ev) => aplicarFila(ev?.busqueda, ev?.ahora))
@@ -255,6 +263,53 @@ function vigilarArranque(clave) {
     avisoError(busquedas[clave].error)
   }, SIN_ARRANQUE_MS)
 }
+/**
+ * Una búsqueda tal como la cuenta el servidor (la fila + los pasos que guardó el worker),
+ * con la misma forma que la que se va armando aquí con el hub. Es lo que deja volver a ella
+ * después de cerrar la hoja, recargar o cambiar de aparato.
+ */
+function desdeServidor(fila) {
+  const t0 = ms(fila.creada_en) ?? Date.now()
+  let b = { clave: fila.clave, titulo: fila.titulo || tituloDe(fila.clave), busquedaId: fila.id, estado: fila.estado, arrancadaEn: t0, terminadaEn: null, error: null, nuevos: null,
+    progreso: 0, paso: 'Esperando turno', fase: 'cola', tiendas: [], consulta: null, revisadas: 0, porRevisar: null,
+    pasos: [{ id: `ini-${fila.id}`, ts: t0, level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] }
+  for (const [i, p] of (fila.pasos ?? []).entries()) {
+    const frase = frasePaso(p.paso)
+    const pasos = frase && b.pasos.at(-1)?.message !== frase ? [...b.pasos, { id: `s${fila.id}-${i}`, ts: ms(p.ts) ?? t0, level: /^(PDF descartado|Descartada)/.test(frase) ? 'debug' : 'info', service: 'asistente', message: frase }] : b.pasos
+    b = { ...b, ...leerPaso(b, p.paso || ''), paso: frase, pasos, ...(p.pct >= 0 ? { progreso: p.pct } : {}) }
+  }
+  if (VIVOS.includes(fila.estado)) return b
+  const n = fila.nuevos ?? 0
+  return { ...b, terminadaEn: ms(fila.terminada_en) ?? Date.now(), progreso: null, paso: null, error: fila.error || null, nuevos: fila.nuevos ?? null,
+    tiendas: b.tiendas.map((t) => (t.estado === 'leyendo' ? { ...t, estado: 'leida' } : t)),
+    pasos: [...b.pasos, { id: `fin-${fila.id}`, ts: ms(fila.terminada_en) ?? Date.now(), level: fila.error ? 'error' : 'info', service: 'asistente', message: fila.error ? `Detenido: ${fila.error}` : `Terminado: ${n} ${n === 1 ? 'nuevo' : 'nuevos'} por revisar` }] }
+}
+/** Reemplaza la búsqueda entera (escribir() mezcla: aquí no debe quedar nada de la anterior). */
+const poner = (clave, b) => { busquedas = { ...busquedas, [clave]: b }; avisar() }
+const aLas = (t) => new Date(t).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })
+/**
+ * Pedir otra vez la misma búsqueda no es un fallo. El servidor contesta cuál es: la que sigue
+ * corriendo (409) o la que acaba de terminar y cuándo se puede repetir (429). Aquí se engancha
+ * a ella: su bitácora, su avance en vivo o su resultado. `antes`: lo que había en pantalla antes
+ * de pulsar, por si el servidor no trae fila (el tope por hora). true = ya quedó atendido.
+ */
+function engancharse(clave, err, antes) {
+  const fila = err?.data?.busqueda?.clave === clave ? err.data.busqueda : null
+  if (fila && VIVOS.includes(fila.estado) && (err.status === 409 || err.status === 429)) {
+    poner(clave, desdeServidor(fila)); aplicarFila(fila)
+    return true
+  }
+  const segundos = Number(err?.data?.reintentar_en)
+  if (err?.status !== 429 || !segundos) return false
+  const hasta = Date.now() + segundos * 1000
+  const nota = err.data.motivo === 'repetida' ? `Ya se buscó hace poco. Podrás repetirla a las ${aLas(hasta)}`.replace(/\.?$/, '.') : err.data.error
+  const base = fila ? desdeServidor(fila) : antes?.terminadaEn ? antes : null
+  if (!base) { olvidarBusqueda(clave); avisoAdvertencia(nota); return true }
+  poner(clave, { ...base, esperaHasta: hasta, nota, pasos: [...base.pasos, { id: `nota-${Date.now()}`, ts: Date.now(), level: 'info', service: 'asistente', message: nota }] })
+  // Un solo reloj por espera (nada de repintar cada segundo): al vencer, el botón vuelve solo.
+  setTimeout(() => { if (busquedas[clave]?.esperaHasta === hasta) escribir(clave, { esperaHasta: null, nota: null }) }, segundos * 1000)
+  return true
+}
 const conError = (b, texto) => [...(b?.pasos ?? []), { id: `err-${Date.now()}`, ts: Date.now(), level: 'error', service: 'asistente', message: texto }]
 const pasoNuevo = (b, texto, level = 'info') => (texto && b?.pasos?.at(-1)?.message !== texto ? [...(b?.pasos ?? []), { id: `${Date.now()}-${b?.pasos?.length ?? 0}`, ts: Date.now(), level, service: 'asistente', message: texto }] : b?.pasos ?? [])
 
@@ -336,6 +391,7 @@ suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
 /** Pide al bot que busque candidatos nuevos de una categoría ('bomba', 'panel_solar'…). */
 export async function buscarCategoria(tipo) {
   const clave = `categoria:${tipo}`
+  const antes = busquedas[clave]
   escribir(clave, { arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
   vigilar(clave); vigilarArranque(clave)
   try {
@@ -344,6 +400,7 @@ export async function buscarCategoria(tipo) {
   } catch (err) {
     clearTimeout(vigias.get(clave))
     if (err?.data?.busqueda?.estado === 'pausada') { aplicarFila(err.data.busqueda); return }
+    if (engancharse(clave, err, antes)) return
     // 409: ya hay una corriendo para esa categoría (el candado del servidor): se sigue esa.
     if (err?.status === 409) { escribir(clave, { paso: 'Siguiendo la búsqueda que ya corría' }); vigilar(clave); return }
     { const error = err?.data?.error ?? 'No se pudo lanzar la búsqueda.'; escribir(clave, { terminadaEn: Date.now(), error, motivo: 'servidor', progreso: null, pasos: conError(busquedas[clave], error) }) }
@@ -362,12 +419,15 @@ export const quitarFuenteCandidato = (id, fuente) => apiFetch(`/api/catalogo/can
 export const restaurarFuenteCandidato = (id, fuente) => apiFetch(`/api/catalogo/candidatos/${id}/enlaces/${fuente}/restaurar`, { method: 'POST' })
 async function lanzarBusqueda(clave, nombre, ruta) {
   nombres[clave] = nombre
+  const antes = busquedas[clave]
   escribir(clave, { titulo: tituloDe(clave), arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
   vigilar(clave); vigilarArranque(clave)
   try {
-    await apiFetch(ruta, { method: 'POST' })
+    const r = await apiFetch(ruta, { method: 'POST' })
+    aplicarFila(r?.busqueda)
   } catch (err) {
     clearTimeout(vigias.get(clave))
+    if (engancharse(clave, err, antes)) return
     if (err?.status === 409) { escribir(clave, { paso: 'Siguiendo la búsqueda que ya corría' }); vigilar(clave); return }
     { const error = err?.data?.error ?? 'No se pudo lanzar la búsqueda.'; escribir(clave, { terminadaEn: Date.now(), error, motivo: 'servidor', progreso: null, pasos: conError(busquedas[clave], error) }) }
     throw err

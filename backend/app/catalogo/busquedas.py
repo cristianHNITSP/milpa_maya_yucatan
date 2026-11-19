@@ -286,3 +286,79 @@ def decir_espera(segundos: int, motivo: str) -> str:
         return (f"Llevas {LIMITE_POR_HORA} búsquedas esta hora; "
                 f"puedes seguir en {cuanto}")
     return f"Esto ya se buscó hace poco; vuelve a intentarlo en {cuanto}"
+
+
+# ── Volver a pedir la misma: engancharse, no castigar ────────────────────
+#
+# Reportado tal cual: «si me salgo [de la hoja] mientras busca, se pierde la
+# acción; y si la vuelvo a abrir y le doy, dice que ya se había dado algo y
+# que lo intente en 1 min. Me castiga por haberme salido». El bot seguía
+# trabajando: lo que se perdía era la PANTALLA (recargar, que el teléfono
+# suelte la pestaña), y al volver a pulsar la espera de arriba contestaba
+# como si fuera insistencia.
+#
+# Ahora quien pide la misma búsqueda recibe CUÁL es: la viva (409, para
+# engancharse a ella) o la que acaba de terminar (429 con su resultado y
+# cuándo se puede repetir). La espera sigue: no se lanzan dos iguales.
+#
+# La bitácora (los pasos que publica el worker) se guarda en Redis por
+# búsqueda: quien vuelve ve por dónde iba, no un «esperando turno» vacío.
+PASOS_TOPE = 80
+PASOS_VIDA_S = 3600
+_K_PASOS = "simdes:busqueda:pasos:{}"
+
+
+def anotar_paso(busqueda_id: int | None, pct: int, paso: str) -> None:
+    if not busqueda_id:
+        return
+    cliente = _cliente()
+    if cliente is None:
+        return
+    import json
+    k = _K_PASOS.format(int(busqueda_id))
+    try:
+        cliente.rpush(k, json.dumps({"ts": ahora().isoformat(), "pct": int(pct), "paso": str(paso)[:300]}))
+        cliente.ltrim(k, -PASOS_TOPE, -1)
+        cliente.expire(k, PASOS_VIDA_S)
+    except Exception:  # noqa: BLE001 — la bitácora nunca tumba la búsqueda
+        log.debug("No se pudo guardar el paso de la búsqueda %s", busqueda_id, exc_info=True)
+
+
+def pasos_de(busqueda_id: int) -> list[dict]:
+    cliente = _cliente()
+    if cliente is None:
+        return []
+    import json
+    try:
+        return [json.loads(p) for p in cliente.lrange(_K_PASOS.format(int(busqueda_id)), 0, -1)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def con_pasos(fila: BusquedaTiendas, usuario_id: int) -> dict:
+    """La fila con su bitácora; los pasos solo para quien la lanzó (el hub
+    tampoco le manda el avance a nadie más)."""
+    d = fila.to_dict()
+    d["pasos"] = pasos_de(fila.id) if fila.usuario_id == usuario_id else []
+    return d
+
+
+def freno_de_repeticion(clave: str, usuario_id: int):
+    """`None` = adelante. Si no, `(cuerpo, código)` para contestar tal cual."""
+    rescatar_colgadas()
+    previa = viva(clave)
+    if previa is not None:
+        return {"error": "Ya se está buscando; te enseño por dónde va.",
+                "busqueda": con_pasos(previa, usuario_id)}, 409
+    frena = espera_para_buscar(clave, usuario_id)
+    if not frena:
+        return None
+    segundos, motivo = frena
+    cuerpo = {"error": decir_espera(segundos, motivo), "motivo": motivo, "reintentar_en": segundos}
+    if motivo == "repetida":
+        ultima = (BusquedaTiendas.query.filter_by(clave=clave)
+                  .order_by(BusquedaTiendas.creada_en.desc()).first())
+        if ultima is not None:
+            cuerpo["busqueda"] = con_pasos(ultima, usuario_id)
+    # Sin cabecera Retry-After: Flask-Limiter la pisa con el fin de SU ventana.
+    return cuerpo, 429

@@ -3159,6 +3159,9 @@ def _avisador(clave: str, usuario_id: int, extra: dict):
         publicar("BUSQUEDA_TIENDAS_PROGRESO",
                  {"clave": clave, "progreso": pct, "paso": paso, **extra},
                  usuario_id=usuario_id)
+        # Y en Redis: quien cierra la hoja (o recarga) y vuelve, ve por dónde iba.
+        from app.catalogo.busquedas import anotar_paso
+        anotar_paso(extra.get("busqueda_id"), pct, paso)
         # El latido de la fila: sin él, el rescate la daría por muerta.
         if extra.get("busqueda_id") and time.monotonic() - ultimo[0] >= 10:
             ultimo[0] = time.monotonic()
@@ -3233,7 +3236,7 @@ def _motivo_humano(exc: Exception, segundos_limite: int = SEGUNDOS_BUSQUEDA_TIEN
                  soft_time_limit=SEGUNDOS_BUSQUEDA_TIENDAS,
                  time_limit=SEGUNDOS_BUSQUEDA_TIENDAS_DURO)
 def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
-                                      usuario_id: int):
+                                      usuario_id: int, busqueda_id: int | None = None):
     """Más tiendas para un producto YA aprobado del catálogo real.
 
     Los hallazgos entran como CANDIDATOS ligados a este producto, no
@@ -3251,8 +3254,13 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
     app = create_app()
     with app.app_context():
         clave = f"{recurso}:{producto_id}"
-        extra = {"recurso": recurso, "producto_id": producto_id}
+        # `busqueda_id`: la fila en la base. Con ella late (el rescate no la da
+        # por muerta) y guarda su bitácora para quien vuelva a abrir la hoja.
+        extra = {"recurso": recurso, "producto_id": producto_id,
+                 **({"busqueda_id": busqueda_id} if busqueda_id else {})}
         try:
+            from app.catalogo.busquedas import arrancar
+            arrancar(busqueda_id)
             tipo_producto, producto = _resolver_producto(recurso, producto_id)
             if producto is None:
                 # Se borró entre encolar y arrancar. No es un fallo del
@@ -3331,7 +3339,8 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
 @celery_app.task(name="buscar_mas_tiendas_candidato",
                  soft_time_limit=SEGUNDOS_BUSQUEDA_TIENDAS,
                  time_limit=SEGUNDOS_BUSQUEDA_TIENDAS_DURO)
-def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int):
+def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
+                                       busqueda_id: int | None = None):
     """Más tiendas para un candidato pendiente de revisión.
 
     Los hallazgos se cuelgan de `fuentes_adicionales` del propio candidato
@@ -3346,8 +3355,11 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int):
     app = create_app()
     with app.app_context():
         clave = f"candidato:{candidato_id}"
-        extra = {"candidato_id": candidato_id}
+        extra = {"candidato_id": candidato_id,
+                 **({"busqueda_id": busqueda_id} if busqueda_id else {})}
         try:
+            from app.catalogo.busquedas import arrancar
+            arrancar(busqueda_id)
             candidato = db.session.get(ProductoCandidato, candidato_id)
             if candidato is None or candidato.estado != "pendiente":
                 _terminar_busqueda(clave, usuario_id, {

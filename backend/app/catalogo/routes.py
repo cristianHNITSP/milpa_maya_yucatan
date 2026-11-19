@@ -1916,9 +1916,10 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
     actor_id = int(get_jwt_identity())
     ahora = datetime.now(timezone.utc)
     from app.catalogo import busquedas
-    frena = busquedas.espera_para_buscar(f"candidato:{candidato.id}", actor_id)
+    # La misma que ya corre (o que acaba de terminar) se devuelve para engancharse a ella.
+    frena = busquedas.freno_de_repeticion(f"candidato:{candidato.id}", actor_id)
     if frena:
-        return jsonify({"error": busquedas.decir_espera(*frena)}), 429
+        return jsonify(frena[0]), frena[1]
 
     # ── Se encola; no se hace aquí ──────────────────────────────────────
     #
@@ -1938,7 +1939,7 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         # Ya hay una corriendo. Con varios workers, el "no vuelvas a pulsar"
         # del navegador no basta: el segundo clic puede caer en otro worker.
         return jsonify({"error": "Ya se está buscando para este candidato."}), 409
-    busquedas.abrir(clave, actor_id, f"Más tiendas de {nombre_busqueda}"[:160])
+    fila = busquedas.abrir(clave, actor_id, f"Más tiendas de {nombre_busqueda}"[:160])
     busquedas.anotar_busqueda(clave, actor_id)
 
     # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
@@ -1948,12 +1949,14 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
     db.session.commit()
 
     from app.tasks import buscar_mas_tiendas_candidato_tarea
-    tarea = buscar_mas_tiendas_candidato_tarea.delay(candidato.id, actor_id)
+    tarea = buscar_mas_tiendas_candidato_tarea.delay(
+        candidato.id, actor_id, busqueda_id=fila.id if fila else None)
     return jsonify({
         "mensaje": "Búsqueda en curso. Se irá informando del avance.",
         "tarea_id": tarea.id,
         "clave": clave,
         "candidato": candidato.to_dict(),
+        **({"busqueda": fila.to_dict()} if fila else {}),
     }), 202
 
 
@@ -1982,21 +1985,22 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
     clave = f"{recurso}:{producto.id}"
     from app.catalogo import busquedas
     actor_id = int(get_jwt_identity())
-    frena = busquedas.espera_para_buscar(clave, actor_id)
+    frena = busquedas.freno_de_repeticion(clave, actor_id)
     if frena:
-        return jsonify({"error": busquedas.decir_espera(*frena)}), 429
+        return jsonify(frena[0]), frena[1]
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para este producto."}), 409
-    busquedas.abrir(clave, actor_id, f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
+    fila = busquedas.abrir(clave, actor_id, f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
     busquedas.anotar_busqueda(clave, actor_id)
 
     from app.tasks import buscar_mas_tiendas_producto_tarea
     tarea = buscar_mas_tiendas_producto_tarea.delay(
-        recurso, producto.id, int(get_jwt_identity()))
+        recurso, producto.id, int(get_jwt_identity()), busqueda_id=fila.id if fila else None)
     return jsonify({
         "mensaje": "Búsqueda en curso. Se irá informando del avance.",
         "tarea_id": tarea.id,
         "clave": clave,
+        **({"busqueda": fila.to_dict()} if fila else {}),
     }), 202
 
 
@@ -2115,7 +2119,7 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
 @investigador_required
 def mis_busquedas():
     """Las de quien pregunta: las vivas y las últimas terminadas (los avisos)."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from app.catalogo import busquedas
     from app.catalogo.models import BusquedaTiendas
     busquedas.rescatar_colgadas()
@@ -2123,7 +2127,12 @@ def mis_busquedas():
              .filter(BusquedaTiendas.usuario_id == int(get_jwt_identity()),
                      BusquedaTiendas.oculta_en.is_(None))
              .order_by(BusquedaTiendas.creada_en.desc()).limit(20).all())
-    return jsonify({"busquedas": [f.to_dict() for f in filas],
+    # Con su bitácora las vivas y las que terminaron hace nada: quien recarga
+    # (o el teléfono que soltó la pestaña) vuelve a ver por dónde iba.
+    yo, reciente = int(get_jwt_identity()), datetime.now(timezone.utc) - timedelta(minutes=10)
+    return jsonify({"busquedas": [busquedas.con_pasos(f, yo) if f.estado in BusquedaTiendas.VIVOS
+                                  or (f.terminada_en and f.terminada_en > reciente) else f.to_dict()
+                                  for f in filas],
                     "ahora": datetime.now(timezone.utc).isoformat()}), 200
 
 
