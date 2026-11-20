@@ -16,6 +16,7 @@
 import * as THREE from 'three'
 import { rendererDe, soltarRenderer, proyectarCamara } from './rendererCompartido.js'
 import { GAMA } from './gama.js'
+import { dibujarABaja, enMovimiento, precompilarABaja } from './dibujoABaja.js'
 import { MECATE_LADO_M, metrosPorGradoLat, metrosPorGradoLng } from './mecates.js'
 
 const CIRCUNFERENCIA = 2 * Math.PI * 6371008.8 // la de MapLibre (earthRadius)
@@ -312,7 +313,24 @@ export class CapaTrazo3D {
     if (this._halo) this._halo.visible = this._linea.visible = this._nSeg > 0
     if (this._sup) this._sup.visible = this._nSup > 0
     proyectarCamara(this.camera, options.defaultProjectionData.mainMatrix, this._origen, this._esc)
-    this.renderer.resetState()
-    this.renderer.render(this.scene, this.camera)
+    // Como árboles, riego y cultivos: al MOVER la cámara el contorno (halo y línea, sin prueba de profundidad) se
+    // pinta a la escala del gobernador y se pega (dibujoABaja.js). El relleno y la cuadrícula se quedan nítidos y
+    // van ANTES (los tapan los árboles de delante: necesitan la profundidad del mapa, que el búfer chico no tiene).
+    const v = this.map.__velocidadPx ?? 0
+    this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5)
+    if (this._aBaja && this._nSeg > 0) {
+      const l1 = this._halo.visible
+      this._halo.visible = this._linea.visible = false
+      this.renderer.resetState()
+      this.renderer.render(this.scene, this.camera)
+      this._halo.visible = this._linea.visible = l1
+      if (this._sup) this._sup.visible = false
+      dibujarABaja(this.renderer, gl, enMovimiento.escala, () => this.renderer.render(this.scene, this.camera))
+      if (this._sup) this._sup.visible = this._nSup > 0
+    } else {
+      this.renderer.resetState()
+      this.renderer.render(this.scene, this.camera)
+      if (v < 0.3) precompilarABaja(this.renderer, gl, this.scene, this.camera) // la variante «a baja» de lo nuevo: el primer arrastre no compila
+    }
   }
 }

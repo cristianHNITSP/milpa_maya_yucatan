@@ -58,11 +58,9 @@ ${FXAA_GLSL}void main() {
   if ((sinProf == 0) == (z >= 0.99999)) discard;
   gl_FragDepth = sinProf == 1 ? 0.0 : z;
   if (suave == 1) k = fxaa(k);
-  // El búfer es sRGB: al leerlo sale en LINEAL. El lienzo de MapLibre va en sRGB: se vuelve a
-  // codificar (sobre el color sin premultiplicar; three mezcla sobre (0,0,0,0) = premultiplicado).
-  vec3 col = k.rgb / max(k.a, 1e-4);
-  col = mix(col * 12.92, 1.055 * pow(col, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, col));
-  o = vec4(col * k.a, k.a);
+  // El búfer ya está en el espacio del lienzo (sRGB, premultiplicado: three mezcla sobre (0,0,0,0)):
+  // se copia tal cual (ver bufferDe).
+  o = k;
 }`
 
 const porRenderer = new WeakMap()
@@ -72,10 +70,19 @@ function bufferDe(renderer, vp, escala, redimensionar = true) {
   let e = porRenderer.get(renderer)
   if (e && !redimensionar) return e
   if (!e) {
-    // sRGB (más precisión en los oscuros); el pegado vuelve a codificar (ver FS).
-    // LINEAL (pedido: «que no se note ese bajón»; antes NEAREST, pixelado a propósito). La profundidad
+    // Filtro LINEAL (pedido: «que no se note ese bajón»; antes NEAREST, pixelado a propósito). La profundidad
     // queda NEAREST (no se filtra) y el pegado toma la más cercana de 4 (ver FS).
-    e = { rt: new THREE.WebGLRenderTarget(w, h, { depthTexture: new THREE.DepthTexture(w, h), depthBuffer: true, colorSpace: THREE.SRGBColorSpace, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }), hechos: new WeakSet() }
+    // Reportado: «en todas las capas se pone blanco» (con la cámara quieta también: el gobernador baja la
+    // resolución en reposo si el equipo va cargado). El búfer era SRGB8_ALPHA8 y three, al pintar en un
+    // búfer, hace que los materiales estándar escriban LINEAL (el hardware lo codifica). Pero los
+    // ShaderMaterial propios (tarjetas ilustradas, discos, chorros, gotas, tubos…) escriben el color YA
+    // listo para pantalla: el hardware lo codificaba otra vez → todo más claro y deslavado.
+    // Ahora el búfer recibe EXACTAMENTE lo que recibiría el lienzo: three trata un «XR render target»
+    // como la pantalla (salida en el colorSpace de su textura = sRGB, mismo tono) y se guarda en RGBA8
+    // normal (sin codificar en hardware). El pegado lo copia tal cual.
+    const rt = new THREE.WebGLRenderTarget(w, h, { depthTexture: new THREE.DepthTexture(w, h), depthBuffer: true, colorSpace: THREE.SRGBColorSpace, internalFormat: 'RGBA8', minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+    rt.isXRRenderTarget = true // solo cambia la salida de color y el tono (three.module.js: WebGLPrograms / WebGLRenderer)
+    e = { rt, hechos: new WeakSet() }
     porRenderer.set(renderer, e)
   }
   if (e.rt.width !== w || e.rt.height !== h) e.rt.setSize(w, h)

@@ -260,6 +260,22 @@ function conContorno(grupo, tema) {
  * ya aplicada. Lo que se mueve (`userData.animado`) y las mallas con varios
  * materiales se quedan como estaban.
  */
+// La copia «color por vértice» de un material, una por material (se comparte entre piezas como el original).
+// `clone()` no copia onBeforeCompile: el vestido común (mapa/estilo3d.js) se pasa a mano.
+const cachePorVertice = new WeakMap();
+function materialPorVertice(m) {
+    let v = cachePorVertice.get(m);
+    if (!v) {
+        v = m.clone();
+        v.onBeforeCompile = m.onBeforeCompile;
+        v.customProgramCacheKey = m.customProgramCacheKey;
+        v.vertexColors = true;
+        v.color.set(0xffffff);
+        cachePorVertice.set(m, v);
+    }
+    return v;
+}
+
 function hornear(grupo) {
     grupo.updateMatrixWorld(true);
     const inversa = grupo.matrixWorld.clone().invert();
@@ -274,8 +290,20 @@ function hornear(grupo) {
             }
             if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
             g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inversa, o.matrixWorld));
-            const k = o.material.uuid;
-            if (!porMaterial.has(k)) porMaterial.set(k, { material: o.material, geos: [], orden: o.renderOrder });
+            const m = o.material;
+            // Materiales que SOLO difieren en el color: uno con el color en cada vértice. Una bomba eran 11
+            // llamadas de dibujo y una estación entera ~40 (medido): casi todo era el mismo material con
+            // otro color. Fuera: con textura, luces (Basic: suelen latir) y los acentos que se recolorean en vivo.
+            const porColor = m.color && !m.map && !m.vertexColors && !m.isShaderMaterial && !m.isMeshBasicMaterial && !acentosInd.has(m);
+            const k = porColor
+                ? `vc|${m.type}|${m.side}|${m.transparent}|${m.opacity}|${m.depthWrite}|${m.polygonOffset}|${m.shininess ?? ''}|${m.gradientMap?.uuid ?? ''}|${m.customProgramCacheKey()}|${o.renderOrder}`
+                : m.uuid;
+            if (porColor) {
+                const n = g.attributes.position.count, c = new Float32Array(n * 3);
+                for (let i = 0; i < n; i += 1) { c[i * 3] = m.color.r; c[i * 3 + 1] = m.color.g; c[i * 3 + 2] = m.color.b; }
+                g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+            }
+            if (!porMaterial.has(k)) porMaterial.set(k, { material: m, geos: [], orden: o.renderOrder, porColor });
             porMaterial.get(k).geos.push(g);
             quitar.push(o);
         }
@@ -286,8 +314,8 @@ function hornear(grupo) {
         o.parent?.remove(o);
         o.geometry.dispose();
     }
-    for (const { material, geos, orden } of porMaterial.values()) {
-        const fundida = new THREE.Mesh(mergeGeometries(geos, false), material);
+    for (const { material, geos, orden, porColor } of porMaterial.values()) {
+        const fundida = new THREE.Mesh(mergeGeometries(geos, false), porColor ? materialPorVertice(material) : material);
         fundida.renderOrder = orden;
         grupo.add(fundida);
         for (const g of geos) g.dispose();
@@ -301,7 +329,8 @@ function hornear(grupo) {
  * sobre la mesa. Un solo material para todas (el horneado la junta con lo demás).
  */
 let matSombra = null;
-function sombra(ancho, fondo, z = 0) {
+/** El material de la sombra de contacto, uno para todo (también el lote de aspersores). */
+export function materialSombraContacto() {
     matSombra ??= new THREE.MeshBasicMaterial({
         map: lienzoTex('sombra', 64, 64, (c, w, h) => {
             const gr = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
@@ -310,7 +339,10 @@ function sombra(ancho, fondo, z = 0) {
         }, false),
         transparent: true, depthWrite: false,
     });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), matSombra);
+    return matSombra;
+}
+function sombra(ancho, fondo, z = 0) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), materialSombraContacto());
     m.rotation.x = -Math.PI / 2;
     m.scale.set(ancho * 0.6, fondo * 0.6, 1);
     m.position.set(0, 0.02, z);
@@ -789,9 +821,25 @@ export function plantillaAspersor(tema = 'natural') {
     cuchara.rotation.x = -0.5;
     brazo.add(varilla, cuchara, en(bola(0.036, azul, 8, 6), 0, 0, -0.19));
 
-    for (const parte of [base, cabeza, brazo]) hornear(parte);
+    // SIMDES (client): el aspersor NO flota. El elevador baja hasta el suelo (equipoModelos3d.js) y en su
+    // pie lleva una estaca clavada: plato de apoyo y el tubo que sale de él. Como el trípode del
+    // industrial, va en el SUELO (`pie`), no arriba.
+    const pie = new THREE.Group();
+    pie.add(
+        en(cil(0.12, 0.03, azul, 10), 0, 0.015, 0),                // plato
+        en(cil(0.052, 0.16, galv, 10, 0.07), 0, 0.1, 0),           // collar cónico que sostiene el tubo
+    );
+    // De lejos (LOD): un solo cuerpo de pocas caras en lugar de ~840 triángulos del detalle.
+    const lejos = new THREE.Group();
+    lejos.add(
+        en(cil(0.05, 0.14, amarillo, 6), 0, 0.2, 0),
+        en(new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), amarillo), 0, ALTO_CABEZA + 0.05, 0),
+        tubo([0, ALTO_CABEZA + 0.05, 0.03], [0, ALTO_CABEZA + 0.045 + 0.19 * subida, 0.2], 0.026, amarillo, 5),
+        tubo([0, ALTO_CABEZA, -0.19], [0, ALTO_CABEZA, 0.2], 0.03, azul, 4),
+    );
+    for (const parte of [base, pie, lejos, cabeza, brazo]) hornear(parte);
     return {
-        base, cabeza, brazo,
+        base, pie, lejos, cabeza, brazo,
         altoCabeza: ALTO_CABEZA,
         pivoteBrazo: PIVOTE_BRAZO,
         anchoM: 0.42,
@@ -1102,9 +1150,16 @@ function plantillaAspersorIndustrial() {
     const punta = en(caja(0.018, 0.02, 0.03, mI('naranja', { emisivo: true })), 0, 0.03, -0.11);
     punta.userData.sinContorno = true;
     brazo.add(punta);
+    // De lejos (LOD): el cabezal como una caja y su cañón, sin contorno ni detalle.
+    const lejos = new THREE.Group();
+    lejos.add(
+        en(caja(0.13, 0.13, 0.2, mI('cuerpo', { brillo: 20 })), 0, ALTO_CABEZA + 0.06, 0),
+        tubo([0, ALTO_CABEZA + 0.07, 0.08], [0, ALTO_CABEZA + 0.07 + 0.16 * subida, 0.24], 0.028, mI('zocalo', { brillo: 10 }), 5),
+    );
+    hornear(lejos);
     for (const parte of [base, pie, cabeza, brazo]) hornear(conContorno(parte, 'endfield'));
     return {
-        base, pie, cabeza, brazo,
+        base, pie, lejos, cabeza, brazo,
         altoCabeza: ALTO_CABEZA,
         pivoteBrazo: PIVOTE_BRAZO,
         anchoM: 0.42,

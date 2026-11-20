@@ -34,4 +34,8 @@ const TOPES_GPU = ios ? { escala: [0.45, 0.85], dprMin: 1, dprReposo: 0.7 } : ta
 // segundo «en la calidad más baja permitida»). Fluido pesa más que nítido.
 const TOPES = SIN_GPU ? { escala: [0.4, TOPES_GPU.escala[1]], dprMin: 0.5, dprReposo: 0.5 } : TOPES_GPU
 
-export const GAMA = { nivel: NIVEL, ios, tactil, sinGpu: SIN_GPU, ...PERFIL, topes: TOPES, dpr }
+// Relieve 3D en las bases Satélite y Calles (la base Relieve siempre lo lleva): solo donde hay GPU de verdad y no es un
+// aparato táctil (en el iPhone X costaba ~26 ms por cuadro). `?relieve` lo fuerza (pruebas por software).
+const RELIEVE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('relieve') ? true : !SIN_GPU && !tactil
+
+export const GAMA = { nivel: NIVEL, ios, tactil, sinGpu: SIN_GPU, relieve: RELIEVE, ...PERFIL, topes: TOPES, dpr }

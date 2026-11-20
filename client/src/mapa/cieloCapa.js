@@ -86,7 +86,13 @@ const SIN_LLUVIA_AL_ENTRAR_MS = 60 * 1000;
 const RAMPA_LLUVIA_MS = 45 * 1000;
 const RAMPA_NUBES_MS = 45 * 1000;
 const FPS_CIELO = 24;
-const FPS_LLUVIA = 30;
+// Teléfono (iPhone X): 20 cps, densidad de píxel 1 y la mitad de gotas: la lluvia cuesta casi nada.
+const FPS_LLUVIA = GAMA.tactil ? 20 : 30;
+// Medido en SwiftShader en pleno chubasco: con las alfas de las capas (0.36-0.55) las rayas de 1 px
+// salían a ~9 % de opacidad y no se distinguían del suelo; estos dos factores las llevan a «finas pero legibles».
+const ALFA_LLUVIA = 1.7;
+const ANCHO_LLUVIA = 1.3;
+const GOTAS_FACTOR = GAMA.tactil ? 0.5 : 1;
 // Viento (m/s, x al este, y al SUR — el marco de Mercator).
 const VIENTO = [7, 2.5];
 
@@ -101,10 +107,10 @@ const VIENTO = [7, 2.5];
 // proporción: la inclinación de la lluvia es igual en todas las capas.
 export const CAPAS_LLUVIA = [
     { lado: 12, caida: 9, alfa: 0.55, ancho: 1.8, n: 2400 },
-    { lado: 36, caida: 11, alfa: 0.5, ancho: 1.5, n: 2400 },
-    { lado: 110, caida: 20, alfa: 0.45, ancho: 1.3, n: 2000 },
-    { lado: 330, caida: 40, alfa: 0.42, ancho: 1.2, n: 1400 },
-    { lado: 1000, caida: 85, alfa: 0.4, ancho: 1.1, n: 1600 },
+    { lado: 36, caida: 11, alfa: 0.5, ancho: 1.5, n: 3000 },
+    { lado: 110, caida: 20, alfa: 0.45, ancho: 1.3, n: 3200 },
+    { lado: 330, caida: 40, alfa: 0.42, ancho: 1.2, n: 3200 },
+    { lado: 1000, caida: 85, alfa: 0.4, ancho: 1.1, n: 3200 },
     { lado: 3000, caida: 190, alfa: 0.38, ancho: 1.1, n: 2400 },
     { lado: 9000, caida: 450, alfa: 0.36, ancho: 1.1, n: 4000 },
     { lado: 27000, caida: 1100, alfa: 0.36, ancho: 1.1, n: 4000 },
@@ -764,8 +770,9 @@ function crearLienzo(map, detras) {
             // Media resolución de lo que dibuja el mapa (resolución dinámica
             // incluida): las nubes son suaves y así cuestan la cuarta parte.
             // SIMDES (client): en gama media, a un tercio (las nubes son difusas; medido: costaban ~10 fps).
-            // Y moviéndose, más bajo aún (se pintan en cada cuadro del mapa para seguir a la cámara).
-            const r = (map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1) * (map.isMoving() ? 0.22 : 0.34);
+            // Tamaño FIJO (antes 0.22 en gesto / 0.34 quieto): reasignar lienzo.width al empezar y terminar cada
+            // gesto realoja el búfer y, en WebKit, podía mostrar un cuadro vacío (destello de las nubes de delante).
+            const r = (map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1) * 0.28;
             const w = Math.max(1, Math.round(lienzo.clientWidth * r));
             const h = Math.max(1, Math.round(lienzo.clientHeight * r));
             if (lienzo.width !== w) lienzo.width = w;
@@ -881,7 +888,11 @@ void main() {
     float e = campo(p.xy, vec2(0.0), pr, region);
     // Durante el chubasco llueve en toda la zona lluviosa, mas fuerte bajo
     // los nucleos (sin nubes encima, una lluvia fina; nunca un corte seco).
-    float dens = uLluvia * smoothstep(0.15, 0.5, pr) * mix(0.3, 1.0, smoothstep(-0.05, 0.12, e));
+    // uLluvia llega a ~0.55 como mucho (chubasco en un mes lluvioso): ×1.8 lo lleva a 0..1, para
+    // que un chubasco en pleno se vea lluvia y no 3 gotas (era la causa: dens ~0.1 en noviembre).
+    // La precipitacion del lugar solo decide SI llueve ahi (≥12 mm al mes) y cuanto (hasta 55 mm).
+    float dens = min(1.0, uLluvia * 1.8) * mix(0.5, 1.0, smoothstep(0.05, 0.22, pr)) * smoothstep(0.03, 0.09, pr)
+        * mix(0.4, 1.0, smoothstep(-0.05, 0.12, e));
     a *= smoothstep(aSem.w - 0.06, aSem.w, dens) * (0.6 + 0.4 * dens);
     if (a < 0.002) { fuera(); return; }
 
@@ -1024,9 +1035,9 @@ class PintorLluvia {
             gl.uniform3f(U.uVel, k.vel[0], k.vel[1], k.vel[2]);
             gl.uniform1f(U.uDentro, k.dentro);
             gl.uniform1f(U.uLado, k.lado);
-            gl.uniform1f(U.uAlfa, k.alfa * c.alfaGlobal);
-            gl.uniform1f(U.uAncho, k.ancho * c.escala);
-            gl.drawElements(gl.TRIANGLES, k.n * 6, gl.UNSIGNED_SHORT, 0);
+            gl.uniform1f(U.uAlfa, Math.min(1, k.alfa * ALFA_LLUVIA) * c.alfaGlobal);
+            gl.uniform1f(U.uAncho, k.ancho * ANCHO_LLUVIA * c.escala);
+            gl.drawElements(gl.TRIANGLES, Math.round(k.n * GOTAS_FACTOR) * 6, gl.UNSIGNED_SHORT, 0);
         }
     }
 }
@@ -1053,7 +1064,7 @@ function crearLluvia(map, estado, opciones) {
     });
     let pintor = null; let gl = null; let lienzo = null;
 
-    let raf = 0;
+    let raf = 0; let espera = 0;
     let ultimo = 0;
     let reloj = 0; // s de lluvia (quieto con "reducir movimiento")
     let previa = null; // la cámara del cuadro anterior
@@ -1109,15 +1120,19 @@ function crearLluvia(map, estado, opciones) {
         estado.lluviaCapas = capas.map((c) => c.lado);
         if (!capas.length) { limpiar(); previa = null; ultimo = 0; return; }
         const animar = !menosMovimiento();
-        if (animar) raf = requestAnimationFrame(cuadro);
-        if (animar && ultimo && ts - ultimo < 1000 / FPS_LLUVIA - 2) return;
+        // Espera con temporizador (no girar rAF a 60 para pintar 20-30): menos despertares y calor.
+        if (animar && ultimo && ts - ultimo < 1000 / FPS_LLUVIA - 2) {
+            if (!espera) espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / FPS_LLUVIA - (ts - ultimo));
+            return;
+        }
+        if (animar) { clearTimeout(espera); espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / FPS_LLUVIA - 4); }
         const dt = ultimo ? (ts - ultimo) / 1000 : 0;
         ultimo = ts;
         if (animar) reloj += Math.min(dt, 0.1);
 
         // Media resolución de más no: rayas de 1 px necesitan su píxel, pero
         // más de 1.5 por píxel CSS no se nota y cuesta.
-        const escala = Math.min(1.5, map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1);
+        const escala = Math.min(GAMA.tactil ? 1 : 1.5, map.getPixelRatio?.() ?? window.devicePixelRatio ?? 1);
         const w = Math.max(1, Math.round(lienzo.clientWidth * escala));
         const h = Math.max(1, Math.round(lienzo.clientHeight * escala));
         if (lienzo.width !== w) lienzo.width = w;
@@ -1141,7 +1156,7 @@ function crearLluvia(map, estado, opciones) {
         // el suelo, algo más oscura.
         const arriba = suave(150, 1500, cam.altSuelo);
         const c0 = estado.colores.gotaRgb; const c1 = estado.colores.tormenta;
-        const color = c0.map((v, i) => v + (c1[i] - v) * (0.45 + 0.3 * arriba));
+        const color = c0.map((v, i) => v + (c1[i] - v) * (0.55 + 0.3 * arriba));
         pintor.dibujar({
             est: estado, cam, capas,
             previa: seguido ? previa.directa : cam.directa,
@@ -1155,11 +1170,11 @@ function crearLluvia(map, estado, opciones) {
     };
 
     return {
-        despertar() { if (!raf) raf = requestAnimationFrame(cuadro); },
+        despertar() { if (!raf && !espera) raf = requestAnimationFrame(cuadro); },
         /** Si hay mapa de alturas (pruebas del arnés). */
         columnas: () => Boolean(col),
         destruir() {
-            cancelAnimationFrame(raf);
+            cancelAnimationFrame(raf); clearTimeout(espera);
             base.destruir();
         },
     };
@@ -1383,7 +1398,7 @@ export function crearCielo(map, colores, opciones = {}) {
     const lluviaEn = (lng, lat) => {
         if (!estado.activo || !estado.nubes) return 0;
         const pr = precipEn(lng, lat) ?? (estado.mm ?? 50) / 250;
-        return estado.lluviaCiclo * suave(0.15, 0.5, pr);
+        return estado.lluviaCiclo * suave(0.03, 0.09, pr);
     };
 
     // El reloj del clima: cada segundo, aritmética barata.

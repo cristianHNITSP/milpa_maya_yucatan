@@ -35,7 +35,7 @@ import {
 import { ESPECIES } from './arbolesMuestreo';
 import { perf, perfEvento } from './perfLog';
 import { U, LUZ_GLSL, DOBLEZ_GLSL, lucesDeEscena, LUZ_SIMPLE, suavizarNormales } from '../../estilo3d.js';
-import { ambienteDelCuadro, pedirLatido, hayViento, VIENTO_CPS } from '../../latidoAmbiente.js';
+import { ambienteDelCuadro, pedirLatido, vientoDespierto, VIENTO_CPS } from '../../latidoAmbiente.js';
 
 // ── Árboles LEJANOS: sprite 2D de cara a la cámara, no geometría 3D real ────
 // Pedido explícito, acotado por el propio usuario a lo que de verdad importa:
@@ -577,6 +577,7 @@ export class CapaArboles3D {
     }
 
     onRemove() {
+        this._quitarEstilo?.();
         cancelAnimationFrame(this._creciendoId);
         // El lerp del achatado por inclinación tiene su propio identificador
         // (arranca desde `move`, no desde el bucle de crecimiento): sin
@@ -1807,7 +1808,7 @@ export class CapaArboles3D {
         // escena (los de geometría, D y C: nacen de lo que hay en vista).
         U.uOjo.value.copy(u.uOjo.value);
         ambienteDelCuadro(this.map);
-        if (hayViento(this.map) && this.map.getLayoutProperty(this.id, 'visibility') !== 'none' && this._piezas.some((p) => p.n > 0)) pedirLatido(this.map, 'viento-arboles', VIENTO_CPS);
+        if (vientoDespierto(this.map) && this.map.getLayoutProperty(this.id, 'visibility') !== 'none' && this._piezas.some((p) => p.n > 0)) pedirLatido(this.map, 'viento-arboles', VIENTO_CPS);
         if (!this._desvanecerConFoco) this._uniformesVida.uFoco.value.copy(u.uOjo.value);
         // SIMDES (client): al MOVER la cámara (no al solo presionar: la velocidad la mide
         // mapa/movimiento.js) los árboles —lo más pesado del mapa— se pintan a media resolución y

@@ -176,7 +176,7 @@ function asegurarPool() {
         onPmtilesLocal((clave, archivo) => {
             if (!esClaveDosel(clave)) return;
             if (archivo) doselLocal.set(clave, archivo); else doselLocal.delete(clave);
-            for (const w of workers) enviarDoselLocal(w, clave, archivo);
+            for (const w of workers ?? []) enviarDoselLocal(w, clave, archivo);
         });
     }
     return workers;
@@ -211,6 +211,18 @@ function quizaCrecer(pool) {
     cargaPorWorker.push(0);
     tSaturadoDesde = ahora;
     arrancarRevisionReposo();
+}
+
+/**
+ * Suelta TODOS los workers (RAM: cada uno guarda dosel, uso de suelo y teselas en sus cachés). Solo si no hay nada en
+ * vuelo; el pool se vuelve a crear solo al pedir algo (`asegurarPool`). Lo llama el mapa al dejar las bases con árboles.
+ */
+export function soltarPool() {
+    if (!workers || pendientes.size > 0) return false;
+    for (const w of workers) { memoriaPorWorker.delete(w); w.terminate(); }
+    workers = null; cargaPorWorker = null;
+    clearInterval(temporizadorReposo); temporizadorReposo = 0;
+    return true;
 }
 
 /** Retira los workers que sobran cuando el pool lleva un rato sin trabajo. */

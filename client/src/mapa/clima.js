@@ -27,18 +27,24 @@ function hilo() {
   return trabajador
 }
 
-/** La capa lista para el mapa: { bitmap, coordenadas, min, max, grid, mascara }. Se pinta una sola vez por visita. */
-export function capaClima(id) {
-  if (memoria.has(id)) return memoria.get(id)
+export const NOMBRES_MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+/** El mes de la vista (1-12) o, si la persona no eligió, el de hoy. */
+export const mesDe = (v) => v?.mes ?? new Date().getMonth() + 1
+
+/** La capa lista para el mapa: { bitmap, coordenadas, min, max, grid, mascara }. Se pinta una sola vez por visita y mes. */
+export function capaClima(id, mes = mesDe()) {
+  const clave = `${id}:${mes}`
+  if (memoria.has(clave)) return memoria.get(clave)
   const dim = DIMENSIONES.find((x) => x.id === id) ?? DIMENSIONES[0]
-  const url = `/api/gis/raster/${dim.id}${dim.mes ? `?mes=${new Date().getMonth() + 1}` : ''}`
+  const url = `/api/gis/raster/${dim.id}${dim.mes ? `?mes=${mes}` : ''}`
   const promesa = new Promise((si, no) => {
     const n = ++turno
     pendientes.set(n, { si, no })
     hilo().postMessage({ id: n, url, propKey: dim.prop, stops: dim.stops, ancho: GAMA.clima })
   })
-  memoria.set(id, promesa)
-  promesa.catch(() => memoria.delete(id)) // un fallo no se queda guardado: se reintenta
+  memoria.set(clave, promesa)
+  if (memoria.size > 8) memoria.delete(memoria.keys().next().value) // solo los últimos meses vistos (cada uno guarda su bitmap)
+  promesa.catch(() => memoria.delete(clave)) // un fallo no se queda guardado: se reintenta
   return promesa
 }
 

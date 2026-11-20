@@ -25,6 +25,9 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
   // Nace ABAJO (casi oculta): antes nacía en 0 = completa y en el iPhone se quedaba así hasta medir.
   const y = useMotionValue(typeof window !== 'undefined' ? window.innerHeight : 800)
   const arrastre = useDragControls()
+  // Mientras el cuerpo crece o se recoge no se puede desplazar: si no, el contenido es más alto que la caja a
+  // medio camino y el navegador pinta la barra de scroll durante la animación (reportado al desplegar el panel).
+  const [enAnimacion, setEnAnimacion] = useState(false)
 
   // Medir el espacio del mapa y la cabecera (cambian al girar el teléfono o con la letra grande).
   useLayoutEffect(() => {
@@ -77,8 +80,9 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
         <AnimatePresence initial={false}>
           {escalon !== 'asomada' && (
             <motion.div key="cuerpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-              transition={{ height: RESORTE, opacity: { duration: 0.18 } }} className="flex min-h-0 flex-col overflow-hidden">
-              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">{children}</div>
+              transition={{ height: RESORTE, opacity: { duration: 0.18 } }} className="flex min-h-0 flex-col overflow-hidden"
+              onAnimationStart={() => setEnAnimacion(true)} onAnimationComplete={() => setEnAnimacion(false)}>
+              <div className={cn('min-h-0 flex-1 overflow-x-hidden overscroll-contain', enAnimacion ? 'overflow-y-hidden' : 'overflow-y-auto')}>{children}</div>
             </motion.div>
           )}
         </AnimatePresence>

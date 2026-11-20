@@ -1,19 +1,99 @@
+import { useEffect, useId, useState } from 'react'
 import { motion } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { apiFetch } from '@/lib/apiCliente'
+import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { BASES, useVista } from '@/mapa/vista'
-import { DIMENSIONES } from '@/mapa/clima'
+import { DIMENSIONES, NOMBRES_MES, mesDe } from '@/mapa/clima'
 import { QueVer } from '@/mapa/QueVer'
 
 const DIM_CLIMA = ['et0', 'precipitacion', 'irradiacion', 'evaporacion', 'aptitud']
 
+// La lluvia media de cada mes en el municipio del perfil (la misma serie que «Mi resumen»), una vez por visita.
+// Sin municipio (invitado) o sin red: null, y el selector queda sin barras. `lluviaLista` deja el valor ya traído
+// para que, al volver a abrir el panel, nazca con sus barras (sin pasar otra vez por el esqueleto).
+let lluviaPedida = null
+let lluviaLista // undefined = aún no se sabe
+const pedirLluvia = () => (lluviaPedida ??= apiFetch('/api/calculos/clima-municipio')
+  .then((r) => (r?.meses?.length === 12 ? { donde: r.municipio, mm: r.meses.map((m) => m.precipitacion_mm) } : null))
+  .catch(() => { lluviaPedida = null; return null })
+  .then((l) => { lluviaLista = l; return l }))
+// Lo que mide el esqueleto mientras carga: una curva neutra, no una temporada inventada.
+const ALTO_ESQUELETO = [0.38, 0.32, 0.3, 0.36, 0.5, 0.7, 0.62, 0.66, 0.74, 0.6, 0.44, 0.36]
+
 /**
- * «Capas»: la base (Satélite, Relieve, Calles), los datos del estado y «Qué ver». Es UNA sola pieza para el mapa
- * grande y para el asistente de la parcela nueva, y los dos leen y escriben la misma vista compartida
- * (mapa/vista.js): lo que cambias en uno ya está cambiado en el otro. `ocultar`: grupos que ese lugar no usa.
+ * El mes de los datos: la lluvia del cielo y las capas mensuales del clima responden a él. Antes eran 12 píldoras
+ * iguales; ahora cada mes es una barra con su lluvia media, para ver la temporada seca y la de lluvias antes de elegir.
+ * Sin saltos (pedido): el alto de las barras está reservado desde el principio, mientras llegan se ve un esqueleto
+ * que barre y cada barra CRECE a su alto; sin datos el hueco se pliega suave; la línea de abajo es siempre de un renglón.
  */
+function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
+  const [lluvia, setLluvia] = useState(lluviaLista)
+  const idResalte = useId() // el panel vive a la vez en el mapa y en el asistente: cada uno su resalte
+  useEffect(() => { let vivo = true; pedirLluvia().then((l) => vivo && setLluvia(l)); return () => { vivo = false } }, [])
+  const cargando = lluvia === undefined, conBarras = lluvia !== null
+  const tope = lluvia ? Math.max(...lluvia.mm, 1) : 1
+  const elegir = (m) => fijarVista({ mes: m === hoy ? null : m })
+  // Flechas del teclado entre meses (es un grupo de radio: una sola parada de tabulador).
+  const teclas = (e) => {
+    const paso = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!paso) return
+    e.preventDefault()
+    const m = ((mesActivo - 1 + paso + 12) % 12) + 1
+    elegir(m)
+    e.currentTarget.querySelector(`[data-mes="${m}"]`)?.focus()
+  }
+  const mmActivo = lluvia?.mm[mesActivo - 1]
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">Mes de los datos</span>
+        {mes != null && mes !== hoy && <button type="button" onClick={() => fijarVista({ mes: null })} className="text-primary text-xs hover:underline">Volver a {NOMBRES_MES[hoy - 1].toLowerCase()}</button>}
+      </div>
+      <div className="relative">
+        {/* El esqueleto va ENCIMA del hueco de las barras (no envuelve los botones: es un «status» que carga). */}
+        {cargando && (
+          <SkeletonSweep className="pointer-events-none absolute inset-x-0 top-1 grid h-10 grid-cols-12 gap-0.5">
+            {ALTO_ESQUELETO.map((a, i) => (
+              <span key={i} className="flex items-end justify-center"><SkeletonSweepBlock className="w-[58%] rounded-none rounded-t-[3px]" style={{ height: `${a * 100}%` }} /></span>
+            ))}
+          </SkeletonSweep>
+        )}
+        <div role="radiogroup" aria-label="Mes de los datos" onKeyDown={teclas} className="grid grid-cols-12 gap-0.5">
+          {NOMBRES_MES.map((n, i) => {
+            const m = i + 1, activo = mesActivo === m, mm = lluvia?.mm[i]
+            return (
+              <button key={n} type="button" role="radio" aria-checked={activo} tabIndex={activo ? 0 : -1} data-mes={m} onClick={() => elegir(m)}
+                aria-label={mm != null ? `${n}, ${Math.round(mm)} mm de lluvia` : n} title={mm != null ? `${n}: ${Math.round(mm)} mm` : n}
+                className="group relative grid justify-items-center gap-1 rounded-lg px-0 pt-1 pb-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {activo && <motion.span layoutId={`mes-${idResalte}`} aria-hidden="true" className="absolute inset-0 rounded-lg bg-primary/12 ring-1 ring-primary/35" transition={{ type: 'spring', stiffness: 520, damping: 38 }} />}
+                {/* El hueco: reservado mientras carga, se pliega suave si no hay datos. */}
+                <span aria-hidden="true" className="relative flex w-full items-end justify-center overflow-hidden transition-[height] duration-300 ease-out" style={{ height: conBarras ? '2.5rem' : 0 }}>
+                  <span className={cn('w-[58%] rounded-t-[3px] transition-[height,background-color] duration-500 ease-out', activo ? 'bg-[var(--agua)]' : 'bg-[var(--agua)]/30 group-hover:bg-[var(--agua)]/55 dark:bg-[var(--agua)]/50 dark:group-hover:bg-[var(--agua)]/70')}
+                    style={{ height: mm != null ? `${Math.max(8, (mm / tope) * 100)}%` : 0 }} />
+                </span>
+                <span className={cn('relative text-[10px] leading-none', activo ? 'font-semibold text-primary' : 'text-muted-foreground group-hover:text-foreground')}>{n.slice(0, 3)}</span>
+                <span aria-hidden="true" className={cn('relative size-1 rounded-full', m === hoy ? 'bg-primary/70' : 'bg-transparent')} />
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {/* Siempre UN renglón (truncate): que no cambie de alto cuando llegan los milímetros. */}
+      <p className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
+        <span className="truncate" title={lluvia?.donde ? `Lluvia media en ${lluvia.donde}` : undefined}>
+          {NOMBRES_MES[mesActivo - 1]}{mmActivo != null ? `: ${Math.round(mmActivo)} mm de lluvia media${lluvia.donde ? ` en ${lluvia.donde}` : ''}` : ''}{mesActivo === hoy ? ' (este mes)' : ''}
+        </span>
+        {cargando && <SkeletonSweep className="shrink-0"><SkeletonSweepBlock className="h-2.5 w-16" /></SkeletonSweep>}
+      </p>
+    </div>
+  )
+}
+
 export function PanelCapas({ ocultar = [] }) {
-  const [{ capa, datos, grupos }, fijarVista] = useVista()
+  const [{ capa, datos, grupos, mes }, fijarVista] = useVista()
+  const mesActivo = mesDe({ mes }), hoy = new Date().getMonth() + 1
   const setGrupos = (g) => fijarVista({ grupos: g })
   const alternarDato = (id) => fijarVista({ datos: (ds) => (ds.includes(id) ? ds.filter((x) => x !== id) : [...ds, id]) })
   return (
@@ -52,6 +132,7 @@ export function PanelCapas({ ocultar = [] }) {
             </div>
           </div>
         ))}
+        <MesDeLosDatos mes={mes} mesActivo={mesActivo} hoy={hoy} fijarVista={fijarVista} />
         {datos.length > 1 && <p className="text-[11px] text-muted-foreground">En el mapa se pinta el 1; toca un punto para leer los {datos.length}.</p>}
       </div>}
       {HAY_WEBGL && <QueVer capa={capa} grupos={grupos} setGrupos={setGrupos} ocultar={ocultar} />}

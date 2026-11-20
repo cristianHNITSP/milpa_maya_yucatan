@@ -519,6 +519,47 @@ export const PLANTAS_CERCA = EQUIPO_ANTIGUO ? 1500 : escalarDibujo(3000, 12000);
  *  parcela, si cabe. Más allá de esto la parcela se dibuja con tramos. */
 export const PLANTAS_MEDIA = EQUIPO_ANTIGUO ? 12000 : escalarDibujo(25000, 80000);
 
+/**
+ * Parcelas con riego en 3D a la vez (MapaVivo, `revisarRiego3d`): las más cercanas. Cada una trae sus
+ * aspersores, tubos y goteros: con varias parcelas grandes juntas, un teléfono viejo se calentaba.
+ */
+export const PARCELAS_RIEGO_3D = EQUIPO_ANTIGUO ? 3 : escalarDibujo(4, 8);
+
+/**
+ * Lado (m) de los trozos del riego (aspersores, agua, tubos). Más grande = menos llamadas de dibujo
+ * (cada trozo son varias mallas) pero menos culling: en gama baja se prefiere menos llamadas.
+ */
+// `?gama=baja` en la dirección lo fuerza (pruebas con el arnés: simula un teléfono viejo).
+const GAMA_FORZADA = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('gama') : null;
+// Solo el equipo antiguo de verdad (iPhone ≤ X, Android viejo) o `?gama=baja`. Antes también `CAPACIDAD < 0.4`,
+// pero CAPACIDAD es FIJA (≤ 0.35 en todo aparato, ver PUNTAJE_GPU/CAPACIDAD_CPU): salía verdadero SIEMPRE y en la
+// computadora el agua y el viento se dormían a los 4 s quietos (reportado: «de la nada se queda en 0, deja de animarse»).
+export const RIEGO_GAMA_BAJA = GAMA_FORZADA === 'baja' || EQUIPO_ANTIGUO;
+export const CELDA_RIEGO_M = RIEGO_GAMA_BAJA ? 256 : 128;
+
+/**
+ * Tope de trozos por familia del riego: cada trozo es al menos una llamada de dibujo (los aspersores,
+ * varias). Con la celda fija, varias parcelas grandes juntas daban 33-110 llamadas (contra 38 de antes
+ * de partir en trozos). La celda crece hasta que la caja de lo dibujado cabe en este número de trozos:
+ * de cerca se sigue descartando lo que no se ve, y las llamadas quedan acotadas.
+ */
+export const TOPE_TROZOS = RIEGO_GAMA_BAJA ? 6 : 12;
+/**
+ * Rejilla para repartir puntos [x, z] en trozos: lado ≥ `base`, como mucho TOPE_TROZOS celdas sobre su
+ * caja (alineada a la esquina de la caja). Devuelve la clave de la celda de un punto.
+ */
+export function rejillaPara(base, puntos, tope = TOPE_TROZOS) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const [x, z] of puntos) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const w = Math.max(x1 - x0, 1e-3), h = Math.max(z1 - z0, 1e-3);
+    let c = base;
+    while (Math.ceil(w / c) * Math.ceil(h / c) > tope) c *= 1.25;
+    return (x, z) => `${Math.floor((x - x0) / c)},${Math.floor((z - z0) / c)}`;
+}
+
+/** Goteros dibujados como modelo (todas las parcelas juntas); el resto se lee como cinta. */
+export const GOTEROS_MAX = EQUIPO_ANTIGUO ? 2500 : escalarDibujo(4000, 8000);
+
 /** Entradas de la caché PERSISTENTE (IndexedDB). Es disco, no RAM, así que
  *  puede ser mucho más generosa — pero en un equipo con poca memoria también
  *  suele haber poco disco libre. */

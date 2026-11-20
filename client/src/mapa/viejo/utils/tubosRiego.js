@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { GAMA } from '../../gama.js';
 import { U, SOL } from '../../estilo3d.js';
+import { CELDA_RIEGO_M, rejillaPara } from './capacidadDispositivo';
 
 // radio y minPx (de DIÁMETRO, px CSS) por tipo; `flujo` = fuerza del pulso (0 = sin agua); `filo` =
 // el canto oscuro que recorta el tubo contra el suelo (el «filo» de la capa plana de la app anterior).
@@ -119,6 +120,8 @@ void main() {
     gl_FragColor = vec4(c, 1.0);
 }`;
 
+// Lado de la rejilla en que se reparten los tubos para descartar los que quedan fuera de la vista.
+const CELDA_TUBOS_M = CELDA_RIEGO_M;
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
@@ -175,17 +178,17 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
             uCople: { value: new THREE.Vector2(forma[1] ? 0 : T.cople ?? 0, 0) },
         },
     });
-    const tubos = new THREE.InstancedMesh(geoCilindro, material([1, 0, 1]), tramos);
-    const codos = new THREE.InstancedMesh(geoEsfera, material([1, 1, 1]), nudos);
-    const aTubo = new Float32Array(tramos * 2);
-    const aCodo = new Float32Array(nudos * 2);
-    let t = 0;
-    let k = 0;
+    const matTubo = material([1, 0, 1]);
+    const matCodo = material([1, 1, 1]);
+    // SIMDES (client): los tramos y codos se reparten en TROZOS por rejilla (CELDA_M): cada uno es su
+    // propia malla instanciada y `alVer` descarta los que caen fuera de la vista. Antes era UNA malla
+    // con todas las parcelas: con 1 800 cintas se dibujaban 430 000 triángulos mirase donde mirase.
+    const segs = [];
+    const nodos = [];
     for (const l of lineas) {
         let previo = local(l[0]);
         let dist = 0;
-        _m.makeTranslation(previo[0], 0, previo[1]);
-        codos.setMatrixAt(k, _m); aCodo[k * 2] = 0; k++;
+        nodos.push({ m: new THREE.Matrix4().makeTranslation(previo[0], 0, previo[1]), d: 0, x: previo[0], z: previo[1] });
         for (let i = 1; i < l.length; i++) {
             const actual = local(l[i]);
             const dx = actual[0] - previo[0];
@@ -193,31 +196,76 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
             const largo = Math.hypot(dx, dz);
             _q.setFromUnitVectors(_y, _d.set(dx, 0, dz).normalize());
             if (largo < 1e-6) _q.identity();
-            _m.compose(_p.set(previo[0], 0, previo[1]), _q, _s.set(1, Math.max(largo, 1e-4), 1));
-            tubos.setMatrixAt(t, _m);
-            aTubo[t * 2] = dist; aTubo[t * 2 + 1] = largo;
-            t++;
+            segs.push({
+                m: new THREE.Matrix4().compose(_p.set(previo[0], 0, previo[1]), _q, _s.set(1, Math.max(largo, 1e-4), 1)),
+                d: dist, largo, x: (previo[0] + actual[0]) / 2, z: (previo[1] + actual[1]) / 2,
+                x0: Math.min(previo[0], actual[0]), x1: Math.max(previo[0], actual[0]),
+                z0: Math.min(previo[1], actual[1]), z1: Math.max(previo[1], actual[1]),
+            });
             dist += largo;
-            _m.makeTranslation(actual[0], 0, actual[1]);
-            codos.setMatrixAt(k, _m); aCodo[k * 2] = dist; k++;
+            nodos.push({ m: new THREE.Matrix4().makeTranslation(actual[0], 0, actual[1]), d: dist, x: actual[0], z: actual[1] });
             previo = actual;
         }
     }
-    geoCilindro.setAttribute('aTramo', new THREE.InstancedBufferAttribute(aTubo, 2));
-    geoEsfera.setAttribute('aTramo', new THREE.InstancedBufferAttribute(aCodo, 2));
+    const trozos = new Map();
+    const celdaDe = rejillaPara(CELDA_TUBOS_M, nodos.map((nd) => [nd.x, nd.z])); // los tramos caen entre nodos
+    const trozoDe = (x, z) => {
+        const k = celdaDe(x, z);
+        if (!trozos.has(k)) trozos.set(k, { segs: [], nodos: [], caja: new THREE.Box3().makeEmpty() });
+        return trozos.get(k);
+    };
+    for (const sg of segs) {
+        const t = trozoDe(sg.x, sg.z);
+        t.segs.push(sg);
+        t.caja.expandByPoint(_p.set(sg.x0, 0, sg.z0)).expandByPoint(_p.set(sg.x1, 0, sg.z1));
+    }
+    for (const nd of nodos) {
+        const t = trozoDe(nd.x, nd.z);
+        t.nodos.push(nd);
+        t.caja.expandByPoint(_p.set(nd.x, 0, nd.z));
+    }
     const g = new THREE.Group();
-    for (const malla of [tubos, codos]) {
+    const lista = [];
+    const hacer = (base, mat, items, esTramo) => {
+        if (!items.length) return null;
+        // Geometría del trozo: comparte posición, normal e índice con la base; solo `aTramo` es suyo.
+        const geo = new THREE.BufferGeometry();
+        geo.index = base.index;
+        for (const nombre of Object.keys(base.attributes)) geo.setAttribute(nombre, base.attributes[nombre]);
+        const aT = new Float32Array(items.length * 2);
+        const malla = new THREE.InstancedMesh(geo, mat, items.length);
+        items.forEach((it, i) => { malla.setMatrixAt(i, it.m); aT[i * 2] = it.d; aT[i * 2 + 1] = esTramo ? it.largo : 0; });
+        geo.setAttribute('aTramo', new THREE.InstancedBufferAttribute(aT, 2));
         malla.instanceMatrix.needsUpdate = true;
         malla.frustumCulled = false;
         g.add(malla);
+        return malla;
+    };
+    for (const t of trozos.values()) {
+        const mallas = [hacer(geoCilindro, matTubo, t.segs, true), hacer(geoEsfera, matCodo, t.nodos, false)].filter(Boolean);
+        t.caja.max.y = T.altura + T.radio * 2;
+        lista.push({ mallas, caja: t.caja });
     }
-    const mats = [tubos.material, codos.material];
+    const mats = [matTubo, matCodo];
+    let margen = 1;
+    const _cj = new THREE.Box3();
+    /** Cada cuadro: solo los trozos que caen en la vista (frustum) se dibujan. */
+    g.userData.alVer = (frustum, _o, _f, recalcular = true) => {
+        if (!recalcular) return;
+        for (const t of lista) {
+            _cj.copy(t.caja);
+            _cj.min.addScalar(-margen); _cj.max.addScalar(margen);
+            const ve = frustum.intersectsBox(_cj);
+            for (const m of t.mallas) m.visible = ve;
+        }
+    };
     g.userData.tipo = 'tubo';
     g.userData.clave = tipo;
     g.userData.conFlujo = T.flujo > 0;
     /** Metros por píxel CSS y `w` de recorte en el centro de la vista; `ver` 0..1 (entrada). */
     g.userData.ajustar = (mPorPx, wc, ver = 1, ojoCamara = null) => {
         const minM = (T.minPx * mPorPx) / 2;
+        margen = Math.max(T.radio, minM) * 2 + 0.5;
         // Los coples solo cuando el tubo ya va a su grosor real (de cerca).
         const cerca = Math.min(1, Math.max(0, (T.radio * 1.6 - minM) / (T.radio * 0.6)));
         for (const m of mats) { m.uniforms.uMinM.value = minM; m.uniforms.uWc.value = wc; m.uniforms.uVer.value = ver; m.uniforms.uCople.value.y = cerca; }

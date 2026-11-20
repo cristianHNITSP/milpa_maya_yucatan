@@ -53,8 +53,13 @@ export const PALETAS = [
   { valor: 'selva', label: 'Selva', nota: 'Verde bosque con oliva y oro, con modo claro y oscuro.' },
 ]
 
+const MODOS = ['claro', 'oscuro', 'sistema']
 const leer = () => {
-  try { return { ...DEFECTO, ...(JSON.parse(localStorage.getItem(CLAVE)) || {}) } } catch { return { ...DEFECTO } }
+  let p
+  try { p = { ...DEFECTO, ...(JSON.parse(localStorage.getItem(CLAVE)) || {}) } } catch { return { ...DEFECTO } }
+  // Un modo desconocido guardado (p. ej. 'light') tumbaba la app entera en App.jsx (ICONO_TEMA[modo]).
+  if (!MODOS.includes(p.modo)) p.modo = DEFECTO.modo
+  return p
 }
 let actual = leer()
 const oyentes = new Set()

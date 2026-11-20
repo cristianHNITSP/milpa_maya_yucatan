@@ -24,9 +24,12 @@ import { modeloRecinto } from './equipoMallas';
 import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modeloDePieza, discosMojados, goteros, chorros, marcasAspersor, barridosMojados, girarBarridos, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
+import { GOTEROS_MAX, RIEGO_GAMA_BAJA } from './capacidadDispositivo';
 import { perfilDeCultivo } from './cultivosSurcos';
 import { lucesDeEscena, ojoDe, resorte, estirar, aplaston, DURACION_RESORTE_S } from '../../estilo3d.js';
 import { pedirLatido, ambienteDelCuadro } from '../../latidoAmbiente.js';
+
+// Lo que sigue sin tarjeta en el estilo «Ilustrado» (recinto, goteros) usa el acabado natural.
 
 // Lo transparente que no escribe profundidad (agua, discos mojados, manchas, marcas) va en la capa 1
 // de three: al moverse NO entra al búfer a baja resolución (mapa/dibujoABaja.js lo pegaría con
@@ -43,10 +46,13 @@ const MOV_REDUCIDO = typeof window !== 'undefined' ? window.matchMedia?.('(prefe
 // Se apaga, con rampa, por lluvia o con el interruptor «Riego» de la ficha (`fijarEncendido`); y se
 // queda quieta con la pestaña oculta o movimiento reducido.
 const AGUA_EN_REPOSO_MS = 4000;
+const ZOOM_MIN_CHORROS = 17.3;
 const AGUA_CPS_REPOSO = 12;
 // Cuadros por segundo del agua según la distancia (pedido: «de lejos pueden ir a pocos fps»): de lejos
 // el chorro mide unos píxeles y 8 cps se ven igual de vivos; solo de cerca vale la pena más.
-const aguaCps = (zoom, reciente) => (zoom >= 19 ? (reciente ? 30 : 15) : zoom >= 18 ? AGUA_CPS_REPOSO : 8);
+// En gama baja (teléfonos viejos) el agua se DUERME al pasar AGUA_EN_REPOSO_MS quieto: 0 cuadros en reposo,
+// y despierta al mover o tocar el mapa (`_alMover`, `_alTocar`).
+const aguaCps = (zoom, reciente) => (!reciente && RIEGO_GAMA_BAJA ? 0 : zoom >= 19 ? (reciente ? 30 : 15) : zoom >= 18 ? AGUA_CPS_REPOSO : 8);
 
 export class CapaRiego3D {
     /** `encendido`: el interruptor «Riego» de la ficha (Preferencias del aparato, `mapaRiego`). */
@@ -235,6 +241,10 @@ export class CapaRiego3D {
         this._movido = performance.now();
         this._alMover = () => { this._movido = performance.now(); };
         map.on('move', this._alMover);
+        // Tocar sin arrastrar tampoco mueve el mapa: despierta el agua dormida (gama baja).
+        this._alTocar = () => { this._movido = performance.now(); this.map?.triggerRepaint(); };
+        map.on('mousedown', this._alTocar);
+        map.on('touchstart', this._alTocar);
         if (this._datos) { this._firma = null; this.actualizar(this._datos); }
         // Cambiar el estilo visual (utils/estiloVisual.js) rehace las piezas
         // con el acabado nuevo. La primera llamada es la de alta: no cambia nada.
@@ -248,6 +258,8 @@ export class CapaRiego3D {
     onRemove() {
         pedirLatido(this.map, 'agua', 0);
         this.map?.off('move', this._alMover);
+        this.map?.off('mousedown', this._alTocar);
+        this.map?.off('touchstart', this._alTocar);
         this._quitarEstilo?.();
         // Las texturas de los carteles se comparten entre piezas y sobreviven
         // a un `_soltar()`; al quitar la capa sí se van.
@@ -284,6 +296,7 @@ export class CapaRiego3D {
     }
 
     _soltar() {
+        this._forzarCam = true;
         for (const g of this._piezas3d ?? []) {
             this.scene?.remove(g);
             soltarModelo(g);
@@ -497,7 +510,7 @@ export class CapaRiego3D {
         // Un gotero de cada dos reales (el paso de 2 m era del sprite plano: de cerca se veía uno cada
         // siete y no se leía el ritmo de la cinta). Con techo: de cerca son miles de instancias; de
         // lejos se diezman en pantalla (equipoModelos3d.js::ajustarGoteros).
-        const puntos = goterosAlineados(datos?.emisores, { separacionM: sep, pasoMinM: Math.max(0.5, (sep || 0.3) * 2), maxPuntos: 8000 });
+        const puntos = goterosAlineados(datos?.emisores, { separacionM: sep, pasoMinM: Math.max(0.5, (sep || 0.3) * 2), maxPuntos: GOTEROS_MAX });
         if (puntos.features.length) {
             const xz = puntos.features.map((f) => local(f.geometry.coordinates));
             // Hacia dónde corre la cinta en cada gotero (el vecino a una separación): el gotero es una
@@ -541,6 +554,13 @@ export class CapaRiego3D {
         const vis = this._visibles;
         const esc = this._escala;
         proyectarCamara(this.camera, options.defaultProjectionData.mainMatrix, this._origen, esc);
+        // ¿Cambió la cámara (o el zoom, la razón de píxeles)? Si no, ni ajuste al zoom ni culling ni LOD:
+        // 0 trabajo por cuadro, solo lo que anima (el agua).
+        const pe = this.camera.projectionMatrix.elements;
+        const prev = (this._matPrev ??= new Float64Array(18));
+        let camCambio = this._forzarCam !== false || prev[16] !== zoom || prev[17] !== razon;
+        for (let k = 0; k < 16 && !camCambio; k++) if (prev[k] !== pe[k]) camCambio = true;
+        if (camCambio) { for (let k = 0; k < 16; k++) prev[k] = pe[k]; prev[16] = zoom; prev[17] = razon; this._forzarCam = false; }
         // Cada cuadro: los carteles encaran a la cámara (en los dos ejes)
         // y todo respeta su MÍNIMO en píxeles — continuo con el
         // zoom, sin esperar a que MapLibre maquete nada. Ver
@@ -558,7 +578,7 @@ export class CapaRiego3D {
             // — "la bomba y el controlador se ven demasiado pequeños en
             // móviles", reportado.
             const mPorPx = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
-            ajustarAlZoom(this._piezas3d, this._ojo, mPorPx, null, null, razon);
+            if (camCambio) ajustarAlZoom(this._piezas3d, this._ojo, mPorPx, null, null, razon);
             // Tubos: su mínimo en píxeles se corrige en el vértice con su distancia (w de recorte)
             // relativa a la del centro de la vista. Las cintas entran adelgazando de z17.6 a z18.2:
             // más lejos, a ~1 m entre ellas, se fundían en una placa azul.
@@ -569,7 +589,7 @@ export class CapaRiego3D {
             const e = this.camera.projectionMatrix.elements;
             const wc = Math.max(1e-6, e[3] * _centro.x + e[7] * _centro.y + e[11] * _centro.z + e[15]);
             const verCinta = Math.min(1, Math.max(0, (zoom - 17.6) / 0.6));
-            for (const obj of this._piezas3d) {
+            if (camCambio) for (const obj of this._piezas3d) {
                 // Los goteros, con sus cintas: de lejos no hay cinta y cientos de cuentas sobre nada eran
                 // la mayoría de los triángulos del riego.
                 if (obj.userData.tipo === 'gotero') { obj.userData.ver = verCinta > 0.5 ? 1 : 0; continue; }
@@ -618,9 +638,13 @@ export class CapaRiego3D {
         const pxModelo = cab ? (cab.userData.anchoM * escCab) / mPorPxCab : 0;
         {
             const tModelos = quieto ? 0 : performance.now() / 1000;
-            // Cabezas de menos de ~14 px (ya las tapa su marca): sin girarlas, que es reescribir y subir
-            // las matrices de todos los aspersores en cada cuadro.
-            for (const obj of this._piezas3d ?? []) if (obj !== cab || pxModelo > 14) obj.userData.animar?.(tModelos, encendido);
+            for (const obj of this._piezas3d ?? []) obj.userData.animar?.(tModelos, encendido);
+            // El lote de aspersores se decide por TROZOS (frustum y píxeles de la cabeza): lo que no se ve
+            // no se dibuja ni se gira, y solo se reescriben las matrices de lo que se ve (equipoModelos3d.js).
+            this._frustum ??= new THREE.Frustum();
+            if (camCambio) this._frustum.setFromProjectionMatrix(this.camera.projectionMatrix);
+            const focal = this.map.transform.cameraToCenterDistance || 1;
+            for (const obj of this._piezas3d ?? []) if (obj.visible) obj.userData.alVer?.(this._frustum, this._ojo, focal, camCambio);
         }
         if (this._marcas) {
             const u = this._marcas.material.uniforms;
@@ -634,8 +658,9 @@ export class CapaRiego3D {
             const u = this._chorros.material.uniforms;
             u.uTiempo.value = t;
             u.uCaudal.value = encendido;
-            // De lejos (bajo z16) el agua no se distingue: quedan el disco y la franja que moja.
-            this._chorros.visible = this._chorros.visible && encendido > 0.001 && zoom >= 16;
+            // De lejos (bajo z17.3: el chorro de 10 m mide ~12 px) el agua no se distingue: quedan el disco y la
+            // franja que moja (y ~90 000 triángulos menos).
+            this._chorros.visible = this._chorros.visible && encendido > 0.001 && zoom >= ZOOM_MIN_CHORROS;
             // Más ancho de cerca (hasta 3.4 px): con la cola corta, cada gota se lee como lágrima.
             u.uPx.value = Math.max(1.2, Math.min(3.4, (zoom - 15) * 0.65)) * razon;
             u.uViewport.value.set(gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2);

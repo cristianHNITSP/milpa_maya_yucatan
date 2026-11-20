@@ -13,15 +13,15 @@
 //
 // ── De cerca, cada planta con su modelo ─────────────────────────────────────
 // Reportado: "no parece la mata de cultivo, parece un elemento 3D genérico".
-// Alrededor del centro de la vista cada planta es geometría real, instanciada
+// Cerca de la CÁMARA (por distancia real, no por un punto de la pantalla) cada planta es geometría real, instanciada
 // por porte (utils/cultivosModelos.js), con su separación, giro y tamaño
 // (`plantasDeSurcos`); más allá quedan los tramos. El reparto lo hace el
-// shader con la distancia de cada instancia al foco (`uFoco`, `uRadioLod`), y
+// shader con la distancia de cada instancia al ojo (`uOjoLod`, `uR1`, `uR2`), y
 // en la GPU solo están las PLANTAS_CERCA más cercanas (según el aparato): con
 // la parcela entera instanciada, la GPU procesaba los vértices de ~20 000
 // matas por cuadro aunque el shader encogiera las lejanas. La selección se
-// rehace cuando el foco se aleja lo bastante, no en cada cuadro; en la
-// frontera las dos representaciones se funden en 3 m.
+// rehace cuando el ojo se mueve o gira lo bastante, no en cada cuadro; en la
+// frontera las dos representaciones se funden (12 % del radio).
 import { rendererDe, soltarRenderer, proyectarCamara } from '../../rendererCompartido.js';
 import { dibujarABaja, enMovimiento, precompilarABaja } from '../../dibujoABaja.js';
 import * as THREE from 'three';
@@ -33,7 +33,7 @@ import { PLANTAS_CERCA, PLANTAS_MEDIA } from './capacidadDispositivo';
 import { cultivoPorId, cultivoPorNombre, SIN_USAR } from './cultivos';
 import { perfEvento } from './perfLog';
 import { lucesDeEscena, vestir, ojoDe, DURACION_RESORTE_S } from '../../estilo3d.js';
-import { ambienteDelCuadro, pedirLatido, hayViento, VIENTO_CPS } from '../../latidoAmbiente.js';
+import { ambienteDelCuadro, pedirLatido, vientoDespierto, VIENTO_CPS } from '../../latidoAmbiente.js';
 
 // El lenguaje común (mapa/estilo3d.js) en las matas: degradado de la base a la punta, borde de luz,
 // inercia y viento (más flexibles que un árbol) y, al aparecer la siembra, el resorte, cada mata un
@@ -54,21 +54,32 @@ export const ZOOM_MIN_CULTIVOS = 16.5;
 // como paredes de caja con rayas (reportado con captura).
 export const ZOOM_MIN_PLANTAS = 18.3;
 export const ZOOM_MIN_MEDIA = 17.2;
-// Radio de plantas con modelo, en píxeles CSS del centro de la vista: con la
-// cámara inclinada lo lejano ya se lee como surco.
-const RADIO_LOD_PX = 420;
-const FUNDIDO_LOD_M = 3;
+// LOD por distancia REAL a la cámara (no a un punto de la pantalla): cada
+// nivel se decide por cuántos píxeles mide 1 m de planta a esa distancia
+// (focal / distancia). Más de PX_M_CERCA px/m → modelo detallado; más de
+// PX_M_MEDIA → modelo simple; menos → tramos. Los radios en metros salen de la
+// focal de la cámara (`_radiosLod`) y el shader solo compara distancias.
+const PX_M_CERCA = 11;
+const PX_M_MEDIA = 3.5;
+// Selección de las PLANTAS_CERCA: se rehace solo si el ojo se movió, giró o cambió el radio.
+const GIRO_RESELECCION_GRADOS = 12;
+const PAUSA_RESELECCION_MS = 120;
 
-// GLSL común: factor 0..1 de visibilidad por distancia al foco. `lejos` =
-// true para los tramos (visibles FUERA del radio).
+// GLSL común: factor 0..1 de visibilidad por distancia al OJO (metros) para
+// los tres niveles: 0 detallado, 1 simple, 2 tramos. El fundido es ancho
+// proporcional al radio. Sin ramas por vértice más allá del nivel (constante).
 const LOD_GLSL = /* glsl */ `
-uniform vec2 uFoco;
-uniform float uRadioLod;
+uniform vec3 uOjoLod;
+uniform float uR1;
+uniform float uR2;
 uniform float uTramos;
-float visibleLod(vec2 c, bool lejos) {
-    float d = distance(c, uFoco);
-    float dentro = 1.0 - smoothstep(uRadioLod - ${FUNDIDO_LOD_M.toFixed(1)}, uRadioLod, d);
-    return lejos ? 1.0 - dentro : dentro;
+float visibleLod(vec2 c, int nivel) {
+    float d = distance(vec3(c.x, 0.0, c.y), uOjoLod);
+    float s1 = smoothstep(uR1 - max(1.5, 0.12 * uR1), uR1, d);
+    float s2 = smoothstep(uR2 - max(1.5, 0.12 * uR2), uR2, d);
+    if (nivel == 0) return 1.0 - s1;
+    if (nivel == 1) return s1 * (1.0 - s2);
+    return s2;
 }`;
 
 const FORMAS = 3;          // columnas del atlas: caña alta, mata, rastrera
@@ -350,7 +361,7 @@ varying vec3 vPunta;`)
 // v ∈ [0.5, 1] y la de abajo (cenital) en [0, 0.5].
 vMapUv = vec2((fract(uv.x + aSemilla * 0.37) + aForma) / ${FORMAS}.0, (uv.y + 1.0 - aVista) / 2.0);`)
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
-transformed *= visibleLod(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), true) * uTramos;
+transformed *= visibleLod(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), 2) * uTramos;
 vHoja = mix(aHoja, aTinte, 0.22) * (0.9 + 0.2 * aSemilla);
 vPunta = aPunta;`);
             shader.fragmentShader = shader.fragmentShader
@@ -362,7 +373,7 @@ diffuseColor.rgb = mix(vHoja * (0.45 + 0.75 * atlas.r), vPunta, atlas.g);
 diffuseColor.a = atlas.a;`);
         };
         // uEdadCultivo: segundos desde que apareció la siembra (grande = ya crecida). Ver `render`.
-        this._uniformesLod = { uFoco: { value: new THREE.Vector2() }, uRadioLod: { value: 0 }, uTramos: { value: 1 }, uEdadCultivo: { value: 99 } };
+        this._uniformesLod = { uOjoLod: { value: new THREE.Vector3() }, uR1: { value: 0 }, uR2: { value: 0 }, uTramos: { value: 1 }, uEdadCultivo: { value: 99 } };
         this._material.onBeforeCompile = ((previo) => (shader) => {
             Object.assign(shader.uniforms, this._uniformesLod);
             previo(shader);
@@ -375,7 +386,7 @@ diffuseColor.a = atlas.a;`);
         for (const g of [...(this._modelos ?? []), ...(this._modelosSimples ?? [])]) g.dispose();
         this._modelos = modelosDePlanta();
         this._modelosSimples = modelosSimplesDePlanta();
-        const materialPlanta = (lejos) => {
+        const materialPlanta = (nivel) => {
             const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
             mat.onBeforeCompile = (shader) => {
                 Object.assign(shader.uniforms, this._uniformesLod);
@@ -389,7 +400,7 @@ attribute vec3 aTinte;
 attribute float aSemilla;
 varying vec3 vColorPlanta;`)
                     .replace('#include <begin_vertex>', `#include <begin_vertex>
-transformed *= visibleLod(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), ${lejos});
+transformed *= visibleLod(vec2(instanceMatrix[3][0], instanceMatrix[3][2]), ${nivel});
 vec3 hojaP = mix(aHoja, aTinte, 0.18) * (0.88 + 0.24 * aSemilla);
 // Luz propia de la hoja y algo de oclusión abajo: la base de la mata en sombra.
 float sombraBase = 0.62 + 0.38 * clamp(position.y * 1.6, 0.0, 1.0);
@@ -399,13 +410,13 @@ vColorPlanta = mix(hojaP * (0.55 + 0.6 * aCanal.x) * sombraBase, aPunta, aCanal.
 varying vec3 vColorPlanta;`)
                     .replace('#include <map_fragment>', 'diffuseColor.rgb = vColorPlanta;');
             };
-            mat.customProgramCacheKey = () => `planta-cultivo-${lejos}`;
-            return vestirMata(mat, `planta-${lejos}`);
+            mat.customProgramCacheKey = () => `planta-cultivo-${nivel}`;
+            return vestirMata(mat, `planta-${nivel}`);
         };
         this._materialPlanta?.dispose();
         this._materialMedia?.dispose();
-        this._materialPlanta = materialPlanta(false);
-        this._materialMedia = materialPlanta(true);
+        this._materialPlanta = materialPlanta(0);
+        this._materialMedia = materialPlanta(1);
 
         this.renderer = rendererDe(this.map, gl, this); // uno por mapa, compartido (mapa/rendererCompartido.js)
         this._malla = null;
@@ -526,25 +537,35 @@ varying vec3 vColorPlanta;`)
     }
 
     /**
-     * Pasa a la GPU las PLANTAS_CERCA plantas más cercanas al foco (dentro de
-     * `radioMax`) y devuelve el radio real cubierto: lo que quede fuera lo
-     * dibujan los tramos.
+     * Pasa a la GPU las PLANTAS_CERCA plantas más cercanas al OJO (a menos de
+     * `radioMax` m) y que caen en la vista (con holgura), y devuelve el radio
+     * real cubierto: lo que quede fuera lo dibuja el modelo simple o los tramos.
+     * `m` = matriz del cuadro (local → clip).
      */
-    _seleccionarPlantas(fx, fz, radioMax) {
+    _seleccionarPlantas(ex, ey, ez, radioMax, m) {
         const t = this._todas;
         if (!t) return 0;
         const r2 = radioMax * radioMax;
+        const e = m.elements, H = 1.6;
         let dentro = 0;
         for (let i = 0; i < t.n; i++) {
-            const dx = t.x[i] - fx, dz = t.z[i] - fz;
-            t.d2[i] = dx * dx + dz * dz;
-            if (t.d2[i] <= r2) dentro++;
+            const x = t.x[i], z = t.z[i];
+            const dx = x - ex, dz = z - ez;
+            const d2 = dx * dx + dz * dz + ey * ey;
+            t.d2[i] = Infinity;
+            if (d2 > r2) continue;
+            const w = e[3] * x + e[11] * z + e[15];
+            if (w <= 0) continue;
+            const cx = e[0] * x + e[8] * z + e[12], cy = e[1] * x + e[9] * z + e[13];
+            if (Math.abs(cx) > H * w || Math.abs(cy) > H * w) continue;
+            t.d2[i] = d2;
+            dentro++;
         }
         let umbral = r2;
         if (dentro > PLANTAS_CERCA) {
             const cand = new Float32Array(dentro);
             let k = 0;
-            for (let i = 0; i < t.n; i++) if (t.d2[i] <= r2) cand[k++] = t.d2[i];
+            for (let i = 0; i < t.n; i++) if (t.d2[i] !== Infinity) cand[k++] = t.d2[i];
             cand.sort();
             umbral = cand[PLANTAS_CERCA - 1];
         }
@@ -706,42 +727,45 @@ varying vec3 vColorPlanta;`)
             return;
         }
         const esc = this._escala;
-        // Foco del LOD: un punto del suelo en la parte BAJA de la pantalla, lo
-        // más cercano a la cámara. Con el centro, al inclinar, el primer plano
-        // se quedaba con la representación lejana (visto en captura).
-        const lienzo = this.map.getCanvas();
-        const alto = lienzo.clientHeight || lienzo.height;
-        const foco = this.map.unproject([(lienzo.clientWidth || lienzo.width) / 2, alto * 0.78]);
-        const centro = this.map.getCenter();
-        const mcC = MercatorCoordinate.fromLngLat(foco, 0);
-        this._uniformesLod.uFoco.value.set((mcC.x - this._origen.x) / esc, (mcC.y - this._origen.y) / esc);
-        const conMedia = this._media.length > 0 && zoom >= ZOOM_MIN_MEDIA;
-        for (const m of this._media) m.visible = conMedia;
-        this._uniformesLod.uTramos.value = conMedia ? 0 : 1;
-        const mPorPx = (40075016.686 * Math.cos((centro.lat * Math.PI) / 180)) / (512 * 2 ** zoom);
-        const conPlantas = Boolean(this._todas) && zoom >= ZOOM_MIN_PLANTAS;
-        if (conPlantas) {
-            const radioMax = RADIO_LOD_PX * mPorPx;
-            const [fx, fz] = [this._uniformesLod.uFoco.value.x, this._uniformesLod.uFoco.value.y];
-            const f = this._focoPlantas;
-            // Se rehace solo si el foco se movió un cuarto del radio o el radio
-            // cambió un 15 %: unos ms, de vez en cuando, nunca por cuadro.
-            if (!f || Math.hypot(fx - f.x, fz - f.z) > f.radio * 0.25 || Math.abs(radioMax - f.radioMax) > f.radioMax * 0.15) {
-                this._focoPlantas = { x: fx, z: fz, radioMax, radio: this._seleccionarPlantas(fx, fz, radioMax) };
-            }
-            this._uniformesLod.uRadioLod.value = this._focoPlantas.radio;
-        } else {
-            this._uniformesLod.uRadioLod.value = 0;
-        }
-        for (const m of this._plantas) if (m) m.visible = conPlantas;
         proyectarCamara(this.camera, options.defaultProjectionData.mainMatrix, this._origen, esc);
-        // El estilo común: ojo (borde de luz), inercia y viento del cuadro; el resorte de la entrada.
-        ojoDe(this.camera);
-        ambienteDelCuadro(this.map);
-        const edad = (performance.now() - (this._tNacio ?? -1e9)) / 1000;
-        this._uniformesLod.uEdadCultivo.value = Math.min(99, edad);
-        if (edad < DURACION_RESORTE_S + RETRASO_OLA_S) this.map.triggerRepaint();
-        if (hayViento(this.map) && this.map.getBounds().contains(this._origen.toLngLat())) pedirLatido(this.map, 'viento-cultivos', VIENTO_CPS);
+        {
+            // El estilo común: ojo (borde de luz), inercia y viento del cuadro; el resorte de la entrada.
+            const ojo = ojoDe(this.camera);
+            const u = this._uniformesLod;
+            u.uOjoLod.value.copy(ojo);
+            // LOD por distancia a la cámara: radios en metros desde la focal (px de 1 m = focal / distancia).
+            const focal = this.map.transform.cameraToCenterDistance || 1;
+            const hOjo = Math.abs(ojo.y);
+            const r1 = focal / PX_M_CERCA, r2 = focal / PX_M_MEDIA;
+            const conMedia = this._media.length > 0 && zoom >= ZOOM_MIN_MEDIA && r2 > hOjo;
+            for (const m of this._media) m.visible = conMedia;
+            u.uTramos.value = 1;
+            const conPlantas = Boolean(this._todas) && zoom >= ZOOM_MIN_PLANTAS && r1 > hOjo;
+            let radio1 = 0;
+            if (conPlantas) {
+                const f = this._focoPlantas;
+                const ahora = performance.now();
+                const bear = this.map.getBearing(), pitch = this.map.getPitch();
+                const dBear = f ? Math.abs(((bear - f.bear + 540) % 360) - 180) : 0;
+                if (!f || (ahora - f.t > PAUSA_RESELECCION_MS && (
+                    Math.hypot(ojo.x - f.x, ojo.z - f.z) > Math.max(f.radio, f.radioMax * 0.5) * 0.2 || dBear > GIRO_RESELECCION_GRADOS
+                    || Math.abs(pitch - f.pitch) > GIRO_RESELECCION_GRADOS || Math.abs(r1 - f.radioMax) > f.radioMax * 0.15))) {
+                    this._focoPlantas = {
+                        x: ojo.x, z: ojo.z, radioMax: r1, bear, pitch, t: ahora,
+                        radio: this._seleccionarPlantas(ojo.x, ojo.y, ojo.z, r1, this.camera.projectionMatrix),
+                    };
+                }
+                radio1 = this._focoPlantas.radio;
+            }
+            u.uR1.value = radio1;
+            u.uR2.value = conMedia ? Math.max(r2, radio1) : radio1;
+            for (const m of this._plantas) if (m) m.visible = conPlantas;
+            ambienteDelCuadro(this.map);
+            const edad = (performance.now() - (this._tNacio ?? -1e9)) / 1000;
+            u.uEdadCultivo.value = Math.min(99, edad);
+            if (edad < DURACION_RESORTE_S + RETRASO_OLA_S) this.map.triggerRepaint();
+            if (vientoDespierto(this.map) && this.map.getBounds().contains(this._origen.toLngLat())) pedirLatido(this.map, 'viento-cultivos', VIENTO_CPS);
+        }
         // SIMDES (client): al MOVER la cámara se pinta pixelado a baja resolución, como los árboles
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).
         const v = this.map?.__velocidadPx ?? 0;

@@ -19,7 +19,8 @@
  * Sin GPU (lib/sinGpu.js) los píxeles también los pinta el procesador: ahí se bajan las dos cosas.
  *
  * Reposo = 0 cuadros: no pide cuadros nunca; solo mira los que MapLibre ya iba a pintar. La densidad
- * del mapa solo cambia a media caricia (`map._moving`): así no dispara movestart/moveend ni un cuadro extra.
+ * del mapa solo cambia AL EMPEZAR un cuadro, antes de dibujarlo (`pedirDpr`): cambiarla borra el lienzo y, entre
+ * cuadros o tras pintar, se presentaba en blanco (destello). Quieto, sin disparar movestart/moveend.
  */
 import { GAMA } from './gama.js'
 import { densidadEnReposo, escalonesAbajar } from './escalonado.js'
@@ -87,6 +88,11 @@ export function gobernarResolucion(map, tope) {
   let buenasCpu = 0, esperaCpu = 4 // ventanas holgadas que pide volver a subir los árboles (se triplica si sale mal)
   let subioCpuEn = -1
   let dprPendiente = null
+  // Cambiar la densidad BORRA el lienzo (resize). Hacerlo entre cuadros o justo después de pintar dejaba un cuadro en
+  // blanco en pantalla: el destello del mapa entero «de la nada» (medido: setPixelRatio 1.6 ms después de un cuadro,
+  // en reposo cargado). Por eso nunca se cambia aquí: se PIDE y se aplica al empezar el siguiente cuadro, justo antes de
+  // dibujarlo (map._render, abajo), así lo que se presenta ya viene pintado a la nueva densidad.
+  const pedirDpr = (d) => { dprPendiente = d; map.triggerRepaint() }
   const intervalos = [], cpus = []
   let previo = -1, inicio = 0, gpu = null, gpuMs = null
 
@@ -107,7 +113,7 @@ export function gobernarResolucion(map, tope) {
     reposoDpr = null; cpuAntes = null; cuadrosReposo = 0
     if (sinEfecto) { fallosReposo = Math.min(fallosReposo + 1, 4); bloqueadoHasta = performance.now() + 15000 * 3 ** fallosReposo }
     restauradoEn = performance.now()
-    map.setPixelRatio(niveles[nivel][1])
+    pedirDpr(niveles[nivel][1])
   }
   const evaluarReposo = () => {
     const cpu = med(cpusReposo); cpusReposo.length = 0
@@ -123,7 +129,7 @@ export function gobernarResolucion(map, tope) {
     // Volver a bajar justo después de haber subido: la subida salió mal, esperará más la próxima vez.
     if (restauradoEn > 0 && performance.now() - restauradoEn < 8000) { fallosReposo = Math.min(fallosReposo + 1, 4); restauradoEn = -1 }
     cpuAntes = cpu; reposoDpr = nueva; cuadrosReposo = 0
-    map.setPixelRatio(nueva)
+    pedirDpr(nueva)
     gobierno.decision = `Quieto pero cargado: cada cuadro tarda ${cpu.toFixed(0)} ms. Bajó la resolución del mapa a ${nueva}.`
   }
   map.on('idle', () => {
@@ -154,6 +160,13 @@ export function gobernarResolucion(map, tope) {
     Object.assign(gobierno, { cuadroMs: +cuadro.toFixed(1), cpuMs: +cpu.toFixed(1), gpuMs: gpuMs == null ? null : +gpuMs.toFixed(1), metaFps: meta })
     if (!gobierno.automatico) { gobierno.decision = DICE.aMano; return }
     const falta = cuadro > presupuesto * 1.2
+    // El relieve 3D de Satélite y Calles es lo más caro del cuadro (~26 ms medidos) y en Yucatán casi no se nota: si el
+    // aparato no llega, es LO PRIMERO que se quita (antes que resolución o árboles). Se queda quitado hasta recargar.
+    if (falta && map.__relieveOpcional && map.getTerrain?.()) {
+      map.__relieveSoltado = true; map.__revisarRelieve?.(); buenas = 0
+      gobierno.decision = 'Iba lento: quitó el relieve 3D (lo más pesado) antes de bajar la calidad.'
+      return
+    }
     // CPU: el cuadro se va en el hilo principal y la GPU (si se sabe) va holgada.
     const porCpu = cpu > presupuesto * 0.85 && (gpuMs == null || gpuMs < cpu)
     if (falta && porCpu) {
@@ -208,7 +221,15 @@ export function gobernarResolucion(map, tope) {
 
   const original = map._render
   map._render = function gobernado(ts) {
-    if (dprPendiente != null && this._moving) { const d = dprPendiente; dprPendiente = null; this.setPixelRatio(d) }
+    if (dprPendiente != null) {
+      const d = dprPendiente; dprPendiente = null
+      if (Math.abs(this.getPixelRatio() - d) > 0.01) {
+        // Moviéndose: el resize normal (no dispara eventos, ya hay movimiento). Quieto: el resize SIN los movestart/moveend/
+        // move que lanza `resize()` (la siembra de árboles, guardar la cámara y este mismo gobernador los escuchan).
+        if (this._moving || typeof this._resizeInternal !== 'function') this.setPixelRatio(d)
+        else { this._overridePixelRatio = d; this._resizeInternal() }
+      }
+    }
     gpu ??= relojGpu(this.painter?.context?.gl)
     const t0 = performance.now()
     gpu?.empezar()
@@ -240,7 +261,7 @@ export function gobernarResolucion(map, tope) {
     dprPendiente = null
     clearTimeout(temporizador); reposoDpr = null; cpuAntes = null; fallosReposo = 0; bloqueadoHasta = 0
     buenasCpu = 0; esperaCpu = 4; subioCpuEn = -1
-    if (Math.abs(map.getPixelRatio() - GAMA.dpr) > 0.01) map.setPixelRatio(GAMA.dpr)
+    if (Math.abs(map.getPixelRatio() - GAMA.dpr) > 0.01) pedirDpr(GAMA.dpr)
     if (gobierno.automatico) map.__gobierno.automatico()
     map.triggerRepaint()
   })

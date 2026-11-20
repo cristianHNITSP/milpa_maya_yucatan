@@ -12,6 +12,7 @@
 // edificios (PITCH_SIN_VOLUMEN/PITCH_VOLUMEN_PLENO): en picado el puente se
 // acuesta hacia el suelo igual que todo lo demás.
 import { rendererDe, soltarRenderer } from './rendererCompartido.js';
+import { dibujarABaja, enMovimiento, precompilarABaja } from './dibujoABaja.js';
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 // Misma curva de achatado que árboles y edificios del mapa viejo (data/arbolesAjustes.js).
@@ -320,7 +321,15 @@ export class CapaPuentes3D {
             .multiply(new THREE.Matrix4().makeScale(esc, -esc, esc))
             .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
         ojoDe(this.camera); // para el borde de luz
-        this.renderer.resetState();
-        this.renderer.render(this.scene, this.camera);
+        // Como árboles, riego y cultivos: al MOVER la cámara se pintan a la escala del gobernador y se pegan con su
+        // profundidad (dibujoABaja.js); quietos, nítidos, y se precompila la variante «a baja» de lo nuevo.
+        const v = this.map.__velocidadPx ?? 0;
+        this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5);
+        if (this._aBaja) dibujarABaja(this.renderer, gl, enMovimiento.escala, () => this.renderer.render(this.scene, this.camera));
+        else {
+            this.renderer.resetState();
+            this.renderer.render(this.scene, this.camera);
+            if (v < 0.3) precompilarABaja(this.renderer, gl, this.scene, this.camera);
+        }
     }
 }

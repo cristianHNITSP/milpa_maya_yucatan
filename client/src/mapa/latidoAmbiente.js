@@ -26,6 +26,7 @@ import { MercatorCoordinate } from 'maplibre-gl'
 import { U, resorteActual } from './estilo3d.js'
 import { estiloVisual } from './viejo/utils/estiloVisual.js'
 import { GAMA } from './gama.js'
+import { RIEGO_GAMA_BAJA } from './viejo/utils/capacidadDispositivo'
 
 export const ZOOM_VIENTO = 17.5
 // En el teléfono, la mitad (reportado: «el teléfono se calienta»). El bamboleo es lento (un ciclo cada
@@ -55,8 +56,11 @@ const porMapa = new WeakMap()
 function de(map) {
   let e = porMapa.get(map)
   if (!e) {
-    e = { pedidos: new Map(), timer: 0, vence: 0, cuadro: null, cx: 0, cy: 0, t: 0, vel: [0, 0], x: 0, z: 0, vx: 0, vz: 0, viento: 0 }
+    e = { pedidos: new Map(), timer: 0, vence: 0, cuadro: null, cx: 0, cy: 0, t: 0, vel: [0, 0], x: 0, z: 0, vx: 0, vz: 0, viento: 0, movido: performance.now() }
     porMapa.set(map, e)
+    // Para dormir el viento en gama baja: cuándo fue la última vez que alguien movió o tocó el mapa.
+    const despertar = () => { e.movido = performance.now() }
+    map.on('move', despertar); map.on('mousedown', despertar); map.on('touchstart', despertar)
   }
   return e
 }
@@ -93,6 +97,15 @@ const horaDelCuadro = () => document.timeline?.currentTime ?? performance.now()
 /** ¿Corre el viento en este mapa ahora? (zoom, pestaña, movimiento reducido, tema). */
 export function hayViento(map) {
   return map.getZoom() >= ZOOM_VIENTO && !document.hidden && !movimientoReducido() && estiloVisual() !== 'endfield'
+}
+
+// En gama baja (teléfonos viejos) el viento se DUERME al pasar este rato con el mapa quieto: 0 cuadros en reposo
+// (antes pedía 4-8 por segundo mientras hubiera árboles o cultivos a la vista, para siempre). La pose queda
+// congelada, sin saltos; al mover o tocar el mapa despierta. En equipos buenos no cambia nada.
+const VIENTO_DUERME_MS = 4000
+/** ¿Hay que pedir cuadros para el viento ahora? (`hayViento` + el sueño de la gama baja). */
+export function vientoDespierto(map) {
+  return hayViento(map) && (!RIEGO_GAMA_BAJA || performance.now() - de(map).movido < VIENTO_DUERME_MS)
 }
 
 /**

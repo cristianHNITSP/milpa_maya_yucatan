@@ -478,6 +478,15 @@ function repartidorListo() {
     return repartidor;
 }
 
+/** Suelta lo que guardan los árboles en el hilo principal y el worker de reparto (RAM al dejar la base con árboles). */
+export function soltarDatosArboles() {
+    cacheChunk.clear(); ultimoPorChunk.clear();
+    teselasVisiblesAntes = new Set(); hojasAntes = new Set(); divididasAntes = new Set(); chunksElegidosAntes = new Set(); aclareoAntes = Infinity;
+    emisionPrevia = null; ultimaSalida = []; agrupadoUltimaSalida = null; gruposUltimaSalida = null;
+    enHilo.clear(); esperandoReparto.clear();
+    if (repartidor) { repartidor.terminate(); repartidor = null; }
+}
+
 // Reparto de árboles por banda del último `emitir()`, solo para el log. Vive
 // aquí porque la línea de `[perf][vista]` se escribe después de emitir.
 let ultimoRepartoBandas = {

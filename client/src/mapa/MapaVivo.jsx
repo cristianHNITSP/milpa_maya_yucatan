@@ -8,7 +8,8 @@ import { ARBOLES_RALEO, obtenerPreferencias, usePreferencias } from '@/lib/prefe
 import { colorDe, crearMapa, maplibregl, permitirRelieve } from './motor'
 import { GRUPOS_POR_DEFECTO, cajaDe, estiloBase, geoParcelas, paletaNegocios, ponerVista, recolorear } from './estilo'
 import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIconos'
-import { DIMENSIONES, capaClima, valorEn } from './clima'
+import { PARCELAS_RIEGO_3D } from './viejo/utils/capacidadDispositivo'
+import { DIMENSIONES, capaClima, mesDe, valorEn } from './clima'
 import { FUENTES_RIEGO, cintaCerca, geoRiego } from './riego'
 import { mecatesPintados } from './rejillaMecates'
 import { crecerConResorte } from './crecerConResorte'
@@ -16,7 +17,7 @@ import { TarjetaMapa } from './TarjetaMapa'
 import { HojaMapa } from './HojaMapa'
 import { Banderitas } from './Banderitas'
 import { GAMA } from './gama'
-import { guardarCamara, leerCamara } from './vista'
+import { guardarCamara, leerCamara, useVista } from './vista'
 import { aplanarDesdeArriba, seguirCercania } from './cercania'
 import { cargarMarcas, marcaFaltante } from './marcaParcela'
 
@@ -473,6 +474,8 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const relleno = useRef({ top: 0, right: 0, bottom: 0, left: 0 })
   const banderas = useRef(null)
   const [dimsClima, setDimsClima] = useState([])
+  const [{ mes: mesVista }] = useVista() // el mes de los datos y de la lluvia del cielo (null = el de hoy)
+  const mes = mesDe({ mes: mesVista })
   const [mapaListo, setMapaListo] = useState(false) // la capa de clima puesta, con su mínimo y máximo
   const props = useRef({})
   // Los huecos de árboles de las parcelas (ver huecosDeParcelas); al cambiar ellas, se resiembra.
@@ -492,7 +495,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     if (cam) encuadradas.current = true // nace donde estabas: no se salta a encuadrar todas las parcelas
     const map = crearMapa(caja.current, estiloBase(base, grupos), cam ? { centro: cam.center, zoom: cam.zoom, rumbo: cam.bearing ?? 0, inclinacion: Math.min(cam.pitch ?? 0, 72) } : undefined)
     map.on('moveend', () => guardarCamara(map))
-    map.__conRelieve = base === 'relieve'
+    map.__conRelieve = base === 'relieve' || GAMA.relieve // (revisarRiego3d lo quita con una parcela en 3D)
     mapa.current = map
     seguirCercania(map) // lo lejano, bajo la bruma, no se rotula
     // DIAGNÓSTICO del «corte» del suelo al moverse (ver detectorCorte.js). APAGADO: el corte se corrigió
@@ -753,9 +756,20 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     // El navegador puede quitarle el lienzo al mapa (memoria): se avisa y vuelve solo.
     map.on('webglcontextlost', () => setPerdido(true))
     // MapLibre quita las capas propias (los puentes 3D) al perder el lienzo: se rehacen al volver.
-    map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
+    map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; cultivosCapa.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
     map.on('moveend', () => revisarRiego3d())
-    return () => { obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false }
+    return () => {
+      obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false
+      // Las pantallas visitadas quedan montadas y OCULTAS (<Activity mode="hidden"> en App.jsx): al ocultarse corre
+      // esta limpieza (el mapa se destruye) pero los ref SOBREVIVEN, y al volver nace un mapa nuevo. Todo lo que vivía
+      // en el mapa viejo se olvida aquí; si no, los `??=` reusaban capas muertas (reportado: «al salir y entrar no
+      // salen los árboles», «las plantas no cargan si cambio de sección, me toca refrescar»).
+      riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; cultivosCapa.current = null
+      riegoDe.current = undefined; riegoIds.current = []
+      generacionArboles.current++; clearTimeout(otraVuelta.current); arboles.current = null; arbolesCapa.current = null; sembrador.current = null
+      puentes.current = null; marcados.current = new Map()
+      setMapaListo(false)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cuandoListo = (fn) => { const map = mapa.current; if (!map) return; if (listo.current) fn(map); else map.once('simdes:listo', () => fn(map)) }
@@ -820,6 +834,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const riegoIds = useRef([])
   const cintasDibujadas = useRef([])       // esas parcelas; la primera es la principal (la elegida o la más cercana)
   const cultivos3d = useRef(null)  // promesa de la capa de cultivos 3D
+  const cultivosCapa = useRef(null) // esa capa ya lista (para saber si sigue en el mapa)
   const visiblesRiego = () => {
     const g = props.current.grupos ?? [], r = g.includes('riego'), q = g.includes('equipo')
     return { tuberia: r, cinta: r, aspersores: r, goteros: r, cable: q, equipo: q }
@@ -856,14 +871,25 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         if (d <= tope) cerca.push({ p, d: p.id === props.current.selId ? -Infinity : d })
       }
       // Tope de parcelas a la vez (memoria del teléfono): las más cercanas.
-      elegidas = cerca.sort((a, b) => a.d - b.d).slice(0, 8).map((x) => x.p)
+      elegidas = cerca.sort((a, b) => a.d - b.d).slice(0, PARCELAS_RIEGO_3D).map((x) => x.p)
     }
     const ids = elegidas.map((p) => p.id)
     const clave = [...ids].sort((a, b) => a - b).join(',')
+    // Reportado: «a veces las plantas no cargan si cambio de sección, me toca refrescar». La promesa
+    // de cada capa vive en un ref con `??=`: si la capa ya no estaba en ESTE mapa (se perdió el lienzo,
+    // la quitó MapLibre) o su creación falló (addLayer lanzaba DENTRO del then: promesa rechazada para
+    // siempre), el ref apuntaba a algo muerto y nunca se rehacía. Se comprueba antes de comparar la clave.
+    const sinCapa = (capa) => capa && !map.getLayer(capa.id)
+    if (sinCapa(cultivosCapa.current) || sinCapa(riegoCapa.current)) {
+      if (sinCapa(cultivosCapa.current)) { cultivos3d.current = null; cultivosCapa.current = null }
+      if (sinCapa(riegoCapa.current)) { riego3d.current = null; riegoCapa.current = null }
+      riegoDe.current = undefined
+    }
     if (clave === riegoDe.current && ids[0] === riegoIds.current[0]) return
     const mismas = clave === riegoDe.current
     riegoDe.current = clave
     riegoIds.current = ids
+    permitirRelieve(map, props.current.base, ids.length === 0)
     aplastarParcela3d()
     if (mismas) return // solo cambió la principal (la del claro de árboles)
     const fuera = ['!', ['in', ['get', 'parcela'], ['literal', ids]]]
@@ -871,14 +897,16 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     if (!ids.length) { riego3d.current?.then((c) => c?.actualizar(null)); cultivos3d.current?.then((c) => c?.actualizar([])); return }
     // Los cultivos de sus mecates, a escala (surcos con su planta: maíz, frijol, calabaza…).
     cultivos3d.current ??= import('./viejo/utils/cultivosCapa3d').then(({ CapaCultivos3D }) => {
-      if (mapa.current !== map || !map.style) return null
+      if (mapa.current !== map || !map.style) { cultivos3d.current = null; return null }
       const capa = new CapaCultivos3D()
       // SIEMPRE antes del riego: el agua, los discos y las marcas no escriben profundidad, y un
       // cultivo pintado DESPUÉS los borraba encima de la siembra. El orden dependía de qué import
       // llegaba primero (reportado: «aspersores sin agua», también tras cambiar de tema).
+      if (map.getLayer(capa.id)) map.removeLayer(capa.id) // una vieja que quedó (si no, addLayer lanza)
       map.addLayer(capa, map.getLayer('riego-3d') ? 'riego-3d' : (primerRotulo(map) ?? 'parcelas-punto')) // con el barrido de movimiento encima
+      cultivosCapa.current = capa
       return capa
-    }, () => { cultivos3d.current = null; return null })
+    }).catch(() => { cultivos3d.current = null; riegoDe.current = undefined; return null }) // el próximo moveend reintenta
     Promise.all([cultivos3d.current, traerCultivos()]).then(([c, colores]) => {
       if (!c || riegoDe.current !== clave) return
       const celdas = (props.current.grupos ?? []).includes('mecates')
@@ -890,12 +918,13 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       c.actualizar(celdas)
     })
     riego3d.current ??= import('./viejo/utils/riegoCapa3d').then(({ CapaRiego3D }) => {
-      if (mapa.current !== map || !map.style) return null
+      if (mapa.current !== map || !map.style) { riego3d.current = null; return null }
       const capa = new CapaRiego3D({ encendido: obtenerPreferencias().mapaRiego !== false }) // el interruptor «Riego» de la ficha
+      if (map.getLayer(capa.id)) map.removeLayer(capa.id)
       map.addLayer(capa, primerRotulo(map) ?? 'parcelas-punto') // debajo de las chinchetas (y del barrido de movimiento)
       riegoCapa.current = capa
       return capa
-    }, () => { riego3d.current = null; return null })
+    }).catch(() => { riego3d.current = null; riegoDe.current = undefined; return null })
     riego3d.current.then((c) => {
       if (!c || riegoDe.current !== clave) return
       // Todo junto en una sola colección; cada rasgo lleva su parcela (la tarjeta la necesita).
@@ -912,6 +941,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // en picado se acuestan. Con «Vegetación» en «Calles» o «Relieve» (sobre la foto ya se ven) y
   // no en gama baja. La parcela que va en 3D despeja su bosque (y un claro alrededor del equipo).
   const arboles = useRef(null) // promesa de { capa, datos }
+  const arbolesCapa = useRef(null) // esa capa ya lista (para saber si sigue en el mapa)
   const generacionArboles = useRef(0)
   const otraVuelta = useRef(0)
   const sembrador = useRef(null)
@@ -921,8 +951,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     if (!map?.style || !listo.current) return
     const mia = ++generacionArboles.current
     if (!quiereArboles()) { sembrador.current?.vaciar(); return }
+    // Reportado: «cuando me salgo y entro, los árboles no se renderizan». Si la capa ya no está en ESTE
+    // mapa o su creación terminó en nada, el ref quedaba muerto y el `??=` nunca la rehacía (como el riego).
+    if (arbolesCapa.current && !map.getLayer(arbolesCapa.current.id)) { arboles.current = null; arbolesCapa.current = null; sembrador.current = null }
     arboles.current ??= Promise.all([import('./viejo/utils/arbolesCapa3d'), import('./viejo/utils/arbolesDatos'), import('./viejo/data/arbolesAjustes')]).then(([m, datos, ajustes]) => {
-      if (mapa.current !== map || !map.style) return null
+      if (mapa.current !== map || !map.style) { arboles.current = null; return null }
       const capa = new m.CapaArboles3D()
       // Con las otras capas de three (riego, puentes), DESPUÉS de todo lo plano: una capa plana puesta
       // encima se pinta sin prueba de profundidad y los cortaba (reportado: el mar «se comía» los
@@ -930,11 +963,13 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       // dosel acaba en la frontera del estado y la orilla es transparente adentro.
       map.addLayer(capa, primerRotulo(map) ?? 'parcelas-punto') // debajo de los rótulos (y del barrido de movimiento)
       capa.ajustarDetallePorInclinacion?.(map.getPitch())
-      map.on('pitch', () => capa.ajustarDetallePorInclinacion?.(map.getPitch()))
-      map.on('move', () => datos.registrarMovimiento(map))
+      const alPitch = () => capa.ajustarDetallePorInclinacion?.(map.getPitch()), alMover = () => datos.registrarMovimiento(map)
+      map.on('pitch', alPitch)
+      map.on('move', alMover)
       if (props.current.industrial) capa.fijarIndustrial(true, colorDe('var(--ind-arbol-bajo)'), colorDe('var(--ind-arbol-alto)'))
-      return { capa, datos, zoomMin: ajustes.ZOOM_DESVANECE_ARBOLES }
-    }, () => { arboles.current = null; return null })
+      arbolesCapa.current = capa
+      return { capa, datos, zoomMin: ajustes.ZOOM_DESVANECE_ARBOLES, alPitch, alMover }
+    }).catch(() => { arboles.current = null; return null })
     const a = await arboles.current
     if (!a || mia !== generacionArboles.current) return
     sembrador.current ??= crearSembrador(a.capa)
@@ -1035,17 +1070,18 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // Curvas de nivel propias (relieve INEGI 15 m), retícula de puntos, placas ámbar y rótulos en
   // mayúsculas, retiñendo las capas (reversible). El equipo 3D pasa a su estilo industrial.
   const industrialMod = useRef(null)
+  const estiloDelEquipo = (ind) => (ind ? 'endfield' : 'natural')
   useEffect(() => {
     // El estilo del EQUIPO 3D (pozo, bomba, aspersores) sigue SIEMPRE al del mapa. Antes, con el
     // mapa en Natural este efecto salía aquí sin tocarlo y se quedaba el «industrial» guardado en el
     // navegador por la app anterior (reportado: «el pozo y la bomba usan los del tema industrial»).
-    import('./viejo/utils/estiloVisual').then((e) => e.establecerEstiloVisual(industrial ? 'endfield' : 'natural'))
+    import('./viejo/utils/estiloVisual').then((e) => e.establecerEstiloVisual(estiloDelEquipo(industrial)))
     if (!industrial && !industrialMod.current) return
     cuandoListo((map) => {
       industrialMod.current ??= Promise.all([import('./viejo/utils/temaIndustrial'), import('./viejo/utils/estiloVisual')]).then(([t, e]) => { t.registrarProtocoloCurvas(); return { ...t, estilo: e } })
       industrialMod.current.then((t) => {
         if (mapa.current !== map || !map.style) return
-        t.estilo.establecerEstiloVisual(industrial ? 'endfield' : 'natural')
+        t.estilo.establecerEstiloVisual(estiloDelEquipo(industrial))
         if (industrial) { ponerVista(map, props.current.base, props.current.grupos); t.aplicarTemaIndustrial(map) } else t.quitarTemaIndustrial(map)
         arboles.current?.then((a) => a?.capa.fijarIndustrial(industrial, colorDe('var(--ind-arbol-bajo)'), colorDe('var(--ind-arbol-alto)')))
         puentes.current?.then((capa) => capa?.recolorear(coloresPuentes(industrial)))
@@ -1090,10 +1126,12 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
           alLatir: (lluviaEn) => { const capa = riegoCapa.current, k = capa?.centro?.(); if (k) capa.fijarLluvia(lluviaEn(k.lng, k.lat)) },
           alCambiarFondo: (propio) => { map.__cieloPropio = propio; map.__revisarRelieve?.() },
         })
+        if (import.meta.env.DEV) map.__cielo = c // solo en desarrollo: para medirlo desde el arnés
         let capa = null
         const medir = () => { if (capa) { const p = map.getCenter(); c.fijarPrecipitacion(valorEn(capa, p.lng, p.lat)) } }
-        capaClima('precipitacion').then((k) => { capa = k; if (k?.grid) c.fijarGrilla(k.grid); medir() }).catch(() => { /* sin dato: lluvia media */ })
+        capaClima('precipitacion', mesRef.current).then((k) => { capa = k; if (k?.grid) c.fijarGrilla(k.grid); medir() }).catch(() => { /* sin dato: lluvia media */ })
         map.on('moveend', medir)
+        c.__medir = (k) => { capa = k; if (k?.grid) c.fijarGrilla(k.grid); medir() }
         return c
       }, () => { cielo.current = null; return null })
       cielo.current.then((c) => { c?.fijarNubes(true); c?.fijarActivo(quiere) })
@@ -1101,7 +1139,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // mapaListo: el mapa nace asíncrono; sin él aquí, al montarse no había mapa y el cielo (nubes y
   // lluvia) no se montaba nunca, salvo que se tocara «Qué ver» (reportado: «no veo efecto de lluvia»).
   }, [grupos.join(','), industrial, mapaListo]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { cielo.current?.then((c) => c?.destruir()) }, [])
+  // Otro mes: la lluvia del cielo toma la precipitación de ESE mes (cieloCapa.fijarGrilla).
+  const mesRef = useRef(mes); mesRef.current = mes
+  useEffect(() => { cielo.current?.then((c) => c && capaClima('precipitacion', mes).then((k) => c.__medir?.(k)).catch(() => {})) }, [mes]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Se destruye Y se olvida: con <Activity> el ref sobrevive y al volver el `??=` reusaba el cielo destruido (sin nubes ni lluvia).
+  useEffect(() => () => { const c = cielo.current; cielo.current = null; c?.then((x) => x?.destruir()) }, [])
 
   // ── Preferencias del mapa (Preferencias → Mapa): opacidad del dato y giro ──
   const [prefs, fijarPref] = usePreferencias()
@@ -1145,12 +1187,42 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         const capa = new CapaPuentes3D(coloresPuentes(props.current.industrial))
         map.addLayer(capa, primerRotulo(map) ?? 'c-calles-nombre') // debajo de los rótulos (y del barrido de movimiento)
         // En picado se acuesta hacia el suelo, como los edificios.
-        map.on('pitch', () => capa.ajustarVolumen(map.getPitch()))
+        const alPitch = () => capa.ajustarVolumen(map.getPitch())
+        map.on('pitch', alPitch)
         capa.ajustarVolumen(map.getPitch())
+        capa.__alPitch = alPitch
         return capa
       }, () => { puentes.current = null; return null })
       puentes.current.then((capa) => capa?.setVisible(props.current.base === 'ciudad'))
     })
+  }
+
+  // ── Soltar lo pesado al dejar la base que lo usa ──────────────────────────
+  // Cambiar de base solo cambia visibilidad: los árboles (capa three, geometrías, workers, cachés) y los puentes seguían
+  // en la RAM al volver a Satélite (medido en Edge: 50-100 MB → 300 MB en Calles, y se quedaba). Pasados unos segundos
+  // sin usarlos se SUELTAN de verdad (removeLayer → onRemove libera geometrías y texturas; los workers y cachés de datos)
+  // y se vuelven a crear al volver. Dentro del mismo contexto WebGL: no se crea ni se destruye ningún lienzo.
+  const soltarPesado = useRef(0)
+  const soltarLoPesado = async () => {
+    const map = mapa.current
+    if (!map?.style || typeof location !== 'undefined' && location.search.includes('sinSoltar')) return
+    if (!quiereArboles() && arboles.current) {
+      generacionArboles.current++; clearTimeout(otraVuelta.current)
+      sembrador.current?.vaciar(); sembrador.current = null
+      const p = arboles.current; arboles.current = null
+      const a = await p
+      if (a) {
+        map.off('pitch', a.alPitch); map.off('move', a.alMover)
+        if (map.getLayer(a.capa.id)) map.removeLayer(a.capa.id)
+        a.datos.soltarDatosArboles?.()
+        import('./viejo/utils/arbolesWorkerPool').then((m) => m.soltarPool())
+      }
+    }
+    if (props.current.base !== 'ciudad' && puentes.current) {
+      const p = puentes.current; puentes.current = null
+      const capa = await p
+      if (capa) { map.off('pitch', capa.__alPitch); if (map.getLayer(capa.id)) map.removeLayer(capa.id) }
+    }
   }
 
   // ── La tarjeta sigue a su punto ───────────────────────────────────────────
@@ -1177,13 +1249,15 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const gruposClave = grupos.join(',')
   useEffect(() => {
     cuandoListo((map) => {
-      ponerVista(map, base, grupos); volumen.current?.(); permitirRelieve(map, base === 'relieve')
+      ponerVista(map, base, grupos); volumen.current?.(); permitirRelieve(map, base, riegoIds.current.length === 0)
       // ponerVista repone colores y brillos: el tema industrial se vuelve a poner encima.
       if (props.current.industrial) industrialMod.current?.then((t) => { t.quitarTemaIndustrial(map); t.aplicarTemaIndustrial(map) })
     })
     riegoDe.current = undefined; revisarRiego3d() // los grupos encienden y apagan el riego en 3D
     riegoCapa.current?.setVisibles(visiblesRiego())
     ponerPuentes()
+    clearTimeout(soltarPesado.current)
+    soltarPesado.current = setTimeout(soltarLoPesado, 8000)
 
   }, [base, gruposClave]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1244,7 +1318,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       return undefined
     }
     props.current.onClima?.({ estado: 'cargando', dim: dims[0] })
-    Promise.all(dims.map((d) => capaClima(d.id))).then((capas) => {
+    Promise.all(dims.map((d) => capaClima(d.id, mes))).then((capas) => {
       if (!vivo) return
       cuandoListo((map) => {
         const capa = capas[0]
@@ -1267,7 +1341,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       })
     }, (err) => vivo && props.current.onClima?.({ estado: 'error', dim: dims[0], error: err.message }))
     return () => { vivo = false }
-  }, [datosClave]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [datosClave, mes]) // eslint-disable-line react-hooks/exhaustive-deps
   // ── Los valores al pasar el cursor (en táctil, al tocar: ver el clic) ──
   useEffect(() => {
     const map = mapa.current

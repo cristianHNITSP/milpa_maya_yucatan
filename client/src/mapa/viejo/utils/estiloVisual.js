@@ -13,6 +13,8 @@ export const ESTILOS_VISUALES = [
     // El valor sigue siendo 'endfield' (preferencias guardadas); el NOMBRE
     // es «Tema industrial» (pedido). Con él se viste el mapa ENTERO, no
     // solo el equipo: ver utils/temaIndustrial.js.
+    // «Ilustrado» (mapa/ilustrado/) se DESACTIVÓ a pedido (2026-11-19): no se ofrece, no se importa y un
+    // 'ilustrado' guardado se lee como 'natural' (no está en esta lista). Su código quedó fuera del bundle.
     { valor: 'endfield', label: 'Industrial', detalle: 'Tema industrial, inspirado en Arknights: Endfield: el mapa entero en curvas de nivel, retícula y acentos amarillos; el equipo en módulos industriales.' },
 ];
 

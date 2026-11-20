@@ -112,15 +112,15 @@ function parcharDem(DEM, Textura) {
 
 /**
  * Inclinado: el cielo y la bruma nativos de MapLibre (una pasada en la GPU), en todas las bases.
- * El relieve 3D (`setTerrain`) solo donde se pide con `permitirRelieve` (la base Relieve): medido
- * en «Calles» inclinada, se llevaba ~26 de los 30 ms de cada cuadro (dibuja todo a una textura
- * por tesela de terreno), y Yucatán es plano: en la foto o en las calles no se notaba.
+ * El relieve 3D (`setTerrain`) solo donde se pide con `permitirRelieve`: la base Relieve siempre y, en Satélite y
+ * Calles, solo en gama con GPU (`GAMA.relieve`): medido en «Calles» inclinada en un iPhone X, se llevaba ~26 de los
+ * 30 ms de cada cuadro (dibuja todo a una textura por tesela de terreno).
  */
 function relieveAlInclinar(map) {
   let terreno = false, conCielo = false
   const revisar = () => {
     const inclinado = map.getPitch() > INCLINADO
-    const quiere = inclinado && map.__conRelieve === true
+    const quiere = inclinado && map.__conRelieve === true && !map.__relieveSoltado
     if (quiere !== terreno && map.getSource('dem-3d')) {
       terreno = quiere
       map.setTerrain(quiere ? { source: 'dem-3d', exaggeration: 1 } : null) // altura real, sin exagerar
@@ -151,8 +151,11 @@ function cieloDelTema() {
 }
 
 /** El relieve 3D al inclinar, sí o no (la base Relieve lo pide). */
-export function permitirRelieve(map, si) {
-  map.__conRelieve = si
+export function permitirRelieve(map, base, sin3d = true) {
+  // `sin3d`: con riego y cultivos 3D de una parcela a la vista el relieve se quita (esas capas se pintan a nivel del
+  // mar y el relieve las hundiría); la base Relieve lo lleva siempre, como antes.
+  map.__conRelieve = base === 'relieve' || (GAMA.relieve && sin3d)
+  map.__relieveOpcional = base !== 'relieve' // en Satélite y Calles el gobernador puede quitarlo si el aparato no llega
   map.__revisarRelieve?.()
 }
 
@@ -194,3 +197,4 @@ export function toparCuadros(map) {
     return original.call(this, ts)
   }
 }
+

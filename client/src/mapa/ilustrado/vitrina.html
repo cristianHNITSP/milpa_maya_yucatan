@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vitrina del estilo Ilustrado</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:var(--background)}canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#barra{position:fixed;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;font:12px system-ui;z-index:2}
+#barra button{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--foreground);cursor:pointer}
+#info{position:fixed;left:12px;bottom:12px;font:11px ui-monospace,monospace;color:var(--foreground);background:var(--card);padding:6px 9px;border-radius:8px;border:1px solid var(--border);z-index:2;white-space:pre}</style>
+</head>
+<body>
+<div id="barra"><button id="tema">Tema claro/oscuro</button><button id="orbita">Orbitar</button><button id="estres">Prueba de carga</button><button id="gama">Gama: alta</button></div>
+<div id="info"></div>
+<script type="module" src="./vitrina.js"></script>
+</body>
+</html>
