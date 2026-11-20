@@ -697,9 +697,8 @@ def _clave(parcela_id: int) -> str:
     from flask import current_app
     # Solo para que dos bases (dev/prod, o dos ramas de prueba) no se pisen
     # la misma clave de Redis — no es un hash de seguridad, así que
-    # `usedforsecurity=False` (Bandit B324 lo marca por el algoritmo, no
-    # por el uso real).
-    base = hashlib.sha1(  # nosec B324
+    # `usedforsecurity=False`, y con eso Bandit B324 ya no lo marca.
+    base = hashlib.sha1(
         str(current_app.config.get("SQLALCHEMY_DATABASE_URI")).encode(),
         usedforsecurity=False,
     ).hexdigest()[:8]

@@ -382,7 +382,7 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA, vista="todo", q="", ac
     for clave in ("todo", *VISTAS_AUDITORIA):
         cond, params = _condicion_vista(clave)
         fila = _filas("SELECT count(*) AS n FROM audit.auditoria a LEFT JOIN usuario u ON u.id = a.usuario_id"
-                      " WHERE TRUE" + filtro_sql + busq_sql + cond,  # nosec B608 (cláusulas fijas con parámetros)
+                      " WHERE TRUE" + filtro_sql + busq_sql + cond,  # nosec B608  # cláusulas fijas con parámetros
                       **filtro_params, **busq_params, **params)
         ventanas[clave] = fila[0]["n"] if fila else 0
 
@@ -425,7 +425,7 @@ def _auditoria(ambito, pagina, por_pagina=TOPE_AUDITORIA, vista="todo", q="", ac
                 for f in _filas(
                     "SELECT date(a.created_at) AS dia, count(*) AS n FROM audit.auditoria a"  # nosec B608
                     " WHERE a.created_at >= now() - interval '30 days'" + cond +  # `cond` sale de _condicion_ambito (cláusulas fijas con parámetros)
-                    " GROUP BY 1 ORDER BY 1", **params)  # nosec B608
+                    " GROUP BY 1 ORDER BY 1", **params)
             ]
 
     return {

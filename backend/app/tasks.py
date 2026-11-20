@@ -64,7 +64,7 @@ def _latir():
     while True:
         try:
             cliente.set(LLAVE_LATIDO, int(time.time()), ex=LATIDO_VIDA_S)
-        except Exception:  # noqa: BLE001  # nosec B110 (sin Redis, el latido falta y eso ES la señal)
+        except Exception:  # noqa: BLE001  # nosec B110  # sin Redis, el latido falta y eso ES la señal
             pass
         time.sleep(LATIDO_CADA_S)
 

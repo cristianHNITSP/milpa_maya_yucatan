@@ -245,7 +245,7 @@ def sistema(profundidad_m, mat, ancho, alto=176, abatimiento_m=None, kwp=None,
     `de_quien`: de dónde son las medidas («de un ejemplo» en la pantalla de
     bienvenida, que no es de ninguna parcela).
     """
-    rng = random.Random(11)
+    rng = random.Random(11)  # nosec B311
     d = Drawing(ancho, alto)
     TINTA, GRIS, AGUA, ORO = g.TINTA, g.GRIS, g.AGUA, g.ORO
     papel = BLANCO
@@ -624,7 +624,7 @@ def riego(ancho, alto=140):
     aspersión una capa pareja que cubre todo, con goteo un bulbo bajo cada
     cinta y tierra seca entre ellas. Esa diferencia es el agua que hay que
     mover, y de ahí el tamaño de la bomba."""
-    rng = random.Random(5)
+    rng = random.Random(5)  # nosec B311
     d = Drawing(ancho, alto)
     d.add(Rect(0.5, 0.5, ancho - 1, alto - 1, rx=9, ry=9, fillColor=g.GRIS_SUAVE,
                strokeColor=alfa(g.FILO, 0.9), strokeWidth=0.6))
