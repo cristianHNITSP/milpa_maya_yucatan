@@ -3,6 +3,7 @@
  * aparato solo se lee si es táctil y si es iOS, que no es potencia sino forma de usarlo.
  */
 import { SIN_GPU } from '@/lib/sinGpu'
+import { EQUIPO } from '@/lib/equipo'
 
 const ua = navigator.userAgent
 const ios = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -36,6 +37,8 @@ const TOPES = SIN_GPU ? { escala: [0.4, TOPES_GPU.escala[1]], dprMin: 0.5, dprRe
 
 // Relieve 3D en las bases Satélite y Calles (la base Relieve siempre lo lleva): solo donde hay GPU de verdad y no es un
 // aparato táctil (en el iPhone X costaba ~26 ms por cuadro). `?relieve` lo fuerza (pruebas por software).
-const RELIEVE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('relieve') ? true : !SIN_GPU && !tactil
+// Además, solo con una GPU INFORMADA y buena (lib/equipo.js: puntaje ≥ 0.5): Safari no dice cuál es y lo que no se
+// sabe es el peor caso (regla del usuario); con relieve, WebKit por software se quedaba sin memoria al acercarse.
+const RELIEVE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('relieve') ? true : !SIN_GPU && !tactil && (EQUIPO.puntajeGpu.valor ?? 0) >= 0.5
 
 export const GAMA = { nivel: NIVEL, ios, tactil, sinGpu: SIN_GPU, relieve: RELIEVE, ...PERFIL, topes: TOPES, dpr }

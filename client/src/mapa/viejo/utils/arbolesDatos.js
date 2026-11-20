@@ -1765,7 +1765,9 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     const factorDpr = Math.max(0.6, Math.min(1, 1 / Math.sqrt(dpr)));
     const factorLienzo = Math.max(0.75, Math.min(1.35,
         Math.sqrt((anchoPx * altoPx) / (1280 * 720))));
-    const ajuste = factorDpr * factorLienzo;
+    // ÷ detalle del gobernador (gobernador.js): con el equipo ahogado por la gráfica, cada banda de menos detalle
+    // empieza con árboles más grandes en pantalla (menos polígonos).
+    const ajuste = (factorDpr * factorLienzo) / gobierno.detalle;
     // Y una CUARTA por arriba: reportado con captura, "al hacer mucho zoom se
     // le ven las facetas". A 110 px de árbol cada faceta de la copa de 80
     // caras mide unos 15 px y su arista se lee como un error de modelado, no

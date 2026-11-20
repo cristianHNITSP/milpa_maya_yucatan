@@ -15,6 +15,8 @@ import GUI from 'three/addons/libs/lil-gui.module.min.js'
 import { ajustesVivos, TOPE_ARBOLES } from './viejo/utils/arbolesDatos'
 import { alRestablecerRendimiento, enMovimiento, gobierno, restablecerRendimiento } from './gobernador'
 import { colorDe } from './motor'
+import { filasEquipo } from '@/lib/equipo'
+import { PARTIDA, holgura } from './recursos'
 
 /** Cuánta RAM usa la página, en llano. Solo Chromium (Chrome, Android, Brave, Edge) la da, y solo la de
  *  JavaScript: lo de la tarjeta gráfica (teselas, árboles) no lo expone ningún navegador. Safari, nada. */
@@ -191,6 +193,10 @@ export function montarPanelRendimiento(map) {
     lee.arbolesCpu = gobierno.arboles < 1 ? `${Math.round(gobierno.arboles * 100)} % (el procesador no da para más)` : 'Todos los del preset'
     // Lo que decidió el gobernador (gobernador.js), sin pedir cuadros: se lee cada medio segundo.
     if (dice.textContent !== gobierno.decision) dice.textContent = gobierno.decision
+    const h = holgura()
+    lee.holgura = `${Math.round(h * 100)} % (partió de ${Math.round(PARTIDA * 100)} %)${h < 0.5 ? ': va justo, el agua y el viento duermen quietos' : ''}`
+    lee.detalle = gobierno.detalle < 1 ? `${Math.round(gobierno.detalle * 100)} % (los modelos simples llegan antes)` : 'Completo'
+    lee.ritmo = gobierno.ritmo < 1 ? `${Math.round(gobierno.ritmo * 100)} % (nubes, lluvia, agua y viento más despacio)` : 'Normal'
     lee.cuadro = gobierno.cuadroMs ? `${gobierno.cuadroMs} ms (debe ${Math.round(1000 / gobierno.metaFps)})` : 'sin medir'
     lee.cpu = gobierno.cuadroMs ? `${gobierno.cpuMs} ms` : 'sin medir'
     lee.gpu = gobierno.gpuMs == null ? 'no se puede medir' : `${gobierno.gpuMs} ms`
@@ -201,7 +207,7 @@ export function montarPanelRendimiento(map) {
 
   const arboles = () => map.getLayer?.('arboles-3d')?.implementation
   const renderer = () => arboles()?.renderer // uno solo para todas las capas 3D (rendererCompartido.js)
-  const lee = { estado: '', ram: '', arbolesCpu: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
+  const lee = { estado: '', ram: '', holgura: '', detalle: '', ritmo: '', arbolesCpu: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
   // Lo de MapLibre y three (en el básico no hay): controles de calidad, árboles, capas y lectura de la GPU.
   const { ctl, dice, cNitidez, cResolucion, cAuto, quitarRestablecer } = basico ? {} : controlesMapLibre()
   function controlesMapLibre() {
@@ -226,6 +232,10 @@ export function montarPanelRendimiento(map) {
     const dice = Object.assign(document.createElement('p'), { textContent: gobierno.decision })
     Object.assign(dice.style, { margin: '0', padding: '4px var(--padding) 6px', fontSize: '0.75rem', lineHeight: '1.35', color: 'var(--muted-foreground)', whiteSpace: 'normal' })
     fCalidad.$children.prepend(dice)
+    // Holgura del equipo (recursos.js): de dónde partió (lo informado) y la de ahora (la mediana de lo medido).
+    fCalidad.add(lee, 'holgura').name('Holgura del equipo').disable()
+    fCalidad.add(lee, 'detalle').name('Detalle de los modelos').disable()
+    fCalidad.add(lee, 'ritmo').name('Ritmo de las animaciones').disable()
     fCalidad.add(lee, 'cuadro').name('Cada cuadro tarda').disable()
     fCalidad.add(lee, 'cpu').name('En el procesador').disable()
     fCalidad.add(lee, 'gpu').name('En la gráfica').disable()
@@ -281,6 +291,13 @@ export function montarPanelRendimiento(map) {
     stats.dom.after(botonRestablecer.domElement)
 
     // Lectura de cada cuadro (las capas de three; MapLibre no expone las suyas).
+    // Qué sabe la app de ESTE equipo (lib/equipo.js): lo que el navegador no da sale como «no se sabe» (y se
+    // trata como el peor caso). Plegado: es para consultar, no para mirar todo el tiempo.
+    const fEquipo = gui.addFolder('Este equipo')
+    const equipo = Object.fromEntries(filasEquipo())
+    for (const k of Object.keys(equipo)) fEquipo.add(equipo, k).name(k).disable()
+    fEquipo.close()
+
     const fLee = gui.addFolder('Lectura (three.js)')
     fLee.add(lee, 'llamadas').name('Llamadas a la GPU').disable()
     fLee.add(lee, 'triangulos').name('Triángulos').disable()

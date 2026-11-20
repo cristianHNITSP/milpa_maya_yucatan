@@ -1,3 +1,5 @@
+import { EQUIPO, puntajeGpu, puntajeMemoria, puntajeCpu } from '../../../lib/equipo.js';
+
 // Todo lo que este motor dimensiona a partir del APARATO, en un solo sitio.
 //
 // Pedido explícito: "workers dinámicos según el dispositivo, workers que
@@ -24,13 +26,11 @@
 //   · El uso de CPU no se puede medir desde el navegador, y no lo va a haber.
 //     Lo que sí se mide son los bloqueos del hilo principal — eso vive en
 //     perfLog.js, no aquí.
-const NUCLEOS_INFORMADOS = navigator.hardwareConcurrency ?? 4;
-// Memoria IMPLAUSIBLE = escudo antihuella mintiendo, no un aparato de 256 MB.
-// Brave "farblea" `deviceMemory` con su escudo y puede devolver 0.25 o 0.5 en
-// un equipo de 16 GB; ningún teléfono capaz de abrir esta app tiene menos de
-// 1 GB. Por debajo de eso el dato no se usa: manda el otro indicador.
+// Lo que se sabe del equipo (y de dónde sale cada dato) vive en lib/equipo.js; aquí solo se dimensiona.
+const NUCLEOS_INFORMADOS = EQUIPO.hilos.valor ?? 4;
+// Memoria IMPLAUSIBLE (< 1 GB) = escudo antihuella mintiendo (Brave): lib/equipo.js ya la descarta.
 const MEMORIA_CRUDA = navigator.deviceMemory ?? null;
-const MEMORIA_GB = MEMORIA_CRUDA != null && MEMORIA_CRUDA >= 1 ? MEMORIA_CRUDA : null;
+const MEMORIA_GB = EQUIPO.memoriaGB.valor;
 
 // ── Los hilos informados MIENTEN, y no solo en iPhone ───────────────────
 //
@@ -62,231 +62,31 @@ const APPLE_TACTIL = /iPhone|iPad|iPod/.test(UA)
 // un móvil rápido pida el presupuesto de un escritorio.
 const ES_TELEFONO = APPLE_TACTIL || /Android|Mobile/.test(UA);
 
-// Trabajo FIJO, tiempo medido: 400 000 vueltas de coma flotante. Se eligió
-// fijo (y no "cuántas vueltas caben en N ms") porque el reloj de WebKit tiene
-// resolución de 1 ms —medido: `performance.now()` avanza de milisegundo en
-// milisegundo— y un presupuesto corto se cuantiza hasta un 25 %. Con trabajo
-// fijo, el caso más rápido ya tarda más de 2 ms y el más lento decenas.
-const VUELTAS = 400000;
-function msBucleFijo() {
-    let x = 0.5, acc = 0;
-    const arr = new Float64Array(256);
-    const t0 = performance.now();
-    for (let i = 0; i < VUELTAS; i++) {
-        x = (x * 3.9) * (1 - x);
-        arr[i & 255] = Math.sqrt(x * i + 1);
-        acc += arr[(i * 7) & 255] * 0.5;
-    }
-    return acc > 0 ? performance.now() - t0 : Infinity;
-}
+// La prueba de CPU (400 000 vueltas fijas: medida igual en Chromium, WebKit y Firefox, ~2 ms a velocidad plena,
+// 4.1 con la CPU frenada ×2, 9 ×4, 13.7 ×6, 23.2 ×10) y la estimación de núcleos se hacen UNA vez en
+// lib/equipo.js; aquí se toman de ahí (y se reexportan las funciones puras para quien las importaba de aquí).
+export { nucleosEstimados, puntajeGpu, puntajeCpu, puntajeHilos, puntajeMemoria } from '../../../lib/equipo.js';
+export const MS_CPU = EQUIPO.msCpu.valor;
+export const NUCLEOS = EQUIPO.nucleos.valor ?? NUCLEOS_INFORMADOS;
 
-/**
- * El motor de JavaScript NO cambia esta medida — comprobado, no supuesto.
- *
- * Hubo aquí un factor de corrección de 4.2 para WebKit, sacado de una primera
- * calibración que decía que el mismo equipo tardaba 2.7 ms en Chromium y
- * 11.4 en WebKit. Era mentira: ese medidor contaba VUELTAS DENTRO DE UN
- * PRESUPUESTO DE TIEMPO, con un `performance.now()` por lote, y el reloj de
- * WebKit y el de Firefox avanzan de milisegundo en milisegundo (medido) — o
- * sea que estaba midiendo la resolución del reloj, no el procesador.
- *
- * Medido contra ESTA función (400 000 vueltas, tiempo medido, la mejor de
- * cinco tras calentar), sobre la misma máquina de 8 hilos:
- *
- *     Chromium 2.0 ms · WebKit 2.0 ms · Firefox 2.0 ms
- *
- * Los tres iguales. Y con la CPU frenada, que es el eje que sí importa:
- * ×2 → 4.1 ms, ×4 → 9.0, ×6 → 13.7, ×10 → 23.2.
- *
- * Por eso no hay factor por motor ni hace falta olfatear el navegador: lo que
- * se mide es el procesador. Si alguien vuelve a ver una diferencia enorme
- * entre motores, que sospeche primero de su medidor.
- */
+// Regla del usuario (2026-11-19): nada de clases de aparato; todo por lo que el equipo INFORMA y por el estrés que se
+// MIDE (mapa/recursos.js), y lo que no se informa es el PEOR caso. Si no se informa, antes de rendirse se mira la
+// ficha conocida (lib/equiposConocidos.json: iPhone/iPad por pantalla y versión, con tope 0.7).
+const FICHA = EQUIPO.ficha.valor?.nivel ?? null;
+const oPeor = (v) => v ?? FICHA ?? 0;
 
-/**
- * Núcleos estimados a partir de lo que tardó el bucle. Pura: la prueba de
- * mesa la llama con medidas sintéticas
- * (`__pruebas__/capacidad_dispositivo.check.mjs`).
- *
- * Los cortes salen de la calibración de arriba: 2.0 ms a velocidad plena,
- * 4.1 con la CPU frenada ×2, 9.0 ×4, 13.7 ×6 y 23.2 ×10.
- */
-export function nucleosEstimados(msNormalizado, informados, esTelefono) {
-    const techo = esTelefono ? 6 : 8;
-    let estimados;
-    if (msNormalizado <= 4) estimados = 8;
-    else if (msNormalizado <= 8) estimados = 6;
-    else if (msNormalizado <= 16) estimados = 4;
-    else estimados = informados; // de verdad va lento: lo informado ya es suficiente
-    // Nunca POR DEBAJO de lo informado: si el navegador dice 4 y la medida
-    // sale peor, el que se queda corto es el medidor (contención al arrancar).
-    return Math.max(informados, Math.min(techo, estimados));
-}
-
-/** La MEJOR de varias medidas: la más rápida es la que menos contención tuvo. */
-function medirCpu() {
-    // Calentar el JIT: la PRIMERA medida es el intérprete. Medido en
-    // Chromium 5.2 ms contra 2.0 ya compilado, y en WebKit 7.0 contra 2.0.
-    msBucleFijo();
-    let mejor = Infinity;
-    const t0 = performance.now();
-    for (let i = 0; i < 3; i++) {
-        mejor = Math.min(mejor, msBucleFijo());
-        // Ya se sabe que es rápido, o ya se gastó demasiado en averiguarlo:
-        // en un aparato lento cada pasada cuesta decenas de ms y esto corre
-        // al arrancar, con la pantalla todavía en blanco.
-        if (mejor <= 4 || performance.now() - t0 > 60) break;
-    }
-    return mejor;
-}
-
-// Se mide la MEJOR de tres pasadas, no la primera ni la media: al arrancar,
-// el hilo principal comparte CPU con React, MapLibre y los workers, y una
-// medida solo puede salir PEOR por contención, nunca mejor.
-// Sin DOM (pruebas de mesa en Node) no se mide: ahí `navigator` es un doble
-// y el bucle mediría esta máquina, no el aparato del perfil que se prueba.
-//
-// Se mide SIEMPRE (con navegador), no solo cuando los hilos informados son
-// pocos: la velocidad del procesador es un indicador de gama por sí misma
-// (`puntajeCpu`), no solo una forma de desmentir a WebKit. En un equipo
-// rápido cuesta ~5 ms al arrancar (calentar + una pasada que ya sale ≤ 4).
-export const MS_CPU = typeof document === 'undefined' ? null : (() => {
-    try { return medirCpu(); } catch { return null; }
-})();
-// Para estimar núcleos, solo cuando el navegador informa pocos (ver arriba).
-const MS_CPU_HILOS = NUCLEOS_INFORMADOS > 4 ? null : MS_CPU;
-
-export const NUCLEOS = MS_CPU_HILOS == null
-    ? NUCLEOS_INFORMADOS
-    : nucleosEstimados(MS_CPU_HILOS, NUCLEOS_INFORMADOS, ES_TELEFONO);
-
-// ── La GPU, que antes no se miraba ─────────────────────────────────────
-//
-// Reportado con log: una MSI Cyborg 15 (12 hilos, 16 GB, RTX 4050) salía en
-// capacidad 1.00 y aun así iba a tirones — el pulso decía `GPU ANGLE (Intel,
-// Intel(R) UHD Graphics …)`: Chrome dibujaba con la GRÁFICA INTEGRADA, y todo
-// se dimensionaba como si pintara la 4050. La capacidad se calculaba solo con
-// hilos y memoria; quien dibuja el mapa, los árboles y el relieve es la GPU.
-//
-// Se lee el nombre del renderizador de un contexto de un solo uso (pedido con
-// `high-performance`, lo mismo que pide MapLibre); el recolector lo suelta.
-function leerGpu() {
-    if (typeof document === 'undefined') return null;
-    try {
-        const c = document.createElement('canvas');
-        const attrs = { powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false };
-        const gl = c.getContext('webgl2', attrs) || c.getContext('webgl', attrs);
-        if (!gl) return null;
-        let r = gl.getParameter(gl.RENDERER);
-        // Chromium y Safari enmascaran RENDERER ("WebKit WebGL"); Firefox no,
-        // y en Firefox pedir la extensión imprime un aviso de obsoleta.
-        if (!r || /webkit webgl/i.test(r)) {
-            const info = gl.getExtension('WEBGL_debug_renderer_info');
-            if (info) r = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
-        }
-        // SIN `loseContext()` (era el primer "WebGL context was lost" de la
-        // consola, reportado): forzar la pérdida cuenta para el tope de
-        // contextos que el navegador concede por página, y ya se midió que
-        // agotarlo deja la página sin mapa (ver utils/webglDisponible.js, que
-        // quitó lo mismo). El lienzo queda sin referencias y el recolector se
-        // lleva el contexto.
-        return r || null;
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Qué tan capaz es una GPU, de 0 a 1, por su nombre. `null` = no se sabe
- * (nombre enmascarado, como el "Apple GPU" de iOS, o desconocido): entonces
- * no opina y manda la CPU. Pura: la prueba de mesa la llama con nombres
- * reales (`__pruebas__/capacidad_dispositivo.check.mjs`).
- *
- * Por familias y generación, no por modelo exacto: el objetivo es separar
- * "render por software" / "integrada modesta" / "móvil de gama media" /
- * "discreta", que es lo que cambia cuánto se puede dibujar.
- */
-export function puntajeGpu(renderer) {
-    const r = String(renderer ?? '').toLowerCase();
-    if (!r) return null;
-    if (/swiftshader|llvmpipe|softpipe|basic render|software/.test(r)) return 0;
-    if (/apple m\d/.test(r)) return 1;
-    if (/apple/.test(r)) return null; // iOS/Safari lo enmascara: no se sabe qué chip es
-    if (/nvidia|geforce|quadro|rtx|gtx/.test(r)) {
-        return /geforce (mx|gt )|\bmx ?\d{3}\b|\bgt \d{3}\b/.test(r) ? 0.5 : 1;
-    }
-    if (/intel/.test(r)) {
-        if (/\barc\b/.test(r)) return 0.85;
-        if (/iris.*xe|xe graphics/.test(r)) return 0.55;
-        if (/iris/.test(r)) return 0.45;
-        return 0.3; // UHD / HD Graphics
-    }
-    if (/radeon|amd/.test(r)) {
-        if (/r[79] \d{3}|hd \d{4}/.test(r)) return 0.5; // Radeon viejas (R9 200, HD 7000)
-        if (/\brx\b|radeon pro/.test(r)) return 0.9;
-        return 0.5; // integradas: "AMD Radeon(TM) Graphics", Vega 8
-    }
-    const adreno = r.match(/adreno[^0-9]*(\d{3})/);
-    if (adreno) {
-        const n = Number(adreno[1]);
-        if (n >= 730) return 1;
-        if (n >= 700) return 0.85;
-        if (n >= 640) return 0.65;
-        if (n >= 600) return 0.45;
-        if (n >= 500) return 0.25;
-        return 0.1;
-    }
-    if (/immortalis/.test(r)) return 0.95;
-    if (/xclipse/.test(r)) return 0.8;
-    const mali = r.match(/mali-g(\d{2,3})/);
-    if (mali) {
-        const n = Number(mali[1]);
-        if (n >= 100) return 0.8;  // G710, G715, G720…
-        if (n >= 76) return 0.55;  // G76, G77, G78
-        if (n >= 70) return 0.35;  // G71, G72
-        if (n >= 50) return 0.25;  // G51, G52, G57
-        return 0.1;                // G31
-    }
-    if (/mali|powervr/.test(r)) return 0.15;
-    return null;
-}
-
-/**
- * Velocidad del procesador, de 0 a 1, por lo que tardó el bucle fijo (ver la
- * calibración de arriba): 2.5 ms o menos → 1 (escritorio actual, A15 de un
- * iPhone 13), 12 ms o más → 0 (Helio G25 de un Redmi 9A). Pura.
- */
-export const puntajeCpu = (ms) => (ms == null ? null : Math.max(0, Math.min(1, (12 - ms) / 9.5)));
-
-/**
- * Paralelismo, de 0 a 1: 2 hilos → 0, 6 o más → 1.
- *
- * Era `(hilos − 2) / 6` con los teléfonos topados a 6 hilos: ningún teléfono
- * podía pasar de 0.67, así que un iPhone 13 era gama media POR CONSTRUCCIÓN
- * (reportado: "mi iPhone es gama alta, un 13, y lo trata como gama baja o
- * media"). Seis hilos ya alcanzan para el pool entero; más no cambia nada.
- */
-export const puntajeHilos = (hilos) => Math.max(0, Math.min(1, (hilos - 2) / 4));
-
-/** Memoria, de 0 a 1: 2 GB → 0, 8 GB (el máximo que informa Chrome) → 1. */
-export const puntajeMemoria = (gb) => (gb == null ? null : Math.max(0, Math.min(1, (gb - 2) / 6)));
-
-/** El MÍNIMO de lo que sí se sabe: un equipo de 16 hilos con 2 GB sigue
- *  limitado por la memoria, y promediar lo disfrazaría de gama alta. */
-const minimoConocido = (...v) => {
-    const sabidos = v.filter((x) => x != null);
-    return sabidos.length ? Math.min(...sabidos) : 0.5;
-};
-
-export const GPU_RENDERER = leerGpu();
-// SIMDES (client): un solo perfil, bajo, para todos (sin detectar la gráfica).
-export const PUNTAJE_GPU = 0.3; void puntajeGpu;
+// ── La GPU ──────────────────────────────────────────────────────────────
+// Se lee en la prueba única de lib/equipo.js (antes había aquí otra, con su propio contexto WebGL). Reportado
+// en su día: una laptop con RTX 4050 dibujaba con la integrada (Chrome elige); quien dibuja es la GPU.
+export const GPU_RENDERER = EQUIPO.gpu.valor;
+// Por su nombre (puntajeGpu); enmascarada (Safari) o desconocida → ficha o peor caso; por software → 0.
+export const PUNTAJE_GPU = EQUIPO.sinGpu ? 0 : oPeor(EQUIPO.puntajeGpu.valor); void puntajeGpu;
 
 /**
  * Capacidad de CÁLCULO (procesador y memoria): de ella cuelgan los workers,
- * las cachés y la RAM retenida.
+ * las cachés y la RAM retenida. El MÍNIMO: un equipo rápido con 2 GB sigue limitado por la memoria.
  */
-export const CAPACIDAD_CPU = 0.35; void minimoConocido;
+export const CAPACIDAD_CPU = Math.min(puntajeCpu(MS_CPU) ?? 0, oPeor(puntajeMemoria(MEMORIA_GB)));
 
 // ── Lo que el aparato demostró: las pérdidas del lienzo ─────────────────
 //
@@ -361,14 +161,17 @@ const escalarDibujo = (bajo, alto) => escalarCon(CAPACIDAD_GPU, bajo, alto);
 //   · iPhone: iOS 16 o menos (el iPhone X y anteriores no pasan de ahí), o
 //     un procesador lento en la prueba de arranque (A11 y anteriores).
 //   · Android: 2 GB o menos informados, o un procesador muy lento.
-const IOS_MAYOR = Number((UA.match(/OS (\d+)_\d/) ?? [])[1]) || null;
-export const EQUIPO_ANTIGUO = ES_TELEFONO && (APPLE_TACTIL
-    ? ((IOS_MAYOR != null && IOS_MAYOR <= 16) || CAPACIDAD_CPU < 0.45)
-    : ((MEMORIA_GB != null && MEMORIA_GB <= 2) || CAPACIDAD_CPU < 0.3));
+// Ya no se deduce el «antiguo» por modelo: ARRANCA BAJO quien al cargar tiene poca capacidad conocida (o no se
+// sabe: peor caso). Solo decide los presupuestos FIJOS al cargar (workers, cachés, plantas, trozos), que no se
+// pueden cambiar sin recargar; lo que sí puede, lo decide en vivo mapa/recursos.js. 0.25 y no 0.5: una
+// computadora con integrada modesta (Radeon 610M = 0.5) no es un teléfono viejo.
+// `?gama=baja` en la dirección lo fuerza (pruebas con el arnés: simula el equipo más limitado).
+const FORZADA_BAJA = typeof location !== 'undefined' && new URLSearchParams(location.search).get('gama') === 'baja';
+export const ARRANCA_BAJO = FORZADA_BAJA || CAPACIDAD < 0.25;
 // Windows se queda con 3-4 GB para sí: 8 GB informados son ~5 libres para el
 // navegador (en Linux, ~6-7). Se descuentan 3 al repartir la memoria.
 const ES_WINDOWS = /Windows/.test(UA);
-export const MEMORIA_SUPUESTA_GB = EQUIPO_ANTIGUO ? 1
+export const MEMORIA_SUPUESTA_GB = ARRANCA_BAJO ? 1
     : (MEMORIA_GB != null ? Math.max(1, MEMORIA_GB - (ES_WINDOWS ? 3 : 0)) : (APPLE_TACTIL ? 2 : null));
 export const CAPACIDAD_MEMORIA = Math.min(
     CAPACIDAD,
@@ -380,7 +183,7 @@ export const CAPACIDAD_MEMORIA = Math.min(
 // jale en aparatos de 1 GB»). Antes crecía con la RAM que el aparato dice tener: en la computadora
 // los workers de árboles llegaban a ~47 MB de cachés de dosel tras un recorrido (medido); el dosel
 // se vuelve a leer del .pmtiles local en milisegundos, así que guardarlo tanto no ganaba nada.
-const escalarMemoria = (bajo) => (EQUIPO_ANTIGUO ? Math.max(1, Math.round(bajo / 2)) : bajo);
+const escalarMemoria = (bajo) => (ARRANCA_BAJO ? Math.max(1, Math.round(bajo / 2)) : bajo);
 
 /**
  * Workers del pool. Uno menos que los hilos, con techo por capacidad: el hilo
@@ -397,7 +200,7 @@ const escalarMemoria = (bajo) => (EQUIPO_ANTIGUO ? Math.max(1, Math.round(bajo /
 // orden de 2-20 ms y la mitad de los hilos sobra.
 const MITAD_HILOS = Math.max(2, Math.floor(NUCLEOS / 2));
 // Antiguo: dos y nunca más (pedido: "no usar todos sus núcleos").
-export const WORKERS = EQUIPO_ANTIGUO ? 2 : Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
+export const WORKERS = ARRANCA_BAJO ? 2 : Math.max(2, Math.min(MITAD_HILOS - 1, escalar(2, 4)));
 
 /**
  * Hasta dónde puede CRECER el pool bajo ráfaga sostenida. `WORKERS` es el
@@ -418,7 +221,7 @@ export const WORKERS = EQUIPO_ANTIGUO ? 2 : Math.max(2, Math.min(MITAD_HILOS - 1
  */
 // SIMDES (client): techo de 3 por MEMORIA (cada worker de árboles retiene ~10 MB entre JS y búferes;
 // en un teléfono de 8 núcleos el pool llegaba a 4-6).
-export const WORKERS_TOPE = EQUIPO_ANTIGUO ? WORKERS : Math.min(3, Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS))));
+export const WORKERS_TOPE = ARRANCA_BAJO ? WORKERS : Math.min(3, Math.max(WORKERS, escalar(WORKERS, Math.min(6, MITAD_HILOS))));
 
 /**
  * Workers de MapLibre (teselas vectoriales, sombreado). MapLibre 5 usa UNO
@@ -429,7 +232,7 @@ export const WORKERS_TOPE = EQUIPO_ANTIGUO ? WORKERS : Math.min(3, Math.max(WORK
  * (4 → 1, 8 → 2, 12+ → 3), y uno solo con memoria escasa: cada worker carga
  * su copia del estilo y de las teselas en proceso.
  */
-export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 || EQUIPO_ANTIGUO ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
+export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 || ARRANCA_BAJO ? 1 : Math.max(1, Math.min(3, Math.floor(NUCLEOS / 4)));
 
 /**
  * Trabajos EN VUELO a la vez. Es la contrapresión: cuántas peticiones nuevas
@@ -437,14 +240,14 @@ export const WORKERS_MAPLIBRE = CAPACIDAD_CPU === 0 || EQUIPO_ANTIGUO ? 1 : Math
  * tres en gama alta — más cola no llega antes, solo ocupa memoria y se
  * invalida con el siguiente gesto de cámara.
  */
-export const EN_VUELO_MAX = WORKERS * (EQUIPO_ANTIGUO ? 1 : escalar(2, 3));
+export const EN_VUELO_MAX = WORKERS * (ARRANCA_BAJO ? 1 : escalar(2, 3));
 
 /**
  * Chunks que se CONSIDERAN a la vez (techo de dibujo, no de trabajo: el
  * trabajo lo raciona EN_VUELO_MAX). Con más memoria caben más instancias vivas
  * sin que la GPU empiece a perder el contexto.
  */
-export const CHUNKS_A_LA_VEZ = EQUIPO_ANTIGUO ? 8 : escalarDibujo(16, 64);
+export const CHUNKS_A_LA_VEZ = ARRANCA_BAJO ? 8 : escalarDibujo(16, 64);
 
 // ── Presupuesto de RAM, en BYTES, no en entradas ────────────────────────
 //
@@ -513,28 +316,25 @@ export const NIVELES_CACHE_TESELAS = escalarMemoria(2, 5);
  * una son 90-150 triángulos: 3 000 son ~400 k en gama baja, 12 000 ~1.7 M en
  * gama alta. Las de más allá se dibujan como tramos de surco.
  */
-export const PLANTAS_CERCA = EQUIPO_ANTIGUO ? 1500 : escalarDibujo(3000, 12000);
+export const PLANTAS_CERCA = ARRANCA_BAJO ? 1500 : escalarDibujo(3000, 12000);
 
 /** Plantas con modelo SIMPLE (6-12 triángulos) en la vista media: toda la
  *  parcela, si cabe. Más allá de esto la parcela se dibuja con tramos. */
-export const PLANTAS_MEDIA = EQUIPO_ANTIGUO ? 12000 : escalarDibujo(25000, 80000);
+export const PLANTAS_MEDIA = ARRANCA_BAJO ? 12000 : escalarDibujo(25000, 80000);
 
 /**
  * Parcelas con riego en 3D a la vez (MapaVivo, `revisarRiego3d`): las más cercanas. Cada una trae sus
  * aspersores, tubos y goteros: con varias parcelas grandes juntas, un teléfono viejo se calentaba.
  */
-export const PARCELAS_RIEGO_3D = EQUIPO_ANTIGUO ? 3 : escalarDibujo(4, 8);
+export const PARCELAS_RIEGO_3D = ARRANCA_BAJO ? 3 : escalarDibujo(4, 8);
 
 /**
  * Lado (m) de los trozos del riego (aspersores, agua, tubos). Más grande = menos llamadas de dibujo
  * (cada trozo son varias mallas) pero menos culling: en gama baja se prefiere menos llamadas.
  */
-// `?gama=baja` en la dirección lo fuerza (pruebas con el arnés: simula un teléfono viejo).
-const GAMA_FORZADA = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('gama') : null;
-// Solo el equipo antiguo de verdad (iPhone ≤ X, Android viejo) o `?gama=baja`. Antes también `CAPACIDAD < 0.4`,
-// pero CAPACIDAD es FIJA (≤ 0.35 en todo aparato, ver PUNTAJE_GPU/CAPACIDAD_CPU): salía verdadero SIEMPRE y en la
-// computadora el agua y el viento se dormían a los 4 s quietos (reportado: «de la nada se queda en 0, deja de animarse»).
-export const RIEGO_GAMA_BAJA = GAMA_FORZADA === 'baja' || EQUIPO_ANTIGUO;
+// Solo para lo FIJO al cargar (tamaño de los trozos). Dormir el agua y el viento se decide EN VIVO con la holgura
+// (mapa/recursos.js): un equipo que arrancó bajo pero demuestra que aguanta, anima; uno que se ahoga, duerme.
+export const RIEGO_GAMA_BAJA = ARRANCA_BAJO;
 export const CELDA_RIEGO_M = RIEGO_GAMA_BAJA ? 256 : 128;
 
 /**
@@ -558,7 +358,7 @@ export function rejillaPara(base, puntos, tope = TOPE_TROZOS) {
 }
 
 /** Goteros dibujados como modelo (todas las parcelas juntas); el resto se lee como cinta. */
-export const GOTEROS_MAX = EQUIPO_ANTIGUO ? 2500 : escalarDibujo(4000, 8000);
+export const GOTEROS_MAX = ARRANCA_BAJO ? 2500 : escalarDibujo(4000, 8000);
 
 /** Entradas de la caché PERSISTENTE (IndexedDB). Es disco, no RAM, así que
  *  puede ser mucho más generosa — pero en un equipo con poca memoria también
@@ -569,7 +369,7 @@ export const TOPE_CACHE_DISCO = escalar(300, 1500);
  *  gama se clasificó el aparato del usuario cuando reporta algo. */
 export const resumenCapacidad = () => (
     `cap ${CAPACIDAD.toFixed(2)} [cálculo ${CAPACIDAD_CPU.toFixed(2)}, dibujo ${CAPACIDAD_GPU.toFixed(2)}]`
-    + ` · memoria ${MEMORIA_SUPUESTA_GB ?? 'n/d'} GB${EQUIPO_ANTIGUO ? ' (antiguo: modo ligero)' : ''}`
+    + ` · memoria ${MEMORIA_SUPUESTA_GB ?? 'n/d'} GB${ARRANCA_BAJO ? ' (arranca bajo: modo ligero)' : ''}`
     + ` · mapa oculto ${mantenerMapaOculto() ? 'vivo' : 'se suelta'}`
     + ` (bucle ${MS_CPU == null ? 'n/d' : `${MS_CPU.toFixed(1)} ms`}`
     + `, hilos ${NUCLEOS}${NUCLEOS !== NUCLEOS_INFORMADOS ? ` (el navegador informa ${NUCLEOS_INFORMADOS})` : ''}`

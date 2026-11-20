@@ -8,6 +8,10 @@ import './index.css'
 import './lib/preferencias'
 import { instalarVida } from './lib/vida'
 import { SIN_GPU } from './lib/sinGpu'
+import { refinarEquipo } from './lib/equipo'
+
+// Lo que el navegador solo da a pedir (modelo en Android, versión del sistema): asíncrono, no bloquea el arranque.
+refinarEquipo()
 
 instalarVida()
 import App from './App.jsx'

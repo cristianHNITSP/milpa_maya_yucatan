@@ -24,7 +24,8 @@ import { modeloRecinto } from './equipoMallas';
 import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modeloDePieza, discosMojados, goteros, chorros, marcasAspersor, barridosMojados, girarBarridos, soltarModelo, ajustarAlZoom, soltarTexturasEquipo, aspersores as loteAspersores, VUELO_S, GIRO_RAD_S } from './equipoModelos3d';
 import { goterosAlineados } from './goterosAlineados';
-import { GOTEROS_MAX, RIEGO_GAMA_BAJA } from './capacidadDispositivo';
+import { GOTEROS_MAX } from './capacidadDispositivo';
+import { gobierno } from '../../gobernador.js';
 import { perfilDeCultivo } from './cultivosSurcos';
 import { lucesDeEscena, ojoDe, resorte, estirar, aplaston, DURACION_RESORTE_S } from '../../estilo3d.js';
 import { pedirLatido, ambienteDelCuadro } from '../../latidoAmbiente.js';
@@ -50,9 +51,10 @@ const ZOOM_MIN_CHORROS = 17.3;
 const AGUA_CPS_REPOSO = 12;
 // Cuadros por segundo del agua según la distancia (pedido: «de lejos pueden ir a pocos fps»): de lejos
 // el chorro mide unos píxeles y 8 cps se ven igual de vivos; solo de cerca vale la pena más.
-// En gama baja (teléfonos viejos) el agua se DUERME al pasar AGUA_EN_REPOSO_MS quieto: 0 cuadros en reposo,
-// y despierta al mover o tocar el mapa (`_alMover`, `_alTocar`).
-const aguaCps = (zoom, reciente) => (!reciente && RIEGO_GAMA_BAJA ? 0 : zoom >= 19 ? (reciente ? 30 : 15) : zoom >= 18 ? AGUA_CPS_REPOSO : 8);
+// × ritmo del gobernador (gobernador.js): con el equipo ahogado, el agua late más despacio (menos cálculo).
+// Nunca 0 por estar quieto ni por el equipo (pedido: «siempre deben estar activos a menos que los apague»): si el
+// equipo se ahoga, el gobernador solo los anima más despacio (`ritmo`).
+const aguaCps = (zoom, reciente) => (zoom >= 19 ? (reciente ? 30 : 15) : zoom >= 18 ? AGUA_CPS_REPOSO : 8) * gobierno.ritmo;
 
 export class CapaRiego3D {
     /** `encendido`: el interruptor «Riego» de la ficha (Preferencias del aparato, `mapaRiego`). */

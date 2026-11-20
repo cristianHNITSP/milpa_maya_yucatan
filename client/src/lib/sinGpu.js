@@ -7,18 +7,8 @@
  * solo los fundidos (main.jsx) y index.css quita desenfoques y filtros, lo más caro sin GPU.
  * No depende del sistema: cualquier navegador que pinte por software recibe lo mismo.
  */
-function detectar() {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true })
-    if (!gl) return true
-    const info = gl.getExtension('WEBGL_debug_renderer_info')
-    const quien = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : ''
-    gl.getExtension('WEBGL_lose_context')?.loseContext() // no ocupar uno de los pocos contextos WebGL
-    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(quien)
-  } catch {
-    return false
-  }
-}
+// La prueba es la ÚNICA de lib/equipo.js (antes este archivo hacía la suya: dos contextos WebGL al arrancar).
+import { EQUIPO } from './equipo'
 
-export const SIN_GPU = typeof document !== 'undefined' && detectar()
+export const SIN_GPU = typeof document !== 'undefined' && EQUIPO.sinGpu
 if (SIN_GPU) document.documentElement.classList.add('sin-gpu')

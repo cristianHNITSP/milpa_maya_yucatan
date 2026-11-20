@@ -28,6 +28,7 @@ import { CuerpoDetalle } from './DetalleParcela'
 import { Gotita } from '@/simdes/Carga'
 import { AvisoCuenta } from '@/simdes/AvisoCuenta'
 import { BarraEleccion, BotonElegir, MarcaEleccion, avisarFallidos, useEleccion } from '@/simdes/BarraEleccion'
+import { useMapaEnTransicion } from '@/mapa/transicion'
 
 export const TONO = {
   success: 'bg-success/12 text-success-foreground',
@@ -90,6 +91,7 @@ const ubicar = (p) => { camaraEnParcela(p); navegar(`/mapa/${encodeURIComponent(
 const FILTROS = ['todas', 'listas', 'borradores', 'eliminadas']
 
 export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar }) {
+  const mapaNaciendo = useMapaEnTransicion() // «Lugar libre» espera mientras nace un mapa (mapa/transicion.js)
   // Teléfono: «Lista | Mapa». «Dónde están» (el mapita) quedaba hasta abajo, después de todas las tarjetas
   // (pedido: en su propia pestaña). En la computadora va al lado de las tarjetas, como siempre.
   const [verTel, setVerTel] = useState('lista')
@@ -291,7 +293,7 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
             {/* Los lugares libres del piloto: lo que queda para trazar */}
             {Array.from({ length: libres }, (_, k) => (
               <motion.li key={`libre-${k}`} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                <button type="button" onClick={onNueva} disabled={SOLO_LECTURA}
+                <button type="button" onClick={onNueva} disabled={SOLO_LECTURA || mapaNaciendo} aria-busy={mapaNaciendo || undefined}
                   className="flex h-full min-h-[128px] w-full items-stretch gap-3.5 rounded-[18px] border border-dashed p-3 text-left text-muted-foreground transition-colors enabled:hover:border-solid enabled:hover:bg-accent/40 enabled:hover:text-foreground">
                   <span className="grid w-[92px] shrink-0 place-items-center rounded-xl border border-dashed"><PlusIcon className="size-6" /></span>
                   <span className="grid content-center gap-0.5"><b className="font-medium text-[15px]">Lugar libre</b><small className="text-xs">{SOLO_LECTURA ? 'Queda un lugar para otra parcela' : 'Traza otra parcela en el mapa'}</small></span>

@@ -42,6 +42,8 @@
 // capa vacía que no dibuja nada.
 import { Matrix4 } from 'three';
 import { GAMA } from './gama';
+import { gobierno } from './gobernador.js';
+import { holgura } from './recursos';
 
 const menosMovimiento = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 // Mercator de MapLibre (x, y en 0..1; z en las mismas unidades) y cuántas de
@@ -722,16 +724,30 @@ function lienzoRecuperable({ clase, estilo, opcionesGl, colocar, crearPintor }) 
             pintor = null;
         }
     };
-    crear();
+    // SIMDES (client): AL PRIMER USO, no al montarse. Antes los tres lienzos del cielo pedían su contexto WebGL de
+    // entrada aunque no se fueran a ver (satélite desde arriba: el fondo nunca; noviembre: la lluvia casi nunca), y
+    // cada mapa que nacía costaba 4 contextos. Una vez creado se QUEDA: pasar de 2D a 3D no lo crea ni lo destruye
+    // (pedido: «si no se ve no se dibuja, pero precargado, que no empiece de cero»). Tras un rato sin verse se
+    // ENCOGE a 1×1 (suelta casi toda su memoria y conserva contexto y shaders); al volver a verse se agranda.
+    let reposo = 0;
     return {
         lienzo: () => lienzo,
-        /** El pintor listo, reviviendo el lienzo si murió hace rato. */
+        /** El pintor listo: lo crea la primera vez y lo revive si murió hace rato. */
         vivo() {
-            if (muerto && performance.now() - desde > REINTENTO_CONTEXTO_MS) crear();
+            clearTimeout(reposo); reposo = 0;
+            if (!lienzo || (muerto && performance.now() - desde > REINTENTO_CONTEXTO_MS)) crear();
             return pintor ? { lienzo, gl, pintor } : null;
         },
-        disponible: () => Boolean(pintor) || muerto,
+        /** Dejó de verse: si sigue así un rato, se encoge (más pronto si el equipo va justo: recursos.js). */
+        descansar() {
+            if (!lienzo || reposo || lienzo.width <= 1) return;
+            reposo = setTimeout(() => { reposo = 0; if (lienzo) { lienzo.width = 1; lienzo.height = 1; } }, 10_000 + 20_000 * holgura());
+        },
+        // Sin crear todavía cuenta como disponible: se creará al hacer falta (el mapa ya probó que hay WebGL).
+        disponible: () => !lienzo || Boolean(pintor) || muerto,
         destruir() {
+            clearTimeout(reposo);
+            if (!lienzo) return;
             lienzo.removeEventListener('webglcontextlost', alPerder);
             try { pintor?.destruir(); } catch { /* contexto ya perdido */ }
             gl?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -754,7 +770,8 @@ function crearLienzo(map, detras) {
             alpha: !detras, premultipliedAlpha: true, antialias: false, depth: false, stencil: false,
             powerPreference: 'low-power',
         },
-        colocar: (l) => (detras ? map.getContainer().prepend(l) : map.getCanvas().after(l)),
+        // Delante: SIEMPRE después de la lluvia (si existe), se cree antes una u otra (ahora nacen al primer uso).
+        colocar: (l) => (detras ? map.getContainer().prepend(l) : (map.getContainer().querySelector('.cielo-lluvia') ?? map.getCanvas()).after(l)),
         crearPintor: (gl) => new PintorCielo(gl),
     });
     return {
@@ -762,10 +779,11 @@ function crearLienzo(map, detras) {
         pintar(est, cam, visible, sombra = 0) {
             const v = visible ? base.vivo() : null;
             const lienzo = base.lienzo();
+            if (!lienzo) return; // todavía no hizo falta: ni se crea
             // Aparece y se va fundiéndose: el encendido seco era un parpadeo.
             const op = v ? '1' : '0';
             if (lienzo.style.opacity !== op) lienzo.style.opacity = op;
-            if (!v) return;
+            if (!v) { base.descansar(); return; }
             const { gl, pintor } = v;
             // Media resolución de lo que dibuja el mapa (resolución dinámica
             // incluida): las nubes son suaves y así cuestan la cuarta parte.
@@ -1037,7 +1055,7 @@ class PintorLluvia {
             gl.uniform1f(U.uLado, k.lado);
             gl.uniform1f(U.uAlfa, Math.min(1, k.alfa * ALFA_LLUVIA) * c.alfaGlobal);
             gl.uniform1f(U.uAncho, k.ancho * ANCHO_LLUVIA * c.escala);
-            gl.drawElements(gl.TRIANGLES, Math.round(k.n * GOTAS_FACTOR) * 6, gl.UNSIGNED_SHORT, 0);
+            gl.drawElements(gl.TRIANGLES, Math.round(k.n * GOTAS_FACTOR * gobierno.ritmo) * 6, gl.UNSIGNED_SHORT, 0); // menos gotas si el equipo se ahoga
         }
     }
 }
@@ -1118,14 +1136,14 @@ function crearLluvia(map, estado, opciones) {
             tanV: Math.tan(((tr.fov ?? 36.87) * Math.PI) / 360), aspecto: cam.ancho / Math.max(1, cam.alto), t: reloj,
         }) : [];
         estado.lluviaCapas = capas.map((c) => c.lado);
-        if (!capas.length) { limpiar(); previa = null; ultimo = 0; return; }
+        if (!capas.length) { limpiar(); previa = null; ultimo = 0; base.descansar(); return; }
         const animar = !menosMovimiento();
         // Espera con temporizador (no girar rAF a 60 para pintar 20-30): menos despertares y calor.
-        if (animar && ultimo && ts - ultimo < 1000 / FPS_LLUVIA - 2) {
-            if (!espera) espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / FPS_LLUVIA - (ts - ultimo));
+        if (animar && ultimo && ts - ultimo < 1000 / (FPS_LLUVIA * gobierno.ritmo) - 2) {
+            if (!espera) espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / (FPS_LLUVIA * gobierno.ritmo) - (ts - ultimo));
             return;
         }
-        if (animar) { clearTimeout(espera); espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / FPS_LLUVIA - 4); }
+        if (animar) { clearTimeout(espera); espera = setTimeout(() => { espera = 0; if (!raf) raf = requestAnimationFrame(cuadro); }, 1000 / (FPS_LLUVIA * gobierno.ritmo) - 4); }
         const dt = ultimo ? (ts - ultimo) / 1000 : 0;
         ultimo = ts;
         if (animar) reloj += Math.min(dt, 0.1);
@@ -1322,8 +1340,8 @@ export function crearCielo(map, colores, opciones = {}) {
         const dt = ultimo ? Math.min(0.1, (ts - ultimo) / 1000) : 0;
         // Espera al siguiente paso con un temporizador, no girando requestAnimationFrame a 60 por
         // segundo para pintar 24 (medido en el Brave del usuario: ~50 llamadas por segundo en reposo).
-        if (ultimo && ts - ultimo < 1000 / FPS_CIELO - 2) {
-            espera = setTimeout(() => { espera = 0; raf = requestAnimationFrame(cuadro); }, 1000 / FPS_CIELO - (ts - ultimo));
+        if (ultimo && ts - ultimo < 1000 / (FPS_CIELO * gobierno.ritmo) - 2) {
+            espera = setTimeout(() => { espera = 0; raf = requestAnimationFrame(cuadro); }, 1000 / (FPS_CIELO * gobierno.ritmo) - (ts - ultimo));
             return;
         }
         ultimo = ts;
@@ -1336,8 +1354,18 @@ export function crearCielo(map, colores, opciones = {}) {
         estado.deriva[1] += VIENTO[1] * acel * dt;
         estado.evol += 0.0004 * acel * dt;
         rayos(ts);
-        if (pintar() && !menosMovimiento()) espera = setTimeout(() => { espera = 0; raf = requestAnimationFrame(cuadro); }, 1000 / FPS_CIELO - 4);
+        // Se sigue animando SOLO si hay nubes a la vista (pedido: «si no se están viendo, detenerlas; al alejarnos
+        // siguen su animación, sin saltar de repente»). Sombras en el suelo al ras o cielo despejado: quedan dibujadas
+        // y quietas (se repintan cuando el mapa se mueve). Al reanudar no hay salto: `ultimo = 0` hace que el primer
+        // paso sea 0, y la deriva solo avanza mientras se anima (en pausa no se acumula).
+        if (pintar() && nubesALaVista() && !menosMovimiento()) espera = setTimeout(() => { espera = 0; raf = requestAnimationFrame(cuadro); }, 1000 / (FPS_CIELO * gobierno.ritmo) - 4);
         else ultimo = 0;
+    };
+    // ¿Se ven NUBES? Desde arriba (la cámara por encima de la lámina más baja) o el cielo al inclinar, y que haya
+    // nubes de verdad (cobertura). Medido con el mapa quieto en Calles z16: el cielo era ~92 % del consumo en reposo.
+    const nubesALaVista = () => {
+        const cam = estado.camaraActual();
+        return Boolean(cam && estado.activo && estado.nubes && estado.clima.cobertura > 0.02 && (cam.veCielo || cam.alt > LAMINAS[0]));
     };
     const despertar = () => { if (!raf && !espera && estado.activo) raf = requestAnimationFrame(cuadro); };
     const tap = new CapaCamara((options) => {
@@ -1418,7 +1446,7 @@ export function crearCielo(map, colores, opciones = {}) {
         if (estado.lluviaCiclo < 0.004 && estado.clima.lluvia === 0) estado.lluviaCiclo = 0;
         if (estado.lluviaCiclo > 0.004) lluvia.despertar();
         opciones.alLatir?.(lluviaEn);
-        despertar();
+        if (nubesALaVista()) despertar(); // sin nubes a la vista, el reloj del clima no despierta el dibujo
     };
     const reloj = setInterval(tic, 1000);
     const alVisibilidad = () => { if (!document.hidden) despertar(); };

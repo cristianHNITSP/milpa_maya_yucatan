@@ -1,6 +1,7 @@
 import { Component } from 'react'
 import { Hojita } from '@/simdes/Hojita'
 import { DropletButton } from '@/components/devl/droplet-button'
+import { resumenEquipo } from '@/lib/equipo'
 
 // Cada fallo distinto se avisa UNA vez al servidor (como el asistente viejo, utils/reportarFallo.js).
 const vistos = new Set()
@@ -11,7 +12,7 @@ export function reportar(donde, error) {
   vistos.add(clave)
   try {
     fetch('/api/diagnostico/fallos', { method: 'POST', credentials: 'include', keepalive: true, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ donde, mensaje, pila: String(error?.stack ?? '').slice(0, 4000), url: location.pathname + location.search }) }).catch(() => {})
+      body: JSON.stringify({ donde, mensaje, pila: String(error?.stack ?? '').slice(0, 4000), url: location.pathname + location.search, equipo: resumenEquipo() }) }).catch(() => {})
   } catch { /* sin red: nada que hacer */ }
 }
 

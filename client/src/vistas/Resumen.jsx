@@ -8,6 +8,7 @@ import { DropletButton } from '@/components/devl/droplet-button'
 import { LavaLamp } from '@/components/devl/lava-lamp'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
 import { SeccionesDeslizables } from '@/simdes/SeccionesDeslizables'
+import { useMapaEnTransicion } from '@/mapa/transicion'
 import { MilestoneRail } from '@/components/devl/milestone-rail'
 import { Odometer } from '@/components/devl/odometer'
 import { BellQuiet } from '@/components/devl/bell-quiet'
@@ -67,6 +68,7 @@ const SECCIONES = ['resumen', 'proyectos', 'reportes']
  * va tu cuenta (no un botón fijo).
  */
 export default function Resumen({ ir, onNueva }) {
+  const mapaNaciendo = useMapaEnTransicion() // «Nueva parcela» espera mientras nace un mapa (mapa/transicion.js)
   const { perfil } = useAuth()
   const cuenta = useCuenta()
   const { r, error, recargar } = useMiResumen(perfil)
@@ -98,7 +100,7 @@ export default function Resumen({ ir, onNueva }) {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <DropletButton size="lg" onClick={primero.accion}>{primero.icono} {primero.boton}</DropletButton>
-              {r.parcelas.length > 0 && !SOLO_LECTURA && <Button variant="ghost" onClick={onNueva ?? (() => ir('mapa'))}><PlusIcon /> Nueva parcela</Button>}
+              {r.parcelas.length > 0 && !SOLO_LECTURA && <Button variant="ghost" disabled={mapaNaciendo} onClick={onNueva ?? (() => ir('mapa'))}><PlusIcon /> Nueva parcela</Button>}
             </div>
           </div>
         </LavaLamp>

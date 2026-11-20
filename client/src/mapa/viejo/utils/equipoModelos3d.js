@@ -43,6 +43,7 @@ import * as THREE from 'three';
 import { vestir } from '../../estilo3d.js';
 import { GAMA } from '../../gama.js';
 import { CELDA_RIEGO_M, rejillaPara } from './capacidadDispositivo';
+import { gobierno } from '../../gobernador.js';
 import { modeloBomba, modeloControlador, modeloEstructura, plantillaAspersor, materialSombraContacto } from './equipoMallas';
 import { RIEGO_MOJADO } from '../components/graficas/paleta';
 
@@ -346,7 +347,7 @@ export function aspersores(lista, tema = 'natural') {
                 if (frustum.intersectsBox(_caja)) {
                     const d = Math.max(1, _caja.distanceToPoint(ojo));
                     const px = (w * focal) / d;
-                    lod = px >= PX_DETALLE_ASPERSOR ? 2 : px >= PX_VISIBLE_ASPERSOR ? 1 : 0;
+                    lod = px >= PX_DETALLE_ASPERSOR / gobierno.detalle ? 2 : px >= PX_VISIBLE_ASPERSOR ? 1 : 0;
                 }
                 if (lod !== z.lod) {
                     z.lod = lod;

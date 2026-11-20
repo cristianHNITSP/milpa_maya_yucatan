@@ -30,10 +30,11 @@ import { tramosDeSurcos, plantasDeSurcos, perfilDeCultivo, hilerasDeMecates, hex
 import { estiloVisual, onCambioEstiloVisual } from './estiloVisual';
 import { modelosDePlanta, modelosSimplesDePlanta } from './cultivosModelos';
 import { PLANTAS_CERCA, PLANTAS_MEDIA } from './capacidadDispositivo';
+import { gobierno } from '../../gobernador.js';
 import { cultivoPorId, cultivoPorNombre, SIN_USAR } from './cultivos';
 import { perfEvento } from './perfLog';
 import { lucesDeEscena, vestir, ojoDe, DURACION_RESORTE_S } from '../../estilo3d.js';
-import { ambienteDelCuadro, pedirLatido, vientoDespierto, VIENTO_CPS } from '../../latidoAmbiente.js';
+import { ambienteDelCuadro, pedirLatido, vientoDespierto, vientoCps } from '../../latidoAmbiente.js';
 
 // El lenguaje común (mapa/estilo3d.js) en las matas: degradado de la base a la punta, borde de luz,
 // inercia y viento (más flexibles que un árbol) y, al aparecer la siembra, el resorte, cada mata un
@@ -736,7 +737,8 @@ varying vec3 vColorPlanta;`)
             // LOD por distancia a la cámara: radios en metros desde la focal (px de 1 m = focal / distancia).
             const focal = this.map.transform.cameraToCenterDistance || 1;
             const hOjo = Math.abs(ojo.y);
-            const r1 = focal / PX_M_CERCA, r2 = focal / PX_M_MEDIA;
+            // × detalle del gobernador: con la gráfica ahogada, el modelo simple empieza más cerca (menos polígonos).
+            const r1 = (focal / PX_M_CERCA) * gobierno.detalle, r2 = (focal / PX_M_MEDIA) * gobierno.detalle;
             const conMedia = this._media.length > 0 && zoom >= ZOOM_MIN_MEDIA && r2 > hOjo;
             for (const m of this._media) m.visible = conMedia;
             u.uTramos.value = 1;
@@ -764,7 +766,7 @@ varying vec3 vColorPlanta;`)
             const edad = (performance.now() - (this._tNacio ?? -1e9)) / 1000;
             u.uEdadCultivo.value = Math.min(99, edad);
             if (edad < DURACION_RESORTE_S + RETRASO_OLA_S) this.map.triggerRepaint();
-            if (vientoDespierto(this.map) && this.map.getBounds().contains(this._origen.toLngLat())) pedirLatido(this.map, 'viento-cultivos', VIENTO_CPS);
+            if (vientoDespierto(this.map) && this.map.getBounds().contains(this._origen.toLngLat())) pedirLatido(this.map, 'viento-cultivos', vientoCps());
         }
         // SIMDES (client): al MOVER la cámara se pinta pixelado a baja resolución, como los árboles
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).

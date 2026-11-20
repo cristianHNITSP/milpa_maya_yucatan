@@ -8,6 +8,8 @@ import { conGuardado, teselaHttp } from './guardado'
 import { GAMA } from './gama'
 import { movimientoDeCamara } from './movimiento'
 import { gobernarResolucion } from './gobernador'
+import { holgura, huboPerdidas } from './recursos'
+import { marcarNacimiento } from './transicion'
 
 /**
  * El mapa con presupuesto. Todo lo que cuesta batería está medido contra la gama del aparato:
@@ -35,6 +37,7 @@ function preparar() {
 const INCLINADO = 6 // grados: a partir de aquí se enciende el relieve 3D
 
 export function crearMapa(contenedor, estilo, { centro, zoom, rumbo = 0, inclinacion = 0 } = {}) {
+  soltarReservado() // nunca dos mapas vivos: el que esperaba oculto muere antes de que nazca otro
   preparar()
   const map = new maplibregl.Map({
     container: contenedor,
@@ -67,6 +70,7 @@ export function crearMapa(contenedor, estilo, { centro, zoom, rumbo = 0, inclina
     attributionControl: false, // los créditos van en la leyenda (no se encima con nada)
     canvasContextAttributes: { antialias: false, powerPreference: 'low-power' },
   })
+  marcarNacimiento(map) // botones de trazar en espera hasta que pinte (mapa/transicion.js)
   movimientoDeCamara(map) // resolución y desenfoque de movimiento (mapa/movimiento.js)
   if (!GAMA.tactil) suavizarMapa(map) // FXAA del mapa entero en la computadora (va a densidad 1)
   gobernarResolucion(map, () => fpsTope(map)) // resolución según cómo va el aparato (gobernador.js); va DENTRO del tope
@@ -192,9 +196,62 @@ export function toparCuadros(map) {
   map._render = function conTope(ts) {
     const fps = fpsTope(this)
     // 0.8: margen al vaivén del refresco (si no, a 60 Hz justos se saltaría uno de cada dos).
+    if (this.__pausado) return this // oculto en reserva: 0 cuadros (ver reservarMapa); sin pedir otro, el bucle se corta
     if (ts > 0 && ts - ultimo < (1000 / fps) * 0.8) { this.triggerRepaint(); return this }
     if (ts > 0) ultimo = ts
     return original.call(this, ts)
   }
 }
 
+// ── Reserva del mapa oculto ──────────────────────────────────────────────────
+// Las pantallas visitadas quedan montadas y ocultas (<Activity> en App.jsx) y al ocultarse se corre la limpieza del
+// mapa. Destruirlo y recrearlo en cada ida y vuelta gastaba un contexto WebGL nuevo cada vez (en WebKit, a las 3
+// vueltas, «demasiados contextos activos»); no destruirlo nunca deja la memoria tomada (en un iPhone viejo se perdía el
+// lienzo). Término medio: el mapa oculto queda EN PAUSA (0 cuadros) y si vuelves a tiempo es el mismo, sin contexto
+// nuevo ni teselas que volver a bajar. Cuánto espera lo decide la HOLGURA medida del equipo (recursos.js), no su
+// modelo (regla del usuario): de 15 s en el peor caso o sin información a 60 s si demostró que aguanta. En segundo
+// plano, un tercio. Si el navegador ya le quitó un lienzo, no espera. Y nunca hay dos mapas vivos.
+export const RESERVA_MIN_MS = 15_000
+export const RESERVA_MAX_MS = 60_000
+/** Cuánto espera vivo el mapa oculto, ahora. Pura salvo por la holgura. */
+export const esperaReserva = (enFondo = false) => (huboPerdidas() ? 0 : (RESERVA_MIN_MS + (RESERVA_MAX_MS - RESERVA_MIN_MS) * holgura()) / (enFondo ? 3 : 1))
+
+let reservado = null // { map, destruir, t }
+const programar = () => {
+  clearTimeout(reservado.t)
+  const ms = esperaReserva(typeof document !== 'undefined' && document.hidden)
+  reservado.t = setTimeout(soltarReservado, ms)
+}
+const alCambiarVisibilidad = () => { if (reservado) programar() }
+
+/** Deja `map` en pausa y en reserva; `destruir()` lo suelta de verdad si nadie lo recupera a tiempo. */
+export function reservarMapa(map, destruir) {
+  soltarReservado()
+  if (esperaReserva() <= 0) { destruir(); return } // lienzo perdido hace poco: sin espera
+  map.__pausado = true
+  reservado = { map, destruir, t: 0 }
+  programar()
+  document.addEventListener('visibilitychange', alCambiarVisibilidad)
+}
+
+/** ¿Seguía en reserva? Entonces vuelve a dibujar (true). Si ya murió o es otro, false. */
+export function recuperarMapa(map) {
+  if (!map || reservado?.map !== map) return false
+  clearTimeout(reservado.t)
+  reservado = null
+  document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+  map.__pausado = false
+  map.resize() // oculto (display: none) pudo cambiar el tamaño de la ventana
+  map.triggerRepaint()
+  return true
+}
+
+/** Suelta YA el mapa en reserva, si hay (nace otro, o la app suelta el mapa a propósito). */
+export function soltarReservado() {
+  const r = reservado
+  if (!r) return
+  reservado = null
+  clearTimeout(r.t)
+  document.removeEventListener('visibilitychange', alCambiarVisibilidad)
+  r.destruir()
+}

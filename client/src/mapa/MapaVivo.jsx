@@ -5,7 +5,7 @@ import { primerRotulo } from './movimiento'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '@/lib/apiCliente'
 import { ARBOLES_RALEO, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
-import { colorDe, crearMapa, maplibregl, permitirRelieve } from './motor'
+import { colorDe, crearMapa, maplibregl, permitirRelieve, recuperarMapa, reservarMapa } from './motor'
 import { GRUPOS_POR_DEFECTO, cajaDe, estiloBase, geoParcelas, paletaNegocios, ponerVista, recolorear } from './estilo'
 import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIconos'
 import { PARCELAS_RIEGO_3D } from './viejo/utils/capacidadDispositivo'
@@ -17,6 +17,7 @@ import { TarjetaMapa } from './TarjetaMapa'
 import { HojaMapa } from './HojaMapa'
 import { Banderitas } from './Banderitas'
 import { GAMA } from './gama'
+import { anotarPerdida } from './recursos'
 import { guardarCamara, leerCamara, useVista } from './vista'
 import { aplanarDesdeArriba, seguirCercania } from './cercania'
 import { cargarMarcas, marcaFaltante } from './marcaParcela'
@@ -490,7 +491,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   props.current = { onSel, onClima, onInclinado, onRumbo, onInclinacion, onTarjeta, base, grupos, parcelas, industrial, selId, tarjeta, acercarAlTocar }
 
   // ── Montar una vez ────────────────────────────────────────────────────────
+  const alOcultar = useRef(null) // la limpieza del montaje (se devuelve al recuperar el mapa de la reserva)
   useEffect(() => {
+    // Volviendo antes de que caducara la reserva (motor.js reservarMapa): el MISMO mapa, sin lienzo WebGL nuevo
+    // ni teselas que volver a bajar. Todo lo demás de este efecto ya está hecho y sigue vivo en él.
+    if (alOcultar.current && recuperarMapa(mapa.current)) return alOcultar.current
     const cam = leerCamara() // donde se quedó la última vez (aquí o en el asistente)
     if (cam) encuadradas.current = true // nace donde estabas: no se salta a encuadrar todas las parcelas
     const map = crearMapa(caja.current, estiloBase(base, grupos), cam ? { centro: cam.center, zoom: cam.zoom, rumbo: cam.bearing ?? 0, inclinacion: Math.min(cam.pitch ?? 0, 72) } : undefined)
@@ -754,22 +759,31 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-paleta', 'data-tema', 'style'] })
     map.once('load', () => { firma = colorDe('var(--background)') + colorDe('var(--primary)') })
     // El navegador puede quitarle el lienzo al mapa (memoria): se avisa y vuelve solo.
-    map.on('webglcontextlost', () => setPerdido(true))
+    map.on('webglcontextlost', () => { setPerdido(true); anotarPerdida() }) // 3 días sin holgura (recursos.js)
     // MapLibre quita las capas propias (los puentes 3D) al perder el lienzo: se rehacen al volver.
     map.on('webglcontextrestored', () => { setPerdido(false); puentes.current = null; ponerPuentes(); riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; cultivosCapa.current = null; riegoDe.current = undefined; revisarRiego3d(); arboles.current = null; sembrador.current = null; remuestrearArboles() })
     map.on('moveend', () => revisarRiego3d())
-    return () => {
-      obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove(); map.remove(); mapa.current = null; listo.current = false
-      // Las pantallas visitadas quedan montadas y OCULTAS (<Activity mode="hidden"> en App.jsx): al ocultarse corre
-      // esta limpieza (el mapa se destruye) pero los ref SOBREVIVEN, y al volver nace un mapa nuevo. Todo lo que vivía
-      // en el mapa viejo se olvida aquí; si no, los `??=` reusaban capas muertas (reportado: «al salir y entrar no
-      // salen los árboles», «las plantas no cargan si cambio de sección, me toca refrescar»).
+    // Morir de verdad: al caducar la reserva, si nace otro mapa o si la app lo suelta a propósito (el trazado).
+    const destruir = () => {
+      obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove()
+      const c = cielo.current; cielo.current = null; c?.then((x) => x?.destruir())
+      map.remove(); if (mapa.current === map) mapa.current = null; listo.current = false; alOcultar.current = null
+      // Las pantallas visitadas quedan montadas y OCULTAS (<Activity mode="hidden"> en App.jsx): los ref SOBREVIVEN a
+      // esta muerte y al volver nace un mapa nuevo. Todo lo que vivía en el viejo se olvida aquí; si no, los `??=`
+      // reusaban capas muertas (reportado: «al salir y entrar no salen los árboles», «las plantas no cargan…»).
       riego3d.current = null; riegoCapa.current = null; cultivos3d.current = null; cultivosCapa.current = null
       riegoDe.current = undefined; riegoIds.current = []
       generacionArboles.current++; clearTimeout(otraVuelta.current); arboles.current = null; arbolesCapa.current = null; sembrador.current = null
       puentes.current = null; marcados.current = new Map()
       setMapaListo(false)
     }
+    // Al ocultarse no muere: queda en PAUSA y en reserva (motor.js). Lo que estaba en vuelo se cancela: la siembra
+    // de árboles pendiente (si no, seguiría pidiendo trabajo a los workers con el mapa oculto).
+    alOcultar.current = () => {
+      generacionArboles.current++; clearTimeout(otraVuelta.current)
+      reservarMapa(map, destruir)
+    }
+    return alOcultar.current
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cuandoListo = (fn) => { const map = mapa.current; if (!map) return; if (listo.current) fn(map); else map.once('simdes:listo', () => fn(map)) }
@@ -1123,6 +1137,8 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
           columnas: (lng, lat, lado, n) => columnasEnSuelo(map, lng, lat, lado, n),
           firmaSuelo: () => firmaMundoSuelo(map),
           // …y con lluvia sobre el equipo, el riego se pone en pausa (y vuelve al escampar).
+          // El riego solo se apaga de DOS formas (pedido 2026-11-20): el interruptor «Riego» de la ficha o la lluvia, y con
+          // lluvia se apaga y vuelve SUAVE (rampa de ~1.5 s en riegoCapa3d.js). Nada de dormirlo por reposo ni por el equipo.
           alLatir: (lluviaEn) => { const capa = riegoCapa.current, k = capa?.centro?.(); if (k) capa.fijarLluvia(lluviaEn(k.lng, k.lat)) },
           alCambiarFondo: (propio) => { map.__cieloPropio = propio; map.__revisarRelieve?.() },
         })
@@ -1142,8 +1158,13 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // Otro mes: la lluvia del cielo toma la precipitación de ESE mes (cieloCapa.fijarGrilla).
   const mesRef = useRef(mes); mesRef.current = mes
   useEffect(() => { cielo.current?.then((c) => c && capaClima('precipitacion', mes).then((k) => c.__medir?.(k)).catch(() => {})) }, [mes]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Se destruye Y se olvida: con <Activity> el ref sobrevive y al volver el `??=` reusaba el cielo destruido (sin nubes ni lluvia).
-  useEffect(() => () => { const c = cielo.current; cielo.current = null; c?.then((x) => x?.destruir()) }, [])
+  // Con el mapa en reserva (motor.js) el cielo solo se PAUSA: sus bucles se detienen y sus lienzos se quedan; el efecto
+  // de arriba lo vuelve a encender al volver. Si el mapa ya murió, se destruye Y se olvida (con <Activity> el ref
+  // sobrevive y el `??=` reusaba el cielo destruido: sin nubes ni lluvia).
+  useEffect(() => () => {
+    if (mapa.current?.__pausado) { cielo.current?.then((c) => c?.fijarActivo(false)); return }
+    const c = cielo.current; cielo.current = null; c?.then((x) => x?.destruir())
+  }, [])
 
   // ── Preferencias del mapa (Preferencias → Mapa): opacidad del dato y giro ──
   const [prefs, fijarPref] = usePreferencias()

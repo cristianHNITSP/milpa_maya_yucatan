@@ -58,4 +58,28 @@ describe('gobernador', () => {
     expect(gob.enMovimiento.escala).toBe(1)
     expect(gob.gobierno.decision).toMatch(/Va bien|calidad ya está al máximo|subió/)
   })
+
+  it('gráfica saturada: lo PRIMERO que cede es el detalle de los modelos (polígonos)', () => {
+    gob.restablecerRendimiento()
+    const m = mapaFalso()
+    cuadros(m, 30, 60, 2) // una ventana mala, por la gráfica
+    expect(gob.gobierno.detalle).toBe(0.8)
+    expect(gob.enMovimiento.escala).toBe(1) // la resolución todavía no se tocó
+  })
+
+  it('procesador saturado con los árboles al mínimo: cede el ritmo de las animaciones y luego el detalle', () => {
+    gob.restablecerRendimiento()
+    const m = mapaFalso()
+    gob.gobierno.arboles = 0.35
+    cuadros(m, 400, 100, 60)
+    expect(gob.gobierno.ritmo).toBe(0.5)
+    expect(gob.gobierno.detalle).toBeLessThan(1)
+  })
+
+  it('el equipo se desahoga: vuelven el ritmo y el detalle', () => {
+    const m = mapaFalso()
+    cuadros(m, 12000, 1000 / 60, 1)
+    expect(gob.gobierno.ritmo).toBe(1)
+    expect(gob.gobierno.detalle).toBe(1)
+  })
 })

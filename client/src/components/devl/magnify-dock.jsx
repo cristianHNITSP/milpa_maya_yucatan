@@ -64,6 +64,7 @@ export function MagnifyDock({
   };
 
   const open = (app) => {
+    if (app.deshabilitada) return; // SIMDES: deshabilitada un momento (p. ej. mientras nace un mapa)
     if (running.has(app.id) || reduce) {
       onOpen?.(app);
       return;
@@ -216,13 +217,17 @@ function DockTile({
         data-guia={`nav-${app.id}`}
         animate={bounce}
         aria-busy={launching || undefined}
-        aria-label={`${app.name}${running ? ", abierta" : ""}${app.badge ? `, ${app.badge} pendientes` : ""}`}
+        aria-label={`${app.name}${running ? ", abierta" : ""}${app.badge ? `, ${app.badge} pendientes` : ""}${app.deshabilitada && app.motivo ? `, ${app.motivo}` : ""}`}
+        // SIMDES: `app.deshabilitada` — no responde un momento (aria-disabled y no `disabled`: así conserva el foco
+        // del teclado en la barra y se anuncia por qué).
+        aria-disabled={app.deshabilitada || undefined}
         className={cn(
           "group/tile relative flex aspect-square w-full cursor-pointer items-center justify-center rounded-[22%] outline-none",
           "shadow-[0_1px_2px_--theme(--color-black/12%),inset_0_1px_--theme(--color-white/25%)] transition-[filter] duration-150",
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "active:brightness-90 [&_svg]:size-[52%] [&_svg]:drop-shadow-[0_1px_1px_--theme(--color-black/18%)]",
           app.tile ?? "bg-muted text-foreground",
+          app.deshabilitada && "cursor-wait opacity-55",
         )}
         onBlur={onBlur}
         onClick={onOpen}

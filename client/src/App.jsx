@@ -22,6 +22,7 @@ import { useAuth, useCuenta } from '@/lib/sesion'
 import { useConteos, useConteosVivos } from '@/lib/conteos'
 import { leerRuta, navegar } from '@/lib/ruta'
 import { Carga } from '@/simdes/Carga'
+import { mapaEnTransicion, useMapaEnTransicion } from '@/mapa/transicion'
 import { cambiarTema } from '@/simdes/tema'
 import { PALETAS, esOscuro, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
 const Acceso = perezoso(() => import('@/vistas/Acceso'))
@@ -83,10 +84,13 @@ export default function App() {
   // Mientras el asistente se encoge de vuelta al «+», otro toque no lo reabre: tocar rápido abrir y
   // cerrar lo dejaba trabado a medio camino (reportado).
   const cerradaEn = useRef(0)
-  const abrirNueva = useCallback(() => { if (performance.now() - cerradaEn.current > 480) setNueva(true) }, [])
+  // Mientras un mapa nace (mapa/transicion.js) no se abre ni se edita el trazado: con spam se creaban y destruían
+  // mapas sin parar. Aquí, y no solo en los botones: por aquí pasan todos (y el teclado).
+  const abrirNueva = useCallback(() => { if (performance.now() - cerradaEn.current > 480 && !mapaEnTransicion()) setNueva(true) }, [])
   // Editar una parcela existente: el mismo asistente, con ella cargada y en el paso pedido.
   const [editando, setEditando] = useState(null) // { p, paso }
-  const editarParcela = useCallback((p, paso, zona = 1) => { setEditando({ p, paso, zona }); setNueva(true) }, [])
+  const mapaNaciendo = useMapaEnTransicion() // los botones de trazar, deshabilitados mientras nace un mapa
+  const editarParcela = useCallback((p, paso, zona = 1) => { if (mapaEnTransicion()) return; setEditando({ p, paso, zona }); setNueva(true) }, [])
   useEffect(() => { if (nueva) setNuevaMontada(true) }, [nueva])
   // El asistente trae SU mapa: mientras está abierto, el grande (que queda tapado detrás) se suelta
   // en vez de seguir vivo (dos MapLibre con relieve, árboles y teselas a la vez). Se suelta ANTES de que
@@ -259,7 +263,7 @@ export default function App() {
               {/* El asistente crece desde este botón y regresa a él (ver NuevaParcela: `data-origen-nueva`). */}
               <span data-origen-nueva="" data-guia="nav-nueva" className="ms-2 inline-flex rounded-full">
                 {/* La acción principal de la cabecera: la misma gota con más luz, más hondo y en negritas. */}
-                <DropletButton onClick={abrirNueva} className="font-semibold"><PlusIcon /> Nueva parcela</DropletButton>
+                <DropletButton onClick={abrirNueva} disabled={mapaNaciendo} title={mapaNaciendo ? 'Preparando el mapa…' : undefined} className="font-semibold"><PlusIcon /> Nueva parcela</DropletButton>
               </span>
             </div>
           </header>
@@ -360,6 +364,7 @@ function useDockQueSeAparta(refLienzo, vista) {
 /** El teléfono: título grande que se encoge al desplazar (como iOS), el contenido y el magnify-dock abajo. */
 function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, pantalla }) {
   const cuenta = useCuenta()
+  const mapaNaciendo = useMapaEnTransicion()
   const { puedeAdministrar } = useAuth()
   const conteos = useConteos()
   const [encogido, setEncogido] = useState(false)
@@ -389,7 +394,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
     { id: 'mapa', running: vista === 'mapa', name: 'Mapa', icon: <MapIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_16%,var(--card))] text-info-foreground' },
     { id: 'parcelas', running: vista === 'parcelas', name: 'Mis parcelas', icon: <SproutIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-1)_16%,var(--card))] text-success-foreground' },
     // El asistente se abre creciendo desde aquí hacia arriba y al cerrar regresa (`origen`).
-    { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', origen: true },
+    { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', origen: true, deshabilitada: mapaNaciendo, motivo: 'preparando el mapa' },
     { id: 'resumen', running: vista === 'resumen', name: 'Mi resumen', icon: <GaugeIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-3)_22%,var(--card))] text-warning-foreground' },
     // Solo el técnico ve Administración; los demás (agricultor, invitado), en ese lugar, su perfil:
     // abre el menú de cuenta y Preferencias.

@@ -1,0 +1,34 @@
+{
+  "nota": "Fichas APROXIMADAS para cuando el navegador no informa recursos (Safari en iPhone y iPad: ni memoria, ni GPU, ni modelo). Solo eleva el punto de partida hasta el tope; lo medido manda. Cada grupo de pantalla toma el chip MÁS VIEJO que comparte esa medida (con zoom de pantalla la medida baja y cae en un grupo más viejo: el lado seguro). Android y computadoras no van aquí: Chromium da el nombre de la GPU y la memoria (lib/equipo.js puntajeGpu).",
+  "fuentes": [
+    "https://9to5mac.com/2025/07/24/ios-26-supports-these-recent-iphones-but-drops-three-models/",
+    "https://www.techradar.com/phones/ios/ios-26-compatibility-does-your-iphone-support-it-heres-the-full-list-of-supported-devices",
+    "https://firt.dev/notes/viewports",
+    "https://blisk.io/devices/details/iphone-12"
+  ],
+  "tope": 0.7,
+  "nivelPorChip": { "A9": 0, "A10": 0, "A11": 0, "A12": 0.2, "A13": 0.3, "A14": 0.4, "A15": 0.5, "A16": 0.55, "A17": 0.6, "A18": 0.65, "A19": 0.7 },
+  "pisoPorSistema": {
+    "iOS": [
+      { "desde": 26, "chip": "A13", "porque": "iOS 26 dejó fuera XS, XS Max y XR (A12): piso A13 (iPhone 11, SE 2.ª gen.)" },
+      { "desde": 17, "chip": "A12", "porque": "iOS 17 y 18 dejaron fuera X, 8 y 8 Plus (A11): piso A12" }
+    ],
+    "iPadOS": [
+      { "desde": 26, "chip": "A12", "porque": "iPadOS 26: iPad de 8.ª gen. (A12) en adelante" }
+    ]
+  },
+  "iphonePorPantalla": [
+    { "corto": 320, "largo": 568, "dpr": 2, "chip": "A9", "modelos": "SE (1.ª gen.)" },
+    { "corto": 375, "largo": 667, "dpr": 2, "chip": "A9", "modelos": "6s, 7, 8, SE (2.ª y 3.ª gen.)" },
+    { "corto": 414, "largo": 736, "dpr": 3, "chip": "A9", "modelos": "6s Plus, 7 Plus, 8 Plus" },
+    { "corto": 375, "largo": 812, "dpr": 3, "chip": "A11", "modelos": "X, XS, 11 Pro, 12 mini, 13 mini" },
+    { "corto": 414, "largo": 896, "dpr": 2, "chip": "A12", "modelos": "XR, 11" },
+    { "corto": 414, "largo": 896, "dpr": 3, "chip": "A12", "modelos": "XS Max, 11 Pro Max" },
+    { "corto": 390, "largo": 844, "dpr": 3, "chip": "A14", "modelos": "12, 12 Pro, 13, 13 Pro, 14, 16e" },
+    { "corto": 428, "largo": 926, "dpr": 3, "chip": "A14", "modelos": "12 Pro Max, 13 Pro Max, 14 Plus" },
+    { "corto": 393, "largo": 852, "dpr": 3, "chip": "A16", "modelos": "14 Pro, 15, 15 Pro, 16" },
+    { "corto": 430, "largo": 932, "dpr": 3, "chip": "A16", "modelos": "14 Pro Max, 15 Plus, 15 Pro Max, 16 Plus" },
+    { "corto": 402, "largo": 874, "dpr": 3, "chip": "A18", "modelos": "16 Pro, 17, 17 Pro" },
+    { "corto": 440, "largo": 956, "dpr": 3, "chip": "A18", "modelos": "16 Pro Max, 17 Pro Max" }
+  ]
+}

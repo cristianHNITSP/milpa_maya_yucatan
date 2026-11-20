@@ -20,6 +20,7 @@ import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
+import { soltarReservado } from '@/mapa/motor'
 import { useVista } from '@/mapa/vista'
 import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
@@ -185,8 +186,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
   const tarjetaGuardada = useRef(null)
   useEffect(() => {
     if (!suelto) {
-      // Renace en cuanto el mapa del asistente se fue (nunca dos WebGL a la vez), con tope por si acaso.
+      // Renace en cuanto el mapa del asistente se fue (nunca dos WebGL a la vez), con tope por si acaso. Si el del
+      // asistente quedó en reserva (mapa/motor.js), muere ya: si no, su lienzo haría esperar el tope entero.
       if (vivo) return undefined
+      soltarReservado()
       const t0 = performance.now()
       let cuadro = 0
       const intentar = () => { if (!document.querySelector('.maplibregl-canvas') || performance.now() - t0 > 1500) setVivo(true); else cuadro = requestAnimationFrame(intentar) }
@@ -196,7 +199,10 @@ export default function Mapa({ movil, abrirParcela, parcelaInicial = null, suelt
     tarjetaGuardada.current = mapa.current?.tarjeta?.() ?? null
     setFoto(fotografiar(mapa.current?.mapa()))
     setVivo(false)
-    return undefined
+    // Soltarlo a propósito (el asistente trae SU mapa) no es esconderlo: no queda en reserva, muere en cuanto
+    // MapaVivo se desmonta (el siguiente tick, tras su limpieza). Nunca dos mapas vivos en un equipo viejo.
+    const t = setTimeout(soltarReservado, 0)
+    return () => clearTimeout(t)
   }, [suelto]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!vivo || !foto) return undefined

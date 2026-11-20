@@ -26,12 +26,15 @@ import { MercatorCoordinate } from 'maplibre-gl'
 import { U, resorteActual } from './estilo3d.js'
 import { estiloVisual } from './viejo/utils/estiloVisual.js'
 import { GAMA } from './gama.js'
-import { RIEGO_GAMA_BAJA } from './viejo/utils/capacidadDispositivo'
+import { vaJusto } from './recursos'
+import { gobierno } from './gobernador.js'
 
 export const ZOOM_VIENTO = 17.5
 // En el teléfono, la mitad (reportado: «el teléfono se calienta»). El bamboleo es lento (un ciclo cada
 // 3.4 s, la punta se mueve unos centímetros): a 4 cuadros por segundo se sigue leyendo igual.
 export const VIENTO_CPS = GAMA.tactil ? 4 : 8
+/** El viento × ritmo del gobernador (gobernador.js): con el equipo ahogado se mece más despacio. */
+export const vientoCps = () => VIENTO_CPS * gobierno.ritmo
 // La inercia solo de cerca: por debajo de este zoom un árbol mide pocos píxeles y su punta se mueve
 // menos de uno; eran cuadros de asentamiento (~0.6 s tras cada gesto) sin nada que ver.
 const ZOOM_INERCIA = 16
@@ -105,7 +108,7 @@ export function hayViento(map) {
 const VIENTO_DUERME_MS = 4000
 /** ¿Hay que pedir cuadros para el viento ahora? (`hayViento` + el sueño de la gama baja). */
 export function vientoDespierto(map) {
-  return hayViento(map) && (!RIEGO_GAMA_BAJA || performance.now() - de(map).movido < VIENTO_DUERME_MS)
+  return hayViento(map) && (!vaJusto() || performance.now() - de(map).movido < VIENTO_DUERME_MS)
 }
 
 /**
