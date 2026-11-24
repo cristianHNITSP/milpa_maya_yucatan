@@ -11,6 +11,7 @@ import { LiquidSlider } from '@/components/devl/liquid-slider'
 import { borrarGuardado, ocupado } from '@/mapa/guardado'
 import { restablecerRendimiento } from '@/mapa/gobernador'
 import { DEFECTO, PALETAS, TEXTO_MAX, TEXTO_MIN, esOscuro, usePreferencias } from '@/lib/preferencias'
+import { estadoTelemetria } from '@/lib/telemetria'
 import { avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { FirmaCicy } from '@/simdes/LogoCicy'
@@ -45,6 +46,13 @@ function Interruptor({ label, description, checked, onCheckedChange }) {
  * abajo (la pantalla no se mueve y no pierdes el deslizador); al soltar, se
  * aplica a toda la app y se guarda.
  */
+/** La línea de estado junto al interruptor de rendimiento: «Enviando: la última hace 12 s», «Sin conexión: 3 en espera…». */
+function EstadoTelemetria() {
+  const [est, setEst] = useState(estadoTelemetria)
+  useEffect(() => { const r = setInterval(() => setEst(estadoTelemetria()), 1000); return () => clearInterval(r) }, [])
+  return <small role="status" className="block px-3.5 pb-3 text-muted-foreground text-xs">{est.texto}{est.perdidas ? ` (${est.perdidas} perdidas por no poder enviarlas)` : ''}</small>
+}
+
 function TamanoTexto({ aplicado, onAplicar }) {
   const [valor, setValor] = useState(aplicado)
   const pendiente = valor !== aplicado
@@ -204,6 +212,10 @@ export default function Preferencias({ tema }) {
       <Grupo titulo="Ayuda">
         <Interruptor label="Consejos de Hojita" description="Hojita te explica para qué sirve cada parte. Apagado, no los muestra." checked={p.consejos} onCheckedChange={(v) => fijar('consejos', v)} />
         <Interruptor label="Hojita habla en voz alta" description="Sus consejos traen «Escuchar» para leerlos en voz alta." checked={p.voz} onCheckedChange={(v) => fijar('voz', v)} />
+      </Grupo>
+      <Grupo titulo="Privacidad">
+        <Interruptor label="Enviar datos de rendimiento de este equipo" description="Modelo y capacidad del equipo y cómo va el mapa; nunca tu cuenta ni dónde estás. Al apagarlo se deja de enviar al instante." checked={p.diagnosticoRendimiento !== false} onCheckedChange={(v) => fijar('diagnosticoRendimiento', v)} />
+        <EstadoTelemetria />
       </Grupo>
       <Grupo titulo="Información">
         <button type="button" onClick={() => setAcerca(true)} className="flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm hover:bg-accent"><InfoIcon className="size-4 text-muted-foreground" />Acerca de SIMDES<span className="num ms-auto text-muted-foreground text-xs">{VERSION}</span></button>

@@ -18,6 +18,7 @@ import { colorDe } from './motor'
 import { filasEquipo } from '@/lib/equipo'
 import { ARBOLES_DENSIDAD, obtenerPreferencias } from '@/lib/preferencias'
 import { PARTIDA, holgura } from './recursos'
+import { lectura3d } from './lectura3d'
 
 /** Cuánta RAM usa la página, en llano. Solo Chromium (Chrome, Android, Brave, Edge) la da, y solo la de
  *  JavaScript: lo de la tarjeta gráfica (teselas, árboles) no lo expone ningún navegador. Safari, nada. */
@@ -209,7 +210,6 @@ export function montarPanelRendimiento(map) {
   }, 500)
 
   const arboles = () => map.getLayer?.('arboles-3d')?.implementation
-  const renderer = () => arboles()?.renderer // uno solo para todas las capas 3D (rendererCompartido.js)
   const lee = { estado: '', ram: '', holgura: '', detalle: '', ritmo: '', arbolesCpu: '', cuadro: '', cpu: '', gpu: '', llamadas: 0, triangulos: 0, geometrias: 0, texturas: 0, arboles: 0, tocados: 0 }
   // Lo de MapLibre y three (en el básico no hay): controles de calidad, árboles, capas y lectura de la GPU.
   const { ctl, dice, cNitidez, cResolucion, cAuto, quitarRestablecer } = basico ? {} : controlesMapLibre()
@@ -318,17 +318,12 @@ export function montarPanelRendimiento(map) {
   cEstado.domElement.after(cRam.domElement)
   if (!basico) cRam.domElement.after(gui.add(lee, 'arbolesCpu').name('Árboles en vista').disable().domElement)
 
-  let r = null
+  // Lo de three lo lee lectura3d.js (un solo oyente por mapa, compartido con la telemetría); aquí solo se copia.
+  const tres = basico ? null : lectura3d(map)
   const alDibujar = () => {
     cuadros.push(performance.now())
     stats.update()
-    const actual = renderer()
-    if (actual !== r) { if (r) r.info.autoReset = true; r = actual; if (r) r.info.autoReset = false }
-    if (r) {
-      lee.llamadas = r.info.render.calls; lee.triangulos = r.info.render.triangles
-      lee.geometrias = r.info.memory.geometries; lee.texturas = r.info.memory.textures
-      r.info.reset() // suma de todas las capas en ESTE cuadro
-    }
+    if (tres) { lee.llamadas = tres.llamadas; lee.triangulos = tres.triangulos; lee.geometrias = tres.geometrias; lee.texturas = tres.texturas }
     const c = arboles()
     lee.arboles = c?._lugares?.porClave.size ?? 0
     lee.tocados = c?.__conteo?.tocados ?? 0
@@ -346,7 +341,6 @@ export function montarPanelRendimiento(map) {
     quitarRestablecer?.()
     map.off(EVENTO, alDibujar)
     clearInterval(reloj)
-    if (r) r.info.autoReset = true
     delete map.__fpsTope
     ajustesVivos.topeArboles = null
     map.__gobierno?.automatico() // lo fijado a mano no sobrevive al panel

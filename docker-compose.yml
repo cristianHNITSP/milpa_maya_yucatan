@@ -93,6 +93,8 @@ services:
       LIMITER_STORAGE_URI: redis://simdes-redis:6379/1
       FLASK_APP: run.py
       TZ: America/Merida
+      # El commit desplegado (scripts/deploy.sh): los errores del cliente guardan con qué versión del servidor ocurrieron.
+      APP_VERSION: ${APP_VERSION:-}
       # Nombre del servicio en la red `internal` — ver app/scraping/motores.py.
       SEARXNG_URL: http://simdes-searxng:8080
     # Sin bind-mount del código: en producción lo que corre es la imagen.

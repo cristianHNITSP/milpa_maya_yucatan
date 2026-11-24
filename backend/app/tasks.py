@@ -483,6 +483,18 @@ def purgar_token_blocklist():
         return borrados
 
 
+@celery_app.task(name="purgar_diagnostico_cliente")
+def purgar_diagnostico_cliente():
+    """Resume el rendimiento del cliente por día (audit.rendimiento_diario, que NO se purga) y borra lo caduco:
+    muestras crudas a los 90 días y fallos a los 180 (app/diagnostico/rendimiento.py)."""
+    from app.diagnostico import rendimiento
+    app = create_app()
+    with app.app_context():
+        muestras, fallos = rendimiento.purgar()
+        logger.info("Diagnóstico del cliente purgado: %s muestras y %s fallos caducos", muestras, fallos)
+        return muestras, fallos
+
+
 @celery_app.task(name="caducar_invitados")
 def caducar_invitados():
     """Cierra las sesiones de invitado que ya vencieron. NO las borra.
@@ -1460,6 +1472,10 @@ celery_app.conf.beat_schedule = {
     "purga-token-blocklist-diaria": {
         "task": "purgar_token_blocklist",
         "schedule": crontab(minute=0, hour=3),  # cada día 03:00 hora de Mérida
+    },
+    "purga-diagnostico-cliente-diaria": {
+        "task": "purgar_diagnostico_cliente",
+        "schedule": crontab(minute=30, hour=3),  # cada día 03:30 hora de Mérida
     },
     # A la misma hora tranquila: no corre prisa, nadie espera por esto y
     # una sesión de invitado que sobreviva unas horas de más no molesta a

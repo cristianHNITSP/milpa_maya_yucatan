@@ -4,6 +4,7 @@
 // píxeles DEBAJO del horizonte (ahí siempre hay suelo): si buena parte sale transparente o de un solo
 // color, manda al log del servidor (/api/diagnostico/fallos, sin BD) la cámara y el estado de lo que
 // pinta. Quitar cuando se encuentre la causa.
+import { VERSION_APP, idSesion } from '@/lib/telemetriaPura'
 import { gobierno, enMovimiento } from './gobernador'
 import { calidad } from './movimiento'
 
@@ -45,7 +46,7 @@ export function detectarCorte(map) {
     avisado = ahora
     const a = map.getLayer('arboles-3d')?.implementation
     const estado = {
-      camara: { z: +map.getZoom().toFixed(2), pitch: +pitch.toFixed(1), bearing: +map.getBearing().toFixed(1), centro: map.getCenter().toArray().map((v) => +v.toFixed(5)) },
+      camara: { z: +map.getZoom().toFixed(2), pitch: +pitch.toFixed(1), bearing: +map.getBearing().toFixed(1) }, // sin el centro: ahora el reporte se guarda en la base y la ubicación no debe quedar ahí
       lienzo: { css: [c.clientWidth, hCss], bufer: [W, H], dpr: map.getPixelRatio() },
       transparentes: +(transparentes / n).toFixed(2), unColor: +(masRepetido / n).toFixed(2),
       velocidad: +(map.__velocidadPx ?? 0).toFixed(2), calidadBaja: calidad.baja, escala: enMovimiento.escala,
@@ -55,7 +56,7 @@ export function detectarCorte(map) {
     console.warn('[corte-mapa]', estado)
     fetch('/api/diagnostico/fallos', {
       method: 'POST', credentials: 'include', keepalive: true, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ donde: 'detectorCorte', mensaje: `[corte-mapa] ${JSON.stringify(estado)}`, pila: `rejilla ${COLS}x${FILAS} bajo el horizonte: ${muestras.join(' ')}`, ruta: location.pathname }),
+      body: JSON.stringify({ donde: 'detectorCorte', mensaje: `[corte-mapa] ${JSON.stringify(estado)}`, pila: `rejilla ${COLS}x${FILAS} bajo el horizonte: ${muestras.join(' ')}`, ruta: location.pathname, version: VERSION_APP, sesion: idSesion() }),
     }).catch(() => {})
   }
   map.on('render', revisar)

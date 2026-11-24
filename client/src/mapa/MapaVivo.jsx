@@ -1183,6 +1183,12 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // Panel de rendimiento (Preferencias → Mapa, o `?rendimiento` en la dirección, que lo deja encendido:
   // la app cambia la dirección al navegar y el `?` se perdía). Se carga solo si se pide.
   useEffect(() => { if (new URLSearchParams(location.search).has('rendimiento')) fijarPref('mapaRendimiento', true) }, [fijarPref])
+  // Telemetría de rendimiento (Preferencias → Privacidad): el mapa se conecta una vez; ella decide si mide (preferencia y pestaña visible).
+  useEffect(() => {
+    let quitar = null, vivo = true
+    cuandoListo((map) => import('./telemetriaMapa').then(({ conectarTelemetriaMapa }) => { if (vivo && mapa.current === map) quitar = conectarTelemetriaMapa(map, () => ({ base: props.current.base, grupos: props.current.grupos })) }))
+    return () => { vivo = false; quitar?.() }
+  }, [])
   useEffect(() => {
     if (!prefs.mapaRendimiento) return
     let quitar = null, vivo = true

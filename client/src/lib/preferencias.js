@@ -28,6 +28,7 @@ export const DEFECTO = {
   mapaFps: 120, // tope de cuadros por segundo al moverse: 60 o 120 (en reposo, 0)
   mapaRendimiento: false, // contador de cuadros y controles sobre el mapa (mapa/panelRendimiento.js)
   mapaArboles: 'normal', // cuántos árboles 3D en vista (ver ARBOLES_DENSIDAD)
+  diagnosticoRendimiento: true, // mandar al servidor los datos de rendimiento de este equipo (lib/telemetria.js)
   mapaRiego: true, // el agua del riego corriendo en el mapa (interruptor en la ficha de aspersor, cinta, gotero o bomba)
 }
 /** Árboles 3D en vista por preset (Preferencias → Mapa). «Normal» es el que se sintió fluido en un
@@ -103,6 +104,8 @@ export function fijarPreferencia(clave, valor) {
   oyentes.forEach((cb) => cb())
 }
 export const obtenerPreferencias = () => actual
+/** Avisa cuando cambia cualquier preferencia (para quien no es un componente de React). */
+export const suscribirPreferencias = (cb) => { oyentes.add(cb); return () => oyentes.delete(cb) }
 if (import.meta.env?.DEV) globalThis.__fijarPref = fijarPreferencia // solo en desarrollo, para el arnés
 
 export function usePreferencias() {

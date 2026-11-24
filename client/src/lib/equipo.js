@@ -137,9 +137,42 @@ function sondearGrafica() {
     r.enmascarado = !nombre || /^apple gpu$|webkit webgl/i.test(nombre)
     if (/swiftshader|llvmpipe|softpipe|software|basic render/i.test(nombre ?? '')) r.software = true
     r.maxTextura = gl.getParameter(gl.MAX_TEXTURE_SIZE) || null
-    r.relojGpu = (gl.getSupportedExtensions() ?? []).includes('EXT_disjoint_timer_query_webgl2')
+    const extensiones = gl.getSupportedExtensions() ?? []
+    r.relojGpu = extensiones.includes('EXT_disjoint_timer_query_webgl2')
+    r.detalle = detalleGl(gl, extensiones, r.webgl2)
   } catch { /* sin WebGL: se queda como «no se sabe» */ }
   return r
+}
+
+/**
+ * Lo que ESTE mismo contexto de prueba sabe de la gráfica, para el reporte de rendimiento (lib/telemetria.js):
+ * ningún navegador da la VRAM, así que se guardan los límites que sí da (son un proxy de qué tan grande es la
+ * tarjeta). Cada lectura va aislada: lo que falla queda en `null`. NO crea otro contexto (cuesta en el iPhone).
+ */
+function detalleGl(gl, extensiones, webgl2) {
+  const p = (n) => { try { const v = gl.getParameter(n); return v?.length != null && typeof v !== 'string' ? [...v] : v } catch { return null } }
+  const d = { vendor: p(gl.VENDOR), renderer: p(gl.RENDERER), version: p(gl.VERSION),
+    limites: {
+      maxTextura: p(gl.MAX_TEXTURE_SIZE), maxRenderbuffer: p(gl.MAX_RENDERBUFFER_SIZE), maxViewport: p(gl.MAX_VIEWPORT_DIMS),
+      unidadesVertice: p(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS), unidadesTextura: p(gl.MAX_TEXTURE_IMAGE_UNITS), unidadesCombinadas: p(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+      atributos: p(gl.MAX_VERTEX_ATTRIBS), varyings: p(gl.MAX_VARYING_VECTORS),
+      ...(webgl2 ? { muestras: p(gl.MAX_SAMPLES), textura3d: p(gl.MAX_3D_TEXTURE_SIZE), capasArreglo: p(gl.MAX_ARRAY_TEXTURE_LAYERS) } : {}),
+    },
+    // Las extensiones que cuentan para el peso del dibujo (reloj, flotantes, anisotrópico, texturas comprimidas).
+    extensiones: extensiones.filter((n) => /timer|float|aniso|compressed|astc|s3tc|bptc|etc|pvrtc|draw_buffers|instanc|vertex_array/i.test(n)).slice(0, 40),
+    totalExtensiones: extensiones.length,
+  }
+  try {
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic')
+    if (aniso) d.limites.anisotropia = p(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)
+    // Chromium y Safari enmascaran RENDERER/VENDOR; el desenmascarado es lo que sirve para comparar gamas. Firefox avisa
+    // en consola al pedir la extensión (y ya da el nombre real), así que ahí no se pide.
+    if (typeof navigator !== 'undefined' && !/Firefox\//.test(navigator.userAgent)) {
+      const info = gl.getExtension('WEBGL_debug_renderer_info')
+      if (info) { d.vendorSinMascara = p(info.UNMASKED_VENDOR_WEBGL); d.rendererSinMascara = p(info.UNMASKED_RENDERER_WEBGL) }
+    }
+  } catch { /* se queda con lo leído */ }
+  return d
 }
 
 /**
@@ -257,6 +290,8 @@ export const EQUIPO = {
   sinGpu: grafica.software,
   webgl2: grafica.webgl2,
   maxTextura: dato(grafica.maxTextura, 'informado'),
+  /** Límites, extensiones y nombre sin máscara de la gráfica (para el reporte de rendimiento). */
+  gl: grafica.detalle ?? null,
   relojGpu: grafica.relojGpu, // tiempo de GPU por cuadro (gobernador.js): no en Safari ni Firefox
   red: dato(red?.effectiveType ? { tipo: red.effectiveType, ahorro: Boolean(red.saveData) } : null, 'informado'),
   presion: typeof window !== 'undefined' && typeof window.PressureObserver === 'function', // Compute Pressure API
