@@ -97,6 +97,14 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
     ciclo()
     return () => clearTimeout(t)
   }, [reduce])
+  // La respiración corre en el compositor (WAAPI sobre la propiedad `scale`, que se suma al `transform` de motion):
+  // con motion era un valor en JS que re-estilaba y repintaba la pantalla ENTERA 60 veces por segundo, siempre.
+  useEffect(() => {
+    const el = caja.current
+    if (reduce || !el?.animate) return undefined
+    const a = el.animate([{ scale: '1 1', easing: 'ease-in-out' }, { scale: '1 1.022', easing: 'ease-in-out' }, { scale: '1 1' }], { duration: 3400, iterations: Infinity })
+    return () => a.cancel()
+  }, [reduce])
   const apuntar = (x, y) => {
     const r = caja.current?.getBoundingClientRect()
     if (!r) return
@@ -179,7 +187,6 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
       whileHover={onClick && !reduce ? { y: -1.5 } : undefined}
       // La respiración va en la caja; el apachurrón al tocarla, en el dibujo. Antes las dos movían el
       // MISMO scaleY: tocarla cortaba la respiración (se congelaba) y al terminar volvía de golpe.
-      animate={reduce ? undefined : { scaleY: [1, 1.022, 1] }} transition={{ scaleY: { duration: 3.4, repeat: Infinity, ease: 'easeInOut' } }}
       className={cn('relative inline-block shrink-0 [--hj-hi:var(--color-lime-300)] [--hj:var(--color-green-500)] [--hj-deep:var(--color-green-700)] [--hj-tinta:var(--color-green-950)] dark:[--hj-hi:var(--color-lime-300)] dark:[--hj:var(--color-green-500)] dark:[--hj-deep:var(--color-green-800)]', onClick && 'cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring', className)}
       style={{ width: tam, height: tam, transformOrigin: '50% 95%' }}>
       <motion.svg viewBox="0 0 64 64" className="relative size-full overflow-visible" style={{ scaleX: sx, scaleY: sy, transformOrigin: '47% 95%' }}>
@@ -227,8 +234,12 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
 export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCerrar, className, lado = 'izquierda', tam = 48 }) {
   const [prefs] = usePreferencias()
   const texto = useRef(null)
-  const { gesto, salida } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo cierra, como los avisos
+  const { gesto, salida, estilo } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo cierra, como los avisos
   const [hablando, setHablando] = useState(false)
+  // Si el consejo se va (se cierra, cambia de paso) mientras lee, la voz se calla con él.
+  const leyendo = useRef(false)
+  leyendo.current = hablando
+  useEffect(() => () => { if (leyendo.current && typeof window !== 'undefined') window.speechSynthesis?.cancel() }, [])
   // Preferencias → "Consejos de Hojita" apagado: no se muestra ninguno.
   if (!prefs.consejos) return null
   const derecha = lado === 'derecha'
@@ -251,7 +262,7 @@ export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCer
   }
   return (
     <motion.div layout initial={{ opacity: 0, scale: 0.94, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={salida ?? { opacity: 0, scale: 0.94, y: 6 }}
-      {...gesto} transition={{ type: 'spring', stiffness: 420, damping: 32 }} style={{ transformOrigin: derecha ? '100% 100%' : '0% 100%' }}
+      {...gesto} transition={{ type: 'spring', stiffness: 420, damping: 32 }} style={{ ...estilo, transformOrigin: derecha ? '100% 100%' : '0% 100%' }}
       className={cn('touch-pan-y flex items-end gap-2', derecha && 'flex-row-reverse', className)}>
       <Hojita animo={hablando ? 'feliz' : animo} tam={tam} señala={derecha ? 'izquierda' : 'derecha'} />
       <div className={cn('relative mb-3 min-w-0 flex-1 rounded-2xl border bg-popover p-3.5 text-sm shadow-lg/5', derecha ? 'rounded-br-[6px]' : 'rounded-bl-[6px]')}>

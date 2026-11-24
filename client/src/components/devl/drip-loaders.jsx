@@ -2,6 +2,7 @@
 import { animate, motion, useInView, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes";
 
 const forever = Number.POSITIVE_INFINITY;
 
@@ -45,11 +46,12 @@ export function DripLoader({
         </filter>
       </svg>
       <motion.span
-        animate={prefersReduced && onScreen ? { opacity: [1, 0.45, 1] } : { opacity: 1 }}
+        animate={prefersReduced && onScreen ? { opacity: [1, 0.45, 1] } : { opacity: 1, scale: 1 }}
         aria-hidden
         className="absolute inset-0"
+        initial={prefersReduced ? undefined : { scale: 0.4 }}
         style={{ filter: `url(#${filterId})` }}
-        transition={prefersReduced ? { duration: 1.8, ease: "easeInOut", repeat: forever } : { duration: 0 }}
+        transition={prefersReduced ? { duration: 1.8, ease: "easeInOut", repeat: forever } : resortes.gota}
       >
         {body}
       </motion.span>

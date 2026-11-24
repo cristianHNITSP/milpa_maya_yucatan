@@ -24,6 +24,7 @@ import { Avatar, AvatarFallback } from "@/components/coss/avatar";
 import { Button } from "@/components/coss/button";
 import { Kbd } from "@/components/coss/kbd";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 const avatarTone = {
   blue: "bg-blue-500/14 text-blue-700 dark:text-blue-300",
@@ -857,7 +858,7 @@ export function IssueTracker({
                 exit={{ x: "-110%" }}
                 initial={{ x: "-110%" }}
                 role="dialog"
-                transition={{ type: "spring", stiffness: 420, damping: 40 }}
+                transition={resortes.firme}
               >
                 {sidebar(() => setDrawer(false))}
               </motion.div>

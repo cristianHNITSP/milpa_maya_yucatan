@@ -1,7 +1,7 @@
 // La lógica de la guía (recorridoEstado.js) sin navegador: anterior, siguiente, repetir, minimizar,
 // retomar y dónde va el globo.   npx vitest run src/simdes/recorridoEstado.test.js
 import { describe, expect, it } from 'vitest'
-import { INICIO, alAvanzar, colocar, guia } from './recorridoEstado.js'
+import { INICIO, alAvanzar, colocar, guia, interseccion, pideHacer, plan } from './recorridoEstado.js'
 
 const correr = (...acciones) => acciones.reduce(guia, INICIO)
 
@@ -81,5 +81,51 @@ describe('dónde va el globo', () => {
 
   it('sin pieza, al centro', () => {
     expect(colocar({ hueco: null, ...pantalla })).toEqual({ left: 12, top: 290 })
+  })
+})
+
+describe('qué se oscurece, qué se bloquea y qué lleva aro', () => {
+  const hueco = { x: 100, y: 200, w: 300, h: 100 }
+
+  it('un paso que pide hacer deja tocable SOLO lo señalado (cuatro franjas alrededor)', () => {
+    for (const paso of [{ listo: false }, { alTocar: true }, { libre: true }, { tocable: true }]) {
+      expect(pideHacer(paso)).toBe(true)
+      const { bloqueo } = plan({ objetivo: 'x', ...paso }, hueco)
+      expect(bloqueo).toHaveLength(4)
+      // El hueco tocable es exactamente el del velo: ninguna franja lo pisa.
+      const [arriba, abajo, izq, der] = bloqueo
+      expect(arriba.height).toBe(200)
+      expect(abajo.top).toBe(300)
+      expect(izq).toMatchObject({ top: 200, width: 100, height: 100 })
+      expect(der).toMatchObject({ left: 400, top: 200, height: 100 })
+    }
+  })
+
+  it('un paso que solo explica bloquea todo, también lo señalado, pero lo marca con aro', () => {
+    expect(pideHacer({ objetivo: 'x' })).toBe(false)
+    expect(plan({ objetivo: 'x' }, hueco)).toMatchObject({ velo: true, bloqueo: [{ inset: 0 }], aro: true })
+  })
+
+  it('un paso libre también oscurece lo que no es la pieza (el mapa libre, la columna bajo el velo)', () => {
+    expect(plan({ objetivo: 'lienzo', libre: true }, hueco).velo).toBe(true)
+  })
+
+  it('un paso sin pieza (la bienvenida) oscurece y bloquea todo; con `bloquear: false` no bloquea nada', () => {
+    expect(plan({}, null)).toMatchObject({ velo: true, bloqueo: [{ inset: 0 }], aro: false })
+    expect(plan({ objetivo: 'buscador', bloquear: false }, hueco).bloqueo).toEqual([])
+  })
+
+  it('si la pieza señalada no está en pantalla no deja a la persona atrapada bajo un velo', () => {
+    expect(plan({ objetivo: 'no-esta', listo: false }, null)).toEqual({ velo: false, bloqueo: [], aro: false })
+  })
+
+  it('nunca lleva aro una pieza deshabilitada (un botón que no se puede pulsar)', () => {
+    expect(plan({ objetivo: 'continuar', listo: false }, hueco, { deshabilitada: true }).aro).toBe(false)
+  })
+
+  it('la parte de una tapa que cae dentro del hueco (lo que se oscurece encima del mapa)', () => {
+    expect(interseccion(hueco, { x: 350, y: 250, w: 200, h: 200 })).toEqual({ x: 350, y: 250, w: 50, h: 50 })
+    expect(interseccion(hueco, { x: 0, y: 0, w: 50, h: 50 })).toBeNull()
+    expect(interseccion(hueco, { x: 400, y: 200, w: 10, h: 10 })).toBeNull() // solo se tocan
   })
 })

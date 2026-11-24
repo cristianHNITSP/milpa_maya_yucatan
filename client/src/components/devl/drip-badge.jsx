@@ -61,7 +61,7 @@ export function DripBadge({
     <span className={cn("relative inline-flex", className)}>
       {children}
       <span aria-live="polite" className="sr-only">
-        {count === 0 ? "No unread notifications" : `${count} unread`}
+        {count === 0 ? "Sin avisos por leer" : `${count} sin leer`}
       </span>
       <span
         aria-hidden

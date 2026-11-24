@@ -3,6 +3,7 @@ import { ArrowDownIcon, ArrowUpIcon, MinusIcon } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const AVATAR_TONES = [
@@ -60,7 +61,7 @@ function RollingNumber({
                 animate={{ y: `${-g.digit * 10}%` }}
                 className="absolute inset-x-0 top-0 flex flex-col items-center"
                 initial={false}
-                transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 30 }}
+                transition={reduce ? { duration: 0 } : resortes.suave}
               >
                 {DIGITS.map((n) => (
                   <span className="block h-(--row) leading-(--row)" key={n}>

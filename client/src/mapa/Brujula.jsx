@@ -2,13 +2,15 @@ import { useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react'
 import { Compass } from '@/components/devl/not-found'
 import { cn } from '@/lib/utils'
+import { APRIETA } from '@/lib/resortes'
 
 const PUNTOS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
 const sinPresion = 'touch-none select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
 // Al presionar se hunde poco y rápido, y al soltar vuelve sin rebotar (pedido: el rebote blando y el
 // crecer al pasar el cursor «parecía que respiraba»). El color al pasar lo pone su clase.
-const RESORTE = { type: 'spring', stiffness: 900, damping: 45, mass: 0.5 }
-const PRENSA = { whileTap: { scale: 0.9 }, transition: RESORTE }
+// Al soltar rebota (subamortiguado): se hunde y regresa pasándose un poco.
+const RESORTE = { type: 'spring', stiffness: 700, damping: 14, mass: 0.5 }
+const PRENSA = { whileTap: APRIETA, transition: RESORTE } // squash: más ancho y más bajo al apretar, rebota al soltar
 
 /** Un botón de la columna del mapa, con el prensado líquido. */
 export function BotonMapa({ className, children, ...props }) {
@@ -49,7 +51,7 @@ export function BotonMantener({ paso, seguido, className, children, ...props }) 
  *
  *   rumbo, inclinacion: MotionValues en grados    orientar(rumbo, inclinacion)    alNorte()
  */
-export function Brujula({ rumbo, inclinacion, orientar, alNorte, className }) {
+export function Brujula({ rumbo, inclinacion, orientar, alNorte, className, variants }) {
   const rosa = useTransform(rumbo, (b) => -b)
   const ladeo = useTransform(inclinacion, (x) => x * 0.85) // casi el mismo ángulo: se lee como el mapa
   const aguja = useMotionValue(0)
@@ -61,7 +63,7 @@ export function Brujula({ rumbo, inclinacion, orientar, alNorte, className }) {
   const arrastre = useRef(null)
   const [moviendo, setMoviendo] = useState(false)
   return (
-    <div className="relative">
+    <motion.div variants={variants} className="relative">
       <AnimatePresence>
         {moviendo && (
           <motion.span aria-hidden="true" initial={{ opacity: 0, x: 6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 6 }}
@@ -102,6 +104,6 @@ export function Brujula({ rumbo, inclinacion, orientar, alNorte, className }) {
           </span>
         </motion.span>
       </motion.button>
-    </div>
+    </motion.div>
   )
 }

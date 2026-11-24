@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 function useHeight() {
   const ref = useRef(null);
@@ -177,7 +178,7 @@ export function IncidentBanner({
                   className="overflow-hidden"
                   exit={{ height: 0, opacity: 0 }}
                   initial={{ height: 0, opacity: 0 }}
-                  transition={reduce ? { duration: 0 } : { height: { type: "spring", stiffness: 420, damping: 40 }, opacity: { duration: 0.15 } }}
+                  transition={reduce ? { duration: 0 } : { height: resortes.firme, opacity: { duration: 0.15 } }}
                 >
                   <AnimatePresence initial={false} mode="wait">
                     <motion.p
@@ -245,7 +246,7 @@ export function IncidentBanner({
             exit={{ height: 0, opacity: 0 }}
             id={panelId}
             initial={{ height: 0, opacity: 0 }}
-            transition={reduce ? { duration: 0 } : { height: { type: "spring", stiffness: 420, damping: 40 }, opacity: { duration: 0.15 } }}
+            transition={reduce ? { duration: 0 } : { height: resortes.firme, opacity: { duration: 0.15 } }}
           >
             <div className="flex flex-col gap-3 p-4">
               {affected.length ? (

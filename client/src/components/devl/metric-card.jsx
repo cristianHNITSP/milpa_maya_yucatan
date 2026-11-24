@@ -11,6 +11,7 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTab } from "@/components/coss/tabs";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 const CHART_COLORS = [
   "var(--color-chart-1)",
@@ -239,7 +240,7 @@ export function MetricCard({
   const up = delta >= 0;
   const gridValues = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step);
   const xLabels = n > 2 ? [0, Math.floor((n - 1) / 2), n - 1] : points.map((_, i) => i);
-  const spring = reduce ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 30 };
+  const spring = reduce ? { duration: 0 } : resortes.suave;
 
   function onPointerMove(e) {
     const rect = e.currentTarget.getBoundingClientRect();

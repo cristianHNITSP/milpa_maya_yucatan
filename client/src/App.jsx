@@ -1,4 +1,4 @@
-import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Activity, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { perezoso } from '@/lib/perezoso'
 import { avisoInfo } from '@/lib/avisos'
 import { AvisoUbicacion } from '@/simdes/AvisoUbicacion'
@@ -25,6 +25,7 @@ import { Carga } from '@/simdes/Carga'
 import { mapaEnTransicion, useMapaEnTransicion } from '@/mapa/transicion'
 import { cambiarTema } from '@/simdes/tema'
 import { PALETAS, esOscuro, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
+import { resortes } from '@/lib/resortes'
 const Acceso = perezoso(() => import('@/vistas/Acceso'))
 const Administracion = perezoso(() => import('@/vistas/Administracion'))
 const Mapa = perezoso(() => import('@/vistas/Mapa'))
@@ -230,7 +231,7 @@ export default function App() {
             la letra (× escala). Con 60 px fijos los íconos quedaban 2 px a la izquierda del centro y, al 140 %,
             9 px corridos con el sello y las iniciales cortados (las celdas miden en rem). Así quedan al centro
             a cualquier tamaño y en la misma columna al plegar y desplegar. Desplegada se queda en 252. */}
-        <motion.aside animate={{ width: plegada ? 56 * escala : 252 }} initial={false} transition={{ type: 'spring', stiffness: 420, damping: 40 }} className="relative h-full shrink-0 overflow-hidden supports-[overflow:clip]:overflow-clip">
+        <motion.aside animate={{ width: plegada ? 56 * escala : 252 }} initial={false} transition={resortes.firme} className="relative h-full shrink-0 overflow-hidden supports-[overflow:clip]:overflow-clip">
           <Barra vista={vista} ir={ir} plegada={plegada} onPlegar={() => setPlegada((p) => !p)} sub={sub} setSub={setSub} />
         </motion.aside>
         {/* Preferencias se despliega como un segundo panel junto a la barra y
@@ -276,7 +277,7 @@ export default function App() {
           {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela) se pinta
               aquí, por portal: cubre el área visible de la hoja, bajo el encabezado,
               sin importar cuánto mida la lista ni por dónde vaya el scroll. */}
-          <div id="capa-hoja" className="pointer-events-none absolute inset-x-0 top-14 bottom-0 z-30" />
+          <div id="capa-hoja" className="pointer-events-none absolute inset-x-0 top-14 bottom-0 z-(--z-panel)" />
         </main>
       </div>
       {comunes}
@@ -404,7 +405,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
   ].map((a) => ({ ...a, running: a.id === vista }))
   return (
     <div className={cn('relative flex h-full w-full flex-col overflow-hidden supports-[overflow:clip]:overflow-clip bg-background', enMarco && 'h-[min(844px,calc(100vh-32px))] w-[390px] rounded-[46px] border-[10px] border-foreground/85 shadow-2xl')}>
-      <header className={cn('z-20 shrink-0 bg-background/95 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 transition-[border-color] duration-200', encogido || vista === 'mapa' ? 'border-b' : 'border-b border-transparent')}>
+      <header className={cn('z-(--z-barra) shrink-0 bg-background/95 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-2 transition-[border-color] duration-200', encogido || vista === 'mapa' ? 'border-b' : 'border-b border-transparent')}>
         <div className="flex h-9 items-center gap-1">
           <Sello className="size-7" tecnico={puedeAdministrar} />
           <AnimatePresence>{encogido && vista !== 'mapa' && <motion.b initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="ms-2 font-semibold">{NOMBRE[vista]}</motion.b>}</AnimatePresence>
@@ -425,13 +426,14 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
         {vista !== 'mapa' && <h1 ref={titulo} key={vista} className="px-4 pt-1 font-semibold text-[30px] leading-[44px] tracking-tight">{NOMBRE[vista]}</h1>}
         {pantalla}
       </motion.div>
-      {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela), justo bajo la cabecera: como
-          `fixed` dentro de la pantalla quedaba DEBAJO de la cabecera y sus botones no se veían
-          hasta jalar hacia abajo (reportado). El Dock (z-20) sigue encima. */}
-      <div id="capa-hoja" className="pointer-events-none absolute inset-0 z-[19]" />
+      {/* Lo que se abre ENCIMA del contenido (el detalle de una parcela, la edición del perfil), justo bajo la
+          cabecera: como `fixed` dentro de la pantalla quedaba DEBAJO de la cabecera y sus botones no se veían
+          hasta jalar hacia abajo (reportado). Es un panel: va encima del Dock (z-panel, ver index.css); el Dock
+          vuelve al cerrarlo. */}
+      <div id="capa-hoja" className="pointer-events-none absolute inset-0 z-(--z-panel)" />
       </div>
-      <motion.div ref={dock} animate={{ y: dockOculto ? '135%' : '0%' }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
+      <motion.div ref={dock} animate={{ y: dockOculto ? '135%' : '0%' }} transition={resortes.asienta}
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-(--z-barra) flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
         <div className="pointer-events-auto"><MagnifyDock apps={apps} size={46} magnification={60} onOpen={(a) => (a.id === 'nueva' ? onNueva() : ir(a.id))} /></div>
       </motion.div>
     </div>
@@ -447,14 +449,13 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
  */
 function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
   const cuenta = useCuenta()
+  const enMenu = useDeferredValue(abierto)
   const letra = useEscalaTexto()
   const ancho = typeof window === 'undefined' ? 320 : Math.min(window.innerWidth * (letra > 1.15 ? 0.92 : 0.84), 380 * letra)
   const p = useMotionValue(0)
   const x = useTransform(p, [0, 1], [0, -ancho])
   const escala = useTransform(p, [0, 1], [1, 0.9])
-  const radio = useTransform(p, [0, 1], [0, 28])
-  const tapon = useTransform(radio, (r) => (r > 0 ? r + 1 : 0))
-  const sombra = useTransform(p, [0, 1], ['0 0 0 0 rgb(0 0 0 / 0)', '0 30px 60px -20px rgb(0 0 0 / 0.45)'])
+  const tapon = useTransform(p, (v) => (v > 0 ? (28 * v + 1) / 29 : 0)) // 29 px fijos y `scale` (compositor), no width/height por cuadro
   const menuX = useTransform(p, [0, 1], [ancho * 0.25, 0])
   const menuOp = useTransform(p, [0, 0.35, 1], [0, 0.6, 1])
   const resorte = { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }
@@ -488,18 +489,20 @@ function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
           <div className="mb-5 divide-y overflow-hidden rounded-2xl border bg-card">
             <button type="button" onClick={() => { cerrar(); salir() }} className="flex w-full items-center gap-3 px-3.5 py-3.5 text-left text-destructive-foreground text-sm active:bg-accent"><LogOutIcon className="size-4" />Salir</button>
           </div>
-          {abierto && <Preferencias tema={tema} />}
+          {/* Diferido: montar todas las Preferencias en el mismo cuadro que arranca el resorte lo congelaba (~0.2 s);
+              así React las dibuja por rebanadas, con el menú ya deslizándose. */}
+          {enMenu && <Preferencias tema={tema} />}
         </div>
       </motion.nav>
 
-      <motion.div style={{ x, scale: escala, borderRadius: radio, transformOrigin: '100% 50%' }} className="absolute inset-0 overflow-hidden supports-[overflow:clip]:overflow-clip bg-background">
+      <motion.div style={{ x, scale: escala, transformOrigin: '100% 50%' }} className="absolute inset-0 overflow-hidden supports-[overflow:clip]:overflow-clip bg-background">
         {children}
         {/* Esquinas tapadas (no recortadas): el mapa WebGL se salía del radio al transformarse. */}
         {/* 1 px más afuera que la tarjeta: el lienzo escalado se suaviza un píxel más allá de su orilla y asomaba
             como un filo oscuro junto a la esquina (ese píxel de más queda bajo la sombra, que va encima). */}
-        {[['-top-px -left-px', '100% 100%'], ['-top-px -right-px', '0% 100%'], ['-bottom-px -left-px', '100% 0%'], ['-bottom-px -right-px', '0% 0%']].map(([sitio, centro]) => (
-          <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 ${sitio}`}
-            style={{ width: tapon, height: tapon, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
+        {[['-top-px -left-px', '100% 100%', '0% 0%'], ['-top-px -right-px', '0% 100%', '100% 0%'], ['-bottom-px -left-px', '100% 0%', '0% 100%'], ['-bottom-px -right-px', '0% 0%', '100% 100%']].map(([sitio, centro, origen]) => (
+          <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 size-[29px] ${sitio}`}
+            style={{ scale: tapon, transformOrigin: origen, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
         ))}
         {/* Abierto: la pantalla entera se toca para cerrar o se arrastra de vuelta */}
         {abierto && <motion.div className="absolute inset-0 z-40 touch-none" onTap={cerrar}
@@ -509,12 +512,12 @@ function CajonMovil({ abierto, setAbierto, ir, tema, salir, children }) {
           plano del fondo y, con la sombra en la tarjeta (debajo de los tapones), ahí el fondo sombreado
           quedaba cortado por una esquina clara (reportado: «se queda con una franjita blanca»). Una sombra
           solo se pinta por fuera de su forma redondeada, así que encima no tapa nada del contenido. */}
-      <motion.div aria-hidden="true" style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '100% 50%' }} className="pointer-events-none absolute inset-0" />
+      <motion.div aria-hidden="true" style={{ x, scale: escala, opacity: p, transformOrigin: '100% 50%' }} className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[0_30px_60px_-20px_rgb(0_0_0/0.45)]" />
       {/* Cerrado: la orilla derecha abre el menú siguiendo al dedo. Va DEBAJO de lo que se abre a pantalla
-          completa (#capa-hoja es z-19, la cabecera y el Dock z-20): con z-40 quedaba encima del detalle de
-          una parcela o de la ficha de una cuenta, y deslizar desde la orilla para pasar a SU pestaña vecina
-          abría este menú del armazón, el que está detrás (reportado). Encima de la pantalla normal sí queda:
-          lo que ella tiene adentro vive en su propio `isolate`. */}
+          completa (#capa-hoja, un panel: más arriba en la escala de index.css): con z-40 quedaba encima del
+          detalle de una parcela o de la ficha de una cuenta, y deslizar desde la orilla para pasar a SU pestaña
+          vecina abría este menú del armazón, el que está detrás (reportado). Encima de la pantalla normal sí
+          queda: lo que ella tiene adentro vive en su propio `isolate`. */}
       {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 right-0 z-[18] w-4 touch-none"
         onPan={(_, i) => p.set(Math.max(0, Math.min(1, -i.offset.x / ancho)))} onPanEnd={soltar} />}
     </div>

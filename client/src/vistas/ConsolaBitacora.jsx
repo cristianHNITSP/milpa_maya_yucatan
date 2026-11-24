@@ -5,6 +5,7 @@ import { Kbd } from '@/components/coss/kbd'
 import { DripTabs } from '@/components/devl/drip-tabs'
 import { Sparkline } from '@/components/devl/status-console'
 import { cn } from '@/lib/utils'
+import { resortes } from '@/lib/resortes'
 import { AMBITOS } from '@/lib/panel'
 
 /**
@@ -108,7 +109,7 @@ export function ConsolaBitacora({ conteos, porDia, lineas, ambito, setAmbito, la
             return (
               <button key={f.clave} type="button" role="option" aria-selected={on} onClick={() => setAmbito((x) => (x === f.clave ? 'todo' : f.clave))}
                 className={cn('relative flex min-w-0 items-center gap-3 px-3 text-left', lateral ? 'py-1.5' : 'h-11 gap-4', ' outline-none transition-[background-color,opacity] duration-150 focus-visible:bg-accent/60', on ? 'bg-accent/70' : 'hover:bg-accent/40', ambito !== 'todo' && !on && 'opacity-50')}>
-                {on && <motion.span layoutId="ambito-riel" className="absolute inset-y-0 left-0 w-0.5 bg-foreground" transition={{ type: 'spring', stiffness: 520, damping: 42 }} />}
+                {on && <motion.span layoutId="ambito-riel" className="absolute inset-y-0 left-0 w-0.5 bg-foreground" transition={resortes.vivo} />}
                 <span className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span className="relative flex size-2 shrink-0">
                     {!calma && <span className={cn('absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping', f.salud === 'down' ? 'bg-destructive' : 'bg-warning')} />}

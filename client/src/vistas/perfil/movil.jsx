@@ -4,6 +4,7 @@ import { motion, useDragControls, useReducedMotion } from 'motion/react'
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { ent } from '@/simdes/Tarjeta'
+import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
 import { cn } from '@/lib/utils'
 
 /**
@@ -55,9 +56,9 @@ const LISTO_MS = 650
 
 /**
  * La pantalla de edición. Va por portal a la capa de hojas del teléfono (#capa-hoja, bajo la
- * cabecera y debajo del Dock) y entra desde la derecha. Se regresa con «Atrás», arrastrando desde
+ * cabecera y encima del Dock) y entra desde la derecha. Se regresa con «Atrás», arrastrando desde
  * la orilla izquierda o con el «atrás» del navegador (quien la abre mete una entrada al historial).
- * «Guardar» va ARRIBA: abajo lo taparían el Dock y el teclado.
+ * «Guardar» va ARRIBA: abajo lo taparía el teclado.
  *
  *   onGuardar(): promesa con true si se guardó (los errores los pinta el formulario)
  *   Montarla dentro de <AnimatePresence> para que salga deslizándose.
@@ -65,6 +66,9 @@ const LISTO_MS = 650
 export function SubPantalla({ titulo, nota, onCerrar, onGuardar, etiquetaGuardar = 'Guardar', children }) {
   const reducir = useReducedMotion()
   const arrastre = useDragControls()
+  // Regresar también se logra deslizando a la derecha desde el cuerpo (no solo desde la orilla de 16 px,
+  // que con el pulgar casi nunca se atina): el eje lo decide gestoLateral.js y el scroll vertical queda intacto.
+  const cuerpo = useArrastreDeLado(arrastre, (e) => !reducir && !usaArrastreLateral(e.target, e.currentTarget), 1)
   const formId = useId()
   const [estado, setEstado] = useState('quieto')
   const reloj = useRef(null)
@@ -88,7 +92,7 @@ export function SubPantalla({ titulo, nota, onCerrar, onGuardar, etiquetaGuardar
     <motion.div role="dialog" aria-modal="true" aria-label={titulo}
       initial={reducir ? { opacity: 0 } : { x: '100%' }} animate={reducir ? { opacity: 1 } : { x: 0 }} exit={reducir ? { opacity: 0 } : { x: '100%' }} transition={RESORTE}
       drag={reducir ? false : 'x'} dragListener={false} dragControls={arrastre} dragConstraints={{ left: 0, right: 0 }} dragElastic={{ left: 0, right: 1 }}
-      onDragEnd={(_, i) => { if (i.offset.x > 90 || i.velocity.x > 500) onCerrar() }}
+      onDragEnd={(e, i) => { if (e.type !== 'pointercancel' && (i.offset.x > 90 || i.velocity.x > 500)) onCerrar() }}
       className={cn('pointer-events-auto inset-0 z-30 flex flex-col bg-background shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)]', capa ? 'absolute' : 'fixed')}>
       <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCerrar} className="-ms-1 ps-1"><ChevronLeftIcon />Atrás</Button>
@@ -99,7 +103,7 @@ export function SubPantalla({ titulo, nota, onCerrar, onGuardar, etiquetaGuardar
       <div className="relative min-h-0 flex-1">
         {/* El scroll va en un hijo sin transformación (la lleva el padre): en WebKit un desplazable
             transformado movía su barra sin repintar el contenido. */}
-        <div className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-[calc(var(--alto-dock,92px)+24px)]">
+        <div ref={cuerpo.ref} onPointerDown={cuerpo.onPointerDown} className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-[calc(var(--alto-dock,92px)+24px)]">
           <h2 className="font-semibold text-2xl tracking-tight">{titulo}</h2>
           {nota && <p className="mt-1 text-pretty text-muted-foreground text-sm">{nota}</p>}
           <form id={formId} onSubmit={guardar} className="mt-5 grid gap-4">{children}</form>

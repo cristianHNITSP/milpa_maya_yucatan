@@ -15,6 +15,7 @@ import { Input } from "@/components/coss/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/coss/input-group";
 import { Spinner } from "@/components/coss/spinner";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 const ease = [0.23, 1, 0.32, 1];
 const press = "transition-[box-shadow,scale,background-color] duration-150 active:scale-[0.97]";
@@ -205,7 +206,7 @@ export function SignInCard({
           animate={{ height }}
           className="relative"
           initial={false}
-          transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 40 }}
+          transition={reduce ? { duration: 0 } : resortes.firme}
         >
           <div ref={contentRef}>
             <AnimatePresence initial={false} mode="popLayout">

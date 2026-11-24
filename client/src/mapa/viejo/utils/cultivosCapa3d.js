@@ -33,18 +33,19 @@ import { PLANTAS_CERCA, PLANTAS_MEDIA } from './capacidadDispositivo';
 import { gobierno } from '../../gobernador.js';
 import { cultivoPorId, cultivoPorNombre, SIN_USAR } from './cultivos';
 import { perfEvento } from './perfLog';
-import { lucesDeEscena, vestir, ojoDe, DURACION_RESORTE_S } from '../../estilo3d.js';
+import { lucesDeEscena, vestir, ojoDe, DURACION_RESORTE_S, U } from '../../estilo3d.js';
+import { vestirBruma, BRUMA, BRUMA_VERT, BRUMA_FRAG, BRUMA_MEZCLA } from '../../bruma.js'; // la niebla por distancia del suelo (mapa/bruma.js)
 import { ambienteDelCuadro, pedirLatido, vientoDespierto, vientoCps } from '../../latidoAmbiente.js';
 
 // El lenguaje común (mapa/estilo3d.js) en las matas: degradado de la base a la punta, borde de luz,
 // inercia y viento (más flexibles que un árbol) y, al aparecer la siembra, el resorte, cada mata un
 // poco después que la anterior (por su semilla) como una ola.
 const RETRASO_OLA_S = 0.18;
-const vestirMata = (material, clave) => vestir(material, {
+const vestirMata = (material, clave) => vestirBruma(vestir(material, {
     altura: 'position.y', clave,
     doblar: { h: 'mvPosition.y', alto: 'length(instanceMatrix[1].xyz)', fase: 'fract(dot(instanceMatrix[3].xz, vec2(0.37, 0.53)))', flex: '1.6' },
     nacer: `uEdadCultivo - aSemilla * ${RETRASO_OLA_S.toFixed(2)}`, decl: 'uniform float uEdadCultivo;',
-});
+}));
 
 // Por debajo de este zoom un surco de 0.8 m no llega a un píxel: no se dibuja.
 export const ZOOM_MIN_CULTIVOS = 16.5;
@@ -246,10 +247,13 @@ attribute vec2 aPerp;
 attribute float aSep;
 attribute float aFase;
 attribute vec3 aTinte;
+uniform vec3 uOjo;
 varying float vFila;
 varying vec3 vTinte;
 varying vec2 vXZ;
+${BRUMA_VERT}
 void main() {
+    vBruma = brumaDe(position, uOjo);
     vFila = (dot(position.xz, aPerp) - aFase) / aSep;
     vTinte = aTinte;
     vXZ = position.xz;
@@ -257,6 +261,7 @@ void main() {
 }`;
 const FRAG_SUELO = /* glsl */ `
 uniform float uEstilo;
+${BRUMA_FRAG}
 varying float vFila;
 varying vec3 vTinte;
 varying vec2 vXZ;
@@ -280,6 +285,7 @@ void main() {
         color = mix(color, vTinte, 0.14);
     }
     gl_FragColor = vec4(color, 1.0);
+    ${BRUMA_MEZCLA}
 }`;
 
 export class CapaCultivos3D {
@@ -703,7 +709,7 @@ varying vec3 vColorPlanta;`)
         this._uEstiloSuelo ??= { value: estiloVisual() === 'endfield' ? 1 : 0 };
         const mat = new THREE.ShaderMaterial({
             vertexShader: VERT_SUELO, fragmentShader: FRAG_SUELO,
-            uniforms: { uEstilo: this._uEstiloSuelo }, side: THREE.DoubleSide,
+            uniforms: { uEstilo: this._uEstiloSuelo, uOjo: U.uOjo, uBruma: BRUMA.uBruma, uBrumaColor: BRUMA.uBrumaColor }, side: THREE.DoubleSide,
         });
         this._suelo = new THREE.Mesh(geo, mat);
         this._suelo.frustumCulled = false;

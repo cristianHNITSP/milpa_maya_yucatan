@@ -35,6 +35,7 @@ import {
 import { ESPECIES } from './arbolesMuestreo';
 import { perf, perfEvento } from './perfLog';
 import { U, LUZ_GLSL, DOBLEZ_GLSL, lucesDeEscena, LUZ_SIMPLE, suavizarNormales } from '../../estilo3d.js';
+import { vestirBruma, BRUMA } from '../../bruma.js'; // la niebla por distancia, la misma del suelo (mapa/bruma.js)
 import { ambienteDelCuadro, pedirLatido, vientoDespierto, vientoCps } from '../../latidoAmbiente.js';
 
 // ── Árboles LEJANOS: sprite 2D de cara a la cámara, no geometría 3D real ────
@@ -344,6 +345,8 @@ function inyectarVida(material, uniformes, achatar) {
     // Fuera del frustum: un punto más allá del plano lejano, que el recorte
     // de primitivas tira sin rasterizar (ver RECORTE_GLSL).
     if (fueraDeVista()) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+    // Más allá de donde la bruma ya es opaca (mapa/bruma.js): invisible, no se rasteriza (el árbol no se mueve de sitio).
+    if (brumaFuera(instanceMatrix[3].xyz, uOjo)) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
     #endif${tronco}
     ${achatar ? 'vAlturaN = position.y;' : ''}
     transformed *= escalaVida3();
@@ -365,6 +368,7 @@ function inyectarVida(material, uniformes, achatar) {
         }
     };
     material.customProgramCacheKey = () => `vida-aplastado-${achatar}-estilo3d`;
+    vestirBruma(material);
 }
 
 /** Atributo por instancia (inicio, modo) de la animación de vida. */
@@ -931,6 +935,9 @@ export class CapaArboles3D {
         // Sin borde de luz: depende del ojo y lo pone el impostor al dibujar (ver arbolesImpostores.js).
         const rim = U.uRim.value.w;
         U.uRim.value.w = 0;
+        // Ni la bruma por distancia (mapa/bruma.js): la foto es del árbol solo, no del que está lejos del ojo del mapa.
+        const bruma = BRUMA.uBruma.value.clone();
+        BRUMA.uBruma.value.set(1e9, 2e9);
         const vidas = [];
         for (const m of modelos.flat()) {
             for (const g of [m.follaje, m.ramas]) {
@@ -945,6 +952,7 @@ export class CapaArboles3D {
         this._uniformesVida.uAplastar.value = aplastar;
         this._uniformesVida.uIndustrial.value = industrial;
         U.uRim.value.w = rim;
+        BRUMA.uBruma.value.copy(bruma);
         this._impostorMat.uniforms.uAtlas.value = this._atlas.texture;
         this.renderer.resetState();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);

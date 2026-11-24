@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
-import { useReducedMotion } from 'motion/react'
+import { useState } from 'react'
+import { useMotionValue, useReducedMotion } from 'motion/react'
+import { resortes, useGelatina } from '@/lib/resortes'
 
 /**
  * UN solo gesto para cerrar lo que se descarta con ✕ (avisos, pila de avisos, consejo de Hojita, guía, banner):
@@ -22,38 +23,30 @@ export const direccion = (info) => {
 /** La salida volando hacia `d` ({x, y} unitario; un número es de lado, como antes). `y0`: dónde estaba en y. */
 export const salidaDeslizada = (d, y0 = 0) => {
   const { x, y } = typeof d === 'number' ? { x: d, y: 0 } : d
-  return { x: x * 420, y: y0 + y * 420, rotate: x * 14, opacity: 0, transition: { type: 'spring', stiffness: 420, damping: 40 } }
-}
-
-// Una pieza del HUD líquido (mapa/HudLiquido.jsx) es transparente y su fondo es una forma con goo pegada
-// a ella (ya sin resorte; solo los cuellos lo llevan). Mientras se arrastra (y si sale volando) deja el
-// líquido y es UNA tarjeta sólida: así ningún cuello se estira detrás del dedo; si vuelve, vuelve a ser líquida.
-const soltarDelLiquido = (e) => {
-  const el = e?.target?.closest?.('[data-cuerpo-liquido]')
-  if (!el) return null
-  el.dataset.sinLiquido = ''
-  delete el.dataset.cuerpoLiquido
-  return el
+  // Sale estirada hacia donde la lanzaron (y más delgada de lado): la gelatina del arrastre sigue en el vuelo.
+  const ax = Math.abs(x), ay = Math.abs(y)
+  return { x: x * 420, y: y0 + y * 420, rotate: x * 14, scaleX: 1 + 0.2 * ax - 0.1 * ay, scaleY: 1 + 0.2 * ay - 0.1 * ax, opacity: 0, transition: resortes.firme }
 }
 
 /**
- * `const { gesto, salida } = useGestoCerrar(cerrar)`: `{...gesto}` va en el `motion.*` de la tarjeta y, si hay
+ * `const { gesto, salida, estilo } = useGestoCerrar(cerrar)`: `{...gesto}` va en el `motion.*` de la tarjeta y, si hay
  * `AnimatePresence`, `exit={salida ?? suSalida}`. Con «reducir movimiento» o sin `cerrar` no hay arrastre.
- * OJO: el arrastre usa la x y la y de ESE elemento; si ya anima su `y` por otra cosa, ponlo en uno interior.
+ * `estilo` ({x, y, scaleX, scaleY}) se mezcla en su `style`: son los valores del arrastre y la gelatina (se estira hacia
+ * donde la lanzan y tiembla al soltarla). OJO: el arrastre usa la x y la y de ESE elemento; si ya anima su `y` por otra
+ * cosa, ponlo en uno interior.
  */
 export function useGestoCerrar(onCerrar, activo = true) {
   const reducir = useReducedMotion()
   const [dir, setDir] = useState(null)
-  const sacada = useRef(null)
   const on = Boolean(onCerrar) && activo && !reducir
+  const x = useMotionValue(0), y = useMotionValue(0)
+  const gel = useGelatina(x, y, 0.07)
   return {
+    estilo: { x, y, ...gel },
     gesto: {
       drag: on, dragSnapToOrigin: true, dragElastic: 0.6, whileDrag: { scale: 1.02 },
-      onDragStart: (e) => { sacada.current = soltarDelLiquido(e) },
       onDragEnd: (_, info) => {
-        if (pasaElUmbral(info)) { setDir(direccion(info)); onCerrar(); return }
-        if (sacada.current) delete sacada.current.dataset.sinLiquido
-        sacada.current = null
+        if (pasaElUmbral(info)) { setDir(direccion(info)); onCerrar() }
       },
     },
     salida: dir ? salidaDeslizada(dir) : null,

@@ -10,6 +10,7 @@ import {
 } from "motion/react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes";
 
 const TONES = {
   primary: "[--liquid:var(--color-primary)] [--liquid-ink:var(--color-primary-foreground)]",
@@ -67,14 +68,12 @@ export function LiquidProgress({
   const front = useSpring(0, { stiffness: 110, damping: 20, mass: 1 });
   const velocity = useVelocity(front);
   const t = useMotionValue(0);
-  const placed = useRef(false);
 
   useLayoutEffect(() => {
     if (!width) return;
     const to = (pct / 100) * width;
-    if (!placed.current || reduce) front.jump(to);
-    else front.set(to);
-    placed.current = true;
+    if (reduce) front.jump(to);
+    else front.set(to); // la primera vez también: el líquido sube desde cero, no aparece hecho
   }, [pct, width, reduce, front]);
 
   useAnimationFrame((time) => {
@@ -150,13 +149,13 @@ export function LiquidProgress({
               <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
             </filter>
           </svg>
-          <span className="absolute inset-0" style={{ filter: `url(#${filterId})` }}>
+          <motion.span animate={{ opacity: 1, scale: 1 }} className="absolute inset-0" initial={reduce ? false : { opacity: 0, scale: 0.7 }} style={{ filter: `url(#${filterId})` }} transition={resortes.gota}>
             <motion.span className="absolute inset-y-0 left-0 rounded-full bg-(--liquid)" style={{ x: slugX, width: slugW }} />
             <motion.span
               className="absolute top-1/2 left-0 rounded-full bg-(--liquid)"
               style={{ x: dropX, width: h, height: h, marginTop: -h / 2 }}
             />
-          </span>
+          </motion.span>
           <motion.span
             className={cn("absolute inset-y-0 left-0 rounded-full bg-(--liquid)", reduce && "animate-pulse")}
             style={{ x: slugX, width: slugW }}

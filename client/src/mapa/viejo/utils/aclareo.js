@@ -67,3 +67,14 @@ export const sorteoAclareo = (forma) => {
     const v = forma * 997.13 + 0.1234;
     return v - Math.floor(v);
 };
+
+/**
+ * Hasta dónde llega el bosque que quedó (para la bruma, mapa/bruma.js): la distancia, en metros, bajo la que está el
+ * 90 % de los árboles conservados. Con pocos (< 300: un claro, una ciudad) no hay dato, 0: no limita nada.
+ * @param {Float32Array} dist  distancias al ojo (se ordena en sitio)
+ * @param {number} m           cuántas valen
+ */
+export function alcanceDe(dist, m) {
+  if (m < 300) return 0;
+  return dist.subarray(0, m).sort()[Math.floor(m * 0.9)];
+}

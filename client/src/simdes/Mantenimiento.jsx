@@ -64,7 +64,7 @@ export function Mantenimiento() {
       <AnimatePresence>
         {faltan != null && !mensaje && (
           <motion.div key="proximo" role="status" aria-live="polite" initial={{ opacity: 0, y: -24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -24 }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className="fixed inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-[90] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-warning/50 bg-[color-mix(in_srgb,var(--warning)_14%,var(--background))] p-3 shadow-lg/10 backdrop-blur-xl">
+            className="fixed inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-(--z-aviso) mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-warning/50 bg-[color-mix(in_srgb,var(--warning)_14%,var(--background))] p-3 shadow-lg/10 backdrop-blur-xl">
             <Hojita animo="preocupado" tam={40} sombra={false} />
             <div className="min-w-0 flex-1 text-sm">
               <b className="font-semibold">SIMDES se actualiza en <span className="tabular-nums">{mmss}</span></b>
@@ -76,7 +76,7 @@ export function Mantenimiento() {
       <AnimatePresence>
         {mensaje && (
           <motion.div key="bloqueo" role="alertdialog" aria-modal="true" aria-labelledby="mant-titulo" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] grid place-items-center bg-background p-6 text-center">
+            className="fixed inset-0 z-(--z-bloqueo) grid place-items-center bg-background p-6 text-center">
             <div className="grid max-w-sm justify-items-center gap-4">
               <Hojita animo="pensativo" tam={96} />
               <h1 id="mant-titulo" className="font-semibold text-xl">Estamos en mantenimiento</h1>

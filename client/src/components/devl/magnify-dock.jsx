@@ -7,12 +7,18 @@ import {
   useReducedMotion,
   useSpring,
   useTransform,
+  useVelocity,
 } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { goo } from "@/components/devl/goo-defs";
+import { DripBadge } from "@/components/devl/drip-badge";
+import { APRIETA } from "@/lib/resortes";
 import { useEscalaTexto } from "@/simdes/escala";
 
 const LAUNCH_MS = 1100;
+// El prensado de las teselas: se aplastan contra la barra y rebotan al soltar.
+const SQUASH = { type: "spring", stiffness: 650, damping: 15, mass: 0.5 };
 
 export function MagnifyDock({
   apps,
@@ -39,6 +45,7 @@ export function MagnifyDock({
   const labelTimer = useRef(undefined);
   const launchTimer = useRef(undefined);
   const refs = useRef([]);
+  const [dockEl, setDockEl] = useState(null); // en estado: el punto se monta cuando la barra ya existe (sin un cuadro mal puesto)
   useEffect(
     () => () => {
       clearTimeout(labelTimer.current);
@@ -141,6 +148,7 @@ export function MagnifyDock({
         className,
       )}
       onKeyDown={onKeyDown}
+      ref={setDockEl}
       onPointerLeave={() => {
         pointerX.set(Number.POSITIVE_INFINITY);
         hideLabels();
@@ -154,7 +162,54 @@ export function MagnifyDock({
       {apps.map((app, i) => tile(app, i))}
       {trailing.length > 0 && <div aria-hidden className="mx-1 w-px self-stretch bg-border" />}
       {trailing.map((app, i) => tile(app, apps.length + i))}
+      {dockEl && <PuntoActivo activo={all.findIndex((a) => a.running)} dock={dockEl} reduce={!!reduce} refs={refs} />}
     </div>
+  );
+}
+
+// SIMDES: el punto de la pantalla en la que estás. UN solo punto en la barra que VIAJA al tocar otra: dos gotas (la
+// de adelante firme, la de atrás blanda) que el filtro funde; al arrancar se estiran y al llegar la de atrás cae sobre
+// la otra. En reposo son una sola, idéntica al punto de antes (el 70 % va en el conjunto, no en cada gota: las gotas
+// son opacas para que el filtro deje la orilla limpia). Solo transform; los resortes se duermen al llegar.
+function PuntoActivo({ activo, dock, refs, reduce }) {
+  const objetivo = useMotionValue(0);
+  const lider = useSpring(objetivo, { stiffness: 560, damping: 36, mass: 0.7 });
+  const cola = useSpring(objetivo, { stiffness: 440, damping: 30, mass: 0.75 });
+  const vel = useVelocity(lider);
+  const estira = useTransform(vel, (v) => 1 + Math.min(Math.abs(v) / 1800, 0.9));
+  const listo = useRef(false);
+  const medir = useRef(null);
+  medir.current = (salto) => {
+    const t = refs.current[activo], d = dock;
+    if (!t || !d) return;
+    const a = t.getBoundingClientRect(), b = d.getBoundingClientRect();
+    const x = a.left + a.width / 2 - b.left - d.clientLeft - 2;
+    objetivo.set(x);
+    if (salto) { lider.jump(x); cola.jump(x); }
+  };
+  useLayoutEffect(() => {
+    if (activo < 0) return;
+    medir.current(!listo.current || reduce);
+    listo.current = true;
+    // Los íconos crecen y se corren al pasar el cursor (y el Dock se ensancha): el punto los sigue.
+    const ro = new ResizeObserver(() => medir.current(false));
+    ro.observe(dock);
+    const el = refs.current[activo]?.parentElement;
+    if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [activo, reduce, dock, refs]);
+  return (
+    <motion.span
+      animate={{ opacity: activo < 0 ? 0 : 0.7 }}
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 bottom-0.5 h-1"
+      initial={false}
+      style={{ filter: reduce ? undefined : goo.punto }}
+      transition={{ duration: 0.2 }}
+    >
+      <motion.span className="absolute top-0 left-0 size-1 rounded-full bg-foreground" style={{ x: cola }} />
+      <motion.span className="absolute top-0 left-0 size-1 rounded-full bg-foreground" style={{ x: lider, scaleX: estira }} />
+    </motion.span>
   );
 }
 
@@ -226,6 +281,8 @@ function DockTile({
           "shadow-[0_1px_2px_--theme(--color-black/12%),inset_0_1px_--theme(--color-white/25%)] transition-[filter] duration-150",
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "active:brightness-90 [&_svg]:size-[52%] [&_svg]:drop-shadow-[0_1px_1px_--theme(--color-black/18%)]",
+          // El «+» (Nueva parcela) da un cuarto de vuelta con rebote mientras se aprieta.
+          app.id === "nueva" && "[&_svg]:transition-transform [&_svg]:duration-500 [&_svg]:ease-(--resorte) active:[&_svg]:rotate-90 motion-reduce:[&_svg]:transition-none",
           app.tile ?? "bg-muted text-foreground",
           app.deshabilitada && "cursor-wait opacity-55",
         )}
@@ -239,22 +296,14 @@ function DockTile({
         }}
         tabIndex={focusable ? 0 : -1}
         type="button"
-        whileTap={reduce ? undefined : { scale: 0.97 }}
+        style={{ originY: 1 }}
+        transition={SQUASH}
+        whileTap={reduce ? undefined : APRIETA}
       >
         {app.icon}
-        {app.badge ? (
-          <span className="absolute -top-1 -right-1 flex h-[38%] min-w-[38%] items-center justify-center rounded-full bg-destructive px-[0.3em] font-semibold text-[max(10px,22%)] text-white tabular-nums leading-none shadow-xs">
-            {app.badge}
-          </span>
-        ) : null}
+        {/* SIMDES: la cuenta es la gota de devl (drip-badge): al subir cae una gotita, al bajar se parte. */}
+        {app.badge ? <DripBadge className="absolute top-0 right-0" count={Number(app.badge)} /> : null}
       </motion.button>
-      <motion.span
-        animate={{ opacity: running ? 1 : 0, scale: running ? 1 : 0.5 }}
-        aria-hidden
-        className="absolute -bottom-2 size-1 rounded-full bg-foreground/70"
-        initial={false}
-        transition={{ duration: 0.2, ease: "easeOut" }}
-      />
     </motion.div>
   );
 }

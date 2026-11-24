@@ -41,6 +41,7 @@
 // cuadro a cuadro, sin sprite plano de relevo. Ver `ajustarAlZoom`.
 import * as THREE from 'three';
 import { vestir } from '../../estilo3d.js';
+import { vestirBruma, BRUMA_VERT, BRUMA_FRAG_ALFA, uniformesBruma } from '../../bruma.js';
 import { GAMA } from '../../gama.js';
 import { CELDA_RIEGO_M, rejillaPara } from './capacidadDispositivo';
 import { gobierno } from '../../gobernador.js';
@@ -408,6 +409,8 @@ uniform float uAlza;
 // 1 = regando; 0 = en pausa (llueve, ver riegoCapa3d.js::fijarLluvia). Al
 // bajar, el chorro pierde presion: llega menos lejos y se desvanece.
 uniform float uCaudal;
+uniform vec3 uOjo;
+${BRUMA_VERT}
 attribute vec3 aCentro;     // x, altura de la cabeza, z
 attribute vec4 aDatos;      // radio, altura donde cae, fase del aspersor, s0
 attribute vec4 aGota;       // chorro (0|1), punta (0 cola | 1 cabeza), lado (-1|1), azar
@@ -430,7 +433,9 @@ void main() {
     float salida = uTiempo - s * ${VUELO_S.toFixed(3)};
     float ang = salida * ${GIRO_RAD_S.toFixed(5)} + aDatos.z + aGota.x * 3.14159265;
     float abre = (fract(azar * 7.31) - 0.5) * 0.16;
-    vec4 cc = projectionMatrix * modelViewMatrix * vec4(enVuelo(s, ang, R, abre), 1.0);
+    vec3 pCab = enVuelo(s, ang, R, abre);
+    vBruma = brumaDe(pCab, uOjo); // la bruma baja el alfa (mapa/bruma.js)
+    vec4 cc = projectionMatrix * modelViewMatrix * vec4(pCab, 1.0);
     // Cola CORTA (era 0.1 a 0.15 del vuelo y las colas se fundían en un hilo): cada gota se lee como
     // gota, en fila a lo largo del arco.
     vec4 ct = projectionMatrix * modelViewMatrix * vec4(enVuelo(max(0.0, s - 0.065 - 0.03 * azar), ang, R, abre), 1.0);
@@ -450,6 +455,7 @@ void main() {
 // Solo color y alfa, en `mediump` en pantallas táctiles (mitad de costo por píxel).
 const FRAG_CHORRO = /* glsl */ `${GAMA.tactil ? 'precision mediump float;' : ''}
 uniform vec3 uColor;
+${BRUMA_FRAG_ALFA}
 varying vec2 vUv;
 varying float vAlfa;
 varying float vRocio;
@@ -457,7 +463,7 @@ void main() {
     // Una LÁGRIMA: la cabeza (vUv.x = 1) llena y redonda, la cola se afina y se apaga.
     float ancho = mix(0.3, 1.0, smoothstep(0.0, 0.8, vUv.x));
     float lado = 1.0 - smoothstep(ancho * 0.45, ancho, abs(vUv.y));
-    float a = vAlfa * lado * mix(0.12, 1.0, vUv.x * vUv.x) * mix(0.95, 0.35, vRocio);
+    float a = vAlfa * lado * mix(0.12, 1.0, vUv.x * vUv.x) * mix(0.95, 0.35, vRocio) * (1.0 - vBruma);
     if (a < 0.008) discard;
     // El cuerpo en azul vivo y un brillo blanco en la cabeza: agua al sol, limpia.
     vec3 c = mix(uColor, vec3(1.0), 0.1 + 0.75 * (1.0 - abs(vUv.y)) * smoothstep(0.55, 1.0, vUv.x) * (1.0 - vRocio));
@@ -519,6 +525,7 @@ export function chorros(lista, tema = 'natural') {
             uAlza: { value: 0 },
             uCaudal: { value: 1 },
             uColor: { value: new THREE.Color(tema === 'endfield' ? AGUA_CHORRO_IND : AGUA_CHORRO) },
+            ...uniformesBruma(),
         },
         transparent: true,
         depthWrite: false,
@@ -589,20 +596,24 @@ const AGUA_CHORRO_IND = '#5CC8FF';
 const VERT_MARCA = /* glsl */ `
 uniform float uPx;
 uniform float uAlza;
+uniform vec3 uOjo;
+${BRUMA_VERT}
 void main() {
     vec3 p = position;
     p.y += uAlza;
+    vBruma = brumaDe(p, uOjo);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uPx;
 }`;
 const FRAG_MARCA = /* glsl */ `${GAMA.tactil ? 'precision mediump float;' : ''}
 uniform vec3 uColor;
 uniform float uVer;
+${BRUMA_FRAG_ALFA}
 void main() {
     float r = length(gl_PointCoord - 0.5) * 2.0;
     if (r > 1.0) discard;
     vec3 c = mix(uColor, vec3(1.0), smoothstep(0.42, 0.58, r));
-    gl_FragColor = vec4(c, uVer * (1.0 - smoothstep(0.82, 1.0, r)));
+    gl_FragColor = vec4(c, uVer * (1.0 - smoothstep(0.82, 1.0, r)) * (1.0 - vBruma));
 }`;
 
 /** Un punto por aspersor en su cabeza (`lista`: { x, z, yCabeza }). */
@@ -615,7 +626,7 @@ export function marcasAspersor(lista) {
     const mat = new THREE.ShaderMaterial({
         vertexShader: VERT_MARCA,
         fragmentShader: FRAG_MARCA,
-        uniforms: { uPx: { value: 9 }, uAlza: { value: 0 }, uVer: { value: 0 }, uColor: { value: new THREE.Color('#2F86C4') } },
+        uniforms: { uPx: { value: 9 }, uAlza: { value: 0 }, uVer: { value: 0 }, uColor: { value: new THREE.Color('#2F86C4') }, ...uniformesBruma() },
         transparent: true,
         depthWrite: false,
     });
@@ -666,7 +677,7 @@ function instancias(geo, material, lista, tipo) {
  */
 export function discosMojados(lista) {
     if (!lista.length) return null;
-    const material = (opacity) => new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const material = (opacity) => vestirBruma(new THREE.MeshBasicMaterial({ color: RIEGO_MOJADO, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
     const mRelleno = material(0.09);
     const mBorde = material(0.36);
     const geoRelleno = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
@@ -714,6 +725,7 @@ float cB = cos(angB), sB = sin(angB);
 transformed = vec3(cB * transformed.x + sB * transformed.z, transformed.y, -sB * transformed.x + cB * transformed.z);`);
     };
     material.customProgramCacheKey = () => 'barrido-gpu';
+    vestirBruma(material); // la bruma del horizonte, después de su propio onBeforeCompile (que encadena)
     const g = new THREE.Group();
     const trozos = [];
     for (const items of porTrozos(lista)) {
@@ -762,10 +774,13 @@ attribute float aFase;
 uniform float uTiempo;
 uniform float uCaudal;
 uniform float uR;         // radio de la mancha (m), del zoom: las matrices no se tocan
+uniform vec3 uOjo;
+${BRUMA_VERT}
 varying vec2 vUv;
 varying float vCiclo;
 void main() {
     vUv = uv;
+    vBruma = brumaDe(instanceMatrix[3].xyz, uOjo);
     vCiclo = fract(uTiempo / ${CICLO_GOTA_S.toFixed(2)} + aFase);
     // Respira un poco al recibir la gota; en pausa (lluvia) se queda quieta.
     float crece = 1.0 - 0.12 * uCaudal * (1.0 - smoothstep(0.0, 0.35, vCiclo));
@@ -774,6 +789,7 @@ void main() {
 const FRAG_MANCHA = /* glsl */ `
 uniform vec3 uColor;
 uniform float uCaudal;
+${BRUMA_FRAG_ALFA}
 varying vec2 vUv;
 varying float vCiclo;
 void main() {
@@ -784,7 +800,7 @@ void main() {
     float mancha = (1.0 - smoothstep(0.3, 1.0, d)) * 0.42;
     // La onda que sale cuando cae la gota, clara.
     float onda = (1.0 - smoothstep(0.0, 0.09, abs(d - vCiclo))) * (1.0 - vCiclo) * 0.45 * uCaudal;
-    gl_FragColor = vec4(mix(uColor, vec3(0.86, 0.95, 1.0), onda / (mancha + onda + 0.001)), mancha + onda);
+    gl_FragColor = vec4(mix(uColor, vec3(0.86, 0.95, 1.0), onda / (mancha + onda + 0.001)), (mancha + onda) * (1.0 - vBruma));
 }`;
 
 const VERT_GOTA = /* glsl */ `
@@ -793,6 +809,8 @@ uniform float uTiempo;
 uniform float uCaudal;
 uniform float uPx;
 uniform float uCaida;
+uniform vec3 uOjo;
+${BRUMA_VERT}
 varying float vAlfa;
 void main() {
     float c = fract(uTiempo / ${CICLO_GOTA_S.toFixed(2)} + aFase);
@@ -802,7 +820,7 @@ void main() {
     p.y += uCaida * (1.0 - cae * cae);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uPx * mix(0.55, 1.0, smoothstep(0.0, 0.7, c));
-    vAlfa = smoothstep(0.0, 0.15, c) * uCaudal;
+    vAlfa = smoothstep(0.0, 0.15, c) * uCaudal * (1.0 - brumaDe(p, uOjo));
 }`;
 // Una LÁGRIMA (punta arriba), no una bolita: así se lee que cae.
 const FRAG_GOTA = /* glsl */ `${GAMA.tactil ? 'precision mediump float;' : ''}
@@ -848,7 +866,7 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
     geoMancha0.rotateX(-Math.PI / 2);
     const matMancha = new THREE.ShaderMaterial({
         vertexShader: VERT_MANCHA, fragmentShader: FRAG_MANCHA,
-        uniforms: { uTiempo: { value: 0 }, uCaudal: { value: 1 }, uR: { value: 0.15 }, uColor: { value: new THREE.Color('#3F6F86') } },
+        uniforms: { uTiempo: { value: 0 }, uCaudal: { value: 1 }, uR: { value: 0.15 }, uColor: { value: new THREE.Color('#3F6F86') }, ...uniformesBruma() },
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
     });
 
@@ -873,6 +891,7 @@ export function goteros(puntosXZ0, cinta, separacionM = 0.3, tema = 'natural', a
         uniforms: {
             uTiempo: { value: 0 }, uCaudal: { value: 1 }, uPx: { value: 4 },
             uCaida: { value: 0.05 }, uColor: { value: new THREE.Color(tema === 'endfield' ? '#5CC8FF' : '#2FA8F0') },
+            ...uniformesBruma(),
         },
         transparent: true, depthWrite: false,
     });

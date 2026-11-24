@@ -173,4 +173,7 @@ export function franjaDeParcela(p) {
 
 // El tipo de tierra, de la más suelta a la más pesada (catálogo parcelas.textura_suelo: arenoso,
 // franco_arenoso, franco, franco_arcilloso, arcilloso), con palabras del campo.
-export const TIERRAS = [[1, 'Arenosa'], [12, 'Ligera'], [2, 'Intermedia'], [13, 'Tira a barro'], [3, 'Barrosa']]
+// `[id, palabra, clave]`: lo estable es la clave (`textura_suelo.clave`); el id es de serie y cambia de una
+// base a otra, así que los dibujos y textos se acoplan por clave. Los ids de aquí son solo para cuando
+// no llega el catálogo.
+export const TIERRAS = [[1, 'Arenosa', 'arenoso'], [12, 'Ligera', 'franco_arenoso'], [2, 'Intermedia', 'franco'], [13, 'Tira a barro', 'franco_arcilloso'], [3, 'Barrosa', 'arcilloso']]

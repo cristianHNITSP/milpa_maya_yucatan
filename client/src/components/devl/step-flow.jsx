@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
 import { Input } from "@/components/coss/input";
 import { cn } from "@/lib/utils";
+import { goo } from "@/components/devl/goo-defs";
 
 const STEPS = ["Profile", "Workspace", "Goals"];
 const EMPTY = { name: "", email: "", workspace: "", slug: "", teamSize: "", goals: [] };
@@ -363,7 +364,6 @@ function StepIndicator({
   current
 }) {
   const reduce = useReducedMotion();
-  const filterId = `goo-steps-${useId().replace(/:/g, "")}`;
   const last = steps.length - 1;
   const fill = Math.min(current, last) / last;
   const spring = reduce ? { duration: 0 } : { type: "spring", stiffness: 120, damping: 20 };
@@ -380,14 +380,7 @@ function StepIndicator({
             style={{ left: at(i) }}
           />
         ))}
-        <svg aria-hidden className="absolute size-0">
-          <filter colorInterpolationFilters="sRGB" height="300%" id={filterId} width="120%" x="-10%" y="-100%">
-            <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation="3" />
-            <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" />
-            <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-          </filter>
-        </svg>
-        <div aria-hidden className="absolute inset-0" style={{ filter: `url(#${filterId})` }}>
+        <div aria-hidden className="absolute inset-0" style={{ filter: goo.fino }}>
           <div className="absolute inset-x-3.5 top-1/2 h-1.5 -translate-y-1/2">
             <motion.div animate={{ width: `${fill * 100}%` }} className="h-full rounded-full bg-primary" initial={false} transition={spring} />
           </div>

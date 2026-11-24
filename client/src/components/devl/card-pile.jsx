@@ -13,6 +13,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 const toneStyle = {
   info: { icon: InfoIcon, chip: "bg-info/12 text-info-foreground" },
@@ -121,7 +122,7 @@ export function CardPile({
                             rotate: (typeof dir === "number" ? dir : dir.x) * 14,
                             opacity: 0,
                             pointerEvents: "none",
-                            transition: { type: "spring", stiffness: 420, damping: 40 },
+                            transition: resortes.firme,
                           },
                   }}
                   initial={{ y: -48, scale: 1 - (visible + 1) * 0.05, opacity: 0 }}

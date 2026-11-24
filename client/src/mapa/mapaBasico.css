@@ -18,8 +18,8 @@
 .mb-marca { background: none; border: 0; }
 .mb-marca svg { display: block; width: 100%; height: 100%; }
 
-/* La tarjeta (computadora): la misma de popup-simdes (index.css), flotando sobre su punto, encima del panel. */
-.mb-flota { position: absolute; top: 0; left: 0; z-index: 12; width: 0; height: 0; transition: opacity 0.15s ease;
+/* La tarjeta (computadora): la misma de popup-simdes (index.css), flotando sobre su punto: vive EN el mapa, debajo del HUD y de los paneles. */
+.mb-flota { position: absolute; top: 0; left: 0; z-index: var(--z-en-mapa); width: 0; height: 0; transition: opacity 0.15s ease;
   --popup-filo: color-mix(in oklab, var(--foreground) 22%, transparent); --popup-sombra: color-mix(in oklab, black 18%, transparent);
   filter: drop-shadow(0 0 0.5px var(--popup-filo)) drop-shadow(0 10px 16px var(--popup-sombra)); }
 .dark .mb-flota { --popup-filo: color-mix(in oklab, white 26%, transparent); --popup-sombra: color-mix(in oklab, black 55%, transparent); }

@@ -1,6 +1,7 @@
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { AnimatePresence, motion, useDragControls } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { arbitrarEje } from '@/simdes/gestoLateral'
 
 /**
  * El contenido de una pantalla con secciones (pestañas): con el DEDO se desliza de lado para pasar a
@@ -8,8 +9,9 @@ import { cn } from '@/lib/utils'
  * pantallas tengan el mismo resorte y el mismo umbral (a la izquierda = la siguiente).
  *
  * No pelea con nadie:
- *  - El scroll vertical es nativo (`touch-action: pan-y`); el arrastre se fija al primer eje.
- *  - Con ratón no se arrastra (seleccionar texto); solo dedo o lápiz.
+ *  - El scroll vertical es nativo (`touch-action: pan-y`); el eje lo decide `arbitrarEje` UNA vez, en el primer
+ *    movimiento: de lado arranca el arrastre y el navegador no desplaza; vertical, no arranca nada.
+ *  - Con ratón no se arrastra (seleccionar texto); solo dedo.
  *  - No arranca sobre lo que ya usa el gesto de lado: una tira que se desplaza de lado, la píldora
  *    de segmentos, un deslizador, una tarjeta que se arrastra, un campo de texto, el mapa. Se
  *    reconoce por su `touch-action` (quien reserva el eje x pone `none` o `pan-y`) o su scroll.
@@ -35,6 +37,24 @@ export function usaArrastreLateral(el, tope) {
   return false
 }
 
+/**
+ * El arrastre de lado que NO arranca al tocar, sino cuando `arbitrarEje` decide que el dedo va de lado
+ * (ver gestoLateral.js). Con dedo solo: el ratón no arrastra y el lápiz no manda eventos táctiles.
+ *   puede(e): ¿este toque es de este gesto? (el pointerdown)      lado: 1 o -1 si solo cuenta ese sentido
+ * Devuelve { ref, onPointerDown } para ponerlos en el elemento al que se engancha el gesto.
+ */
+export function useArrastreDeLado(controles, puede, lado = 0) {
+  const pendiente = useRef(null) // el pointerdown de este toque, hasta que se decida el eje
+  const ref = useCallback((el) => el && arbitrarEje(el, {
+    lado,
+    activo: () => pendiente.current !== null,
+    alX: () => { controles.start(pendiente.current); pendiente.current = null },
+    alY: () => { pendiente.current = null },
+  }), [controles, lado])
+  const onPointerDown = (e) => { pendiente.current = e.pointerType === 'touch' && e.isPrimary && puede(e) ? e.nativeEvent : null }
+  return { ref, onPointerDown }
+}
+
 export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLayout', className, children }) {
   const controles = useDragControls()
   // La dirección de la entrada: hacia donde quedó la sección nueva respecto a la anterior.
@@ -43,22 +63,24 @@ export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLay
   if (previo.current !== valor) { dir.current = valores.indexOf(valor) >= valores.indexOf(previo.current) ? 1 : -1; previo.current = valor }
   const k = valores.indexOf(valor)
 
-  const empezar = (e) => {
+  const puede = (e) => {
     // Solo la caja de secciones MÁS CERCANA en el DOM toma el gesto. React hace burbujear los eventos
     // por SU árbol, no por el DOM: lo que va por portal (una hoja a pantalla completa, la ficha de una
     // cuenta, el detalle de una parcela) le pasaba el toque a las secciones del fondo, y deslizar dentro
     // de la hoja cambiaba la pestaña de atrás, que ni se veía (reportado). Igual con unas secciones
     // dentro de otras: se movían las dos. Las secciones de la propia hoja siguen deslizando: son las
     // más cercanas a su toque.
-    if (e.target.closest?.('[data-secciones]') !== e.currentTarget) return
-    if (e.pointerType === 'mouse' || !e.isPrimary || usaArrastreLateral(e.target, e.currentTarget)) return
+    if (e.target.closest?.('[data-secciones]') !== e.currentTarget) return false
+    if (usaArrastreLateral(e.target, e.currentTarget)) return false
     // A media entrada o salida (x ≠ 0) no se arrastra: el arrastre detenía esa animación y, si el
     // navegador se quedaba el gesto para desplazar (pointercancel), la sección quedaba corrida 40 px
     // y desbordaba a lo ancho, o la que salía no terminaba de irse (reportado en el panel del mapa).
-    if (new DOMMatrix(getComputedStyle(e.currentTarget).transform).m41 !== 0) return
-    controles.start(e)
+    return new DOMMatrix(getComputedStyle(e.currentTarget).transform).m41 === 0
   }
-  const soltar = (_, i) => {
+  const gesto = useArrastreDeLado(controles, puede)
+  const soltar = (e, i) => {
+    // El navegador se llevó el toque (scroll, llamada, etc.): eso nunca confirma un cambio de sección.
+    if (e.type === 'pointercancel') return
     const lado = Math.abs(i.offset.x) > UMBRAL_PX ? Math.sign(i.offset.x) : Math.abs(i.velocity.x) > UMBRAL_VEL ? Math.sign(i.velocity.x) : 0
     // Que el arrastre y el impulso vayan al mismo lado (un dedo que regresa no cambia de sección).
     if (!lado || Math.sign(i.velocity.x) === -lado) return
@@ -67,12 +89,12 @@ export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLay
   }
   return (
     <AnimatePresence mode={modo} initial={false} custom={dir.current}>
-      <motion.div key={valor} data-secciones custom={dir.current} className={cn("[touch-action:pan-y_pinch-zoom]", className)}
+      <motion.div key={valor} ref={gesto.ref} data-secciones custom={dir.current} className={cn("[touch-action:pan-y_pinch-zoom]", className)}
         variants={{ entra: (d) => ({ opacity: 0, x: d * 40 }), quieta: { opacity: 1, x: 0 }, sale: (d) => ({ opacity: 0, x: d * -40 }) }}
         initial="entra" animate="quieta" exit="sale" transition={RESORTE_SECCION}
-        drag="x" dragListener={false} dragControls={controles} dragDirectionLock dragConstraints={{ left: 0, right: 0 }}
+        drag="x" dragListener={false} dragControls={controles} dragConstraints={{ left: 0, right: 0 }}
         dragElastic={{ left: k < valores.length - 1 ? 0.18 : 0.05, right: k > 0 ? 0.18 : 0.05 }} dragTransition={{ bounceStiffness: 380, bounceDamping: 38 }}
-        onPointerDown={empezar} onDragEnd={soltar}>
+        onPointerDown={gesto.onPointerDown} onDragEnd={soltar}>
         {children}
       </motion.div>
     </AnimatePresence>

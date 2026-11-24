@@ -16,6 +16,7 @@ import { recargarConteos } from '@/lib/conteos'
 import { RECURSOS, RECURSO_DE_TIPO, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusqueda, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO, MATERIALES_TUBERIA } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
+import { useArrastreDeLado } from '@/simdes/SeccionesDeslizables'
 import { Paginador, ent } from '@/simdes/Tarjeta'
 import { Carga } from '@/simdes/Carga'
 import { Fallo } from '@/simdes/Fallo'
@@ -533,11 +534,11 @@ export function Candidatos({ movil }) {
           <DripTabs orientation="horizontal" aria-label="Tipo de equipo" value={filtro.tipo || 'todos'}
             onValueChange={(v) => { setFiltro((f) => ({ ...f, tipo: v === 'todos' ? '' : v })); setPagina(1) }}
             // Ancho DEFINIDO: la tira es un contenedor (@container) y sin ancho propio se encogía a nada.
-            className="w-full max-w-[36rem] rounded-xl shadow-none"
+            className="w-full max-w-[36rem] rounded-xl shadow-none [&>[role=tablist]]:border-b-0 pointer-coarse:[&_[role=tab]]:h-10"
             items={[['todos', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => ({ value: t, label: l, icon: ICONO_TIPO_CAND[t] }))} />
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <LiquidSwitch size="sm" checked={filtro.peninsula} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, peninsula: v })); setPagina(1) }} label="Solo de la Península" />
-            <LiquidSwitch size="sm" checked={filtro.completo} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, completo: v })); setPagina(1) }} label="Solo con todos sus datos" />
+          <div className="grid @xl:flex @xl:flex-wrap @xl:items-center @xl:gap-x-5 @xl:gap-y-2">
+            <LiquidSwitch size="sm" className="min-h-11 items-center @xl:min-h-0" checked={filtro.peninsula} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, peninsula: v })); setPagina(1) }} label="Solo de la Península" />
+            <LiquidSwitch size="sm" className="min-h-11 items-center @xl:min-h-0" checked={filtro.completo} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, completo: v })); setPagina(1) }} label="Solo con todos sus datos" />
           </div>
         </div>
       </motion.section>
@@ -775,6 +776,9 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
   const si = useTransform(x, [20, 110], [0, 1])
   const no = useTransform(x, [-110, -20], [1, 0])
   const arrastre = useDragControls()
+  // El eje (lado o scroll) lo decide gestoLateral.js al primer movimiento: aprobar/descartar por accidente al
+  // scrollear en diagonal (el navegador cancelaba el toque y el soltar contaba) ya no pasa.
+  const gesto = useArrastreDeLado(arrastre, () => true)
   const recurso = RECURSO_DE_TIPO[c.tipo_producto]
   const campos = useMemo(() => RECURSOS_CATALOGO[recurso]?.campos ?? [], [recurso])
   const specs = c.specs_detectadas ?? {}
@@ -813,8 +817,8 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
 
   return (
     <motion.article initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
-      style={movil ? { x, rotate: giro } : undefined} drag={movil ? 'x' : false} dragDirectionLock dragControls={arrastre} dragListener={false}
-      onDragEnd={(_, i) => { if (Math.abs(i.offset.x) > 110) (i.offset.x > 0 ? () => onAprobar(corregidos) : onDescartar)(); animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 }) }}
+      style={movil ? { x, rotate: giro } : undefined} drag={movil ? 'x' : false} dragControls={arrastre} dragListener={false}
+      onDragEnd={(e, i) => { if (e.type !== 'pointercancel' && Math.abs(i.offset.x) > 110) (i.offset.x > 0 ? () => onAprobar(corregidos) : onDescartar)(); animate(x, 0, { type: 'spring', stiffness: 420, damping: 32 }) }}
       className={cn('@container relative grid grid-cols-[minmax(0,1fr)] gap-4',
         // Dentro de la hoja no lleva marco propio ni repite el nombre: ya los pone la hoja.
         // Y SIN `overflow-hidden`: dentro de la hoja recortaba la ficha a la altura de la
@@ -825,7 +829,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         <motion.span style={{ opacity: no }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-destructive bg-card px-2 py-0.5 font-semibold text-destructive-foreground text-sm">Descartar</motion.span>
       </>}
       {/* En el teléfono se desliza desde la cabecera: abajo hay campos que se tocan. */}
-      <header className="grid gap-1" onPointerDown={movil ? (e) => arrastre.start(e) : undefined}>
+      <header className="grid gap-1" ref={gesto.ref} onPointerDown={movil ? gesto.onPointerDown : undefined}>
         <span className="text-muted-foreground text-xs">{NOMBRE_TIPO_CAND[c.tipo_producto] ?? c.tipo_producto}{c.marca ? `, marca ${c.marca}` : ', sin marca detectada'}</span>
         {!enHoja && <h2 className="font-semibold text-xl leading-snug tracking-tight">{nombreCand(c)}</h2>}
         <a href={c.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 self-start text-primary text-sm hover:underline">{c.tienda}<ExternalLinkIcon className="size-3.5" /></a>

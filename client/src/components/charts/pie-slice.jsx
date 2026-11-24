@@ -5,6 +5,7 @@ import { arcPath } from "./arc-path";
 import { usePieHover, usePieStable } from "./pie-context";
 import { useEnterComplete } from "./use-enter-complete";
 import { useMountProgress } from "./use-mount-progress";
+import { resortes } from "@/lib/resortes"
 
 // Calculate the translation offset for a slice to "pop out" along its radial axis
 function getSliceOffset(startAngle, endAngle, distance) {
@@ -94,8 +95,8 @@ function AnimatedSliceTranslate({
         }}
         transition={{
           opacity: { duration: 0.15 },
-          x: { type: "spring", stiffness: 400, damping: 25 },
-          y: { type: "spring", stiffness: 400, damping: 25 },
+          x: resortes.vivo,
+          y: resortes.vivo,
         }}
       />
     );
@@ -119,8 +120,8 @@ function AnimatedSliceTranslate({
       }}
       transition={{
         opacity: { duration: 0.15 },
-        x: { type: "spring", stiffness: 400, damping: 25 },
-        y: { type: "spring", stiffness: 400, damping: 25 },
+        x: resortes.vivo,
+        y: resortes.vivo,
       }}
     />
   );
@@ -213,7 +214,7 @@ function AnimatedSliceGrow({
         }}
         transition={{
           opacity: { duration: 0.15 },
-          d: { type: "spring", stiffness: 400, damping: 25 },
+          d: resortes.vivo,
         }}
       />
     );
@@ -376,7 +377,7 @@ export const PieSlice = memo(function PieSlice({
           }}
           transition={{
             opacity: { duration: 0.15 },
-            d: { type: "spring", stiffness: 400, damping: 25 },
+            d: resortes.vivo,
           }}
         />
       );
@@ -404,8 +405,8 @@ export const PieSlice = memo(function PieSlice({
         }}
         transition={{
           opacity: { duration: 0.15 },
-          x: { type: "spring", stiffness: 400, damping: 25 },
-          y: { type: "spring", stiffness: 400, damping: 25 },
+          x: resortes.vivo,
+          y: resortes.vivo,
         }}
       />
     );

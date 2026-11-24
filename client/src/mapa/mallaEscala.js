@@ -31,7 +31,7 @@ export function crearMalla(map, { debajo, alCambiar, color = 'rgb(255,255,255)' 
   map.addLayer({ id: 'np-malla', type: 'line', source: 'np-malla', filter: ['!', ['get', 'mayor']], layout: { 'line-cap': 'round' }, paint: { 'line-width': 0.8 } }, antes)
   map.addLayer({ id: 'np-malla-mayor', type: 'line', source: 'np-malla', filter: ['get', 'mayor'], layout: { 'line-cap': 'round' }, paint: { 'line-width': 1.4 } }, antes)
   const pintar = () => {
-    if (!map.getLayer('np-malla')) return
+    if (!map.style || !map.getLayer('np-malla')) return // sin estilo: el mapa ya se destruyó
     map.setPaintProperty('np-malla', 'line-gradient', degradado(tinta, claro ? 0.45 : 0.28))
     map.setPaintProperty('np-malla-mayor', 'line-gradient', degradado(tinta, claro ? 0.8 : 0.58))
     map.setPaintProperty('np-malla', 'line-width', claro ? 1 : 0.8)
@@ -110,7 +110,7 @@ export function crearMalla(map, { debajo, alCambiar, color = 'rgb(255,255,255)' 
   return {
     mostrar(si) {
       visible = si
-      for (const id of ['np-malla', 'np-malla-mayor']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', si ? 'visible' : 'none')
+      if (map.style) for (const id of ['np-malla', 'np-malla-mayor']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', si ? 'visible' : 'none')
       if (si) { zona = null; pedir() }
     },
     // `claro`: base clara (Calles, Relieve): líneas oscuras y más marcadas para que se lean entre los árboles.

@@ -305,7 +305,7 @@ function LetreroBasico({ className = 'bottom-4 max-sm:top-[68px] max-sm:bottom-a
         <button type="button" onClick={() => setAyuda(true)} className="h-6 shrink-0 rounded-full px-2 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>
       </p>, hueco)
     : (
-      <p role="note" className={`pointer-events-auto absolute inset-x-4 z-[11] mx-auto flex w-fit max-w-max items-center gap-2 rounded-full border bg-card/92 py-1 ps-2.5 pe-1 text-muted-foreground text-xs shadow-sm backdrop-blur ${className}`}>
+      <p role="note" className={`pointer-events-auto absolute inset-x-4 z-(--z-hud) mx-auto flex w-fit max-w-max items-center gap-2 rounded-full border bg-card/92 py-1 ps-2.5 pe-1 text-muted-foreground text-xs shadow-sm backdrop-blur ${className}`}>
         <MonitorIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0"><b className="whitespace-nowrap font-medium text-foreground">Modo básico</b><span className="max-sm:hidden">: tu navegador no tiene aceleración gráfica</span></span>
         <button type="button" onClick={() => setAyuda(true)} className="h-7 shrink-0 rounded-full px-2.5 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>

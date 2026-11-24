@@ -3,6 +3,7 @@ import { AnimatePresence, animate, motion } from 'motion/react'
 import { ArrowUpIcon, XIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { colorEn } from './clima'
+import { resortes } from '@/lib/resortes'
 
 /**
  * El valor del clima en un punto, como en la app de antes (ValorCapaCursor), pulido:
@@ -319,7 +320,7 @@ function Banderita({ b, dims, registrar, quitar, ir }) {
       <div data-cuerpo="">
         <svg className="absolute top-0 left-0 overflow-visible" width="1" height="1" aria-hidden>
           <motion.line x1="0" y1="0" x2="0" y2="0" stroke="var(--foreground)" strokeOpacity="0.55" strokeWidth="1.5" strokeLinecap="round"
-            initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} exit={{ pathLength: 0, transition: { duration: 0.14 } }} transition={{ type: 'spring', stiffness: 260, damping: 30 }} />
+            initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} exit={{ pathLength: 0, transition: { duration: 0.14 } }} transition={resortes.suave} />
           <motion.circle cx="0" cy="0" r="5" fill={color} stroke="white" strokeWidth="2"
             initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0, transition: { duration: 0.16 } }} transition={{ type: 'spring', stiffness: 520, damping: 18 }} />
         </svg>

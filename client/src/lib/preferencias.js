@@ -35,15 +35,29 @@ export const DEFECTO = {
 // «tupida»: la selva de la referencia (pedido con capturas): el DOBLE de árboles por tesela, así que
 // a cada uno le toca la mitad de dosel y su copa sale sola más angosta y redonda (ver `cupoDeChunk`
 // en arbolesDatos.js). Más instancias: solo para equipos que lo aguanten.
-export const ARBOLES_DENSIDAD = { tupida: 10000, maxima: 9000, normal: 6000, baja: 4500 }
+export const ARBOLES_DENSIDAD = { tupida: 10000, maxima: 9000, normal: 6000, baja: 2500 }
 // Baja y Máxima solo cambiaban el tope en vista y de cerca nunca se llega a él: medido en la misma vista,
 // Normal 4 402 = Máxima 4 402 (y Baja igual). Ahora cambian lo SEMBRADO:
 //  · FACTOR_SIEMBRA multiplica el cupo por tesela. Ese cupo va en potencias de 2 (cupoEnCubeta), así que
 //    solo sirven 2, 4…: un 1.5 caía en el mismo escalón que Normal.
-//  · ARBOLES_RALEO conserva esa fracción al sembrar, con un sorteo fijo por posición (mapa/MapaVivo.jsx).
+//  · ARBOLES_RALEO conserva esa fracción de lo sembrado (quedaEnRaleo), con un sorteo fijo por posición; se aplica
+//    antes del aclareo de la vista, que ya recibe el techo del preset tal cual (ARBOLES_DENSIDAD es lo que SE DIBUJA).
 // Máxima = 2× sembrado y ralear al 75 % ≈ 1.5× Normal; Tupida = 2×; Baja ≈ la mitad.
 export const FACTOR_SIEMBRA = { maxima: 2, tupida: 4 }
 export const ARBOLES_RALEO = { baja: 0.55, maxima: 0.75 }
+/** Lo mínimo que se dibuja aunque el equipo vaya muy justo (iPhone X y menos): el mapa nunca se queda pelón. */
+export const PISO_ARBOLES = 500
+/** Árboles que se DIBUJAN como mucho. Cada preset de ARBOLES_DENSIDAD es su TECHO (nunca se supera) y la
+ *  carga lo baja de forma proporcional: `fraccion` es el escalón del gobernador (mapa/gobernador.js: 1,
+ *  0.8… 0.35) y vuelve a subir hasta el techo cuando hay holgura. `aMano` es el cupo fijo del panel de
+ *  rendimiento y manda sobre las dos cosas. */
+export function arbolesPermitidos(nivel, fraccion = 1, aMano = null) {
+  const techo = ARBOLES_DENSIDAD[nivel] ?? ARBOLES_DENSIDAD.normal
+  return Math.max(PISO_ARBOLES, Math.round(aMano ?? techo * fraccion))
+}
+/** El raleo de la densidad elegida: ¿se queda este árbol? Sorteo FIJO por posición (el mismo árbol sigue o no sigue
+ *  al moverse). Se aplica ANTES del aclareo de la vista (arbolesDatos.js), así lo que no se va a dibujar ni se pesa. */
+export const quedaEnRaleo = (t, f) => f >= 1 || ((((Math.round(t.lng * 1e6) * 73856093) ^ (Math.round(t.lat * 1e6) * 19349663)) >>> 0) / 4294967296) < f
 export const TEXTO_MIN = 80
 export const TEXTO_MAX = 140
 // Deep es oscura de nacimiento: con ella el modo claro/oscuro no aplica.
@@ -89,6 +103,7 @@ export function fijarPreferencia(clave, valor) {
   oyentes.forEach((cb) => cb())
 }
 export const obtenerPreferencias = () => actual
+if (import.meta.env?.DEV) globalThis.__fijarPref = fijarPreferencia // solo en desarrollo, para el arnés
 
 export function usePreferencias() {
   const p = useSyncExternalStore((cb) => { oyentes.add(cb); return () => oyentes.delete(cb) }, () => actual)

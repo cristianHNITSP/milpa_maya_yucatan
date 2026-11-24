@@ -2,6 +2,7 @@
 import { motion, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 // SIMDES: los colores de la paleta activa, no los de la demo (violeta, rosa…).
 const PALETTE = [
@@ -60,7 +61,7 @@ function RollingNumber({
                 animate={{ y: `${-g.digit * 10}%` }}
                 className="absolute inset-x-0 top-0 flex flex-col items-center"
                 initial={false}
-                transition={reduce || instant ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 30 }}
+                transition={reduce || instant ? { duration: 0 } : resortes.suave}
               >
                 {DIGITS.map((n) => (
                   <span className="block h-(--row) leading-(--row)" key={n}>

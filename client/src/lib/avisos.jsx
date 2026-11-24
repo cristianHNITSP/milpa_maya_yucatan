@@ -18,7 +18,7 @@ export function AvisosRaiz() {
   useEffect(() => { deck = { show, promise, dismiss }; return () => { deck = null } }, [show, promise, dismiss])
   // Abajo a la derecha en escritorio; en el teléfono, a lo ancho y por encima del dock.
   // Arriba al centro, donde se lee primero (abajo a la derecha se perdían).
-  return <ToastDeck deck={d} arriba className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[2000] md:inset-x-auto md:left-1/2 md:w-[400px] md:-translate-x-1/2" />
+  return <ToastDeck deck={d} arriba className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-(--z-aviso) md:inset-x-auto md:left-1/2 md:w-[400px] md:-translate-x-1/2" />
 }
 
 /** El mensaje de un error del API (lib/apiCliente.js) en palabras de la persona. */

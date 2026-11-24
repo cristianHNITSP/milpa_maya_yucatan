@@ -72,20 +72,24 @@ export function IconoCultivo({ nombre, className }) {
 
 // Cada tierra: tamaño y cuántos granos, y la forma de la mancha de agua de un gotero (ancho, hondo):
 // angosta y honda en arena, ancha y somera en barro (calculos/desde_parcela.py, ancho mojado por textura).
+// Por `clave` del catálogo, no por id: el id es de serie y cambia de una base a otra. `semilla`: la de los granos.
 const TIERRAS_DIBUJO = {
-  1: { grano: 3.4, granos: 16, bulbo: [9, 22], tono: ['#e8c48a', '#c99a55'] },
-  12: { grano: 2.7, granos: 24, bulbo: [12, 19], tono: ['#d9ae74', '#b8854a'] },
-  2: { grano: 2.1, granos: 36, bulbo: [15, 16], tono: ['#c89a64', '#9e7140'] },
-  13: { grano: 1.6, granos: 52, bulbo: [18.5, 13], tono: ['#b7845a', '#8a5b37'] },
-  3: { grano: 1.2, granos: 70, bulbo: [22, 10.5], tono: ['#a1704d', '#73492e'] },
+  arenoso: { semilla: 1, grano: 3.4, granos: 16, bulbo: [9, 22], tono: ['#e8c48a', '#c99a55'] },
+  franco_arenoso: { semilla: 12, grano: 2.7, granos: 24, bulbo: [12, 19], tono: ['#d9ae74', '#b8854a'] },
+  franco: { semilla: 2, grano: 2.1, granos: 36, bulbo: [15, 16], tono: ['#c89a64', '#9e7140'] },
+  franco_arcilloso: { semilla: 13, grano: 1.6, granos: 52, bulbo: [18.5, 13], tono: ['#b7845a', '#8a5b37'] },
+  arcilloso: { semilla: 3, grano: 1.2, granos: 70, bulbo: [22, 10.5], tono: ['#a1704d', '#73492e'] },
 }
 
-/** El corte de una tierra con su mancha de agua, al estilo devl. `activo`: la mancha crece. */
-export function DibujoTierra({ id, activo }) {
+/** ¿Tiene dibujo esta tierra (por clave)? Para no pintar un recuadro vacío donde no lo hay. */
+export const hayDibujoTierra = (clave) => clave in TIERRAS_DIBUJO
+
+/** El corte de una tierra (su `clave`) con su mancha de agua, al estilo devl. `activo`: la mancha crece. */
+export function DibujoTierra({ clave, activo }) {
   const u = useId().replace(/[^a-z0-9]/gi, '')
-  const t = TIERRAS_DIBUJO[id]
+  const t = TIERRAS_DIBUJO[clave]
   if (!t) return null
-  let semilla = id * 131
+  let semilla = t.semilla * 131
   const azar = () => { semilla = (semilla * 9301 + 49297) % 233280; return semilla / 233280 }
   const granos = Array.from({ length: t.granos }, () => [6 + azar() * 108, 26 + azar() * 40, 0.7 + azar() * 0.5])
   return (

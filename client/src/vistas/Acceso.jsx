@@ -10,6 +10,7 @@ import { Hojita } from '@/simdes/Hojita'
 import { Mata } from '@/simdes/Marca'
 import { FirmaCicy } from '@/simdes/LogoCicy'
 import { useAuth } from '@/lib/sesion'
+import { resortes } from '@/lib/resortes'
 
 /**
  * El acceso, con los textos y los campos de la app de antes (LoginPage.jsx y
@@ -70,7 +71,7 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
               <div className="pointer-events-auto"><Hojita ref={hojita} tam={66} animo={campo ? 'contento' : 'saludo'} tapada={campo === 'clave'} mirar={mirar} sombra={false} onClick={() => {}} /></div>
             </div>
             {/* La tarjeta cambia de alto (y de ancho, arriba): se anima, no salta. */}
-            <motion.div initial={false} animate={{ height: alto }} transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 380, damping: 38 }} className="overflow-hidden rounded-2xl">
+            <motion.div initial={false} animate={{ height: alto }} transition={reduce ? { duration: 0 } : resortes.asienta} className="overflow-hidden rounded-2xl">
             <div ref={contenido}>
             <AnimatePresence mode="wait" initial={false}>
               {registro ? (

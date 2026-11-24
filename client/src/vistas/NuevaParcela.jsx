@@ -1,9 +1,10 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { DibujoTierra, IconoCultivo } from '@/simdes/dibujosCampo'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DibujoTierra, IconoCultivo, hayDibujoTierra } from '@/simdes/dibujosCampo'
 import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
 import { useTierras } from '@/lib/tierras'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
+import { GestoGuia } from '@/simdes/GestoGuia'
 import { Ilustracion } from '@/simdes/Ilustracion'
 import { rutaGenerica } from '@/lib/ilustraciones'
 import { avisosDelCalculo, costosPorPartida } from '@/lib/propuesta'
@@ -36,11 +37,9 @@ import { HAY_WEBGL } from '@/mapa/webgl'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
-import { HudLiquido, Pieza } from '@/mapa/HudLiquido'
 import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
 import { useVista } from '@/mapa/vista'
 import { colorDeZona, pozosDeParcela, zonaDeCeldas } from '@/lib/zonaColor'
-import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
 import { usePreferencias } from '@/lib/preferencias'
 import { pointInFeature, pointInRing, recortePoligono } from '@/mapa/geo'
@@ -180,9 +179,16 @@ function encimadaCon(vertices, parcelas) {
 
 // El recorte (clip-path) con la forma y el lugar del botón «Nueva parcela» que se ve, para crecer
 // desde él. null si no hay ninguno a la vista.
+const origenVisible = () => [...document.querySelectorAll('[data-origen-nueva]')].find((e) => e.getBoundingClientRect().width > 0)
+// Al terminar de volver, el botón recibe la pantalla: se aplasta un instante y rebota («aquí regresó»). `scale` suelto
+// (no transform): no pelea con el prensado de motion. Con «reducir movimiento», nada.
+function recibeElOrigen() {
+  if (typeof document === 'undefined' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  origenVisible()?.animate?.([{ scale: '1 1' }, { scale: '1.12 0.88', offset: 0.3 }, { scale: '0.97 1.05', offset: 0.62 }, { scale: '1 1' }], { duration: 440, easing: 'ease-out' })
+}
 function recorteDelOrigen() {
-  if (typeof document === 'undefined') return null
-  const el = [...document.querySelectorAll('[data-origen-nueva]')].find((e) => e.getBoundingClientRect().width > 0)
+  if (typeof document === 'undefined' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null // reducir movimiento: un fundido
+  const el = origenVisible()
   if (!el) return null
   const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
   const radio = cs.borderTopLeftRadius.endsWith('%') ? (parseFloat(cs.borderTopLeftRadius) / 100) * r.width : Math.min(parseFloat(cs.borderTopLeftRadius) || 0, r.height / 2)
@@ -242,7 +248,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const base = vistaMapa.capa
   const datosMapa = vistaMapa.datos
   const grupos = useMemo(() => vistaMapa.grupos.filter((g) => !NO_AL_TRAZAR.includes(g)), [vistaMapa.grupos])
-  const [{ mapaIndustrial: industrial }] = usePreferencias()
+  const [{ mapaIndustrial: industrial, consejos }] = usePreferencias()
   const [tapadoAbajo, setTapadoAbajo] = useState(16) // px que tapa la hoja del teléfono (para la regla)
 
   const cultivos = cat.datos?.cultivos ?? []
@@ -395,7 +401,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
 
   // Cerrado DESPUÉS de guardar: la próxima vez abre vacío (antes volvía a «Parcela guardada», reportado).
   useEffect(() => { if (!abierta && guardada && !editar?.p) reiniciar() }, [abierta]) // eslint-disable-line react-hooks/exhaustive-deps
-  const reiniciar = () => { zonas.reiniciar(); setSinTuberia(new Set()); setQuitandoTubo(false); setTierra('auto'); setPaso(1); setVertices([]); setCeldas({}); setExpandidas({}); setRiego({}); setPozo(null); setOrientacion(null); setDistancia(null); setNombre(''); setTemporada(null); setGuardada(null); setGuardando(false) }
+  const reiniciar = () => { zonas.reiniciar(); setSinTuberia(new Set()); setQuitandoTubo(false); setTierra('auto'); setPaso(1); setVertices([]); setCeldas({}); setExpandidas({}); setRiego({}); setPozo(null); setOrientacion(null); setDistancia(null); setNombre(''); setTemporada(null); setGuardada(null); setGuardando(false); setGuiando(false) }
   const hayTrabajo = vertices.length > 0 && !guardada
   const salir = async () => {
     if (guardando) return
@@ -642,18 +648,11 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
       colocando={colocando} onColocar={colocarEn} onCancelarColocar={() => setColocando(null)} setCultivo={setCultivo} cuantos={cuantos} anguloRejilla={anguloRejilla} red={red} equipo={equipo} onOrientar={reacomodo.elegir} orientacion={orientacion} errorTrazo={paso === 1 ? errorTrazo : null} />
   )
   const [guiando, setGuiando] = useState(false)
-  // El mensaje del pie, cuando no cabe y la tarjeta de Hojita está guardada, sale entero en un globo
-  // (GloboPie). `consejoAbierto` lo informa ConsejoFlotante; `pedirConsejo` le pide que se abra.
-  const [consejoAbierto, setConsejoAbierto] = useState(true)
-  const [pedirConsejo, setPedirConsejo] = useState(0)
-  const [globoVisto, setGloboVisto] = useState(null) // el mensaje cuyo globo se cerró con ×
-  const estadoPie = useRef(null)
-  const [pieCortado, setPieCortado] = useState(null) // px desde la orilla del pie donde empieza el mensaje, si no cabe
-  useLayoutEffect(() => {
-    const e = estadoPie.current
-    const x = e && e.scrollWidth > e.clientWidth + 1 ? e.offsetLeft : null
-    if (x !== pieCortado) setPieCortado(x)
-  })
+  // La persona minimizó la guía: vuelve lo que la guía tapaba (la tarjeta de Hojita, la ilustración del paso 1).
+  const [guiaMano, setGuiaMano] = useState(false)
+  const guiaVisible = guiando && !guiaMano
+  // Cerrado el asistente (o salir sin guardar), la guía no se queda armada para la próxima vez que abra.
+  useEffect(() => { if (!abierta) setGuiando(false) }, [abierta])
   const mensajePie = !puede && falta
   const contenido = guardada ? <Resultado p={guardada} area={area} usados={usados} cuantos={cuantos} cultivoDe={cultivoDe} tubo={tubo} vertices={vertices} rejilla={rejilla} vigentes={vigentes} pozo={pozo} otra={reiniciar} onCerrar={onCerrar} ver={() => { onCerrar(); guardada.id && verParcela?.(guardada.id) }} /> : (
     <>
@@ -670,7 +669,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
               </div>
             ) : (
               <>
-                {paso === 1 && <Paso1 vertices={vertices} area={area} orilla={orilla} suelo={suelo} ponerTamano={ponerTamano} colocando={colocando} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} />}
+                {paso === 1 && <Paso1 guiada={guiaVisible} tactil={movil} vertices={vertices} area={area} orilla={orilla} suelo={suelo} ponerTamano={ponerTamano} colocando={colocando} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} />}
                 {paso === 2 && <Paso2 cultivos={cultivos} cultivo={cultivo} setCultivo={setCultivo} cuantos={cuantos} hayPintado={usados.length > 0}
                   todo={() => setCeldas(cultivo === SIN_USAR ? {} : Object.fromEntries(rejilla.map((c) => [c.clave, cultivo])))} limpiar={() => setCeldas({})} />}
                 {paso === 3 && <Paso3 usados={usados} cultivoDe={cultivoDe} metodos={metodos} riego={riego} setRiego={setRiego} hayGoteo={hayGoteo} goteros={cat.datos?.goteros ?? []} gotero={gotero} setGotero={setGotero} tierra={tierra} setTierra={setTierra} estimada={editar?.p?.textura_efectiva} />}
@@ -685,10 +684,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           </motion.div>
         </AnimatePresence>
       </div>
-      <footer className="relative flex items-center gap-2 border-t bg-background/95 px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-        <GloboPie texto={!movil && mensajePie && pieCortado != null && !consejoAbierto && !guiando && globoVisto !== mensajePie ? mensajePie : null} x={pieCortado ?? 0}
-          aviso={consejo[0] === 'preocupado'} onAbrir={() => setPedirConsejo((n) => n + 1)} onCerrar={() => setGloboVisto(mensajePie)} />
-        {paso > 1 && <DropletButton tone="neutral" disabled={guardando} onClick={() => ir(paso - 1)} aria-label="Paso anterior"><ArrowLeftIcon /><span className="max-sm:hidden">Atrás</span></DropletButton>}
+      <footer data-guia="pie-asistente" className="relative flex items-center gap-2 border-t bg-background/95 px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        {paso > 1 && <DropletButton tone="neutral" disabled={guardando} onClick={() => ir(paso - 1)} aria-label="Paso anterior" data-guia="atras"><ArrowLeftIcon /><span className="max-sm:hidden">Atrás</span></DropletButton>}
         {/* Las herramientas del trazo, a la mano junto a «Continuar» (antes rompían el panel). */}
         {paso === 1 && vertices.length > 0 && (
           <>
@@ -696,8 +693,9 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
             <DropletButton tone="destructive" size="sm" onClick={() => { setVertices([]); setCeldas({}); setExpandidas({}); setPozo(null) }} aria-label="Borrar el trazo"><Trash2Icon /><span className="max-sm:hidden">Borrar</span></DropletButton>
           </>
         )}
-        {/* En el teléfono el mensaje lo dice Hojita (ConsejoFlotante): aquí queda solo el hueco. */}
-        <span ref={estadoPie} className="min-w-0 flex-1 truncate text-muted-foreground text-xs" role={movil ? undefined : 'status'}>{!movil && mensajePie}</span>
+        {/* Lo que falta para seguir lo dice Hojita (su tarjeta, su globito o la guía), en UN solo lugar. Aquí solo
+            si la persona apagó los consejos de Hojita: si no, no habría quién dijera por qué «Continuar» no se puede. */}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs" role={consejos ? undefined : 'status'}>{!consejos && mensajePie}</span>
         {guardando && <LiquidProgress value={null} size="sm" className="w-24" aria-label="Guardando la parcela" />}
         <DropletButton data-guia="continuar" disabled={!puede || guardando} onClick={() => (paso < 5 ? ir(paso + 1) : guardar())}>
           {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
@@ -728,7 +726,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const panel = { pestana, setPestana, base, grupos, datos: datosMapa, industrial, buscar, alElegir }
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
   // desde el consejo de Hojita. Cada paso del asistente trae los suyos y avanzan HACIENDO lo que piden.
-  useEffect(() => { if (abierta && !editar && mis && !mis.parcelas?.length && !guiaVista('asistente')) setGuiando(true) }, [abierta, Boolean(mis)]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (consejos && abierta && !editar && mis && !mis.parcelas?.length && !guiaVista('asistente')) setGuiando(true) }, [abierta, Boolean(mis)]) // eslint-disable-line react-hooks/exhaustive-deps
   // Antes, en los pasos 1 a 4, `onTerminar(true)` se ignoraba (la guía sigue en el paso siguiente del
   // asistente) y por eso «Saltar paso» y «Entendido» del último consejo de cada paso NO HACÍAN NADA.
   // Ahora la guía va por partes (`alFinal="minimizar"`): pasado su último consejo se minimiza y vuelve
@@ -736,15 +734,15 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const terminarGuia = () => { setGuiando(false); marcarGuiaVista('asistente') }
   // En la computadora el buscador vive en el panel, que viene plegado: se abre en «Lugares».
   const abrirBuscador = () => { setPestana('lugares'); setTimeout(() => document.querySelector('[role="dialog"][aria-label="Nueva parcela"] [aria-label="Abrir el panel"]')?.click(), 250) }
-  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador })
+  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta: mensajePie || null, alerta: consejo[0] === 'preocupado' ? consejo : null })
     // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba (el pie con
     // «Continuar» se ve siempre). Los botones del mapa (la lupa, «Ir a donde estoy», orientar) también
     // son del mapa: con la hoja arriba quedaban tapados y la guía señalaba algo que no se veía.
     .map((g) => (!movil || g.objetivo === 'continuar' ? g : { ...g, alEntrar: () => (g.enMapa ? setPlegar((n) => n + 1) : setSubir((n) => n + 1)) }))
-  const hojita = !guardada && <ConsejoFlotante key={paso} paso={paso} animo={consejo[0]} texto={consejo[1]} tono={consejo[2]} movil={movil} oculto={guiando} onGuia={guiando ? null : () => setGuiando(true)} onAbierto={setConsejoAbierto} pedir={pedirConsejo} mensaje={guiando ? null : mensajePie || null} />
+  const hojita = !guardada && <ConsejoFlotante key={paso} paso={paso} animo={consejo[0]} texto={consejo[1]} tono={consejo[2]} movil={movil} oculto={guiaVisible} sinConsejos={!consejos} onGuia={guiando ? null : () => setGuiando(true)} mensaje={mensajePie || null} />
 
   return (
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={recibeElOrigen}>
       {abierta && (
         // Crece desde el botón «Nueva parcela» (`data-origen-nueva`: el de la barra o el del Dock)
         // como un RECORTE que se abre desde su forma, y al cerrar se encoge de vuelta a ella. Antes
@@ -760,7 +758,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           {/* Las zonas de riego en el mapa (capas propias; no pinta DOM aquí). Fuera de `mapa`: Movil lo clona. */}
           <ZonasEnMapa mapaRef={mapaRef} paso={paso} rejilla={rejilla} z={zonas} />
           {/* `reiniciar` en vez de `key`: al cambiar de paso vuelve a su primer consejo sin olvidar si la minimizaste. */}
-          <Recorrido reiniciar={paso} alFinal={paso < 5 ? 'minimizar' : undefined} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} etiqueta={`Guía del paso ${paso}`} />
+          <Recorrido reiniciar={paso} alFinal={paso < 5 ? 'minimizar' : undefined} pasos={pasosGuia} activo={guiando && !guardada} onTerminar={terminarGuia} onMinimizada={setGuiaMano} etiqueta={`Guía del paso ${paso}`} />
           {movil ? <Movil mapa={mapa} panel={panel} hojita={hojita} cajon={cajon} setCajon={setCajon} onCerrar={salir} paso={paso} pantalla={guardada ? `guardada-${guardada.id ?? ""}` : "pasos"} plegar={plegar} subir={subir} onTapado={setTapadoAbajo}>{contenido}</Movil> : (
             // La columna de los pasos se puede OCULTAR para trazar con el mapa entero (pedido: «no hay
             // opción de cerrar el menú»). Se anima el ancho de la rejilla; el mapa sigue a su caja solo.
@@ -770,7 +768,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
                 {mapa}
                 {/* Arriba: salir (ícono), el panel del mapa y, al final, Hojita con su consejo. La columna
                     de botones del mapa va ABAJO a la derecha, como en el mapa grande. */}
-                <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex items-start gap-2">
+                <div className="pointer-events-none absolute inset-x-4 top-4 z-(--z-consejo) flex items-start gap-2">
                   <button type="button" onClick={salir} aria-label="Salir del trazado" title="Salir del trazado" className="pointer-events-auto grid size-12 shrink-0 place-items-center rounded-full border bg-card shadow-sm hover:bg-accent"><XIcon className="size-[18px]" /></button>
                   <PanelEscritorio {...panel} />
                   <div className="ms-auto">{hojita}</div>
@@ -952,8 +950,23 @@ function PanelEscritorio(props) {
 // `enMapa`: la pieza está sobre el mapa (en el teléfono, la hoja se pliega para que se vea).
 // Cada herramienta que se menciona se SEÑALA y se dice cómo se usa (reportado: «Busca tu terreno» no
 // enseñaba ni el buscador ni el botón de ir a donde estás).
-function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador }) {
-  const seguir = (n) => ({ objetivo: 'continuar', titulo: 'Sigue', animo: 'feliz', tono: 'bien', listo: false, texto: `Toca **Continuar** para pasar ${n}.` })
+function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta, alerta }) {
+  const gesto = (tipo) => <GestoGuia tipo={tipo} tactil={movil} className="mx-auto h-24 w-24" />
+  // Lo que se oscurece ENCIMA del mapa en el teléfono (la hoja plegada con sus botones): lo que el paso no pide usar
+  // no debe parecer «el siguiente paso». «Deshacer» y «Borrar» sí se dejan: sirven al trazar.
+  // En la computadora lo que flota sobre el mapa y estorba es el panel del buscador; en el teléfono, la lupa.
+  const sinContinuar = movil ? ['continuar', 'atras', '[aria-label="Buscar una parcela o un lugar"]'] : ['buscador', '[aria-controls="np-columna"]']
+  // Los pasos que señalan el panel (y en el teléfono la hoja se extiende bajo todo): el pie con «Continuar» queda oscuro y sin tocar.
+  const sinPie = movil ? ['pie-asistente'] : undefined
+  // Lo que falta para seguir lo dice Hojita aquí (no hay mensaje en el pie): solo mientras no se puede seguir.
+  const aviso = puede || alerta ? undefined : falta ?? undefined // con un aviso de Hojita, el texto del paso ya lo dice
+  // Un aviso de Hojita (algo impide seguir) lo dice la guía en el paso que espera lo que lo arregla.
+  const avisa = (g) => (alerta ? { ...g, animo: 'preocupado', tono: alerta[2] ?? 'aviso', texto: alerta[1] } : g)
+  // «Sigue» solo cuando «Continuar» se puede pulsar: un botón deshabilitado no se señala. Mientras no, la guía
+  // dice qué falta y deja usar lo que lo arregla.
+  const seguir = (n, donde) => (puede
+    ? { objetivo: 'continuar', titulo: 'Sigue', animo: 'feliz', tono: 'bien', listo: false, texto: `Toca **Continuar** para pasar ${n}.` }
+    : { objetivo: donde, enMapa: donde === 'lienzo', libre: true, listo: false, tapar: donde === 'lienzo' ? sinContinuar : sinPie, titulo: 'Todavía falta algo', animo: 'preocupado', tono: 'aviso', texto: `${falta ?? 'Falta un dato'}${/[.…!?]$/.test(falta ?? '') ? '' : '.'}`, aviso: 'En cuanto esté, te digo que sigas.' })
   return {
     1: [
       movil
@@ -961,25 +974,26 @@ function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo,
         ? { objetivo: '[aria-label="Buscar una parcela o un lugar"]', enMapa: true, bloquear: false, alTocar: 'minimizar', titulo: 'Busca tu terreno', texto: 'Toca **la lupa**, escribe **tu pueblo o comisaría** y elige uno de la lista: el mapa te lleva. Mientras buscas me hago a un lado.' }
         : { objetivo: 'buscador', bloquear: false, alEntrar: abrirBuscador, titulo: 'Busca tu terreno', texto: 'Escribe **tu pueblo o comisaría** en **este buscador** y elige uno de la lista: el mapa te lleva.' },
       { objetivo: '[aria-label="Ir a donde estoy"]', enMapa: true, tocable: true, titulo: 'O ve a donde estás', tono: 'info', texto: 'Si estás en tu terreno, toca **este botón** y el mapa se va ahí. El navegador te pedirá **permiso para ver tu ubicación**: elige **Permitir**.' },
-      { objetivo: 'lienzo', enMapa: true, libre: true, bloquear: false, titulo: 'Acércate a tu terreno', boton: 'Ya estoy ahí', texto: movil ? 'Abre **dos dedos** sobre el mapa para acercarte hasta ver bien tu terreno.' : 'Gira **la rueda del ratón** sobre el mapa (o usa **+ y −**) hasta ver bien tu terreno.' },
-      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` },
-      { objetivo: 'panel-paso', titulo: 'Así quedó', animo: 'feliz', tono: 'bien', texto: 'Aquí ves **cuánto mide** y a cuántos mecates equivale. Si algo cae en calles o agua, te lo marco **en ámbar**.' },
-      seguir('a lo que siembras'),
+      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Muévete por el mapa', boton: 'Ya lo veo', dibujo: gesto('mover'), texto: movil ? '**Arrastra el mapa con un dedo** hasta llegar a tu terreno.' : '**Arrastra el mapa con el ratón** (mantén el botón y mueve) hasta llegar a tu terreno.' },
+      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Acércate a tu terreno', boton: 'Ya estoy ahí', dibujo: gesto('acercar'), texto: movil ? 'Abre **dos dedos** sobre el mapa para acercarte hasta ver bien tu terreno.' : 'Gira **la rueda del ratón** sobre el mapa (o usa **+ y −**) hasta ver bien tu terreno.' },
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, aviso, dibujo: <GestoGuia tipo="marcar" tactil={movil} className="mx-auto h-24 w-24" />, texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` }),
+      { objetivo: 'panel-paso', tapar: sinPie, titulo: 'Así quedó', animo: 'feliz', tono: 'bien', texto: 'Aquí ves **cuánto mide** y a cuántos mecates equivale. Si algo cae en calles o agua, te lo marco **en ámbar**.' },
+      seguir('a lo que siembras', 'lienzo'),
     ],
     2: [
       { objetivo: 'paleta', titulo: '¿Qué siembras?', listo: cultivo != null, texto: 'Toca **un cultivo** de esta lista. «Sin usar» sirve para borrar lo que pintaste.' },
-      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Pinta sus mecates', listo: usados.length > 0, texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` },
-      seguir('al riego'),
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Pinta sus mecates', listo: usados.length > 0, aviso, dibujo: gesto('pintar'), texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` }),
+      seguir('al riego', 'lienzo'),
     ],
     3: [
-      { objetivo: 'panel-paso', titulo: '¿Cómo riegas?', listo: puede, texto: 'Elige **cómo riegas cada cultivo**: de eso salen la presión, los emisores y **la mitad del presupuesto**.' },
-      seguir('a tu pozo'),
+      avisa({ objetivo: 'panel-paso', tapar: sinPie, titulo: '¿Cómo riegas?', listo: puede, aviso, texto: 'Elige **cómo riegas cada cultivo**: de eso salen la presión, los emisores y **la mitad del presupuesto**.' }),
+      seguir('a tu pozo', 'panel-paso'),
     ],
     4: [
-      { objetivo: 'lienzo', enMapa: true, libre: true, titulo: 'Marca tu pozo', listo: Boolean(pozo), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` },
-      { objetivo: 'pozo-distancia', titulo: '¿No sabes dónde está?', tono: 'info', texto: 'Elige aquí **qué tan lejos** de la orilla está y yo lo pongo.' },
-      { objetivo: 'orientar', enMapa: true, titulo: 'Hacia dónde va el equipo', tono: 'info', texto: 'Toca **Orientar el equipo** (o mantén presionada su zona) y elige un rumbo: así los paneles **no caen sobre tus cultivos**.' },
-      seguir('a ponerle nombre'),
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca tu pozo', listo: Boolean(pozo), aviso, dibujo: gesto('tocar'), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` }),
+      { objetivo: 'pozo-distancia', tapar: sinPie, titulo: '¿No sabes dónde está?', tono: 'info', texto: 'Elige aquí **qué tan lejos** de la orilla está y yo lo pongo.' },
+      { objetivo: 'orientar', enMapa: true, titulo: 'Hacia dónde va el equipo', tono: 'info', dibujo: movil ? gesto('mantener') : undefined, texto: 'Toca **Orientar el equipo** (o mantén presionada su zona) y elige un rumbo: así los paneles **no caen sobre tus cultivos**.' },
+      seguir('a ponerle nombre', 'lienzo'),
     ],
     5: [
       { objetivo: '#np-nombre', titulo: 'Ponle nombre', listo: nombre.trim().length > 1, texto: 'Un nombre que reconozcas, por ejemplo **«Milpa del norte»**.' },
@@ -1032,76 +1046,40 @@ function useApartarPanelRendimiento(raiz, abierta) {
   }, [raiz, abierta])
 }
 
-/**
- * El mensaje del pie entero (al lado de «Continuar» solo cabe cortado), en un globo que brota del pie
- * con dos gotas hacia el mensaje, como la punta de las tarjetas del mapa. Crece el GLOBO (recorte),
- * no su texto. Tocarlo abre la tarjeta de Hojita; × lo guarda hasta que cambie el mensaje.
- */
-function GloboPie({ texto, x, aviso, onAbrir, onCerrar }) {
-  const Icono = aviso ? AlertTriangleIcon : InfoIcon
-  const { gesto } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo guarda: el mismo gesto de todos los avisos
-  // Las gotas bajo el principio del mensaje (sin salirse del globo).
-  const gota = Math.max(12, x - 12)
-  return (
-    <AnimatePresence>
-      {texto && (
-        <div key="globo" data-globo-pie="" className="pointer-events-none absolute right-4 bottom-[calc(100%+6px)] left-4 z-30 drop-shadow-[0_10px_16px_rgb(0_0_0/0.18)] max-sm:right-16 max-sm:bottom-[calc(100%+24px)] dark:drop-shadow-[0_10px_16px_rgb(0_0_0/0.55)]">
-          <motion.div className="relative pb-4"
-            initial={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
-            animate={{ opacity: 1, clipPath: 'inset(0px 0px 0px 0px round 16px)' }}
-            exit={{ opacity: 0, clipPath: `inset(calc(100% - 14px) calc(100% - ${gota + 14}px) 0px ${gota}px round 16px)` }}
-            transition={{ clipPath: { type: 'spring', stiffness: 380, damping: 30 }, opacity: { duration: 0.15 } }}>
-            <motion.div role="status" aria-live="polite" {...gesto} className="pointer-events-auto flex touch-none items-start gap-1 rounded-2xl border bg-popover p-1 text-popover-foreground text-sm">
-              <button type="button" data-abre-consejo="" onClick={onAbrir} className="flex min-w-0 flex-1 items-start gap-2 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-                <Icono className={cn('mt-0.5 size-4 shrink-0', aviso ? 'text-warning-foreground' : 'text-primary')} />
-                <span className="min-w-0 text-pretty"><span className="block">{texto}</span><span className="mt-0.5 block font-medium text-primary text-xs">Toca para ver el consejo de Hojita</span></span>
-              </button>
-              <button type="button" onClick={onCerrar} aria-label="Cerrar el mensaje" className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><XIcon className="size-3.5" /></button>
-            </motion.div>
-            {/* Sin borde: la primera tapa el filo del globo y se funden (la sombra las rodea a las tres). */}
-            <span aria-hidden className="absolute bottom-[5px] size-3.5 rounded-full bg-popover" style={{ left: gota }} />
-            <span aria-hidden className="absolute bottom-0 size-2 rounded-full bg-popover" style={{ left: gota + 6 }} />
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
-  )
-}
-
-function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGuia, onAbierto, pedir = 0, mensaje = null }) {
-  // Con la guía abierta el globo es de ella: Hojita solo interrumpe para una advertencia.
-  const [abierto, setAbierto] = useState(() => !oculto || animo === 'preocupado')
+function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinConsejos = false, onGuia, mensaje = null }) {
+  // Con la guía abierta TODO lo dice ella (también los avisos, en el paso que espera lo que los arregla): Hojita
+  // se queda quieta. Con los consejos apagados (Preferencias) nunca se abre sola; tocarla sí la abre.
+  const [abierto, setAbierto] = useState(() => !oculto && !sinConsejos)
   // Un AVISO (algo mal, algo que impide seguir) Hojita lo DICE: se abre sola aunque se haya cerrado
   // y aunque la hoja del teléfono esté arriba (reportado: «cuando sale un aviso Hojita no se abre,
   // se queda en silencio»; con cada paso abriendo la hoja completa, el globo vivía escondido).
   const alerta = animo === 'preocupado'
-  useEffect(() => { if (alerta) setAbierto(true) }, [alerta, texto])
-  useEffect(() => { if (oculto && !alerta) setAbierto(false) }, [oculto]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { onAbierto?.(abierto) }, [abierto]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Lo pide el globo del pie (cada toque sube `pedir`; el valor con que se monta no cuenta).
-  const pedido = useRef(pedir)
-  useEffect(() => { if (pedir !== pedido.current) { pedido.current = pedir; setAbierto(true) } }, [pedir])
-  // Teléfono: abajo no se pone NADA (el mensaje del pie chocaba con la escala del mapa, pedido): con la
-  // tarjeta guardada, un mensaje NUEVO lo dice Hojita en un globito corto que se va solo (o al tocarlo,
-  // que abre la tarjeta). Lo pasajero («Revisando…») no se dice: solo parpadearía.
+  useEffect(() => { if (alerta && !oculto && !sinConsejos) setAbierto(true) }, [alerta, texto]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (oculto) setAbierto(false) }, [oculto])
+  // Lo que falta para seguir (antes en el pie, junto a «Continuar»): con la tarjeta guardada, un mensaje NUEVO lo
+  // dice Hojita en un globito corto que se va solo (o al tocarlo, que abre la tarjeta); con la tarjeta abierta,
+  // va dentro de ella. Lo pasajero («Revisando…») no se dice en el globito: solo parpadearía.
   const [dicho, setDicho] = useState(null)
   const ultimo = useRef(mensaje)
   useEffect(() => {
     if (mensaje === ultimo.current) return undefined
     ultimo.current = mensaje
-    if (!movil || abierto || !mensaje || mensaje.endsWith('…')) { setDicho(null); return undefined }
+    if (oculto || sinConsejos || abierto || !mensaje || mensaje.endsWith('…')) { setDicho(null); return undefined }
     setDicho(mensaje)
     const t = setTimeout(() => setDicho(null), Math.max(4500, mensaje.length * 75))
     return () => clearTimeout(t)
   }, [mensaje]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (abierto) setDicho(null) }, [abierto])
+  useEffect(() => { if (abierto || oculto) setDicho(null) }, [abierto, oculto])
+  // Lo mismo que ya dice la tarjeta (un aviso) no se repite debajo.
+  const sinTags = (t) => (t ?? '').replace(/\*\*/g, '')
+  const faltante = mensaje && !alerta && sinTags(texto) !== mensaje ? mensaje : null
   const tarjeta = (
     <AnimatePresence>
       {abierto && (
-        // Tarjeta sólida (`data-sin-liquido`): en el líquido su fondo se quedaba a medio crecer y atrás al
-        // arrastrarla, y se veían dos contenedores y una estela (reportado; ver Mapa.jsx).
-        <motion.div role="status" data-tarjeta-hud="" data-sin-liquido="" initial={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }} animate={{ opacity: 1, scale: 1, x: 0, y: 0 }} exit={{ opacity: 0, scale: 0.6, x: movil ? 0 : 24, y: movil ? -8 : 0 }}
-          transition={{ type: 'spring', stiffness: 380, damping: 24, mass: 0.8 }} style={{ transformOrigin: movil ? 'calc(100% - 20px) 0%' : '100% 20px' }}
+        // Entra y sale como los avisos (toast-deck): cae como gota y se va subiendo mientras se apaga. Antes se
+        // encogía hacia un lado y se leía como «se va mega rápido hacia un lado» (reportado).
+        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, y: -30, scaleX: 0.86, scaleY: 1.18 }} animate={{ opacity: 1, y: 0, scaleX: 1, scaleY: 1 }} exit={{ opacity: 0, y: -16, scale: 0.94, transition: { duration: 0.2 } }}
+          transition={{ type: 'spring', stiffness: 420, damping: 22, mass: 0.9 }} style={{ transformOrigin: '50% 0%' }}
           // Escritorio: con física (se avienta a un lado para guardarlo; si no, regresa con resorte).
           // Teléfono: se desliza hacia ARRIBA, hacia Hojita (de lado no: peleaba con el toque y en Safari la
           // deformaba). Sigue al dedo con resistencia; pasado el umbral se recoge en Hojita (su salida) y
@@ -1113,11 +1091,12 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGu
           <button type="button" onClick={() => setAbierto(false)} aria-label="Esconder el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           {/* Un dibujo de lo que pide el paso, junto al texto: se entiende sin leerlo todo. */}
           <div className="flex items-start gap-3">
-            <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_8%,var(--background))]"><DibujoPaso paso={paso} /></span>
+            <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_8%,var(--background))]"><DibujoPaso paso={paso} tactil={movil} /></span>
             <AnimatePresence mode="wait" initial={false}>
               <motion.p key={texto} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="min-w-0"><Marcado texto={texto} tono={tono ?? (animo === 'preocupado' ? 'aviso' : 'bien')} /></motion.p>
             </AnimatePresence>
           </div>
+          {faltante && <p className="mt-1.5 ms-[68px] text-muted-foreground text-xs">Para seguir: {faltante}</p>}
           {onGuia && <button type="button" onClick={() => { setAbierto(false); onGuia() }} className="mt-2 ms-[68px] flex h-7 items-center gap-1 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ArrowRightIcon className="size-3.5" /></button>}
         </motion.div>
       )}
@@ -1141,16 +1120,7 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, onGu
     </AnimatePresence>
   )
   if (movil) return <div data-hojita-consejo="" className="pointer-events-auto relative shrink-0">{hoja}{tarjeta}{globito}</div>
-  // Escritorio: líquido. Hojita es la FUENTE escondida: el consejo brota de ella y queda unido por un
-  // cuello de agua, como el globo de diálogo del mapa grande.
-  return (
-    <div data-hojita-consejo="" className="pointer-events-none relative"><HudLiquido className="pointer-events-none relative">
-      <Pieza className="pointer-events-auto relative">
-        <div data-sin-liquido="" data-gota="">{hoja}</div>
-        {tarjeta}
-      </Pieza>
-    </HudLiquido></div>
-  )
+  return <div data-hojita-consejo="" className="pointer-events-auto relative">{hoja}{tarjeta}{globito}</div>
 }
 
 function Stepper({ paso, ir, puedeSeguir = false }) {
@@ -1995,13 +1965,13 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
             {!anillo && (
               <motion.button ref={pastillaRef} key="pastilla" type="button" onClick={() => setAnillo(true)} initial={{ opacity: 0, y: -6, scale: 0.9 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }}
                 style={{ left: (posEquipo.current ?? enPantalla).pastilla.x, top: (posEquipo.current ?? enPantalla).pastilla.y }} data-guia="orientar"
-                className="absolute z-[12] flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card/95 px-3 font-medium text-xs shadow-md shadow-black/10 hover:bg-accent">
+                className="absolute z-(--z-hud) flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card/95 px-3 font-medium text-xs shadow-md shadow-black/10 hover:bg-accent">
                 <CompassIcon className="size-4 text-primary" />Orientar el equipo
               </motion.button>
             )}
           </AnimatePresence>
-          {anillo && <button type="button" aria-label="Cerrar el anillo" onClick={() => setAnillo(false)} className="absolute inset-0 z-[12] cursor-default" />}
-          <div ref={anilloRef} className="pointer-events-none absolute z-[13] -translate-x-1/2 -translate-y-1/2" style={{ left: (posEquipo.current ?? enPantalla).centro.x, top: (posEquipo.current ?? enPantalla).centro.y }}>
+          {anillo && <button type="button" aria-label="Cerrar el anillo" onClick={() => setAnillo(false)} className="absolute inset-0 z-(--z-hud) cursor-default" />}
+          <div ref={anilloRef} className="pointer-events-none absolute z-(--z-hud) -translate-x-1/2 -translate-y-1/2" style={{ left: (posEquipo.current ?? enPantalla).centro.x, top: (posEquipo.current ?? enPantalla).centro.y }}>
             <DropletRing abierto={anillo} label="Hacia dónde van los paneles y el controlador" tam={movil ? 196 : 212}
               opciones={RUMBOS_POZO.map((r) => ({ clave: r.clave, etiqueta: r.clave, titulo: `Paneles hacia el ${r.nombre.toLowerCase()}`, angulo: r.grados - (enPantalla.rumbo ?? 0), activa: orientacion != null && Math.abs(((orientacion - r.grados + 540) % 360) - 180) < 22.5 }))}
               centro={<Hojita tam={movil ? 34 : 38} animo={orientacion == null ? 'feliz' : 'pensativo'} sombra={false} />} centroActivo={orientacion == null}
@@ -2156,12 +2126,14 @@ const GRUPOS_TAMANO = [
   { value: 'chicas', label: 'Hasta 16 mecates', grupos: ['chica', 'mediana'] },
   { value: 'grandes', label: 'Más grandes', grupos: ['grande', 'hectareas'] },
 ]
-function Paso1({ vertices, area, orilla, suelo, ponerTamano, colocando, rejilla, vigentes, cultivoDe }) {
+function Paso1({ guiada = false, tactil = true, vertices, area, orilla, suelo, ponerTamano, colocando, rejilla, vigentes, cultivoDe }) {
   const [grupo, setGrupo] = useState('chicas')
   const hay = vertices.length >= 3
   // Se puede MINIMIZAR (pedido): queda una línea con lo esencial. Se recuerda en el aparato.
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('simdes:np-tarjeta-min') === '1' } catch { return false } })
   const minimizar = (v) => { setMini(v); try { localStorage.setItem('simdes:np-tarjeta-min', v ? '1' : '0') } catch { /* sin almacenamiento */ } }
+  // Con la guía de Hojita abierta, cómo se marca lo dice ELLA (con su dibujo): la tarjeta ilustrada no se repite aquí.
+  if (guiada && !hay) return <RestoPaso1 {...{ suelo, ponerTamano, colocando, grupo, setGrupo }} />
   if (mini) return (
     <>
       <motion.button type="button" layout onClick={() => minimizar(false)} aria-expanded={false} aria-label="Mostrar la tarjeta de la parcela"
@@ -2180,7 +2152,7 @@ function Paso1({ vertices, area, orilla, suelo, ponerTamano, colocando, rejilla,
         <button type="button" onClick={() => minimizar(true)} aria-expanded aria-label="Minimizar la tarjeta"
           className="absolute end-1.5 top-1.5 z-10 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-muted"><ChevronUpIcon className="size-4" /></button>
         <div className="relative aspect-square border-e bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-2">
-          {hay ? <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} className="size-full" /> : <IlustracionMarcar className="size-full" />}
+          {hay ? <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} className="size-full" /> : <IlustracionMarcar tactil={tactil} className="size-full" />}
         </div>
         <div className="grid content-center gap-3 p-4">
           {hay ? (
@@ -2235,12 +2207,12 @@ function RestoPaso1({ suelo, ponerTamano, colocando, grupo, setGrupo }) {
           {suelo.avisos.map((a, k) => {
             const I = a.prioridad === 'alta' ? AlertTriangleIcon : InfoIcon
             // «Tu tierra, aproximada»: con su dibujo (pedido: «me gustaría ilustración para esto»).
-            const tierraId = a.clave === 'suelo' ? tierraDeTexto(a.texto) : null
-            if (tierraId) return (
+            const tierraClave = a.clave === 'suelo' ? tierraDeTexto(a.texto) : null
+            if (tierraClave && hayDibujoTierra(tierraClave)) return (
               <motion.li key={a.clave} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 * k, type: 'spring', stiffness: 380, damping: 32 }}
                 className="flex gap-3 rounded-xl border bg-card p-2.5 text-sm">
-                <span className="block h-16 w-24 shrink-0 overflow-hidden rounded-xl"><DibujoTierra id={tierraId} activo /></span>
-                <span className="min-w-0"><b className="block font-medium">{a.titulo}: {TIERRAS.find(([i]) => i === tierraId)?.[1].toLowerCase()}</b>
+                <span className="block h-16 w-24 shrink-0 overflow-hidden rounded-xl"><DibujoTierra clave={tierraClave} activo /></span>
+                <span className="min-w-0"><b className="block font-medium">{a.titulo}: {TIERRAS.find(([, , c]) => c === tierraClave)?.[1].toLowerCase()}</b>
                   <small className="text-muted-foreground text-xs"><Marcado texto={a.texto.replace(/(arcilla \d+ %|arena \d+ %)/gi, '**$1**')} tono="info" retraso={0.4} /> La confirmas en el paso 3.</small></span>
               </motion.li>
             )
@@ -2276,8 +2248,8 @@ function RestoPaso1({ suelo, ponerTamano, colocando, grupo, setGrupo }) {
 }
 
 /** El dibujo de cada paso en el consejo de Hojita (pequeño y en bucle, sin texto). */
-function DibujoPaso({ paso }) {
-  if (paso === 1) return <IlustracionMarcar className="size-full" />
+function DibujoPaso({ paso, tactil = true }) {
+  if (paso === 1) return <IlustracionMarcar tactil={tactil} className="size-full" />
   if (paso === 3) return <span className="w-12"><Manguera separacion={0.25} /></span>
   const T = 3.2
   if (paso === 2) {
@@ -2383,33 +2355,9 @@ function CroquisTrazo({ vertices, rejilla, vigentes, cultivoDe, pozo, tubo, clas
     </svg>
   )
 }
-/** Mientras no hay trazo: cómo se marca, en dibujo (un dedo toca cuatro esquinas y se cierra). */
-function IlustracionMarcar({ className }) {
-  const P = [[24, 30], [74, 22], [80, 70], [30, 78]]
-  const T = 5.2 // segundos por vuelta
-  const tiempos = P.map((_, i) => 0.06 + i * 0.16)
-  return (
-    <svg viewBox="0 0 100 100" className={className} role="img" aria-label="Toca cada esquina de tu terreno en el mapa">
-      <rect width="100" height="100" rx="10" fill="color-mix(in srgb, var(--success) 10%, var(--card))" />
-      {[[14, 14, 7], [90, 44, 6], [62, 92, 8], [8, 58, 5], [50, 52, 3]].map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} fill="color-mix(in srgb, var(--success) 32%, transparent)" />)}
-      <motion.path d={`M${P.map((q) => q.join(' ')).join(' L')} Z`} fill="color-mix(in srgb, var(--oro) 16%, transparent)" stroke="var(--oro)" strokeWidth="1.8" strokeLinejoin="round"
-        initial={{ pathLength: 0, fillOpacity: 0 }} animate={{ pathLength: [0, 0, 1, 1, 0], fillOpacity: [0, 0, 0, 1, 0] }} transition={{ duration: T, times: [0, 0.08, 0.72, 0.9, 1], repeat: Infinity, ease: 'easeInOut' }} />
-      {P.map(([x, y], i) => (
-        <g key={i}>
-          <motion.circle cx={x} cy={y} r="3.2" fill="var(--background)" stroke="var(--oro)" strokeWidth="1.6" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
-            animate={{ scale: [0, 0, 1, 1, 0] }} transition={{ duration: T, times: [0, tiempos[i], tiempos[i] + 0.04, 0.9, 1], repeat: Infinity }} />
-          <motion.circle cx={x} cy={y} r="3" fill="none" stroke="var(--oro)" strokeWidth="0.8" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
-            animate={{ scale: [1, 1, 3.2, 3.2], opacity: [0, 0.9, 0, 0] }} transition={{ duration: T, times: [0, tiempos[i], tiempos[i] + 0.12, 1], repeat: Infinity }} />
-        </g>
-      ))}
-      {/* El dedo que va tocando */}
-      <motion.g animate={{ x: [P[0][0], ...P.map((q) => q[0]), P[0][0]], y: [P[0][1] + 14, ...P.map((q) => q[1]), P[0][1] + 14] }}
-        transition={{ duration: T, times: [0, ...tiempos, 1], repeat: Infinity, ease: 'easeInOut' }}>
-        <path d="M0 0 c-1.2 0 -2.2 1 -2.2 2.2 v7.5 l-1.6 -1.4 c-1 -0.8 -2.4 -0.6 -3 0.4 c-0.5 0.8 -0.4 1.8 0.2 2.5 l5.2 6.3 c1 1.2 2.4 1.9 4 1.9 h3.5 c3 0 5.4 -2.4 5.4 -5.4 v-5.2 c0 -1.1 -0.9 -2 -2 -2 c-0.4 0 -0.8 0.1 -1.1 0.3 c-0.3 -0.9 -1.1 -1.5 -2 -1.5 c-0.5 0 -1 0.2 -1.3 0.5 c-0.4 -0.7 -1.1 -1.1 -1.9 -1.1 c-0.3 0 -0.6 0.1 -0.9 0.2 v-2.5 c0 -1.2 -1 -2.2 -2.3 -2.2 z"
-          fill="var(--card)" stroke="var(--foreground)" strokeWidth="0.9" strokeLinejoin="round" />
-      </motion.g>
-    </svg>
-  )
+/** Mientras no hay trazo: cómo se marca, en dibujo (el dedo o el cursor toca cuatro esquinas y se cierra). */
+function IlustracionMarcar({ className, tactil = true }) {
+  return <GestoGuia tipo="marcar" tactil={tactil} className={className} />
 }
 
 function Paso2({ cultivos, cultivo, setCultivo, cuantos, hayPintado, todo, limpiar }) {
@@ -2436,20 +2384,20 @@ function Paso2({ cultivos, cultivo, setCultivo, cuantos, hayPintado, todo, limpi
   )
 }
 
-/** La tierra del catálogo que más se parece a «Arcilla 40 %, arena 38 %…» (gis/suelo.py, textura_sugerida). */
+/** La clave de la tierra del catálogo que más se parece a «Arcilla 40 %, arena 38 %…» (gis/suelo.py, textura_sugerida). */
 function tierraDeTexto(texto) {
   const arcilla = Number(/arcilla (\d+)/i.exec(texto ?? '')?.[1]), arena = Number(/arena (\d+)/i.exec(texto ?? '')?.[1])
   if (Number.isNaN(arcilla) || Number.isNaN(arena)) return null
-  return arcilla >= 40 ? 3 : arcilla >= 27 ? 13 : arena >= 70 ? 1 : arena >= 50 ? 12 : 2
+  return arcilla >= 40 ? 'arcilloso' : arcilla >= 27 ? 'franco_arcilloso' : arena >= 70 ? 'arenoso' : arena >= 50 ? 'franco_arenoso' : 'franco'
 }
-// Cada tierra, con palabras del campo y lo que le pasa al agua (de eso depende qué tan juntas van
+// Cada tierra (por `clave` del catálogo, no por id), con palabras del campo y lo que le pasa al agua (de eso depende qué tan juntas van
 // las cintas de goteo: calculos/desde_parcela.py, ancho mojado por textura).
 const TIERRA_DICE = {
-  1: { como: 'Se desmorona en la mano, como arena de playa.', agua: 'El agua **se va para abajo**: las cintas van **más juntas**.', bulbo: [5, 15], grano: 3.2, granos: 14 },
-  12: { como: 'Suelta, con bastante arena.', agua: 'El agua baja rápido y **se abre poco**.', bulbo: [7, 13], grano: 2.4, granos: 22 },
-  2: { como: 'Ni pega ni se desmorona: la más común.', agua: 'El agua se abre **parejo** hacia abajo y a los lados.', bulbo: [9, 11], grano: 1.8, granos: 34 },
-  13: { como: 'Se pega un poco a los dedos.', agua: 'El agua **se abre a los lados**: las cintas pueden ir más separadas.', bulbo: [11.5, 9], grano: 1.3, granos: 48 },
-  3: { como: 'Pega, hace bolita y se agrieta al secar.', agua: 'El agua **se extiende mucho** a los lados y baja despacio.', bulbo: [13.5, 7.5], grano: 1, granos: 62 },
+  arenoso: { como: 'Se desmorona en la mano, como arena de playa.', agua: 'El agua **se va para abajo**: las cintas van **más juntas**.', bulbo: [5, 15], grano: 3.2, granos: 14 },
+  franco_arenoso: { como: 'Suelta, con bastante arena.', agua: 'El agua baja rápido y **se abre poco**.', bulbo: [7, 13], grano: 2.4, granos: 22 },
+  franco: { como: 'Ni pega ni se desmorona: la más común.', agua: 'El agua se abre **parejo** hacia abajo y a los lados.', bulbo: [9, 11], grano: 1.8, granos: 34 },
+  franco_arcilloso: { como: 'Se pega un poco a los dedos.', agua: 'El agua **se abre a los lados**: las cintas pueden ir más separadas.', bulbo: [11.5, 9], grano: 1.3, granos: 48 },
+  arcilloso: { como: 'Pega, hace bolita y se agrieta al secar.', agua: 'El agua **se extiende mucho** a los lados y baja despacio.', bulbo: [13.5, 7.5], grano: 1, granos: 62 },
 }
 function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros, gotero, setGotero, tierra, setTierra, estimada }) {
   const TIERRAS = useTierras()
@@ -2525,22 +2473,22 @@ function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros,
         <section className="grid gap-3">
           <p className="text-sm"><Marcado texto="Con goteo, la tierra decide **qué tan juntas van las cintas**: en arenosa el agua baja y casi no se abre; en barrosa se extiende a los lados." tono="info" /></p>
           <div className="grid grid-cols-2 gap-2 @md:grid-cols-3" role="radiogroup" aria-label="Tipo de tierra">
-            {[['auto', 'Que lo estime'], ...TIERRAS].map(([id, nombre]) => {
-              const elegida = tierra === id, t = TIERRA_DICE[id]
+            {[['auto', 'Que lo estime'], ...TIERRAS].map(([id, nombre, clave, reconoce]) => {
+              const elegida = tierra === id, t = TIERRA_DICE[clave]
               return (
                 <motion.button key={id} type="button" role="radio" aria-checked={elegida} onClick={() => setTierra(id)} whileTap={{ scale: 0.97 }}
                   className={cn('relative grid content-start gap-1.5 rounded-2xl border p-2.5 text-left transition-[border-color,box-shadow,background-color]', elegida ? 'border-primary bg-primary/8 ring-2 ring-primary/30' : 'bg-card hover:border-primary/40')}>
                   <AnimatePresence>{elegida && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} className="absolute top-1.5 right-1.5 z-10 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"><CheckIcon className="size-3" /></motion.span>}</AnimatePresence>
-                  <span className="grid h-16 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_6%,var(--background))]">{id === 'auto' ? <Hojita tam={36} animo={elegida ? 'feliz' : 'pensativo'} sombra={false} /> : <DibujoTierra id={id} activo={elegida} />}</span>
+                  {(id === 'auto' || hayDibujoTierra(clave)) && <span className="grid h-16 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_6%,var(--background))]">{id === 'auto' ? <Hojita tam={36} animo={elegida ? 'feliz' : 'pensativo'} sombra={false} /> : <DibujoTierra clave={clave} activo={elegida} />}</span>}
                   <b className="font-medium text-sm leading-tight">{nombre}</b>
-                  <small className="text-muted-foreground text-xs leading-snug">{t ? t.como : estimada ? `Uso el mapa de suelos: ${estimada.nombre.toLowerCase()}.` : 'Uso el mapa de suelos de tu zona.'}</small>
+                  <small className="text-muted-foreground text-xs leading-snug">{t ? t.como : id !== 'auto' ? reconoce ?? '' : estimada ? `Uso el mapa de suelos: ${estimada.nombre.toLowerCase()}.` : 'Uso el mapa de suelos de tu zona.'}</small>
                 </motion.button>
               )
             })}
           </div>
           <AnimatePresence mode="wait" initial={false}>
             <motion.p key={String(tierra)} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="rounded-xl bg-info/8 px-3 py-2 text-sm">
-              <Marcado texto={TIERRA_DICE[tierra]?.agua ?? 'Si no sabes, déjalo así: **estimo tu tierra** con el mapa de suelos. Si la conoces, elígela: el cálculo sale más fino.'} tono="info" />
+              <Marcado texto={TIERRA_DICE[TIERRAS.find(([i]) => i === tierra)?.[2]]?.agua ?? 'Si no sabes, déjalo así: **estimo tu tierra** con el mapa de suelos. Si la conoces, elígela: el cálculo sale más fino.'} tono="info" />
             </motion.p>
           </AnimatePresence>
         </section>

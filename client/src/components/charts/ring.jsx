@@ -10,6 +10,7 @@ import {
 } from "./ring-context";
 import { useEnterComplete } from "./use-enter-complete";
 import { useMountProgress } from "./use-mount-progress";
+import { resortes } from "@/lib/resortes"
 
 function ringHoverScale(isHovered, isPushedOut) {
   if (isHovered) {
@@ -188,7 +189,7 @@ export const Ring = memo(function Ring({
           pointerEvents="none"
           style={groupStyle}
           transition={{
-            scale: { type: "spring", stiffness: 400, damping: 25 },
+            scale: resortes.vivo,
             opacity: { duration: 0.15 },
           }}
         >
@@ -226,7 +227,7 @@ export const Ring = memo(function Ring({
         pointerEvents="none"
         style={groupStyle}
         transition={{
-          scale: { type: "spring", stiffness: 400, damping: 25 },
+          scale: resortes.vivo,
           opacity: { duration: 0.15 },
         }}
       >

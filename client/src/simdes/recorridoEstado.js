@@ -59,3 +59,37 @@ export function colocar({ hueco, ancho, alto, W, H, movil, margen = 12 }) {
   if (hueco.w * hueco.h > ancho * alto * 0.45) return { left, top: dentro(Math.min(alto, hueco.y + hueco.h) - (movil ? 96 : 72) - H) }
   return { left, top: abajo >= arriba ? alto - H - margen : margen }
 }
+
+/** ¿Este paso pide HACER algo con lo señalado (y por eso se deja tocar)? Los que solo explican se miran, no se tocan. */
+export const pideHacer = (p) => Boolean(p && ('listo' in p || p.alTocar || p.libre || p.tocable))
+
+/** La parte común de dos cajas `{ x, y, w, h }`, o null si no se enciman (tocarse por la orilla no cuenta). */
+export function interseccion(a, b) {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
+  const w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y
+  return w > 0 && h > 0 ? { x, y, w, h } : null
+}
+
+/**
+ * Qué hace la guía con la pantalla en un paso, de una sola vez para que el velo, lo tocable y el aro
+ * nunca se contradigan: `hueco` es la pieza señalada con su aire (o null).
+ *  - `velo`: se oscurece todo menos el hueco. También en los pasos «libres» (el mapa libre, lo demás bajo el velo).
+ *  - `bloqueo`: las franjas que paran los toques (estilos CSS). Si el paso pide hacer algo, el hueco queda
+ *    libre y solo él; si solo explica, se bloquea todo. `bloquear: false` no bloquea nada.
+ *  - `aro`: la aureola, solo en lo que hay que tocar o mirar ahora (nunca en un botón deshabilitado).
+ * Con una pieza declarada que no se encuentra (oculta, aún sin montar) NO se oscurece ni se bloquea:
+ * antes quedaba una pantalla entera bloqueada sin decir por qué.
+ */
+export function plan(paso, hueco, { deshabilitada = false } = {}) {
+  if (!hueco) {
+    if (paso.objetivo) return { velo: false, bloqueo: [], aro: false }
+    return { velo: true, bloqueo: paso.bloquear === false ? [] : [{ inset: 0 }], aro: false }
+  }
+  let bloqueo = []
+  if (paso.bloquear !== false) {
+    bloqueo = pideHacer(paso)
+      ? [{ left: 0, top: 0, right: 0, height: Math.max(0, hueco.y) }, { left: 0, top: hueco.y + hueco.h, right: 0, bottom: 0 }, { left: 0, top: hueco.y, width: Math.max(0, hueco.x), height: hueco.h }, { left: hueco.x + hueco.w, top: hueco.y, right: 0, height: hueco.h }]
+      : [{ inset: 0 }]
+  }
+  return { velo: true, bloqueo, aro: !deshabilitada }
+}

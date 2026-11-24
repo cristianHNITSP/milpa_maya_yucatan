@@ -238,7 +238,7 @@ export function WebhookRelay({
     { name: relayName, detail: relayDetail ?? `reintenta a los ${BACKOFF.join(", ")} s`, at: RELAY, size: HUB, align: "center" },
     ...endpoints.map((e, i) => ({
       name: e.name,
-      detail: estado?.detalles?.[i] ?? `${e.path} · ${snap.ends[i] === "ok" ? "listo" : snap.ends[i] === "fail" ? "no respondió" : snap.ends[i] === "pending" ? "leyendo" : "en espera"}`,
+      detail: estado?.detalles?.[i] ?? `${e.path}, ${snap.ends[i] === "ok" ? "listo" : snap.ends[i] === "fail" ? "no respondió" : snap.ends[i] === "pending" ? "leyendo" : "en espera"}`,
       at: ENDS[i],
       size: NODE,
       align: "end",
@@ -258,7 +258,7 @@ export function WebhookRelay({
       <div className="relative mx-auto mb-3 flex w-fit items-center gap-1.5 rounded-full border bg-popover py-1 pr-2.5 pl-2 text-xs shadow-xs/5">
         <WebhookIcon aria-hidden className="size-3.5 text-muted-foreground" />
         <span className="font-medium font-mono text-foreground">{event}</span>
-        <span className="text-muted-foreground tabular-nums">· {estado?.pastilla ?? `${snap.delivered} de 3 tiendas revisadas`}</span>
+        <span className="text-muted-foreground tabular-nums">{estado?.pastilla ?? `${snap.delivered} de 3 tiendas revisadas`}</span>
       </div>
 
       <div className="relative mx-auto aspect-[400/200] w-full max-w-[400px]">

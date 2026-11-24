@@ -5,7 +5,8 @@ import { primerRotulo } from './movimiento'
 import { createPortal } from 'react-dom'
 import { apiFetch } from '@/lib/apiCliente'
 import { ARBOLES_RALEO, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
-import { colorDe, crearMapa, maplibregl, permitirRelieve, recuperarMapa, reservarMapa } from './motor'
+import { BRUMA_CSS, colorBruma, colorDe, crearMapa, maplibregl, permitirRelieve, recuperarMapa, reservarMapa } from './motor'
+import { CapaBruma, ID_BRUMA } from './bruma'
 import { GRUPOS_POR_DEFECTO, cajaDe, estiloBase, geoParcelas, paletaNegocios, ponerVista, recolorear } from './estilo'
 import { manejarIconoPoiFaltante, registrarIconosPoi } from './viejo/utils/poiIconos'
 import { PARCELAS_RIEGO_3D } from './viejo/utils/capacidadDispositivo'
@@ -21,6 +22,7 @@ import { anotarPerdida } from './recursos'
 import { guardarCamara, leerCamara, useVista } from './vista'
 import { aplanarDesdeArriba, seguirCercania } from './cercania'
 import { cargarMarcas, marcaFaltante } from './marcaParcela'
+import { saltoAlSuelo } from './saltoAlSuelo'
 
 // El detector del «corte» del suelo queda apagado (no se borra): true para volver a vigilarlo en desarrollo.
 const DETECTAR_CORTE = false
@@ -409,8 +411,9 @@ function tarjetaDePieza(q, lngLat) {
 // Los colores del cielo (nubes, tormenta, lluvia), del tema actual: de noche, nubes oscuras.
 const coloresCielo = () => ({
   sky: colorDe('color-mix(in srgb, var(--agua) 45%, var(--card))'),
-  horizon: colorDe('color-mix(in srgb, var(--agua) 12%, var(--card))'),
-  fog: colorDe('color-mix(in srgb, var(--agua) 8%, var(--background))'),
+  // El mismo color de la bruma (motor.js): el cielo en el horizonte y el suelo lejano son UN color, sin costura.
+  horizon: colorDe(BRUMA_CSS),
+  fog: colorDe(BRUMA_CSS),
   nube: colorDe('color-mix(in srgb, var(--card) 94%, var(--foreground))'),
   tormenta: colorDe('color-mix(in srgb, var(--foreground) 45%, var(--card))'),
   lluvia: colorDe('color-mix(in srgb, var(--agua) 40%, var(--muted-foreground))'),
@@ -522,7 +525,18 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       if (/^marca-(\d|grupo)$/.test(e.id) && !map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) })
       else if (e.id.startsWith('poi-')) manejarIconoPoiFaltante(map, e.id, paletaNegocios()) // una tesela llegó antes que las insignias
     })
-    map.on('load', () => { cargarMarcas(map); registrarIconosPoi(map, paletaNegocios()); listo.current = true; setMapaListo(true); ponerVista(map, props.current.base, props.current.grupos); map.fire('simdes:listo') })
+    // La bruma del suelo por distancia (mapa/bruma.js): DESPUÉS del suelo y ANTES de lo de three (que se pone luego, debajo
+    // de los rótulos), y otra vez si el mapa pierde el contexto (MapLibre no restaura las capas personalizadas).
+    const ponerBrumaSuelo = () => {
+      if (map._removed || !map.style) return
+      if (map.getLayer(ID_BRUMA)) map.removeLayer(ID_BRUMA)
+      // Antes de lo primero que sea de three (capa personalizada) o rótulo: el anillo solo vela suelo, y puesto DESPUÉS de
+      // los árboles (al recuperar el contexto se vuelve a añadir) velaba también las copas cercanas con una franja de pantalla.
+      const orden = map.style._order, capas = map.style._layers
+      map.addLayer(new CapaBruma(colorBruma), orden.find((id) => id !== ID_BRUMA && (capas[id]?.type === 'custom' || capas[id]?.type === 'symbol')))
+    }
+    map.on('webglcontextrestored', ponerBrumaSuelo)
+    map.on('load', () => { cargarMarcas(map); registrarIconosPoi(map, paletaNegocios()); ponerBrumaSuelo(); listo.current = true; setMapaListo(true); ponerVista(map, props.current.base, props.current.grupos); map.fire('simdes:listo') })
 
     // Un toque: la pieza de más arriba gana (equipo › aspersor › cinta › tubería › parcela).
     const visibles = () => TOCABLES.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
@@ -587,6 +601,12 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         })
       })
     }
+    // Mapa grande (acercarAlTocar), con ratón y 3D: circulito en el suelo y clic = salto (saltoAlSuelo.js). No salta sobre
+    // lo que se abre al tocarlo ni cuando el clic ya hace otra cosa (banderita, cerrar tarjeta, acercar a las calles).
+    const soltarSalto = props.current.acercarAlTocar ? saltoAlSuelo(map, {
+      cede: (pt) => { const r = [[pt.x - 6, pt.y - 6], [pt.x + 6, pt.y + 6]]; return Boolean(riegoCapa.current?.piezaEn?.(pt, 5) || (riegoIds.current.length && cintaCerca(map, cintasDibujadas.current, riegoIds.current, pt, 8)) || map.queryRenderedFeatures(r, { layers: visibles() }).length) },
+      cedeClic: () => clima.current.length > 0 || Boolean(props.current.tarjeta?.fija) || map.getZoom() < ZOOM_CALLE - 0.5,
+    }) : null
     map.on('pitchend', () => props.current.onInclinado?.(map.getPitch() > 6))
     map.on('rotate', () => props.current.onRumbo?.(map.getBearing()))
     map.on('pitch', () => props.current.onInclinacion?.(map.getPitch()))
@@ -704,10 +724,9 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     map.on('move', () => acomodar.current())
 
     // ── La bruma del horizonte ─────────────────────────────────────────────
-    // La niebla nativa de MapLibre solo se pinta sobre el relieve 3D, que ya no va en «Calles» ni en
-    // la foto (costaba ~26 ms por cuadro). Esta es una capa CSS sobre el lienzo: opaca en la línea
-    // del horizonte y transparente ~8° más abajo, así lo lejano (lo que ni se distingue) queda
-    // tapado (~12° bajo el horizonte). El horizonte sale de la cámara: está a f / tan(inclinación) por encima del centro.
+    // La bruma ya NO es una franja de pantalla: es por distancia real a la cámara, en el suelo (CapaBruma, mapa/bruma.js)
+    // y en lo de three (sus sombreadores), con el color del horizonte del cielo. Este `div` solo lleva ya las estrellas de
+    // noche, que necesitan la altura de la línea del horizonte: está a f / tan(inclinación) por encima del centro.
     const ponerBruma = () => {
       const el = bruma.current
       if (!el) return
@@ -718,22 +737,9 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       const f = h / 2 / Math.tan(fov / 2)
       const pad = map.getPadding()
       const cy = (h + (pad.top || 0) - (pad.bottom || 0)) / 2
-      const P = (pitch * Math.PI) / 180
-      const bajo = (b) => cy - f * Math.tan(Math.PI / 2 - P - b) // b radianes bajo el horizonte
-      const yh = cy - f / Math.tan(P)
-      // Por DISTANCIA en el suelo, no por ángulo fijo: era opaca hasta 12° bajo el horizonte, y muy
-      // inclinado y de cerca 12° caen a pocos metros («la niebla está arriba», reportado). Empieza a
-      // ~4 veces la distancia de la cámara al centro y cierra a ~9: lo de en medio (árboles
-      // incluidos) se dibuja hasta que la niebla se lo come.
-      const { lat } = map.getCenter()
-      const mpp = (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom())
-      const ccd = map.transform.cameraToCenterDistance ?? f
-      const alto = ccd * Math.cos(P) * mpp, alCentro = ccd * Math.sin(P) * mpp
-      const angulo = (d) => Math.atan(alto / d) // radianes bajo el horizonte de un punto a d metros
-      const empieza = angulo(alCentro * 4), cierra = angulo(alCentro * 9)
+      const yh = cy - f / Math.tan((pitch * Math.PI) / 180)
       el.style.opacity = String(fuerza)
       el.style.setProperty('--horizonte', `${Math.max(0, yh).toFixed(1)}px`)
-      el.style.background = `linear-gradient(to bottom, transparent ${(yh - 46).toFixed(1)}px, var(--bruma) ${(yh - 6).toFixed(1)}px, var(--bruma) ${bajo(cierra).toFixed(1)}px, transparent ${bajo(empieza).toFixed(1)}px)`
     }
     map.on('move', ponerBruma)
     map.on('resize', ponerBruma)
@@ -765,7 +771,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     map.on('moveend', () => revisarRiego3d())
     // Morir de verdad: al caducar la reserva, si nace otro mapa o si la app lo suelta a propósito (el trazado).
     const destruir = () => {
-      obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove()
+      soltarSalto?.(); obs.disconnect(); vigiaObs?.disconnect(); reacomodar.disconnect(); soltarCrecer(); popup.current?.remove()
       const c = cielo.current; cielo.current = null; c?.then((x) => x?.destruir())
       map.remove(); if (mapa.current === map) mapa.current = null; listo.current = false; alOcultar.current = null
       // Las pantallas visitadas quedan montadas y OCULTAS (<Activity mode="hidden"> en App.jsx): los ref SOBREVIVEN a

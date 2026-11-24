@@ -39,12 +39,13 @@ import {
 import { claveCache, leerChunk, guardarChunk } from './arbolesCachePersistente';
 import { perf, perfClave, perfEvento } from './perfLog';
 import { crearPeso, ponerConPeso, quitarConPeso, fijarPeso } from './lruConPeso.js';
-import { factorAclareo, conservadosCon, sorteoAclareo, REFUERZO_DIBUJADO } from './aclareo.js';
+import { factorAclareo, conservadosCon, sorteoAclareo, alcanceDe, REFUERZO_DIBUJADO } from './aclareo.js';
 import { nivelConHisteresis } from './arbolesNiveles.js';
 import { fundirCosturas, bordesTesela } from './costurasArboles.js';
 import { densidadBajaHa, ESPECIES } from './arbolesMuestreo';
-import { ARBOLES_DENSIDAD, ARBOLES_RALEO, FACTOR_SIEMBRA, obtenerPreferencias } from '../../../lib/preferencias';
+import { ARBOLES_RALEO, FACTOR_SIEMBRA, arbolesPermitidos, obtenerPreferencias, quedaEnRaleo } from '../../../lib/preferencias';
 import { gobierno } from '../../gobernador.js';
+import { BRUMA } from '../../bruma.js';
 import {
     CHUNKS_A_LA_VEZ, EN_VUELO_MAX, TOPE_CACHE_MEMORIA, TOPE_ARBOLES_MEMORIA, CAPACIDAD_GPU,
 } from './capacidadDispositivo';
@@ -204,7 +205,7 @@ function camaraDeMapa(map) {
  */
 // Búferes de `emitir`, compartidos entre emisiones (una a la vez: es
 // síncrona). Crecen al doble cuando no alcanzan y no encogen.
-const bufEmitir = { cand: [], px: new Float32Array(4096), pesos: new Float32Array(4096), sorteos: new Float32Array(4096) };
+const bufEmitir = { cand: [], px: new Float32Array(4096), pesos: new Float32Array(4096), sorteos: new Float32Array(4096), dist: new Float32Array(4096) };
 function asegurar(nombre, n) {
     if (bufEmitir[nombre].length < n) bufEmitir[nombre] = new Float32Array(Math.max(n, bufEmitir[nombre].length * 2));
     return bufEmitir[nombre];
@@ -405,23 +406,30 @@ export const TOPE_ARBOLES = 10000;
 /** Árboles por hoja del LOD: la densidad en pantalla, igual en todo equipo. */
 export const CUPO_HOJA_DENSIDAD = 512;
 
-/** Instancias que la vista puede dibujar en ESTE equipo: su presupuesto con
- *  holgura (1.8, la misma que da TOPE_ARBOLES en escritorio), sin pasar del
- *  tope de GPU. Un teléfono queda en ~2 400, un escritorio en 10 800. */
 // Lo que el panel de rendimiento (?rendimiento, mapa/panelRendimiento.js) cambia en vivo.
 export const ajustesVivos = { topeArboles: null };
-// El cupo sale del preset de Preferencias → Mapa (pedido: máxima 9 000, normal 6 000, baja 4 500, igual
-// en todo equipo); antes se calculaba por equipo con el presupuesto (`presupuesto * 1.8`).
+// Lo último que repartió el aclareo: candidatos (lo sembrado por los workers), lo que pidió y lo que dejó. Para medir.
+export const conteoVista = { candidatos: 0, tope: 0, salida: 0 };
+if (import.meta.env?.DEV) globalThis.__conteoArboles = conteoVista; // solo en desarrollo, para el arnés
+// El techo sale del preset de Preferencias → Mapa (lib/preferencias.js: baja 2 500, normal 6 000, máxima 9 000,
+// tupida 10 000, igual en todo equipo) y es lo que se DIBUJA como mucho. El gobernador (mapa/gobernador.js) lo
+// baja según la carga: el escalón en vigor es una fracción de ESE techo. Con el cupo puesto a mano en el panel
+// de rendimiento manda lo de a mano.
 export function topeArbolesVista() {
-    const nivel = obtenerPreferencias().mapaArboles;
-    const cupo = ajustesVivos.topeArboles ?? ARBOLES_DENSIDAD[nivel] ?? ARBOLES_DENSIDAD.normal;
-    // Máxima ralea DESPUÉS de este tope (siembra 2× y conserva el 75 %): se escoge de más para que lo
-    // dibujado llegue a su cupo. Baja no: su gracia es dibujar menos.
-    const deMas = nivel === 'maxima' ? 1 / ARBOLES_RALEO.maxima : 1;
-    // El gobernador (mapa/gobernador.js) baja esta fracción si el procesador no da la talla al moverse.
-    // Con el cupo puesto a mano en el panel de rendimiento, manda lo de a mano.
-    const porCpu = ajustesVivos.topeArboles == null ? gobierno.arboles : 1;
-    return Math.max(500, Math.round(Math.min(TOPE_ARBOLES, cupo) * deMas * porCpu));
+    return arbolesPermitidos(obtenerPreferencias().mapaArboles, gobierno.arboles, ajustesVivos.topeArboles);
+}
+
+// El raleo del preset (ARBOLES_RALEO) quita su fracción de lo sembrado ANTES de pesar y aclarar: pesar un
+// árbol que luego se tira costaba su tamaño en pantalla en cada emisión. La lista raleada se recuerda por
+// lista (y se rehace si crece), para que su identidad no cambie entre emisiones: el hilo reparte por ella.
+const raleoMemo = new WeakMap();
+function raleada(r, f) {
+    if (f >= 1 || !r?.length) return r;
+    const m = raleoMemo.get(r);
+    if (m && m.f === f && m.n === r.length) return m.out;
+    const out = r.filter((t) => quedaEnRaleo(t, f));
+    raleoMemo.set(r, { f, n: r.length, out });
+    return out;
 }
 
 // Teselas que pasaron el frustum en el remuestreo anterior — las que dan la
@@ -1346,6 +1354,12 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         // estaba visible: soltar un chunk por un píxel lo mata y lo hace renacer.
         const clave = `${zt}/${x},${y}`;
         const yaCalculado = ultimoPorChunk.has(claveFisicaChunk(zt, x, y, hayTerrenoAhora));
+        const dxN0 = Math.min(Math.max(cam.x, x0), x0 + ladoTeselaMerc) - cam.x;
+        const dyN0 = Math.min(Math.max(cam.y, y0), y0 + ladoTeselaMerc) - cam.y;
+        // Más allá de donde la bruma ya es opaca (mapa/bruma.js: `fin`, en metros, de este cuadro) no se ve nada:
+        // ni se siembra ni se dibuja esa tesela. Margen amplio, y mayor para lo ya calculado, para que la orilla
+        // no entre y salga con el zoom (sin bruma, `fin` es enorme y no recorta nada).
+        if (!pegada && Math.hypot(dxN0, dyN0, cam.z) / cam.uPorM > BRUMA.uCorte.value * (yaCalculado ? 1.7 : 1.3)) return null;
         const factorMargen = yaCalculado ? 2.5 : (teselasVisiblesAntes.has(clave) ? 1.35 : 1);
         const hx = holguraX * factorMargen;
         const hy = holguraY * factorMargen;
@@ -1579,6 +1593,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // «Selva tupida» (Preferencias → Mapa): siembra multiplicada por FACTOR_SIEMBRA. El cupo es parte
     // de la clave de la caché, así que se muestrea de nuevo con la densidad nueva.
     const fS = FACTOR_SIEMBRA[obtenerPreferencias().mapaArboles] ?? 1;
+    const fR = ARBOLES_RALEO[obtenerPreferencias().mapaArboles] ?? 1;
     const cupoDeChunk = (t, lejania = 0) => {
         const ha = hectareasDe(t.z ?? z);
         return Math.max(1, cupoEnCubeta(Math.min(ARBOLES_POR_HECTAREA * fS * ha, Math.max(CUPO_HOJA * fS, Math.min(2048 * fS, 64 * fS * ha))) / 2 ** lejania));
@@ -1787,6 +1802,9 @@ export async function puntosArbolesEnVista(map, alProgresar) {
     // se ve el tono. Pasa al plano de 8 caras, que cuesta cinco veces menos y
     // se ve igual — es la mayoría de los árboles del horizonte.
     const PX_BANDA_LEJOS = 10 * ajuste;
+    // El ALCANCE del bosque para la bruma (mapa/bruma.js): hasta dónde llega lo que deja el aclareo (alcanceDe). Más allá
+    // hay suelo pelón, y la bruma tiene que haberlo cubierto ya: así no se ve dónde se acaban los árboles.
+    const fijarAlcance = (a) => { BRUMA.alcance = a; };
     // Sin histéresis ni memoria por chunk: la banda se decide por ÁRBOL al
     // emitir (ver `bandaDeArbol`), y el tamaño de un árbol en pantalla cambia
     // de forma continua con la cámara — cruza un umbral una vez por
@@ -1891,7 +1909,8 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         // vecino y en el borde aceptaban árboles uno encima de otro.
         // SIMDES (client): arrastrando NO se funden las costuras (~24 ms en Firefox por emisión): es
         // un detalle de los árboles encimados en el borde de dos teselas; al soltar se funden.
-        const listas = map.isMoving() ? puntosPorChunk : fundirCosturas(puntosPorChunk, dibujados);
+        const raleadas = fR >= 1 ? puntosPorChunk : puntosPorChunk.map((r) => raleada(r, fR));
+        const listas = map.isMoving() ? raleadas : fundirCosturas(raleadas, dibujados);
 
         // ── Pasada 1: candidatos, con su tamaño en pantalla y su banda ─────
         //
@@ -1959,6 +1978,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         }
         aclareoAntes = c;
         const salida = [];
+        const dist = asegurar('dist', Math.min(cand.length, topeVista));
         for (let k = 0; k < cand.length; k++) {
             const t = cand[k];
             if (c !== Infinity) {
@@ -1978,10 +1998,13 @@ export async function puntosArbolesEnVista(map, alProgresar) {
             // `derivado` en arbolesCapa3d.js). La banda se recalcula entera en
             // cada emisión, así que escribirla en sitio es seguro.
             t.banda = banda;
+            dist[salida.length] = Math.sqrt((t._mx - camAhora.x) ** 2 + (t._my - camAhora.y) ** 2 + camAhora.z * camAhora.z) / camAhora.uPorM;
             salida.push(t);
         }
+        fijarAlcance(alcanceDe(dist, salida.length));
         ultimoRepartoBandas = { ...cuentaBanda, pxMin, pxMax };
         ultimaSalida = salida;
+        Object.assign(conteoVista, { candidatos: cand.length, tope: topeVista, salida: salida.length });
         perfEvento('emitir', performance.now() - tEmitir0, { árboles: salida.length });
         return salida;
     };
@@ -1999,7 +2022,7 @@ export async function puntosArbolesEnVista(map, alProgresar) {
         const fundir = !map.isMoving();
         let total = 0;
         const llenas = [], teselasLlenas = [];
-        puntosPorChunk.forEach((r, i) => { if (r?.length) { total += r.length; llenas.push(r); teselasLlenas.push(dibujados[i]); } });
+        puntosPorChunk.forEach((r0, i) => { const r = raleada(r0, fR); if (r?.length) { total += r.length; llenas.push(r); teselasLlenas.push(dibujados[i]); } });
         // Solo viaja lo que el worker no tiene (lista nueva o que creció); del resto, el id. Los bordes
         // van por posición (una misma lista puede rellenar teselas distintas) y son 4 números.
         if (enHiloDe !== w) { enHilo.clear(); enHiloDe = w; }
@@ -2036,9 +2059,11 @@ export async function puntosArbolesEnVista(map, alProgresar) {
                 for (let j = 0; j < r.m; j++) nb[r.banda[j]]++;
                 BANDAS.forEach((b, i) => { cuenta[b] = nb[i]; });
                 aclareoAntes = r.c;
+                fijarAlcance(r.alcance);
                 ultimoRepartoBandas = { ...cuenta, pxMin: r.pxMin, pxMax: r.pxMax };
                 ultimaSalida = salida;
                 gruposUltimaSalida = r.grupos?.length ? { salida, porNivel: new Map(r.grupos.map((g) => [g.z, deGrupos(g, salida.objeto)])) } : null;
+                Object.assign(conteoVista, { candidatos: total, tope: topeVista, salida: r.m });
                 perfEvento('emitir', performance.now() - tE, { árboles: r.m, hilo: true });
                 ok(salida);
             });

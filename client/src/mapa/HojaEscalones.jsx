@@ -69,7 +69,7 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
       // Sin `layout`: escalaba el contenido mientras cambiaba de tamaño (se veía estirado). El cuerpo
       // crece y se recoge en alto con un resorte; la cabecera nunca se mueve.
       <section ref={caja} data-tapa-mapa=""
-        className={cn('pointer-events-auto absolute top-4 left-4 z-10 flex max-h-[calc(100%-2rem)] w-[clamp(360px,30vw,440px)] flex-col overflow-hidden rounded-3xl border bg-popover shadow-lg/10', className)}>
+        className={cn('pointer-events-auto absolute top-4 left-4 z-(--z-panel) flex max-h-[calc(100%-2rem)] w-[clamp(360px,30vw,440px)] flex-col overflow-hidden rounded-3xl border bg-popover shadow-lg/10', className)}>
         <div ref={tope} className="relative shrink-0">
           {cabecera}
           <button type="button" onClick={() => setEscalon(escalon === 'asomada' ? 'media' : 'asomada')} aria-label={escalon === 'asomada' ? 'Abrir el panel' : 'Plegar el panel'}
@@ -93,7 +93,7 @@ export function HojaEscalones({ movil, escalon, setEscalon, cabecera, children, 
   // La hoja vive en una caja que termina en el borde del Dock: lo que baja de ahí se recorta
   // (si no, se transparentaba por debajo y a los lados del Dock, que es de vidrio).
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 overflow-hidden" style={{ bottom: dock }}>
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-(--z-panel) overflow-hidden" style={{ bottom: dock }}>
     <motion.section ref={caja} drag="y" dragControls={arrastre} dragListener={false} dragMomentum={false}
       dragConstraints={{ top: yDe('completa'), bottom: yDe('asomada') }} dragElastic={0.12} onDragEnd={soltar}
       style={{ y, height: util }}

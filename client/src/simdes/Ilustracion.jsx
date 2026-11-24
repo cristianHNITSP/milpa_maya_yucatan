@@ -62,9 +62,10 @@ export function Ilustracion({ ruta, alt, titulo, nota, proporcion = 3, ampliable
         </SkeletonSweep>
       )}
       {src && ampliable && (
-        <Hoja abierta={grande} onCerrar={() => setGrande(false)} titulo={titulo ?? alt} nota={nota ?? <span className="sm:hidden">Deslízalo de lado para recorrerlo.</span>}>
+        <Hoja ajustada abierta={grande} onCerrar={() => setGrande(false)} titulo={titulo ?? alt} nota={nota ?? <span className="sm:hidden">Deslízalo de lado para recorrerlo.</span>}>
           <div className="-mx-5 overflow-x-auto overscroll-x-contain px-5 pb-2">
-            <div className={cn(marco, 'w-[max(100%,56rem)] sm:w-full')}><img src={src} alt={alt} draggable={false} className="block h-auto w-full" /></div>
+            {/* Las anchas (3:1 y más) a 56rem; las casi cuadradas (croquis, plano) no necesitan tanto y se verían enormes. */}
+            <div className={cn(marco, 'sm:w-full', proporcion >= 2.5 ? 'w-[max(100%,56rem)]' : 'w-[max(100%,34rem)]')}><img src={src} alt={alt} draggable={false} className="block h-auto w-full" /></div>
           </div>
         </Hoja>
       )}

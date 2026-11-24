@@ -3,6 +3,26 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* La escala de capas, de abajo arriba y por papel. UN solo lugar: en el código, `z-(--z-panel)` o var(--z-panel).
+   Los números solo se comparan dentro de un mismo contexto de apilamiento (un padre con transform, filter,
+   isolate o clip-path encierra a sus hijos): si algo queda atrapado, se arregla con el orden del DOM o con un
+   portal, no subiendo el número. La regla: un panel que la persona abrió va SIEMPRE encima del HUD y del Dock;
+   lo que vive en el mapa (chinchetas, popups, tarjetas) va SIEMPRE debajo del HUD. */
+:root {
+  --z-mapa: 0;           /* el lienzo del mapa y su foto */
+  --z-en-mapa: 10;       /* lo que vive en el mapa: popups y tarjetas del punto */
+  --z-hud: 20;           /* los botones del mapa y los créditos */
+  --z-barra: 30;         /* la cabecera y el Dock */
+  --z-panel: 40;         /* lo que la persona abre: el panel del mapa (computadora), #capa-hoja (detalle, perfil), HojaMapa, rendimiento */
+  --z-menu: 50;          /* menús, listas y popovers (coss) */
+  --z-consejo: 60;       /* la fila de Hojita y su consejo: encima de los paneles que tiene al lado */
+  --z-hoja: 70;          /* una hoja a pantalla completa (Ficha) */
+  --z-confirmar: 80;     /* confirmar: encima de las hojas */
+  --z-guia: 1500;        /* la guía (Recorrido) */
+  --z-aviso: 2000;       /* los avisos */
+  --z-bloqueo: 3000;     /* el bloqueo de mantenimiento: encima de todo */
+}
+
 :root {
   --background: var(--color-white);
   --foreground: var(--color-neutral-800);
@@ -621,8 +641,8 @@ html.sin-movimiento [data-slot="button"]:active { scale: 1; }
   [class*="scrollbar-width:thin"] { scrollbar-width: auto !important; }
 }
 
-/* Las confirmaciones van SIEMPRE encima de las hojas (simdes/Ficha.jsx, z-70): si no, quedaban detrás. */
-[data-slot="alert-dialog-backdrop"], [data-slot="alert-dialog-viewport"] { z-index: 80; }
+/* Las confirmaciones van SIEMPRE encima de las hojas (simdes/Ficha.jsx): si no, quedaban detrás. */
+[data-slot="alert-dialog-backdrop"], [data-slot="alert-dialog-viewport"] { z-index: var(--z-confirmar); }
 
 /* Lo que llega en lugar del cargador de Hojita entra con un fundido corto (simdes/Carga.jsx). */
 .tras-carga > * { animation: tras-carga 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -686,8 +706,8 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 .popup-dato b { font-weight: 600; font-size: 15px; font-variant-numeric: tabular-nums; }
 .popup-dato i { font-style: normal; font-weight: 400; font-size: 12px; color: var(--muted-foreground); }
 .maplibregl-ctrl-attrib { font-size: 10px; }
-/* La tarjeta del punto va por encima del panel del mapa (z-10): si no, su mitad quedaba debajo. */
-.maplibregl-popup.popup-simdes { z-index: 12; max-width: none !important; } /* el ancho lo da la tarjeta en rem (crece con el texto grande); el tope de 300 px la cortaba al 140 % */
+/* La tarjeta del punto vive EN el mapa: debajo del HUD y de los paneles (la escala de arriba); MapaVivo la acomoda para no taparse con ellos. */
+.maplibregl-popup.popup-simdes { z-index: var(--z-en-mapa); max-width: none !important; } /* el ancho lo da la tarjeta en rem (crece con el texto grande); el tope de 300 px la cortaba al 140 % */
 /* De lado (cuando no cabe ni arriba ni abajo del punto): la gota se funde con el costado. */
 .popup-simdes.maplibregl-popup-anchor-left .maplibregl-popup-tip { margin-right: -9px; }
 .popup-simdes.maplibregl-popup-anchor-right .maplibregl-popup-tip { margin-left: -9px; }
@@ -712,10 +732,11 @@ html.sin-movimiento .tras-carga > * { animation: none; }
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select { font-size: max(16px, 1em); }
 }
 
-/* ── La bruma del horizonte del mapa (MapaVivo) ─────────────────────────────
-   El degradado lo escribe MapaVivo con la línea del horizonte; el color sale del tema. De noche,
-   arriba del horizonte, estrellas que titilan (solo CSS: la GPU del mapa no se entera). */
-.bruma-mapa { --bruma: color-mix(in srgb, var(--agua) 10%, var(--background)); transition: opacity 0.4s ease; }
+/* ── El cielo de noche del mapa (MapaVivo) ───────────────────────────────────
+   La bruma del horizonte ya no es de CSS (mapa/bruma.js: por distancia, en el suelo y en lo 3D). Este contenedor
+   solo lleva las estrellas: MapaVivo escribe la línea del horizonte (--horizonte). De noche, arriba del
+   horizonte, estrellas que titilan (solo CSS: la GPU del mapa no se entera). */
+.bruma-mapa { transition: opacity 0.4s ease; }
 .estrellas-mapa { display: none; position: absolute; inset: 0 0 auto 0; height: var(--horizonte, 0px); overflow: hidden;
   -webkit-mask-image: linear-gradient(to bottom, black 40%, transparent); mask-image: linear-gradient(to bottom, black 40%, transparent); }
 .dark .estrellas-mapa { display: block; }
@@ -755,14 +776,6 @@ html.sin-movimiento .tras-carga > * { animation: none; }
 /* Edificios del mapa viejo: rampa de UN tono por altura, piedra clara (bajo) a taupe (alto). El blanco
    de antes se perdía contra las calles claras (reportado: «el blanco de las casas no se ve bien»). */
 :root { --map-ciudad-edificio-bajo: #c2b280; --map-ciudad-edificio-alto: #7e7453; }
-
-/* HudLiquido: el cuerpo de cada pieza ES el líquido (su forma con goo detrás). Sin fondo, borde ni
-   sombra propios; el apretado (aria-pressed) y el cursor encima sí pintan su color. */
-/* El color al pasar el cursor es solo de los BOTONES: en una tarjeta (el consejo de Hojita) su propio fondo
-   aparecía encima de la forma líquida, que la sigue con resorte: dos contenedores (reportado). */
-.hud-liquido [data-cuerpo-liquido]:not([aria-pressed="true"]):not(:is(button, [role="button"]):hover) { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
-.hud-liquido [data-cuerpo-liquido][aria-pressed="true"], .hud-liquido [data-cuerpo-liquido]:hover { box-shadow: none !important; }
-
 
 /* La regla a escala de MapLibre (asistente de la parcela nueva), con los colores del tema. */
 .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--card) 92%, transparent); color: var(--foreground); border: 2px solid color-mix(in srgb, var(--foreground) 70%, transparent); border-top: 0; border-radius: 0 0 6px 6px; font: 500 11px/1.4 var(--font-sans, system-ui); padding: 1px 6px; }

@@ -138,18 +138,33 @@ function relieveAlInclinar(map) {
   }
   map.__revisarRelieve = revisar
   // Otro tema: el cielo se vuelve a pintar con sus colores (de noche, oscuro).
-  map.__recolorearCielo = () => { if (conCielo) map.setSky(cieloDelTema()) }
+  map.__recolorearCielo = () => { map.__brumaSucia = true; if (conCielo) map.setSky(cieloDelTema()) }
   map.on('pitchend', revisar)
   map.on('styledata', () => { terreno = Boolean(map.getTerrain()); revisar() })
 }
 
+/**
+ * El color de la bruma del horizonte (mapa/bruma.js), UNO por tema: es el color del cielo en la línea del horizonte
+ * (cieloCapa.js y el `sky` de MapLibre lo usan como `horizon-color` y `fog-color`), y el del suelo y lo 3D lejanos.
+ * Mismo color por arriba y por abajo de la línea: no hay costura donde el suelo se acaba y empieza el cielo.
+ */
+export const BRUMA_CSS = 'color-mix(in srgb, var(--agua) 12%, var(--card))'
+/** [r, g, b] 0..255 de la bruma: la niebla del cielo de MapLibre si es ese (tema industrial) o la del cielo propio. */
+export function colorBruma(map) {
+  const fog = map?.getSky?.()?.['fog-color']
+  const css = !map?.__cieloPropio && typeof fog === 'string' ? fog : BRUMA_CSS
+  return colorDe(css).match(/\d+/g).slice(0, 3).map(Number)
+}
+
 /** Los colores del cielo, del tema actual: de día claro; de noche, sobre el fondo oscuro. */
 function cieloDelTema() {
+  const bruma = colorDe(BRUMA_CSS)
   return {
     'sky-color': colorDe('color-mix(in srgb, var(--agua) 55%, var(--card))'),
-    'horizon-color': colorDe('color-mix(in srgb, var(--agua) 18%, var(--card))'),
-    'fog-color': colorDe('color-mix(in srgb, var(--agua) 10%, var(--background))'),
-    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.55, 'fog-ground-blend': 0.75,
+    'horizon-color': bruma, 'fog-color': bruma,
+    // La niebla nativa solo pinta sobre el relieve 3D: la de todo el mapa (suelo y three) es la de bruma.js,
+    // así que la del suelo con relieve se apaga (`fog-ground-blend` 1 = ninguna) para no sumarse.
+    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.55, 'fog-ground-blend': 1,
     'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 12, 0],
   }
 }

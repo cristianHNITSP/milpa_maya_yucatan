@@ -10,7 +10,7 @@
 //
 // Estado propio (como antes en el módulo): el factor de aclareo anterior y las claves de lo que
 // quedó la vez anterior, para que lo ya dibujado tenga preferencia y no parpadee.
-import { REFUERZO_DIBUJADO, conservadosCon, factorAclareo } from '../utils/aclareo.js'
+import { REFUERZO_DIBUJADO, alcanceDe, conservadosCon, factorAclareo } from '../utils/aclareo.js'
 import { fundirCosturasPlano } from '../utils/costurasArboles.js'
 
 let aclareoAntes = Infinity
@@ -169,6 +169,7 @@ self.onmessage = ({ data: msg }) => {
   let m = 0, pxMin = Infinity, pxMax = 0
   const quedan = new Set()
   const mxo = new Float64Array(idx.length), myo = new Float64Array(idx.length)
+  const dist = new Float32Array(idx.length) // metros al ojo de lo que queda: el alcance del bosque para la bruma
   for (let k = 0; k < n; k++) {
     if (c !== Infinity) {
       if (sorteo[k] >= Math.min(1, c * pesos[k])) continue
@@ -178,6 +179,8 @@ self.onmessage = ({ data: msg }) => {
     banda[m] = p >= uDet ? 0 : p >= uCerca ? 1 : p >= uMedio ? 2 : p >= uLejos ? 3 : 4
     if (p < pxMin) pxMin = p
     if (p > pxMax) pxMax = p
+    const ddx = mx[k] - cam.x, ddy = my[k] - cam.y
+    dist[m] = Math.sqrt(ddx * ddx + ddy * ddy + cam.z * cam.z) / cam.uPorM
     mxo[m] = mx[k]; myo[m] = my[k]
     idx[m++] = orig ? orig[k] : k
     quedan.add(clave[k])
@@ -188,7 +191,7 @@ self.onmessage = ({ data: msg }) => {
   const grupos = (data.niveles ?? []).map((z) => agrupar(z, mxo, myo, m))
   const orilla = orillaDe(m, idx, data.lng, data.lat, data.centro)
   const dif = data.cid ? diferencia(id, m, idx, banda, orilla, data.cid, data.lid, f?.radio, f?.fundidos) : { desde: null, toca: new Uint32Array(0), salen: new Float64Array(0) }
-  const fuera = { id, m, idx, banda, orilla, ...dif, pxMin, pxMax, c, vistos: n, fIdx, fRadio, fN, grupos }
+  const fuera = { id, m, idx, banda, orilla, ...dif, pxMin, pxMax, c, alcance: alcanceDe(dist, m), vistos: n, fIdx, fRadio, fN, grupos }
   // `banda` y `orilla` se COPIAN (no se transfieren): `previa` las guarda para la siguiente diferencia.
   self.postMessage(fuera, [idx.buffer, dif.toca.buffer, dif.salen.buffer, fIdx.buffer, fRadio.buffer, fN.buffer, ...grupos.flatMap((g) => [g.claves.buffer, g.inicio.buffer, g.orden.buffer])])
 }

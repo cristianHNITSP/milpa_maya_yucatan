@@ -1,12 +1,14 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
+import { useGelatina } from '@/lib/resortes'
 import { ExternalLinkIcon, PlusIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Input } from '@/components/coss/input'
 import { Textarea } from '@/components/coss/textarea'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
+import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
 
 /**
  * La hoja que se abre al lado (en el teléfono, desde abajo) para ver, crear o editar
@@ -17,10 +19,13 @@ import { cn } from '@/lib/utils'
  * El pie es hermano del cuerpo, nunca hijo: el contenido termina antes de él y no asoma nada
  * por debajo (antes la ficha del candidato pegaba su propio pie `sticky` DENTRO del scroll
  * y por debajo se veía la tarjeta siguiente).
+ *
+ * `ajustada`: en el teléfono no ocupa toda la pantalla, sino lo que mide su contenido, pegada abajo
+ * y subiendo desde ahí (una ilustración no deja media pantalla en blanco). En computadora es igual.
  */
-export function Hoja({ abierta, onCerrar, titulo, nota, encabezado, pie, children }) {
+export function Hoja({ abierta, onCerrar, titulo, nota, encabezado, pie, ajustada, children }) {
   return createPortal(
-    <AnimatePresence>{abierta && <HojaAbierta onCerrar={onCerrar} titulo={titulo} nota={nota} encabezado={encabezado} pie={pie}>{children}</HojaAbierta>}</AnimatePresence>,
+    <AnimatePresence>{abierta && <HojaAbierta onCerrar={onCerrar} titulo={titulo} nota={nota} encabezado={encabezado} pie={pie} ajustada={ajustada}>{children}</HojaAbierta>}</AnimatePresence>,
     document.body,
   )
 }
@@ -85,7 +90,8 @@ function useContenidoDetras(cuerpo, contenido, pie) {
  * deslizadores, tablas y desplazamientos que no deben pelear con él. Soltada antes del umbral,
  * vuelve a su lugar con un resorte; el fondo se aclara conforme se aleja.
  */
-function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
+function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, ajustada, children }) {
+  const abajo = Boolean(ajustada) && innerWidth < 640 // en el teléfono, ajustada: sube desde abajo
   const raiz = useRef(null), caja = useRef(null), cuerpo = useRef(null), contenido = useRef(null)
   // El nodo del pie en estado (no en ref): PieDeHoja necesita re-pintarse cuando ya existe.
   const [nodoPie, setNodoPie] = useState(null)
@@ -93,11 +99,26 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
   useContenidoDetras(cuerpo, contenido, nodoPie)
   const arrastre = useDragControls()
   const x = useMotionValue(0), y = useMotionValue(0)
+  // Gelatina SOLO mientras la arrastran (y al soltarla): al entrar y salir por sí sola no se estira. Suave: es una hoja grande.
+  const arrastrada = useMotionValue(0)
+  const gel = useGelatina(x, y, 0.03, arrastrada)
   const fondo = useTransform([x, y], ([a, b]) => 1 - Math.min(1, Math.max(a / (caja.current?.offsetWidth || 400), b / (caja.current?.offsetHeight || 700)) * 1.4))
-  const empezar = (e) => arrastre.start(e)
-  const soltar = (_, i) => {
+  // Con ratón, arrastrar la cabecera seleccionaba el texto de la hoja (WebKit aun con select-none) y el siguiente
+  // arrastre movía esa selección en vez de la hoja: el botón del ratón no empieza selección aquí.
+  const empezar = (e) => { if (e.pointerType === 'mouse') e.preventDefault(); arrastre.start(e) }
+  // De lado (hoja que viene de la derecha) también se cierra deslizando a la derecha desde el contenido, no solo
+  // desde la orilla de 16 px, que con el pulgar casi nunca se atina. El eje lo decide gestoLateral.js (el scroll
+  // vertical queda intacto). No dentro de unas secciones (ahí la derecha es la sección anterior), ni sobre lo que
+  // ya usa el gesto de lado. En la hoja que sube desde abajo se cierra bajando por la cabecera, como antes.
+  const gestoCuerpo = useArrastreDeLado(arrastre, (e) => !abajo && !e.target.closest('[data-secciones]') && !usaArrastreLateral(e.target, e.currentTarget), 1)
+  const engancharGesto = gestoCuerpo.ref
+  const refContenido = useCallback((el) => { contenido.current = el; return engancharGesto(el) }, [engancharGesto])
+  const soltar = (e, i) => {
+    if (e.type === 'pointercancel') return // el navegador se llevó el toque: no es un «soltar»
+    // El gesto va por donde la hoja sale: la de lado se cierra a la derecha y la que sube desde abajo, bajándola.
+    // Antes las dos aceptaban ambos ejes: bajar la de lado la cerraba y salía hacia la derecha (reportado: «se ve raro»).
     const w = caja.current?.offsetWidth || 400, h = caja.current?.offsetHeight || 700
-    if (i.offset.x > w * 0.28 || i.velocity.x > 600 || i.offset.y > h * 0.22 || i.velocity.y > 700) onCerrar()
+    if (abajo ? i.offset.y > h * 0.22 || i.velocity.y > 700 : i.offset.x > w * 0.28 || i.velocity.x > 600) onCerrar()
     else { animate(x, 0, { type: 'spring', stiffness: 420, damping: 36 }); animate(y, 0, { type: 'spring', stiffness: 420, damping: 36 }) }
   }
   // Solo existe abierta: Escape la cierra (salvo que haya una confirmación encima).
@@ -107,21 +128,21 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
     return () => removeEventListener('keydown', k)
   }, [onCerrar])
   return (
-        <div ref={raiz} className="fixed inset-x-0 top-0 z-[70] h-dvh">
+        <div ref={raiz} className="fixed inset-x-0 top-0 z-(--z-hoja) h-dvh">
           <motion.div className="absolute inset-0" style={{ opacity: fondo }}>
             <motion.button type="button" aria-label="Cerrar" onClick={onCerrar} className="absolute inset-0 bg-foreground/20"
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
           </motion.div>
           <motion.aside ref={caja} role="dialog" aria-modal="true" aria-label={titulo}
             // En píxeles, no en '100%': con porcentaje el valor quedaba en '0%' y el arrastre no podía sumarle píxeles.
-            initial={{ x: innerWidth }} animate={{ x: 0 }} exit={{ x: innerWidth }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
-            drag dragControls={arrastre} dragListener={false} dragDirectionLock dragConstraints={{ left: 0, top: 0 }}
-            dragElastic={{ left: 0, top: 0, right: 1, bottom: 1 }} dragMomentum={false} onDragEnd={soltar} style={{ x, y }}
-            className="absolute inset-y-0 right-0 flex w-full flex-col overflow-hidden bg-card shadow-2xl/10 sm:w-[min(600px,100vw)] sm:rounded-l-3xl sm:border-l">
-            {/* La orilla para arrastrarla, y la manija que lo dice */}
-            <span aria-hidden onPointerDown={empezar} className="absolute inset-y-0 left-0 z-10 w-4 touch-none" />
-            <header onPointerDown={empezar} className="relative flex shrink-0 touch-none items-start gap-3 border-b px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
-              <span aria-hidden className="absolute top-1.5 left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-foreground/15 sm:hidden" />
+            initial={abajo ? { y: innerHeight } : { x: innerWidth }} animate={abajo ? { y: 0 } : { x: 0 }} exit={abajo ? { y: innerHeight } : { x: innerWidth }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+            drag={abajo ? 'y' : 'x'} dragControls={arrastre} dragListener={false} dragConstraints={{ left: 0, top: 0 }}
+            dragElastic={abajo ? { top: 0, bottom: 1 } : { left: 0, right: 1 }} dragMomentum={false} onDragStart={() => arrastrada.set(1)} onDragEnd={soltar} style={{ x, y, ...gel, transformOrigin: abajo ? '50% 0%' : '0% 50%' }}
+            className={cn('absolute right-0 flex w-full flex-col overflow-hidden bg-card shadow-2xl/10 sm:inset-y-0 sm:w-[min(600px,100vw)] sm:rounded-l-3xl sm:border-l', abajo ? 'bottom-0 max-h-full rounded-t-3xl border-t' : 'inset-y-0')}>
+            {/* La orilla para arrastrarla (la de lado), y la manija (solo la que sube desde abajo: dice «bájame») */}
+            {!abajo && <span aria-hidden onPointerDown={empezar} className="absolute inset-y-0 left-0 z-10 w-4 touch-none" />}
+            <header onPointerDown={empezar} className="relative flex shrink-0 touch-none items-start gap-3 border-b px-5 select-none pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+              {abajo && <span aria-hidden className="absolute top-1.5 left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-foreground/15" />}
               <div className="min-w-0 flex-1">
                 <h2 className="font-semibold text-lg leading-tight tracking-tight">{titulo}</h2>
                 {nota && <p className="mt-0.5 text-muted-foreground text-sm">{nota}</p>}
@@ -130,7 +151,7 @@ function HojaAbierta({ onCerrar, titulo, nota, encabezado, pie, children }) {
               <Button size="icon-sm" variant="ghost" aria-label="Cerrar" onClick={onCerrar} onPointerDown={(e) => e.stopPropagation()}><XIcon /></Button>
             </header>
             <div ref={cuerpo} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-              <div ref={contenido} className="grid grid-cols-[minmax(0,1fr)] content-start px-5 py-4">
+              <div ref={refContenido} onPointerDown={gestoCuerpo.onPointerDown} className="grid min-h-full grid-cols-[minmax(0,1fr)] content-start px-5 py-4">
                 <PieContexto.Provider value={nodoPie}>{children}</PieContexto.Provider>
               </div>
             </div>

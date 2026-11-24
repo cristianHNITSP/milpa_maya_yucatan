@@ -41,6 +41,7 @@
 // sigue en reposo a 0 cuadros. De MapLibre solo se toma la cámara, con una
 // capa vacía que no dibuja nada.
 import { Matrix4 } from 'three';
+import { BRUMA } from './bruma';
 import { GAMA } from './gama';
 import { gobierno } from './gobernador.js';
 import { holgura } from './recursos';
@@ -367,6 +368,7 @@ uniform vec2 uFoco;
 uniform float uHueco;
 uniform float uRayo;
 uniform vec2 uRayoPos;
+uniform vec2 uBruma;
 const float BASE = ${LAMINAS[0].toFixed(1)};
 const float PASO = ${(LAMINAS[1] - LAMINAS[0]).toFixed(1)};
 const float ENCOGE = ${ENCOGE.toFixed(3)};
@@ -513,8 +515,10 @@ void main() {
         float prS; float regS;
         prS = precipEn(p, regS);
         float e = campo(p, vec2(0.0), prS, regS);
+        // La bruma del suelo (mapa/bruma.js) ya cubre lo lejano: una sombra encima lo oscurecería, y se vería una costura con el cielo.
         float s = cubre(e, 0.02, 0.12) * (0.1 + 0.12 * uTorm * prS) * uSombra * uNubes * step(d.z, 0.0)
-                * (1.0 - smoothstep(max(15000.0, uAlt * 1.5), max(60000.0, uAlt * 4.0), length(p)));
+                * (1.0 - smoothstep(max(15000.0, uAlt * 1.5), max(60000.0, uAlt * 4.0), length(p)))
+                * (1.0 - smoothstep(uBruma.x, uBruma.y, length(vec3(o.xy + d.xy * t, uAlt))));
         acc += (1.0 - al) * s * uTormenta * 0.2;
         al += (1.0 - al) * s;
     }
@@ -629,7 +633,7 @@ class PintorCielo {
         this._prog = p;
         this._u = {};
         for (const n of [...NOMBRES_CAMPO, 'uInv', 'uAlt', 'uTormCielo', 'uModo', 'uSombra',
-            'uCenit', 'uHorizonte', 'uNiebla', 'uNube', 'uPanza', 'uTormenta', 'uFoco', 'uHueco', 'uRayo', 'uRayoPos']) {
+            'uCenit', 'uHorizonte', 'uNiebla', 'uNube', 'uPanza', 'uTormenta', 'uFoco', 'uHueco', 'uRayo', 'uRayoPos', 'uBruma']) {
             this._u[n] = gl.getUniformLocation(p, n);
         }
         this._aPos = gl.getAttribLocation(p, 'aPos');
@@ -672,6 +676,7 @@ class PintorCielo {
         gl.uniform1f(U.uHueco, 1 - suave(15000, 40000, cam.alt));
         gl.uniform1f(U.uRayo, est.rayo.intensidad);
         gl.uniform2f(U.uRayoPos, est.rayo.x - cam.camX, est.rayo.y - cam.camY);
+        gl.uniform2f(U.uBruma, BRUMA.uBruma.value.x, BRUMA.uBruma.value.y);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._buf);
         gl.enableVertexAttribArray(this._aPos);
         gl.vertexAttribPointer(this._aPos, 2, gl.FLOAT, false, 0, 0);
@@ -1402,7 +1407,9 @@ export function crearCielo(map, colores, opciones = {}) {
         if (!map.style?._loaded) return;
         if (!map.getLayer(ID_NUBES)) map.addLayer(tap);
     };
-    const desmontar = () => { if (map.getLayer(ID_NUBES)) map.removeLayer(ID_NUBES); };
+    // Sin estilo = el mapa ya se destruyó (map.remove() borra `style`): apagar el cielo de un mapa muerto (la limpieza de
+    // MapaVivo lo hace en un `.then`, y al abrir el asistente el mapa en reserva muere antes) lanzaba «this.style.getLayer».
+    const desmontar = () => { if (map.style && map.getLayer(ID_NUBES)) map.removeLayer(ID_NUBES); };
     // Si el MAPA pierde su contexto y lo recupera, MapLibre no restaura las
     // capas custom ("cannot be restored after WebGL context loss"): sin
     // volver a montarla, el cielo se quedaba sin cámara y congelado.

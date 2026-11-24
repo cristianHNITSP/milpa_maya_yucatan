@@ -332,15 +332,15 @@ function asegurarCapas(map, p) {
 }
 
 // El cielo de MapLibre (el de respaldo: el nuestro, utils/cieloCapa.js, se
-// apaga con este tema): azul con un horizonte duro sobre el suelo negro.
-// Se funde con el suelo y la niebla, y se guarda el de antes para volver.
+// apaga con este tema): del color del suelo, sin línea de horizonte (bruma.js lo funde con la bruma).
+// Se guarda el de antes para volver.
 const cielosOriginales = new WeakMap();
 function cieloIndustrial(map, p) {
     if (!cielosOriginales.has(map)) cielosOriginales.set(map, map.getSky?.() ?? null);
     try {
         map.setSky({
-            'sky-color': p.suelo, 'horizon-color': p.tierra, 'fog-color': p.suelo,
-            'fog-ground-blend': 0.6, 'horizon-fog-blend': 0.9, 'sky-horizon-blend': 0.9, 'atmosphere-blend': 0,
+            'sky-color': p.suelo, 'horizon-color': p.suelo, 'fog-color': p.suelo, // el horizonte es el color de la bruma (mapa/bruma.js): sin línea
+            'fog-ground-blend': 1, 'horizon-fog-blend': 0.9, 'sky-horizon-blend': 0.9, 'atmosphere-blend': 0,
         });
     } catch { /* sin cielo en este mapa */ }
 }

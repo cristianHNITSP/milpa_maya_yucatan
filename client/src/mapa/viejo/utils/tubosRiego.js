@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { GAMA } from '../../gama.js';
 import { U, SOL } from '../../estilo3d.js';
+import { BRUMA, BRUMA_VERT, BRUMA_FRAG } from '../../bruma.js';
 import { CELDA_RIEGO_M, rejillaPara } from './capacidadDispositivo';
 
 // radio y minPx (de DIÁMETRO, px CSS) por tipo; `flujo` = fuerza del pulso (0 = sin agua); `filo` =
@@ -55,6 +56,8 @@ uniform float uWc;         // w de recorte del centro de la vista
 uniform float uAltura;     // aire bajo el tubo (m)
 uniform float uVer;        // 1 = entero; hacia 0 adelgaza hasta desaparecer (entrada por zoom)
 uniform float uGordo;      // el codo (esfera) engorda: la unión se ve; 1 en los tramos
+uniform vec3 uOjo;         // la cámara, en las coordenadas de la escena
+${BRUMA_VERT}
 varying float vDist;
 varying vec3 vN;
 varying vec3 vP;
@@ -69,6 +72,7 @@ void main() {
     vN = normalize(mat3(instanceMatrix) * normal);
     vDist = aTramo.x + position.y * aTramo.y;
     vP = p;
+    vBruma = brumaDe(p, uOjo); // la bruma del horizonte (mapa/bruma.js)
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 }`;
 
@@ -82,7 +86,10 @@ uniform float uTiempo;
 uniform float uCaudal;
 uniform vec2 uGuion;       // (largo, periodo) en metros; periodo 0 = continuo
 uniform vec3 uFilo;
-uniform vec3 uOjo;         // la cámara, en las coordenadas de la escena
+// highp: el vértice también lo usa (la bruma) y en el táctil este fragmento va en mediump; con precisiones
+// distintas el programa no enlaza («Precisions of uniform 'uOjo' differ») y los tubos no se dibujaban.
+uniform highp vec3 uOjo;   // la cámara, en las coordenadas de la escena
+${BRUMA_FRAG}
 uniform vec3 uNudo;        // color de las uniones
 uniform float uEsNudo;     // 1 en los codos
 uniform vec2 uCople;       // (periodo en m, 0..1 de cerca): un cople a lo largo del tubo
@@ -117,7 +124,7 @@ void main() {
     // apenas; Industrial: el filo nítido de siempre.
     c += mix(uRim.rgb, c * 1.6, 0.35) * uRim.a * pow(canto, uRimExp) * (1.0 - uRimDuro) * (0.6 + 0.4 * max(n.y, 0.0));
     c = mix(c, uFilo, smoothstep(0.62, 0.95, canto) * mix(0.45, 1.0, uRimDuro));
-    gl_FragColor = vec4(c, 1.0);
+    gl_FragColor = vec4(mix(c, uBrumaColor, vBruma), 1.0);
 }`;
 
 // Lado de la rejilla en que se reparten los tubos para descartar los que quedan fuera de la vista.
@@ -149,7 +156,7 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
     const lados = (GAMA.tactil ? 6 : 8) + (T.nudo ? 2 : 0);
     const geoCilindro = new THREE.CylinderGeometry(1, 1, 1, lados, 1, true).translate(0, 0.5, 0);
     const geoEsfera = new THREE.SphereGeometry(1, lados, 4);
-    const ojo = { value: new THREE.Vector3(0, 1e4, 0) }; // compartido por tubos y codos
+    const ojo = { value: new THREE.Vector3(0, 1e6, 0) }; // compartido por tubos y codos
     const conNudo = Boolean(T.nudo);
     const material = (forma) => new THREE.ShaderMaterial({
         vertexShader: VERT,
@@ -170,7 +177,7 @@ export function tubosDe(lineas, local, tipo, tema = 'natural') {
             uCaudal: { value: 1 },
             uGuion: { value: new THREE.Vector2(...(T.guion ?? [0, 0])) },
             uFilo: { value: new THREE.Color(T.filo) },
-            uOjo: ojo,
+            uOjo: ojo, uBruma: BRUMA.uBruma, uBrumaColor: BRUMA.uBrumaColor,
             uRim: U.uRim, uRimExp: U.uRimExp, uRimDuro: U.uRimDuro,
             uGordo: { value: conNudo && forma[1] ? T.gordo : 1 },
             uNudo: { value: new THREE.Color(T.nudo ?? T.color) },

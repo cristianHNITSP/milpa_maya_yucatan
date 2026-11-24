@@ -1,5 +1,6 @@
 import { motion } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { resortes } from '@/lib/resortes'
 
 export const ent = (i) => ({ initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.5, delay: i * 0.05, ease: [0.22, 1, 0.36, 1] } })
 
@@ -31,7 +32,7 @@ export function Paginador({ pagina, paginas, onCambio }) {
         k > 0 && n - v[k - 1] > 1 && <span key={`…${n}`} aria-hidden className="grid h-9 w-5 place-items-center text-muted-foreground text-sm">…</span>,
         <button key={n} type="button" onClick={() => onCambio(n)} aria-current={n === pagina ? 'page' : undefined}
           className={cn(b, 'relative', n === pagina ? 'text-primary-foreground' : 'hover:bg-accent')}>
-          {n === pagina && <motion.span layoutId="pagina-activa" className="absolute inset-0 rounded-lg bg-primary" transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+          {n === pagina && <motion.span layoutId="pagina-activa" className="absolute inset-0 rounded-lg bg-primary" transition={resortes.vivo} />}
           <span className="relative">{n}</span>
         </button>,
       ])}

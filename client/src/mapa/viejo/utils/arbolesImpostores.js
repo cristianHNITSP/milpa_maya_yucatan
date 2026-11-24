@@ -36,6 +36,7 @@
 import * as THREE from 'three';
 import { GAMA } from '../../gama.js';
 import { U, RESORTE_GLSL, DOBLEZ_GLSL } from '../../estilo3d.js';
+import { BRUMA, BRUMA_VERT, BRUMA_FRAG } from '../../bruma.js';
 
 /** Lado en píxeles de cada foto del atlas. Un árbol impostor mide como mucho
  *  el umbral de la banda cerca (~45 px CSS, ~60 de dispositivo): 128 sobra. */
@@ -394,6 +395,7 @@ uniform float uAchatado;
 ${VIDA_GLSL}
 ${APLASTADO_GLSL}
 ${DOBLEZ_GLSL}
+${BRUMA_VERT}
 attribute float aCelda;   // columna del atlas
 attribute vec3 aColor;    // tinte por árbol (el mismo que la geometría)
 // Detalle por banda (BAJA_* en arbolesCapa3d.js). 0: completo. 1: medio, una
@@ -436,6 +438,9 @@ const float SEN_E = ${SEN_E.toFixed(6)};
 const float COS_E = ${COS_E.toFixed(6)};
 const float AZIMUTS = ${AZIMUTS.toFixed(1)};
 void main() {
+    vBruma = brumaDe(aCentro, uOjo); // la bruma por distancia de todo el sprite (mapa/bruma.js)
+    // Ya opaca la bruma (mapa/bruma.js): invisible, no se rasteriza.
+    if (brumaFuera(aCentro, uOjo)) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
     vec3 vida3 = escalaVida3();
     float vida = vida3.x;
     float ap = aplastado(aCentro.xz, aTam.x);
@@ -576,6 +581,7 @@ uniform float uSombra;      // opacidad de la sombra (la de los cercanos, con la
 uniform vec3 uColorSombra;
 uniform vec4 uRim;
 uniform float uRimDuro;
+${BRUMA_FRAG}
 ${LUZ_LEJOS_GLSL}
 float nivelMip(vec2 uv) {
     vec2 p = uv * uTexeles;
@@ -587,7 +593,7 @@ void main() {
     if (vSombra.z > 0.5) {
         // La sombra de contacto: plena en el centro y se desvanece hacia el borde (más suave que el
         // disco de los cercanos, geometriaSombra en arbolesCopa.js), sin leer el atlas.
-        float a = (1.0 - smoothstep(0.3, 1.0, length(vSombra.xy))) * uSombra;
+        float a = (1.0 - smoothstep(0.3, 1.0, length(vSombra.xy))) * uSombra * (1.0 - vBruma);
         if (a < 0.004) discard;
         gl_FragColor = vec4(uColorSombra, a);
         #include <colorspace_fragment>
@@ -641,6 +647,7 @@ void main() {
     // Tema industrial: monocromo (ver GLSL_INDUSTRIAL en arbolesCapa3d.js).
     float l = clamp(dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.05, 0.0, 1.0);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uTonoBajo, uTonoAlto, l), uIndustrial);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uBrumaColor, vBruma); // la bruma, al final (mapa/bruma.js)
 }`;
 
 /** Material de los impostores. `atlas` se asigna al hornear. */
@@ -669,6 +676,7 @@ export function materialImpostor(celdas) {
             uColorSombra: { value: new THREE.Color(0x1a2413) },
             // Los compartidos del estilo (resorte, doblez, borde de luz): por referencia.
             uResorte: U.uResorte, uInercia: U.uInercia, uViento: U.uViento, uRim: U.uRim, uRimDuro: U.uRimDuro,
+            uBruma: BRUMA.uBruma, uBrumaColor: BRUMA.uBrumaColor, uCorte: BRUMA.uCorte,
         },
         vertexShader: VERTEX,
         fragmentShader: FRAGMENT,

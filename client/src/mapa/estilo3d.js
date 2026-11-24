@@ -18,6 +18,7 @@
 import * as THREE from 'three'
 import { estiloVisual, onCambioEstiloVisual } from './viejo/utils/estiloVisual.js'
 import { SOL_XYZ } from './estilo.js'
+import { vestirBruma } from './bruma.js'
 
 // ── La luz única ──────────────────────────────────────────────────────────
 // Ejes locales de todas las capas: x al este, y arriba, z al sur. El sol, desde el noroeste y alto
@@ -241,7 +242,8 @@ vAlturaN = ${altura.desde.toFixed(3)} + ${(1 - altura.desde).toFixed(3)} * clamp
   }
   material.customProgramCacheKey = () => `${previaClave?.() ?? ''}|estilo3d-${clave}-${Boolean(altura)}-${conLuz}-${Boolean(doblar)}-${Boolean(nacer)}`
   material.needsUpdate = true
-  return material
+  // La bruma por distancia del horizonte (bruma.js): todo lo vestido, equipo, puentes y cultivos, se funde igual que el suelo.
+  return vestirBruma(material)
 }
 
 /**

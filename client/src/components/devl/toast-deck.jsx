@@ -2,7 +2,8 @@
 import { direccion, pasaElUmbral, salidaDeslizada } from "@/lib/gestoCerrar";
 import { AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react";
 import { ANIMO_DE, Hojita } from "@/simdes/Hojita";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useMotionValue, useReducedMotion } from "motion/react";
+import { useGelatina } from "@/lib/resortes";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { DripLoader } from "@/components/devl/drip-loaders";
@@ -172,7 +173,7 @@ function ToastItem({
 }) {
   const reduce = useReducedMotion();
   const contentRef = useRef(null);
-  const [natural, setNatural] = useState(64);
+  const [natural, setNatural] = useState(null); // null hasta medirse: sin altura que animar antes de tiempo
   const [swipe, setSwipe] = useState(0);
   const tone = toast.tone ?? "default";
   const duration = toast.duration ?? 4000;
@@ -208,6 +209,7 @@ function ToastItem({
   const y = (expanded ? -offset : -index * PEEK) * (arriba ? -1 : 1);
   const scale = expanded ? 1 : 1 - index * 0.05;
   const height = expanded || index === 0 ? natural : frontHeight;
+  const conAltura = natural != null ? { height } : null; // medida en el layout effect, antes de pintar
 
   // SIMDES: se lanza hacia CUALQUIER lado (lib/gestoCerrar.js). El arrastre va en la tarjeta de adentro: el
   // <li> ya mueve su `y` para formar el mazo, y el arrastre la devolvía a 0 al soltar.
@@ -218,19 +220,23 @@ function ToastItem({
     }
   };
 
-  const spring = reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 22, mass: 0.9 };
+  const caida = { type: "spring", stiffness: 420, damping: 22, mass: 0.9 };
+  const spring = reduce ? { duration: 0 } : { ...caida, scaleX: { type: "spring", stiffness: 300, damping: 10, delay: 0.1 }, scaleY: { type: "spring", stiffness: 300, damping: 10, delay: 0.1 } };
+  // SIMDES: gelatina al deslizarla (se estira hacia donde la lanzan y tiembla al soltar).
+  const gx = useMotionValue(0), gy = useMotionValue(0);
+  const gel = useGelatina(gx, gy, 0.07);
 
   return (
     <motion.li
-      animate={{ y, scale, scaleX: 1, scaleY: 1, height, opacity: hidden ? 0 : 1 }}
+      animate={{ y, scale, scaleX: 1, scaleY: 1, ...conAltura, opacity: hidden ? 0 : 1 }}
       className={cn("absolute inset-x-0", arriba ? "top-0 origin-top" : "bottom-0 origin-bottom")}
       exit={
         swipe
           ? salidaDeslizada(swipe, y)
           : { y: y + (arriba ? -16 : 16), opacity: 0, scale: scale * 0.94, transition: { duration: 0.2 } }
       }
-      // Cae como GOTA: llega estirada, se aplasta al tocar y rebota a su forma.
-      initial={reduce ? false : { y: arriba ? -30 : 40, opacity: 0, scaleX: 0.86, scaleY: 1.18, height: natural }}
+      // Cae como GOTA: llega estirada, se aplasta al tocar (el resorte de la escala, flojo, rebota DESPUÉS de caer) y se asienta.
+      initial={reduce ? false : { y: arriba ? -34 : 44, opacity: 0, scaleX: 0.84, scaleY: 1.2 }}
       style={{ zIndex: 100 - index }}
       transition={spring}
     >
@@ -241,10 +247,11 @@ function ToastItem({
         dragElastic={0.6}
         dragSnapToOrigin
         onDragEnd={onDragEnd}
+        style={{ x: gx, y: gy, ...gel }}
         whileDrag={{ scale: 1.02 }}
         aria-live={tone === "error" ? "assertive" : "polite"}
         className={cn(
-          "group/toast relative h-full cursor-grab overflow-hidden rounded-[22px] border bg-background/92 text-foreground shadow-lg/10 backdrop-blur-xl active:cursor-grabbing",
+          "group/toast relative h-full cursor-grab overflow-hidden rounded-[22px] border bg-background/92 text-foreground shadow-lg/10 active:cursor-grabbing",
           "before:pointer-events-none before:absolute before:inset-0 before:rounded-[21px] before:shadow-[inset_0_1px_--theme(--color-white/40%)] dark:before:shadow-[inset_0_1px_--theme(--color-white/8%)]",
           TINTE[tone],
         )}
@@ -266,7 +273,7 @@ function ToastItem({
                   <DripLoader variant="split" size={14} label="Trabajando" siempre className="text-primary" />
                 </span>
               ) : INSIGNIA[tone] && (
-                <motion.span key={tone} initial={reduce ? false : { scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 520, damping: 18, delay: 0.12 }}
+                <motion.span key={tone} initial={reduce ? false : { scale: 0, x: -7, y: -7 }} animate={{ scale: 1, x: 0, y: 0 }} transition={{ type: "spring", stiffness: 460, damping: 15, delay: 0.22 }}
                   className={cn("absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full ring-2 ring-background [&_svg]:size-3", INSIGNIA[tone][0])}>
                   {INSIGNIA[tone][1]}
                 </motion.span>

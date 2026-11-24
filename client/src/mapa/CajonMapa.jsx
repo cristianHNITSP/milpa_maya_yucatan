@@ -17,13 +17,13 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
   const p = useMotionValue(0)
   const x = useTransform(p, [0, 1], [0, ancho])
   const escala = useTransform(p, [0, 1], [1, 0.9])
-  const radio = useTransform(p, [0, 1], [0, 28])
-  const tapon = useTransform(radio, (r) => (r > 0 ? r + 1 : 0))
+  // Los tapones miden SIEMPRE 29 px y se encogen con `scale` (compositor): antes cambiaban `width`/`height` en cada
+  // cuadro (layout + repintar cuatro degradados), igual que el radio del contenedor, que aquí no recortaba nada.
+  const tapon = useTransform(p, (v) => (v > 0 ? (28 * v + 1) / 29 : 0))
   // Las esquinas redondas NO se recortan: el lienzo WebGL del mapa es una capa aparte y, con la
   // transformación en curso, ni border-radius+overflow ni clip-path lo recortaban siempre (se veía
   // redondo, cuadrado, redondo: parpadeaba). Se TAPAN: cuatro cuartos de círculo del color de
   // atrás encima del mapa. Pintar encima no depende de cómo componga el navegador.
-  const sombra = useTransform(p, [0, 1], ['0 0 0 0 rgb(0 0 0 / 0)', '0 30px 60px -20px rgb(0 0 0 / 0.45)'])
   const panelX = useTransform(p, [0, 1], [-ancho * 0.25, 0])
   const panelOp = useTransform(p, [0, 0.35, 1], [0, 0.6, 1])
   const resorte = { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }
@@ -45,13 +45,13 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-4">{panel}</div>
       </motion.aside>
 
-      <motion.div style={{ x, scale: escala, borderRadius: radio, transformOrigin: '0% 50%' }} className="absolute inset-0">
+      <motion.div style={{ x, scale: escala, transformOrigin: '0% 50%' }} className="absolute inset-0">
         <div className="absolute inset-0 overflow-hidden bg-background">{children}</div>
         {/* 1 px más afuera que la tarjeta: el lienzo escalado se suaviza un píxel más allá de su orilla y asomaba
             como un filo oscuro junto a la esquina (ese píxel de más queda bajo la sombra, que va encima). */}
-        {[['-top-px -left-px', '100% 100%'], ['-top-px -right-px', '0% 100%'], ['-bottom-px -left-px', '100% 0%'], ['-bottom-px -right-px', '0% 0%']].map(([sitio, centro]) => (
-          <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 ${sitio}`}
-            style={{ width: tapon, height: tapon, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
+        {[['-top-px -left-px', '100% 100%', '0% 0%'], ['-top-px -right-px', '0% 100%', '100% 0%'], ['-bottom-px -left-px', '100% 0%', '0% 100%'], ['-bottom-px -right-px', '0% 0%', '100% 100%']].map(([sitio, centro, origen]) => (
+          <motion.span key={sitio} aria-hidden="true" className={`pointer-events-none absolute z-50 size-[29px] ${sitio}`}
+            style={{ scale: tapon, transformOrigin: origen, background: `radial-gradient(ellipse farthest-side at ${centro}, transparent 98%, var(--sidebar) 100%)` }} />
         ))}
         {/* Abierto: el mapa entero se toca para cerrar o se arrastra de vuelta */}
         {abierto && <motion.div className="absolute inset-0 z-40 touch-none" onTap={cerrar}
@@ -61,7 +61,7 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
           plano del fondo y, con la sombra en la tarjeta (debajo de los tapones), ahí el fondo sombreado
           quedaba cortado por una esquina clara (reportado: «se queda con una franjita blanca»). Una sombra
           solo se pinta por fuera de su forma redondeada, así que encima no tapa nada del contenido. */}
-      <motion.div aria-hidden="true" style={{ x, scale: escala, borderRadius: radio, boxShadow: sombra, transformOrigin: '0% 50%' }} className="pointer-events-none absolute inset-0" />
+      <motion.div aria-hidden="true" style={{ x, scale: escala, opacity: p, transformOrigin: '0% 50%' }} className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[0_30px_60px_-20px_rgb(0_0_0/0.45)]" />
       {/* Cerrado: la orilla izquierda abre el panel siguiendo al dedo */}
       {!abierto && <motion.div aria-hidden="true" className="absolute inset-y-0 left-0 z-40 w-4 touch-none"
         onPan={(_, i) => p.set(Math.max(0, Math.min(1, i.offset.x / ancho)))} onPanEnd={soltar} />}

@@ -1,7 +1,9 @@
 "use client";;
 import { motion, useReducedMotion, useSpring, useTransform } from "motion/react";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { goo } from "@/components/devl/goo-defs";
+import { resortes } from "@/lib/resortes";
 
 export function LiquidSegments(
   {
@@ -28,7 +30,9 @@ export function LiquidSegments(
     options.findIndex((o) => o.value === value),
   );
   const reduce = useReducedMotion();
-  const filterId = `goo-seg-${useId().replace(/:/g, "")}`;
+  // Las opciones que llegan DESPUÉS del primer cuadro brotan (resorte de la gota); las del arranque ya están.
+  const montado = useRef(false);
+  useEffect(() => { montado.current = true; }, []);
 
   const trackRef = useRef(null);
   const buttonRefs = useRef([]);
@@ -211,17 +215,10 @@ export function LiquidSegments(
       ref={trackRef}
       role="radiogroup"
     >
-      <svg aria-hidden className="absolute size-0">
-        <filter colorInterpolationFilters="sRGB" height="200%" id={filterId} width="140%" x="-20%" y="-50%">
-          <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation="5" />
-          <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
-          <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-        </filter>
-      </svg>
       <span
         aria-hidden
         className={cn("pointer-events-none absolute inset-y-1 left-0 -z-10 w-full", (!settled || (ninguno && dragX === null)) && "hidden")}
-        style={{ filter: `url(#${filterId})` }}
+        style={{ filter: goo.suave }}
       >
         <motion.span className="absolute inset-y-px left-0 rounded-full bg-primary" style={{ x: trailX, width: trailW }} />
         <motion.span className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ x: leadX, width: leadW }} />
@@ -229,7 +226,10 @@ export function LiquidSegments(
       {options.map((option, index) => {
         const checked = !ninguno && index === selectedIndex;
         return (
-          <button
+          <motion.button
+            animate={{ scale: 1 }}
+            initial={montado.current && !reduce ? { scale: 0.6 } : false}
+            transition={resortes.gota}
             aria-checked={checked}
             className={cn(
               segmentClass,
@@ -261,7 +261,7 @@ export function LiquidSegments(
             type="button"
           >
             {content(option, false)}
-          </button>
+          </motion.button>
         );
       })}
       <motion.div

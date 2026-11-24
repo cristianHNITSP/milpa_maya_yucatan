@@ -2,6 +2,7 @@
 import { motion, useInView, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { useEffect, useId, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes";
 
 // SIMDES: la cera toma los colores de la milpa (hoja, oro, agua, maíz, tierra).
 const palette = ["--chart-1", "--oro", "--agua", "--chart-3", "--chart-4"];
@@ -48,9 +49,12 @@ function Blob({
 
   return (
     <div className="absolute inset-0" ref={ref} style={{ transform: `translate(${x[0]}%, ${y[0]}%)` }}>
-      <div
+      <motion.div
+        animate={{ scale: 1 }}
         className="absolute top-0 left-0 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full"
+        initial={reduce ? false : { scale: 0 }}
         style={{ width: `${blob.size}%`, background: blob.color }}
+        transition={resortes.gota}
       />
     </div>
   );

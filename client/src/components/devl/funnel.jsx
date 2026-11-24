@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useMemo, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTab } from "@/components/coss/tabs";
 import { cn } from "@/lib/utils";
+import { resortes } from "@/lib/resortes"
 
 /**
  * El «Funnel» de devl.dev (registry/items/funnel), en JSX. Cada barra guarda un fantasma rayado de
@@ -45,7 +46,7 @@ function RollingNumber({ text, className }) {
               style={{ maskImage: "linear-gradient(transparent, black 18%, black 82%, transparent)" }}>
               <span className="invisible block leading-(--row)">0</span>
               <motion.span animate={{ y: `${-g.digit * 10}%` }} className="absolute inset-x-0 top-0 flex flex-col items-center" initial={false}
-                transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 30 }}>
+                transition={reduce ? { duration: 0 } : resortes.suave}>
                 {DIGITS.map((n) => <span className="block h-(--row) leading-(--row)" key={n}>{n}</span>)}
               </motion.span>
             </span>

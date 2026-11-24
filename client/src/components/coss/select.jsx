@@ -9,6 +9,7 @@ import {
   ChevronUpIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EMERGE } from "@/lib/resortes";
 
 export const Select = SelectPrimitive.Root;
 
@@ -130,7 +131,7 @@ export function SelectPopup(
         sideOffset={sideOffset}
       >
         <SelectPrimitive.Popup
-          className="origin-(--transform-origin) text-foreground outline-none"
+          className={cn("text-foreground outline-none", EMERGE)}
           data-slot="select-popup"
           {...props}
         >

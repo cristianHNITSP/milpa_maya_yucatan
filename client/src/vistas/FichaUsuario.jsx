@@ -13,6 +13,7 @@ import { confirmar } from '@/lib/confirmar'
 import { ROLES } from '@/lib/sesion'
 import { Hoja } from '@/simdes/Ficha'
 import { cn } from '@/lib/utils'
+import { resortes } from '@/lib/resortes'
 
 const NIVEL_ADMIN = 80
 // Lo que se puede asignar desde aquí. `invitado` no: es una sesión sin cuenta.
@@ -204,7 +205,7 @@ export function FichaUsuario({ usuario, nivel, movil, onCerrar, onCambio, onActi
     <motion.div className="pointer-events-auto absolute inset-0 z-30">
       <motion.div className="absolute inset-0 bg-black/20" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onCerrar} />
       <motion.form onSubmit={guardar} role="dialog" aria-modal="true" aria-label={nuevo ? 'Nueva cuenta' : 'Ficha de la cuenta'}
-        initial={{ x: '104%' }} animate={{ x: 0 }} exit={{ x: '104%' }} transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+        initial={{ x: '104%' }} animate={{ x: 0 }} exit={{ x: '104%' }} transition={resortes.asienta}
         className="absolute inset-y-3 right-3 flex w-[min(440px,calc(100%-24px))] flex-col overflow-hidden rounded-[20px] border bg-background shadow-xl">
         <header className="flex items-start gap-3 border-b p-4">
           <div className="min-w-0 flex-1">

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { animate, motion, useMotionValue, useTransform } from 'motion/react'
+import { animate, motion, useMotionValue, useSpring, useTransform, useVelocity } from 'motion/react'
 import { cn } from '@/lib/utils'
+import { resortes } from '@/lib/resortes'
 
 /**
  * Teléfono: lo que se toca en el mapa (aspersor, gotero, cinta, bomba, panel, cultivo, parcela) se
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils'
  *  - Arrastrando la manija solo existen 3/6, 4/6, 5/6 y 6/6; bajo 3/6 se cierra.
  * Se mueve el ALTO (anclada abajo), nunca `transform`: WebKit no repintaba el scroll de dentro.
  */
-const RESORTE = { type: 'spring', stiffness: 380, damping: 38 }
+const RESORTE = resortes.asienta
 const UMBRAL_VEL = 500
 const MIN_ARRASTRE = 3 // sextos
 
@@ -36,6 +37,11 @@ export function HojaMapa({ abierta, clave, onCerrar, children }) {
   const sexto = (n) => Math.round((util * n) / 6)
   const h = useMotionValue(0)
   const visibilidad = useTransform(h, (v) => (v < 1 ? 'hidden' : 'visible'))
+  // La manija es gelatina: se estira y se adelgaza con la velocidad de la hoja y tiembla al asentarse. Es lo ÚNICO que se
+  // deforma (escalar la hoja entera repintaría el desplazable en WebKit, ver arriba) y solo transform.
+  const vh = useVelocity(h)
+  const manijaAncha = useSpring(useTransform(vh, (v) => 1 + 0.5 * Math.min(1, Math.abs(v) / 2200)), { stiffness: 520, damping: 13 })
+  const manijaFina = useSpring(useTransform(vh, (v) => 1 - 0.45 * Math.min(1, Math.abs(v) / 2200)), { stiffness: 520, damping: 13 })
   const [nivel, setNivel] = useState(MIN_ARRASTRE)
   const cabeza = useRef(null), scroller = useRef(null), contenido = useRef(null)
   const manual = useRef(false) // la persona ya la acomodó: el contenido deja de mandar
@@ -95,14 +101,14 @@ export function HojaMapa({ abierta, clave, onCerrar, children }) {
   return createPortal(
     <motion.section role="dialog" aria-label="Detalle del punto tocado" aria-hidden={!abierta} inert={!abierta}
       style={{ height: h, visibility: visibilidad }}
-      className={cn('fixed inset-x-0 bottom-0 z-40 flex flex-col overflow-hidden rounded-t-[26px] border-t bg-background shadow-[0_-12px_40px_-20px_rgb(0_0_0/0.35)]', abierta ? 'pointer-events-auto' : 'pointer-events-none')}>
+      className={cn('fixed inset-x-0 bottom-0 z-(--z-panel) flex flex-col overflow-hidden rounded-t-[26px] border-t bg-background shadow-[0_-12px_40px_-20px_rgb(0_0_0/0.35)]', abierta ? 'pointer-events-auto' : 'pointer-events-none')}>
       {/* La manija: arrastrar sube o baja por sextos; tocar alterna completa y lo justo. */}
       <motion.div ref={cabeza} className="shrink-0 cursor-grab touch-none select-none pt-2 pb-1.5 active:cursor-grabbing"
         onPanStart={() => { arrastre.current.desde = h.get() }}
         onPan={(_, i) => { const t = arrastre.current.desde - i.offset.y; h.set(t > sexto(6) ? sexto(6) + (t - sexto(6)) * 0.15 : Math.max(0, t)) }}
         onPanEnd={soltar}>
         <button type="button" aria-label={nivel >= 6 ? 'Mostrar menos' : 'Mostrar todo'} onClick={alternar} className="mx-auto block h-6 w-20">
-          <span className="mx-auto block h-1.5 w-10 rounded-full bg-foreground/20" />
+          <motion.span className="mx-auto block h-1.5 w-10 rounded-full bg-foreground/20" style={{ scaleX: manijaAncha, scaleY: manijaFina }} />
         </button>
       </motion.div>
       {/* El scroll, en un hijo sin transformaciones arriba (WebKit no repinta el de uno transformado). */}

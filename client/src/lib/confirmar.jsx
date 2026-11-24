@@ -6,6 +6,7 @@ import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/coss/button'
 import { Kbd } from '@/components/coss/kbd'
 import { cn } from '@/lib/utils'
+import { EMERGE } from '@/lib/resortes'
 
 /**
  * Confirmar antes de cualquier acción, vestido como el go-no-go de devl: cuánto
@@ -142,9 +143,9 @@ export function ConfirmarRaiz() {
     return (
       <Popover.Root open={abierto} onOpenChange={(o) => { if (!o) responder(false) }} onOpenChangeComplete={alCerrar} modal="trap-focus">
         <Popover.Portal>
-          <Popover.Positioner anchor={pedido.ancla} side="top" align="center" sideOffset={10} collisionPadding={12} className="z-[80]">
+          <Popover.Positioner anchor={pedido.ancla} side="top" align="center" sideOffset={10} collisionPadding={12} className="z-(--z-confirmar)">
             <Popover.Popup data-confirmar="" initialFocus={si} onKeyDown={teclas}
-              className="grid w-[min(360px,calc(100vw-24px))] origin-(--transform-origin) gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg/10 outline-none transition-[scale,opacity] duration-150 ease-out data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0">
+              className={cn("grid w-[min(360px,calc(100vw-24px))] gap-3 rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg/10 outline-none", EMERGE)}>
               <Popover.Arrow className="data-[side=bottom]:-top-2 data-[side=top]:-bottom-2 data-[side=top]:rotate-180">
                 <svg width="16" height="8" viewBox="0 0 16 8" aria-hidden><path d="M0 8 8 0l8 8" className="fill-popover stroke-border" /></svg>
               </Popover.Arrow>

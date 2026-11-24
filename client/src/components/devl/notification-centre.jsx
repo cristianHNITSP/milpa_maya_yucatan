@@ -26,6 +26,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
 import { Tabs, TabsList, TabsTab } from "@/components/coss/tabs";
 import { cn } from "@/lib/utils";
+import { DripBadge } from "@/components/devl/drip-badge";
+import { EMERGE } from "@/lib/resortes";
 
 const TONES = {
   violet: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
@@ -175,34 +177,13 @@ export function NotificationCentre({
             </motion.span>
           )}
         </AnimatePresence>
-        <AnimatePresence initial={false}>
-          {unread > 0 && (
-            <motion.span
-              animate={{ opacity: 1, scale: 1 }}
-              className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center overflow-hidden rounded-full bg-destructive px-1 font-semibold text-[10px] text-white tabular-nums shadow-xs ring-2 ring-background"
-              exit={{ opacity: 0, scale: 0.6 }}
-              initial={{ opacity: 0, scale: 0.6 }}
-              transition={{ duration: 0.18, ease }}
-            >
-              <AnimatePresence initial={false} mode="popLayout">
-                <motion.span
-                  animate={{ y: 0, opacity: 1 }}
-                  exit={{ y: -8, opacity: 0 }}
-                  initial={reduce ? false : { y: 8, opacity: 0 }}
-                  key={unread}
-                  transition={{ duration: 0.18, ease }}
-                >
-                  {unread > 9 ? "9+" : unread}
-                </motion.span>
-              </AnimatePresence>
-            </motion.span>
-          )}
-        </AnimatePresence>
+        {/* SIMDES: la cuenta es la gota de devl (drip-badge): al subir cae una gotita, al bajar se parte. */}
+        <DripBadge className="absolute top-0 right-0" count={unread} max={9} />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner align="end" className="z-50" collisionPadding={16} sideOffset={8}>
           <Popover.Popup
-            className="flex w-[min(440px,calc(100vw-1.5rem))] origin-(--transform-origin) flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg/5 outline-none transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] data-ending-style:scale-[0.97] data-starting-style:scale-[0.96] data-ending-style:opacity-0 data-starting-style:opacity-0 data-ending-style:duration-150 motion-reduce:data-starting-style:scale-100"
+            className={cn("flex w-[min(440px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg/5 outline-none", EMERGE)}
             initialFocus={(type) => (type === "keyboard" ? true : type === "" ? false : popupRef.current)}
             ref={popupRef}
           >

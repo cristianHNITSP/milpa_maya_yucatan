@@ -1,8 +1,9 @@
 "use client";;
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, useVelocity } from "motion/react";
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { goo } from "@/components/devl/goo-defs";
 
 const leadSpring = { stiffness: 480, damping: 36, mass: 0.7 };
 const trailSpring = { stiffness: 200, damping: 25, mass: 1 };
@@ -22,7 +23,6 @@ export function DripTabs({
   "aria-label": ariaLabel = "Sections"
 }) {
   const fila = orientation === "horizontal";
-  const filterId = `drip-tabs-${useId().replace(/:/g, "")}`;
   const reduce = useReducedMotion();
   const [internal, setInternal] = useState(defaultValue ?? items[0]?.value);
   const value = valueProp ?? internal;
@@ -112,18 +112,11 @@ export function DripTabs({
         className={cn("relative isolate flex shrink-0 gap-0.5 p-2", fila ? "border-b" : "flex-col border-r")}
         ref={listRef}
       >
-        <svg aria-hidden className="absolute size-0">
-          <filter colorInterpolationFilters="sRGB" height="140%" id={filterId} width="160%" x="-30%" y="-20%">
-            <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation="6" />
-            <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
-            <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-          </filter>
-        </svg>
         {/* An opaque fill (never an alpha token) so the goo threshold leaves clean edges with no fringe. */}
         <span
           aria-hidden
           className="pointer-events-none absolute inset-0 -z-10 [--drip-fill:color-mix(in_srgb,var(--color-foreground)_7%,var(--color-card))] dark:[--drip-fill:color-mix(in_srgb,var(--color-foreground)_10%,var(--color-card))]"
-          style={{ filter: `url(#${filterId})` }}
+          style={{ filter: goo.suave }}
         >
           {fila ? <>
             <motion.span className="absolute inset-y-2 left-0 rounded-full bg-(--drip-fill)" style={{ x: dropY, width: dropH, scaleY: trailThin }} />

@@ -16,6 +16,7 @@ import { ajustesVivos, TOPE_ARBOLES } from './viejo/utils/arbolesDatos'
 import { alRestablecerRendimiento, enMovimiento, gobierno, restablecerRendimiento } from './gobernador'
 import { colorDe } from './motor'
 import { filasEquipo } from '@/lib/equipo'
+import { ARBOLES_DENSIDAD, obtenerPreferencias } from '@/lib/preferencias'
 import { PARTIDA, holgura } from './recursos'
 
 /** Cuánta RAM usa la página, en llano. Solo Chromium (Chrome, Android, Brave, Edge) la da, y solo la de
@@ -144,7 +145,7 @@ export function montarPanelRendimiento(map) {
       return r.width > 0 && r.left > c.left + c.width / 2 && r.top < c.top + 160 && r.bottom > c.top && r.right <= c.right + 4
     })
   }
-  Object.assign(gui.domElement.style, { position: 'absolute', overflowY: 'auto', zIndex: 5 })
+  Object.assign(gui.domElement.style, { position: 'absolute', overflowY: 'auto', zIndex: 'var(--z-panel)' })
   let telefono = null, lugar = null, pendiente = null
   const acomodar = () => {
     const t = caja.clientWidth < 640
@@ -190,7 +191,9 @@ export function montarPanelRendimiento(map) {
     lee.ram = memoria()
     if (!ramPastilla.hidden) { const mb = `${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB`; if (ramPastilla.textContent !== mb) { ramPastilla.textContent = mb; rotular() } }
     if (basico) return
-    lee.arbolesCpu = gobierno.arboles < 1 ? `${Math.round(gobierno.arboles * 100)} % (el procesador no da para más)` : 'Todos los del preset'
+    // «X de Y»: lo dibujado y el TECHO del preset (o el cupo a mano); la carga baja desde ese techo.
+    const techo = ajustesVivos.topeArboles ?? ARBOLES_DENSIDAD[obtenerPreferencias().mapaArboles] ?? ARBOLES_DENSIDAD.normal
+    lee.arbolesCpu = `${(arboles()?._lugares?.porClave.size ?? 0).toLocaleString('es-MX')} de ${techo.toLocaleString('es-MX')}${gobierno.arboles < 1 && ajustesVivos.topeArboles == null ? `, al ${Math.round(gobierno.arboles * 100)} % por la carga` : ''}`
     // Lo que decidió el gobernador (gobernador.js), sin pedir cuadros: se lee cada medio segundo.
     if (dice.textContent !== gobierno.decision) dice.textContent = gobierno.decision
     const h = holgura()
@@ -404,7 +407,7 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema [data-estado='fair'] { --carga: color-mix(in srgb, var(--success) 50%, var(--warning)); }
 .lil-gui.gui-tema [data-estado='serious'] { --carga: var(--warning); }
 .lil-gui.gui-tema [data-estado='critical'] { --carga: var(--destructive); }
-/* En el hueco del HUD líquido del mapa (vistas/Mapa.jsx) va en su fila, no en una esquina del mapa. */
+/* En el hueco del HUD del mapa (vistas/Mapa.jsx) va en su fila, no en una esquina del mapa. */
 [data-hueco-rendimiento] > .lil-gui.gui-tema.root.closed { position: relative !important; inset: auto !important; width: fit-content !important; max-width: 100%; }
 /* Sin sitio (teléfono con la letra grande): solo los cuadros por segundo; la memoria sigue en el menú. */
 @container (max-width: 13rem) { [data-hueco-rendimiento] .lil-gui.gui-tema .gui-ram { display: none; } }
