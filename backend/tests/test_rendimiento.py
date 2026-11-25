@@ -104,6 +104,18 @@ def test_un_campo_invalido_no_tumba_el_lote(client, app):
     assert {"cuadros.fps", "cuadros.maxMs", "hilo"} <= set(p["_invalidos"])
 
 
+def test_la_muestra_del_mapa_basico_conserva_modo_motivo_y_teselas(client, app):
+    """Leaflet (sin WebGL): `mapa.modo` distingue las muestras del modo básico; three y gobernador llegan como desconocidos."""
+    s = _sesion()
+    mot = {"fuente": "desconocido", "motivo": "modo básico (sin WebGL)"}
+    m = _muestra(mapa={"modo": "basico", "motivo": "sin WebGL", "z": 12, "base": "satelite", "moviendo": True, "teselasListas": False, "teselasCargando": 7},
+                 tres=mot, gobierno=mot, arboles=mot)
+    assert client.post("/api/diagnostico/rendimiento", json={**_lote(s), "muestras": [m]}).status_code == 204
+    p = [f.muestra for f in _filas(app, s) if f.muestra][0]
+    assert p["mapa"]["modo"] == "basico" and p["mapa"]["motivo"] == "sin WebGL" and p["mapa"]["teselasCargando"] == 7
+    assert p["tres"] == mot and p["gobierno"] == mot and "_invalidos" not in p
+
+
 def test_topa_los_textos_y_las_listas(client, app):
     s = _sesion()
     m = _muestra(ruta="/" + "a" * 500, mapa={"capas": [f"capa{i}" for i in range(100)], "base": "b" * 500})
@@ -178,8 +190,10 @@ def test_un_fallo_llega_a_la_tabla_con_su_version(client, app):
 
 def test_un_fallo_se_guarda_aunque_la_base_falle(client, caplog, monkeypatch):
     def _roto(*a, **k): raise RuntimeError("base caída")
-    monkeypatch.setattr(db.session, "execute", _roto)
-    r = client.post("/api/diagnostico/fallos", json={"mensaje": "sigue en el log", "version": VERSION})
+    # La base rota SOLO durante la petición: si sigue rota, la limpieza de `_limpio` también falla.
+    with monkeypatch.context() as m:
+        m.setattr(db.session, "execute", _roto)
+        r = client.post("/api/diagnostico/fallos", json={"mensaje": "sigue en el log", "version": VERSION})
     assert r.status_code == 204
     assert any("[fallo-cliente]" in m for m in caplog.messages) and any("no se pudo guardar" in m for m in caplog.messages)
 

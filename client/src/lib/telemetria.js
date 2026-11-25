@@ -116,7 +116,7 @@ async function construirEquipo() {
   const a = alto.v ?? {}, motivoAlto = alto.error ?? 'el navegador no lo da (solo Chromium)'
   const dAlto = (v) => dato(v === '' ? null : v, 'informado', alto.error ? motivoAlto : 'el navegador lo deja vacío en este sistema')
   const gl = e.gl ?? {}, lim = gl.limites ?? {}
-  const dGl = (v, motivo = 'sin WebGL o el navegador no lo informa') => dato(v, 'informado', motivo)
+  const dGl = (v, motivo = e.hayWebgl ? 'el navegador no lo informa' : 'sin WebGL') => dato(v, 'informado', motivo)
   const w = wg.v, motivoWg = wg.error
   const dWg = (v) => dato(v, 'informado', motivoWg ?? 'el adaptador no lo informa')
   const salud = { desconocidos: {} }
@@ -136,9 +136,9 @@ async function construirEquipo() {
     cpu: { nucleosLogicos: () => deEquipo(e.hilos), nucleosEstimados: () => deEquipo(e.nucleos), pruebaMs: () => deEquipo(e.msCpu, 'la prueba de CPU no corrió'),
       arquitectura: () => dAlto(a.architecture), nota: () => 'el navegador no informa el modelo del procesador' },
     gpu: { vendor: () => dGl(gl.vendor), renderer: () => dGl(gl.renderer), vendorSinMascara: () => dGl(gl.vendorSinMascara ?? (gl.renderer && !/webkit webgl/i.test(gl.renderer) ? gl.vendor : null)),
-      rendererSinMascara: () => dGl(gl.rendererSinMascara ?? (gl.renderer && !/^apple gpu$|webkit webgl/i.test(gl.renderer) ? gl.renderer : null), 'enmascarado por el navegador (Safari muestra «Apple GPU»)'),
-      enmascarada: () => dato(e.gpu.valor == null, 'deducido'), software: () => dato(Boolean(e.sinGpu), 'deducido'), webgl2: () => dato(Boolean(e.webgl2), 'informado'),
-      puntaje: () => deEquipo(e.puntajeGpu, 'GPU enmascarada o desconocida'), version: () => dGl(gl.version) },
+      rendererSinMascara: () => dGl(gl.rendererSinMascara ?? (gl.renderer && !/^apple gpu$|webkit webgl/i.test(gl.renderer) ? gl.renderer : null), e.hayWebgl ? 'enmascarado por el navegador (Safari muestra «Apple GPU»)' : 'sin WebGL'),
+      enmascarada: () => (e.hayWebgl ? dato(e.gpu.valor == null, 'deducido') : desconocido('sin WebGL')), software: () => (e.hayWebgl ? dato(Boolean(e.sinGpu), 'deducido') : desconocido('sin WebGL')), webgl2: () => dato(Boolean(e.webgl2), 'informado'),
+      puntaje: () => deEquipo(e.puntajeGpu, e.hayWebgl ? 'GPU enmascarada o desconocida' : 'sin WebGL'), version: () => dGl(gl.version) },
     webgpu: motivoWg || !w ? () => desconocido(motivoWg ?? 'sin WebGPU') : { vendor: () => dWg(w.vendor || null), architecture: () => dWg(w.architecture || null), device: () => dWg(w.device || null),
       description: () => dWg(w.description || null), fallback: () => dato(w.fallback, 'informado'), features: () => w.features, limites: () => w.limites },
     vram: { nota: () => 'ningún navegador informa la VRAM: estos límites son indicadores (proxy) del tamaño de la tarjeta',

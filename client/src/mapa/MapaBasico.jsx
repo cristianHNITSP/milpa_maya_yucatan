@@ -42,6 +42,18 @@ const BASES = {
 // Desde qué zoom (de MapLibre) sale cada cosa, como en el mapa normal (estilo.js).
 const ZOOM_POZOS = 12, ZOOM_MARCAS_HASTA = 14.5, ZOOM_TUBERIA = 15
 const CAMARA = 'simdes:mapa-camara'
+// Con densidad de pantalla fraccionaria (1.25, 1.5: Windows, Linux, zoom del navegador) el borde de cada tesela cae a
+// media casilla de pantalla y deja pasar el fondo: un hilo claro cada 256 px. Cada tesela se encima 1 px sobre la
+// siguiente (la de arriba tapa el sobrante). Con densidad entera no hace falta y estirar solo borraría la imagen.
+// ponytail: se decide al crear cada tesela; si cambia el zoom del navegador, las nuevas lo toman y las viejas, al recargar.
+const TeselaSolapada = L.TileLayer.extend({
+  _initTile(tile) {
+    L.TileLayer.prototype._initTile.call(this, tile)
+    if (window.devicePixelRatio % 1 === 0) return
+    const t = this.getTileSize()
+    tile.style.width = `${t.x + 1}px`; tile.style.height = `${t.y + 1}px`
+  },
+})
 const ll = ([lng, lat]) => [lat, lng]
 
 function guardar(m) {
@@ -62,7 +74,7 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
   const ultimaHoja = useRef(null)
   const relleno = useRef({ top: 0, right: 0, bottom: 0, left: 0 })
   const props = useRef({})
-  props.current = { onSel, onTarjeta, tarjeta, parcelas, acercarAlTocar }
+  props.current = { onSel, onTarjeta, tarjeta, parcelas, acercarAlTocar, base, grupos }
   const encuadradas = useRef(false)
 
   // ── Montar una vez ──
@@ -103,7 +115,10 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
     setListo(true)
     onListo?.(m) // quien dibuja encima (el asistente) recibe el Leaflet ya creado
     if (import.meta.env.DEV) window.__mapaBasico = m // solo en desarrollo: para el arnés
-    return () => { roCaja.disconnect(); m.remove(); mapa.current = null }
+    // La telemetría de rendimiento del mapa (cuadros solo al moverse, base, zoom, teselas): se descarga aparte.
+    let vivo = true, quitarTelemetria = null
+    import('./telemetriaMapaBasico').then(({ conectarTelemetriaMapaBasico }) => { if (vivo) quitarTelemetria = conectarTelemetriaMapaBasico(m, () => ({ base: props.current.base, grupos: props.current.grupos }), Z) })
+    return () => { vivo = false; quitarTelemetria?.(); roCaja.disconnect(); m.remove(); mapa.current = null }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Panel de rendimiento (Preferencias → Mapa, o `?rendimiento`), igual que en el mapa normal: la
@@ -124,7 +139,7 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
     const g = capas.current.base
     if (!listo || !g) return
     g.clearLayers()
-    for (const [url, op] of BASES[base] ?? BASES.satelite) L.tileLayer(url, { maxZoom: 20, crossOrigin: false, ...op }).addTo(g)
+    for (const [url, op] of BASES[base] ?? BASES.satelite) new TeselaSolapada(url, { maxZoom: 20, crossOrigin: false, ...op }).addTo(g)
   }, [base, listo])
 
   // ── Parcelas, chinchetas, pozos y tubería ──

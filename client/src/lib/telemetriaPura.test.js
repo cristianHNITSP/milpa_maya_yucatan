@@ -1,7 +1,7 @@
 // Lo puro de la telemetría de rendimiento: percentiles, topes, lecturas aisladas y la cola con reintentos.
 //   npx vitest run src/lib/telemetriaPura.test.js
 import { describe, expect, it } from 'vitest'
-import { armar, crearCola, estadisticaCuadros, leer, LOTE_MAX, percentil, rutaSinIds, textoEstado, topar } from './telemetriaPura.js'
+import { armar, crearCola, crearCuadrosEnMovimiento, estadisticaCuadros, leer, LOTE_MAX, percentil, rutaSinIds, textoEstado, topar } from './telemetriaPura.js'
 
 describe('percentiles y cuadros', () => {
   it('mediana y p95 por interpolación; sin datos, null', () => {
@@ -155,5 +155,54 @@ describe('textoEstado', () => {
     expect(textoEstado({ ...base, enCola: 4, fallidos: 2, ultimoCodigo: 0, proximoIntento: 108_000 }, 100_000)).toBe('Sin conexión: 4 en espera, reintento en 8 s')
     expect(textoEstado({ ...base, enCola: 4, fallidos: 1, ultimoCodigo: 429, proximoIntento: 130_000 }, 100_000)).toBe('Error 429: 4 en espera, reintento en 30 s')
     expect(textoEstado(base, 0, false)).toBe('Apagado: no se envía nada.')
+  })
+})
+
+describe('cuadros solo mientras el mapa se mueve', () => {
+  // rAF falso: `avanzar(t)` dispara el cuadro pendiente a la hora t.
+  const reloj = () => {
+    let pendiente = null, siguiente = 1
+    return {
+      pedir: (f) => { pendiente = f; return siguiente++ },
+      soltar: () => { pendiente = null },
+      avanzar(t) { const f = pendiente; pendiente = null; f?.(t) },
+      hayPendiente: () => pendiente !== null,
+    }
+  }
+  it('en reposo no pide ningún cuadro', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento(r)
+    expect(r.hayPendiente()).toBe(false)
+    expect(c.n()).toBe(0)
+  })
+  it('cuenta cuadros e intervalos entre empezar y parar, y al parar no deja nada pendiente', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento(r)
+    c.empezar(); expect(r.hayPendiente()).toBe(true)
+    r.avanzar(100); r.avanzar(116); r.avanzar(133)
+    expect(c.n()).toBe(3)
+    expect(c.intervalos().map(Math.round)).toEqual([16, 17])
+    c.parar(); expect(r.hayPendiente()).toBe(false)
+    r.avanzar(150); expect(c.n()).toBe(3)
+  })
+  it('empezar dos veces no duplica la cuenta (movestart y zoomstart juntos)', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento(r)
+    c.empezar(); c.empezar(); r.avanzar(10); r.avanzar(26)
+    expect(c.n()).toBe(2)
+  })
+  it('el hueco entre un movimiento y el siguiente no cuenta como cuadro lento', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento(r)
+    c.empezar(); r.avanzar(1); r.avanzar(17); c.parar()
+    c.empezar(); r.avanzar(60000); r.avanzar(60016)
+    expect(c.intervalos().map(Math.round)).toEqual([16, 16])
+  })
+  it('reiniciar vacía la cuenta pero sigue midiendo si el mapa sigue en movimiento', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento(r)
+    c.empezar(); r.avanzar(1); r.avanzar(17); c.reiniciar()
+    expect(c.n()).toBe(0); expect(r.hayPendiente()).toBe(true)
+    r.avanzar(33); expect(c.n()).toBe(1)
+  })
+  it('guarda a lo más `tope` intervalos', () => {
+    const r = reloj(); const c = crearCuadrosEnMovimiento({ ...r, tope: 5 })
+    c.empezar(); for (let i = 1; i <= 20; i++) r.avanzar(i * 16)
+    expect(c.intervalos().length).toBe(5); expect(c.n()).toBe(20)
   })
 })

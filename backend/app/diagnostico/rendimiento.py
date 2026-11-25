@@ -113,7 +113,8 @@ def limpiar(valor, esquema, ruta, invalidos):
 # ── Esquema de la muestra (espejo de client/src/lib/telemetria.js → armarMuestra) ──
 ESQUEMA_MUESTRA = {
     "t": N, "ruta": S,
-    "mapa": {"z": N, "incl": N, "rumbo": N, "base": S, "en3d": B, "capas": LS, "moviendo": B, "teselasListas": B},
+    "mapa": {"z": N, "incl": N, "rumbo": N, "base": S, "en3d": B, "capas": LS, "moviendo": B, "teselasListas": B,
+             "modo": S, "motivo": S, "teselasCargando": N},  # modo/motivo/teselasCargando: el mapa básico (Leaflet, sin WebGL)
     "tres": {"llamadas": N, "triangulos": N, "triMax": N, "geometrias": N, "texturas": N},
     "arboles": {"dibujados": N, "techo": N, "permitidos": N, "raleo": N, "preset": S, "lod": N},
     "cuadros": {"n": N, "fps": N, "medMs": N, "p95Ms": N, "maxMs": N, "metaHz": N},

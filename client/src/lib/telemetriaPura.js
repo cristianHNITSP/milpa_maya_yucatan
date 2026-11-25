@@ -52,6 +52,28 @@ export function estadisticaCuadros(intervalosMs) {
   return { n: intervalosMs.length, fps: redondear(1000 / med), medMs: redondear(med), p95Ms: redondear(percentil(v, 95)), maxMs: redondear(Math.max(...v)) }
 }
 
+/**
+ * Los cuadros de un mapa que NO avisa de cada cuadro (Leaflet, el modo básico): un rAF que corre SOLO entre `empezar()`
+ * (movestart, zoomstart) y `parar()` (moveend, zoomend). En reposo no hay rAF ni trabajo. `pedir(f)` y `soltar(id)` son
+ * requestAnimationFrame y cancelAnimationFrame (se inyectan para probarlo). Los intervalos van a `estadisticaCuadros`.
+ */
+export function crearCuadrosEnMovimiento({ pedir, soltar, tope = 1500 }) {
+  let id = 0, previo = 0, cuadros = 0, intervalos = []
+  const cuadro = (t) => {
+    cuadros++
+    if (previo && intervalos.length < tope) intervalos.push(t - previo)
+    previo = t
+    id = pedir(cuadro)
+  }
+  return {
+    empezar() { if (!id) { previo = 0; id = pedir(cuadro) } }, // previo = 0: la quietud entre dos movimientos no es un cuadro lento
+    parar() { if (id) soltar(id); id = 0; previo = 0 },
+    n: () => cuadros,
+    intervalos: () => intervalos,
+    reiniciar() { cuadros = 0; intervalos = [] }, // sigue midiendo si el mapa sigue moviéndose
+  }
+}
+
 /** El camino sin ids: «/parcelas/123» → «/parcelas/:id». Nada de consulta ni de identificadores. */
 export function rutaSinIds(ruta) {
   return String(ruta ?? '').split('?')[0].split('#')[0].split('/')
