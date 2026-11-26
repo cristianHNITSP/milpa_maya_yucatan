@@ -8,7 +8,7 @@ import {
   useTransform,
   useVelocity,
 } from "motion/react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { resortes } from "@/lib/resortes";
 
@@ -53,7 +53,6 @@ export function LiquidProgress({
   const h = HEIGHTS[size];
   const indeterminate = value === null;
   const pct = indeterminate ? 0 : Math.min(Math.max(value, 0), 100);
-  const filterId = `liquid-progress-${useId().replace(/:/g, "")}`;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -143,13 +142,7 @@ export function LiquidProgress({
       )}
       {width > 0 && indeterminate && (
         <>
-          <svg aria-hidden className="absolute size-0">
-            <filter colorInterpolationFilters="sRGB" height="300%" id={filterId} width="120%" x="-10%" y="-100%">
-              <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={Math.max(h / 4, 1.5)} />
-              <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
-            </filter>
-          </svg>
-          <motion.span animate={{ opacity: 1, scale: 1 }} className="absolute inset-0" initial={reduce ? false : { opacity: 0, scale: 0.7 }} style={{ filter: `url(#${filterId})` }} transition={resortes.gota}>
+          <motion.span animate={{ opacity: 1, scale: 1 }} className="absolute inset-0" initial={reduce ? false : { opacity: 0, scale: 0.7 }} transition={resortes.gota}>
             <motion.span className="absolute inset-y-0 left-0 rounded-full bg-(--liquid)" style={{ x: slugX, width: slugW }} />
             <motion.span
               className="absolute top-1/2 left-0 rounded-full bg-(--liquid)"

@@ -38,7 +38,7 @@ const ALTO_ESQUELETO = [0.38, 0.32, 0.3, 0.36, 0.5, 0.7, 0.62, 0.66, 0.74, 0.6, 
  * Sin saltos (pedido): el alto de las barras está reservado desde el principio, mientras llegan se ve un esqueleto
  * que barre y cada barra CRECE a su alto; sin datos el hueco se pliega suave; la línea de abajo es siempre de un renglón.
  */
-function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
+export function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
   const [lluvia, setLluvia] = useState(lluviaLista)
   const idResalte = useId() // el panel vive a la vez en el mapa y en el asistente: cada uno su resalte
   // Si falla (sesión que aún no se asienta, red floja del teléfono) se intenta una vez más a los 4 s, sin tocar la pantalla mientras tanto.
@@ -100,13 +100,13 @@ function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
       </div>
       {/* Siempre DOS renglones de alto (en el teléfono la frase con los milímetros no cabe en uno): no cambia
           de alto al llegar los datos ni al cambiar de mes. */}
-      <p className="flex min-h-[2.5em] min-w-0 items-start gap-1 text-[0.6875rem] text-muted-foreground leading-[1.25]" aria-live="polite">
+      <div className="flex min-h-[2.5em] min-w-0 items-start gap-1 text-[0.6875rem] text-muted-foreground leading-[1.25]" aria-live="polite">
         <span className="line-clamp-2" title={lluvia?.donde ? `Lluvia media en ${lluvia.donde}` : undefined}>
           {NOMBRES_MES[mesActivo - 1]}{mmActivo != null ? `: ${Math.round(mmActivo)} mm de lluvia media${lluvia.donde ? ` en ${lluvia.donde}` : ''}` : ''}{mesActivo === hoy ? ' (este mes)' : ''}
           {!cargando && !conBarras && '. La lluvia de cada mes aparece cuando tu perfil tiene municipio.'}
         </span>
         {cargando && <SkeletonSweep className="mt-0.5 shrink-0"><SkeletonSweepBlock className="h-2.5 w-16" /></SkeletonSweep>}
-      </p>
+      </div>
     </div>
   )
 }

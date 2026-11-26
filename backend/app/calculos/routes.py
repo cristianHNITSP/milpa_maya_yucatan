@@ -712,8 +712,8 @@ def _tope_de_proyectos(usuario_id, parcela_id):
     if parcela_id is not None and q.filter(_P.parcela_id == parcela_id).first():
         return None
     return jsonify({
-        "error": (f"Llegaste al limite de {MAX_PROYECTOS_POR_USUARIO} parcelas "
-                  "dimensionadas del piloto. Elimina alguna para dimensionar "
+        "error": (f"Llegaste al límite de {MAX_PROYECTOS_POR_USUARIO} parcelas "
+                  "calculadas del piloto. Elimina alguna para calcular "
                   "otra; el trazo de tus parcelas no se toca."),
         "codigo": "limite_proyectos",
         "limite": MAX_PROYECTOS_POR_USUARIO,

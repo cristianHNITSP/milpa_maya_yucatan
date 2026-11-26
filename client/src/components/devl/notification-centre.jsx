@@ -20,10 +20,12 @@ import {
   CloudSunIcon,
   ArrowRightIcon,
   FileTextIcon,
+  ChevronDownIcon,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
+import { Popover as PopoverMas, PopoverPopup as PopoverMasPopup, PopoverTrigger as PopoverMasTrigger } from "@/components/coss/popover";
 import { Tabs, TabsList, TabsTab } from "@/components/coss/tabs";
 import { cn } from "@/lib/utils";
 import { DripBadge } from "@/components/devl/drip-badge";
@@ -64,6 +66,83 @@ const initials = (name) =>
     .slice(0, 2)
     .join("")
     .toUpperCase();
+
+const GAP_PESTANAS = 4; // gap-1
+const RELLENO_PESTANAS = 20; // px-2.5 a cada lado
+
+/**
+ * Las pestañas que CABEN en el ancho de la barra; las demás van a un botón «Más» con su cuenta (un Popover). Si la
+ * pestaña elegida queda en el menú, el botón lleva su nombre. Sin flechas ni desplazamiento oculto: antes la tira
+ * se desplazaba sola y las últimas quedaban cortadas. Se miden los anchos reales de cada pestaña (una vez, con todas
+ * a la vista, antes de pintar) y se recalcula cuando cambia el ancho de la barra o el texto/cuenta de alguna.
+ */
+function BarraPestanas({ pestanas, contar, elegida, elegir }) {
+  const [caja, setCaja] = useState(null);
+  const [medidas, setMedidas] = useState(null); // { firma, w: [ancho de cada pestaña] }
+  const [ancho, setAncho] = useState(0);
+  const [abierto, setAbierto] = useState(false);
+  const firma = pestanas.map((p) => p.value + ":" + p.label + ":" + contar[p.value]).join("|");
+  const midiendo = medidas?.firma !== firma;
+  useLayoutEffect(() => {
+    if (!caja || !midiendo) return;
+    setMedidas({ firma, w: [...caja.querySelectorAll('[data-slot="tabs-tab"]')].map((e) => e.offsetWidth) });
+  }, [caja, midiendo, firma]);
+  useLayoutEffect(() => {
+    if (!caja) return undefined;
+    setAncho(caja.clientWidth);
+    const ro = new ResizeObserver(() => setAncho(caja.clientWidth));
+    ro.observe(caja);
+    return () => ro.disconnect();
+  }, [caja]);
+
+  let caben = pestanas.length;
+  if (!midiendo && ancho > 0) {
+    const suma = (k) => medidas.w.slice(0, k).reduce((a, b) => a + b, 0) + GAP_PESTANAS * Math.max(0, k - 1);
+    const hueco = ancho - RELLENO_PESTANAS;
+    if (suma(caben) > hueco) {
+      // Lo que ocupa «Más»: lo que mide la pestaña elegida (si queda en el menú lleva su nombre, más la flecha) o un mínimo.
+      const reserva = GAP_PESTANAS + Math.max(64, (medidas.w[pestanas.findIndex((p) => p.value === elegida)] ?? 0) + 20);
+      while (caben > 1 && suma(caben) > hueco - reserva) caben--;
+    }
+  }
+  const aMano = midiendo ? pestanas : pestanas.slice(0, caben);
+  const resto = midiendo ? [] : pestanas.slice(caben);
+  const activaEnMenu = resto.find((p) => p.value === elegida);
+  const pestana = (p) => (
+    <TabsTab className="h-9 gap-1.5 px-2 text-[13px] sm:h-9 sm:text-[13px]" key={p.value} value={p.value}>
+      {p.label}
+      <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground tabular-nums">{contar[p.value]}</span>
+    </TabsTab>
+  );
+  return (
+    <TabsList className={cn("w-full justify-start gap-1 overflow-hidden border-b px-2.5 py-0! *:data-[slot=tabs-tab]:shrink-0 *:data-[slot=tabs-tab]:grow-0", midiendo && "invisible")} ref={setCaja} variant="underline">
+      {aMano.map(pestana)}
+      {resto.length > 0 && (
+        <PopoverMas onOpenChange={setAbierto} open={abierto}>
+          <PopoverMasTrigger
+            className={cn("relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-2 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", activaEnMenu && "font-medium text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground")}
+            data-testid="pestanas-mas"
+          >
+            {activaEnMenu ? activaEnMenu.label : "Más"}
+            {activaEnMenu && <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground tabular-nums">{contar[activaEnMenu.value]}</span>}
+            <ChevronDownIcon className="size-3.5" />
+          </PopoverMasTrigger>
+          <PopoverMasPopup align="end" className="min-w-44" sideOffset={4}>
+            <div className="grid w-full gap-0.5 p-1" role="group" aria-label="Más pestañas">
+              {resto.map((p) => (
+                // Un botón y no TabsTab: el menú vive en un portal, fuera de la lista de pestañas.
+                <button aria-pressed={elegida === p.value} className={cn("flex h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-md px-2 text-[13px] outline-none hover:bg-accent focus-visible:bg-accent", elegida === p.value && "bg-accent font-medium")} key={p.value} onClick={() => { elegir(p.value); setAbierto(false); }} type="button">
+                  {p.label}
+                  <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground tabular-nums">{contar[p.value]}</span>
+                </button>
+              ))}
+            </div>
+          </PopoverMasPopup>
+        </PopoverMas>
+      )}
+    </TabsList>
+  );
+}
 
 export function NotificationCentre({
   notifications,
@@ -213,17 +292,7 @@ export function NotificationCentre({
               </div>
             </div>
             <Tabs onValueChange={(v) => setTab(v)} value={tab}>
-              {/* SIMDES: la tira se desplaza SOLA. Con más pestañas de las que caben, elegir la última
-                  desplazaba el panel entero (el navegador movía al antepasado con overflow) y todo
-                  el texto quedaba cortado por la izquierda. */}
-              <TabsList className="w-full justify-start gap-1 overflow-x-auto border-b px-2.5 py-0! [scrollbar-width:none] *:data-[slot=tabs-tab]:shrink-0 *:data-[slot=tabs-tab]:grow-0" variant="underline">
-                {pestanasVisibles.map(({ value: t, label: nombre }) => (
-                  <TabsTab className="h-9 gap-1.5 px-2 text-[13px] sm:h-9 sm:text-[13px]" key={t} value={t}>
-                    {nombre}
-                    <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground tabular-nums">{counts[t]}</span>
-                  </TabsTab>
-                ))}
-              </TabsList>
+              <BarraPestanas contar={counts} elegida={tab} elegir={setTab} pestanas={pestanasVisibles} />
             </Tabs>
             <div className="relative h-[min(420px,60vh)] overflow-y-auto overscroll-contain" role="tabpanel">
               {/* SIMDES: lo de arriba depende de la pestaña (función): antes salía en TODAS y, largo, empujaba los

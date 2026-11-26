@@ -212,7 +212,7 @@ export function SearchScan({
           {typed < query.length && <span className="ml-px inline-block h-3 w-px translate-y-0.5 animate-caret-blink bg-foreground" />}
         </span>
         <motion.span
-          animate={{ opacity: found ? 1 : 0, filter: found ? "blur(0px)" : "blur(2px)" }}
+          animate={{ opacity: found ? 1 : 0 }}
           className="whitespace-nowrap text-muted-foreground tabular-nums"
           initial={false}
           transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}

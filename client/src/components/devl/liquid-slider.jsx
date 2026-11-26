@@ -16,7 +16,6 @@ const BAR_BASE = 8;
 const HIT_BASE = 32;
 const BUBBLE_H_BASE = 26;
 const BUBBLE_RISE_BASE = 40;
-const TETHER_BASE = THUMB_BASE * 0.5;
 const BUD_BASE = THUMB_BASE * 0.7;
 const ease = (v, a, b) => {
   const t = Math.min(Math.max((v - a) / (b - a), 0), 1);
@@ -44,7 +43,7 @@ export function LiquidSlider({
 }) {
   // SIMDES: las medidas crecen con el tamaño de texto (a 140 % se quedaban chicas).
   const k = useEscalaTexto();
-  const THUMB = THUMB_BASE * k, BAR = BAR_BASE * k, HIT = HIT_BASE * k, BUBBLE_H = BUBBLE_H_BASE * k, BUBBLE_RISE = BUBBLE_RISE_BASE * k, TETHER = TETHER_BASE * k, BUD = BUD_BASE * k;
+  const THUMB = THUMB_BASE * k, BAR = BAR_BASE * k, HIT = HIT_BASE * k, BUBBLE_H = BUBBLE_H_BASE * k, BUBBLE_RISE = BUBBLE_RISE_BASE * k, BUD = BUD_BASE * k;
   const [inner, setInner] = useState(defaultValue ?? min);
   const value = valueProp ?? inner;
   const [width, setWidth] = useState(0);
@@ -54,7 +53,6 @@ export function LiquidSlider({
   const trackRef = useRef(null);
   const reduce = useReducedMotion();
   const id = useId();
-  const filterId = `liquid-slider-${id.replace(/:/g, "")}`;
 
   useLayoutEffect(() => {
     const track = trackRef.current;
@@ -72,9 +70,8 @@ export function LiquidSlider({
   const centre = THUMB / 2 + pct * Math.max(width - THUMB, 0);
 
   const target = useMotionValue(centre);
-  const x = useSpring(target, { stiffness: 900, damping: 56, mass: 0.6 });
-  const lag = useSpring(target, { stiffness: 260, damping: 26 });
-  const trail = useTransform(() => x.get() + Math.max(-TETHER, Math.min(TETHER, lag.get() - x.get())));
+  // Líquido por movimiento, sin filtro: resorte con rebote corto y la perilla que se estira con la velocidad.
+  const x = useSpring(target, { stiffness: 900, damping: 42, mass: 0.6 });
   const bubbleX = useSpring(target, { stiffness: 380, damping: 30 });
   const velocity = useVelocity(x);
   const scaleX = useTransform(velocity, [-2400, 0, 2400], [1.38, 1, 1.38], { clamp: true });
@@ -88,9 +85,9 @@ export function LiquidSlider({
   useLayoutEffect(() => {
     if (!width) return;
     if (reduce || target.get() === 0) {
-      for (const v of [target, x, lag, bubbleX]) v.jump(centre);
+      for (const v of [target, x, bubbleX]) v.jump(centre);
     } else target.set(centre);
-  }, [centre, width, reduce, target, x, lag, bubbleX]);
+  }, [centre, width, reduce, target, x, bubbleX]);
 
   useEffect(() => {
     const to = showBubble ? BUBBLE_RISE : 0;
@@ -117,20 +114,13 @@ export function LiquidSlider({
     nudgeTimer.current = window.setTimeout(() => setNudged(false), 900);
   };
 
-  // Drawn twice: under the goo filter for the necks, then crisp on top so edges stay sharp.
-  const shapes = (crisp) => (
+  const shapes = () => (
     <>
       <motion.span
         className="absolute top-1/2 left-0 w-full rounded-full bg-(--liquid)"
         style={{ height: BAR, marginTop: -BAR / 2, clipPath: fillClip }}
       />
-      {!crisp && (
-        <motion.span
-          className="absolute top-1/2 left-0 rounded-full bg-(--liquid)"
-          style={{ x: trail, width: THUMB * 0.62, height: THUMB * 0.62, marginLeft: -THUMB * 0.31, marginTop: -THUMB * 0.31 }}
-        />
-      )}
-      {!crisp && bubble && (
+      {bubble && (
         <motion.span
           className="absolute top-1/2 left-0 rounded-full bg-(--liquid)"
           style={{ x: bubbleX, y: bubbleY, width: budW, height: budH, marginLeft: budMarginX, marginTop: budMarginY }}
@@ -139,14 +129,11 @@ export function LiquidSlider({
       <motion.span
         className={cn(
           "absolute top-1/2 left-0 rounded-full bg-(--liquid)",
-          crisp &&
-            "ring-offset-background transition-shadow duration-150 group-has-[input:focus-visible]/slider:ring-2 group-has-[input:focus-visible]/slider:ring-ring group-has-[input:focus-visible]/slider:ring-offset-2",
+          "ring-offset-background transition-shadow duration-150 group-has-[input:focus-visible]/slider:ring-2 group-has-[input:focus-visible]/slider:ring-ring group-has-[input:focus-visible]/slider:ring-offset-2",
         )}
         style={{ x, scaleX, scaleY, width: THUMB, height: THUMB, marginLeft: -THUMB / 2, marginTop: -THUMB / 2 }}
       >
-        {crisp && (
-          <span className="absolute inset-[7px] rounded-full bg-(--liquid-ink) opacity-90 transition-[scale,opacity] duration-150 ease-out group-has-[input:active]/slider:scale-50 group-has-[input:active]/slider:opacity-0" />
-        )}
+        <span className="absolute inset-[7px] rounded-full bg-(--liquid-ink) opacity-90 transition-[scale,opacity] duration-150 ease-out group-has-[input:active]/slider:scale-50 group-has-[input:active]/slider:opacity-0" />
       </motion.span>
     </>
   );
@@ -198,19 +185,10 @@ export function LiquidSlider({
           value={value}
         />
         <span aria-hidden className="absolute inset-x-0 top-1/2 rounded-full bg-input" style={{ height: BAR, marginTop: -BAR / 2 }} />
-        <svg aria-hidden className="absolute size-0">
-          <filter colorInterpolationFilters="sRGB" height="600%" id={filterId} width="140%" x="-20%" y="-350%">
-            <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation="4" />
-            <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10" />
-          </filter>
-        </svg>
         {width > 0 && (
           <>
-            <span aria-hidden className="pointer-events-none absolute inset-0" style={{ filter: `url(#${filterId})` }}>
-              {shapes(false)}
-            </span>
             <span aria-hidden className="pointer-events-none absolute inset-0">
-              {shapes(true)}
+              {shapes()}
             </span>
             {bubble && (
               <motion.span

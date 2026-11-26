@@ -11,11 +11,12 @@ import pytest
 from app import db
 from app.calculos.models import ProyectoDimensionamiento
 from app.calculos.routes import _tope_de_proyectos
+from app.data import MAX_PROYECTOS_POR_USUARIO
 from app.parcelas.models import Parcela
 
 
 # Una más que el tope, para poder contrastar contra una parcela SIN proyecto.
-MAX_A_CREAR = 8
+MAX_A_CREAR = MAX_PROYECTOS_POR_USUARIO + 2
 
 
 @pytest.fixture
@@ -123,6 +124,15 @@ def test_en_el_tope_se_niega_con_409(app, proyectos, usuario_limpio):
         assert datos["codigo"] == "limite_proyectos"
         assert datos["limite"] == MAX_PROYECTOS_POR_USUARIO
         assert datos["usados"] == MAX_PROYECTOS_POR_USUARIO
+
+
+def test_el_mensaje_usa_el_numero_real_del_tope(app, proyectos, usuario_limpio):
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        proyectos(MAX_PROYECTOS_POR_USUARIO)
+        mensaje = _tope_de_proyectos(usuario_limpio, None)[0].get_json()["error"]
+        assert f"límite de {MAX_PROYECTOS_POR_USUARIO} parcelas" in mensaje
+        assert MAX_PROYECTOS_POR_USUARIO == 12
 
 
 def test_redimensionar_lo_que_ya_tiene_proyecto_no_cuenta(

@@ -21,11 +21,13 @@ import { NOMBRE, ORDEN } from '@/simdes/navegacion'
 import { useAuth, useCuenta } from '@/lib/sesion'
 import { useConteos, useConteosVivos } from '@/lib/conteos'
 import { leerRuta, navegar } from '@/lib/ruta'
+import { useSeccionVista } from '@/lib/seccionVista'
 import { Carga } from '@/simdes/Carga'
 import { mapaEnTransicion, useMapaEnTransicion } from '@/mapa/transicion'
 import { cambiarTema } from '@/simdes/tema'
 import { PALETAS, esOscuro, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
 import { resortes } from '@/lib/resortes'
+import { avisarSinLugar, useCupo } from '@/lib/misParcelas'
 const Acceso = perezoso(() => import('@/vistas/Acceso'))
 const Administracion = perezoso(() => import('@/vistas/Administracion'))
 const Mapa = perezoso(() => import('@/vistas/Mapa'))
@@ -85,9 +87,18 @@ export default function App() {
   // Mientras el asistente se encoge de vuelta al «+», otro toque no lo reabre: tocar rápido abrir y
   // cerrar lo dejaba trabado a medio camino (reportado).
   const cerradaEn = useRef(0)
+  // El tope del piloto (12 calculadas): sin lugar, «Nueva parcela» avisa antes de trazar y deja ir a borrar una.
+  const cupo = useCupo()
+  const cupoRef = useRef(cupo)
+  cupoRef.current = cupo
   // Mientras un mapa nace (mapa/transicion.js) no se abre ni se edita el trazado: con spam se creaban y destruían
   // mapas sin parar. Aquí, y no solo en los botones: por aquí pasan todos (y el teclado).
-  const abrirNueva = useCallback(() => { if (performance.now() - cerradaEn.current > 480 && !mapaEnTransicion()) setNueva(true) }, [])
+  const abrirNueva = useCallback(() => {
+    if (performance.now() - cerradaEn.current <= 480 || mapaEnTransicion()) return
+    const c = cupoRef.current
+    if (c?.restantes === 0) avisarSinLugar(c).then((trazar) => { if (trazar) setNueva(true) })
+    else setNueva(true)
+  }, [])
   // Editar una parcela existente: el mismo asistente, con ella cargada y en el paso pedido.
   const [editando, setEditando] = useState(null) // { p, paso }
   const mapaNaciendo = useMapaEnTransicion() // los botones de trazar, deshabilitados mientras nace un mapa
@@ -134,6 +145,8 @@ export default function App() {
     addEventListener('popstate', f)
     return () => removeEventListener('popstate', f)
   }, [])
+  // La sección que se ve queda en la auditoría (con cuenta). Administración la informa ella, por pestaña.
+  useSeccionVista(vista === 'admin' || vista === 'no-existe' ? null : vista === 'parcelas' && parcela ? 'detalle' : vista)
   // En "/" con sesión, la dirección dice a dónde aterrizaste (/mapa, /admin).
   useEffect(() => {
     if (haySesion && !vistaHash && !inicioExterno) navegar(`/${inicio}`, { reemplazar: true })
@@ -151,7 +164,15 @@ export default function App() {
     avisoInfo(prohibida ? 'Esa sección es solo para técnicos.' : 'Esa dirección no existe en SIMDES.', { descripcion: `Te llevé a ${NOMBRE[destino] ?? 'tu inicio'}.` })
   }, [haySesion, vista, puedeAdministrar, inicio, inicioExterno])
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') setSub(false); if (e.key === '[' && !e.target.closest('input, textarea')) setPlegada((x) => !x) }
+    // `[` o Ctrl+B (⌘B en Mac) pliegan la barra; no cuentan si se está escribiendo (campo, área de texto o contenteditable).
+    const k = (e) => {
+      if (e.key === 'Escape') setSub(false)
+      const escribiendo = e.target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+      const pliega = (e.key === '[' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b')
+      if (!pliega || escribiendo) return
+      if (e.key !== '[') e.preventDefault() // Ctrl+B abre los marcadores del navegador
+      setPlegada((x) => !x)
+    }
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
@@ -165,7 +186,7 @@ export default function App() {
   // La dirección (`parcela`) es de la pantalla que se ve: una oculta no abre el detalle de /mapa/<id>.
   const vistaDe = (v) => ({
     // Suelto, el mapa se va pero la vista sigue montada (lo elegido y la tarjeta vuelven; ver Mapa.jsx).
-    mapa: <Mapa movil={movil} suelto={mapaSuelto} abrirParcela={(id) => ir('parcelas', id)} parcelaInicial={vistaHash === 'mapa' ? parcela : null} />,
+    mapa: <Mapa movil={movil} suelto={mapaSuelto} abrirParcela={(id) => ir('parcelas', id)} abrirNueva={abrirNueva} parcelaInicial={vistaHash === 'mapa' ? parcela : null} />,
     parcelas: <Parcelas movil={movil} abierta={vista === 'parcelas' ? parcela : null} setAbierta={(id) => ir('parcelas', id)} onNueva={abrirNueva} onEditar={editarParcela} />,
     resumen: <Resumen ir={ir} onNueva={abrirNueva} />,
     admin: puedeAdministrar ? <Administracion movil={movil} /> : <NoExiste ir={ir} />,
@@ -262,9 +283,12 @@ export default function App() {
             <div className="ms-auto flex items-center gap-1">
               {campana}{accionTema}
               {/* El asistente crece desde este botón y regresa a él (ver NuevaParcela: `data-origen-nueva`). */}
-              <span data-origen-nueva="" data-guia="nav-nueva" className="ms-2 inline-flex rounded-full">
-                {/* La acción principal de la cabecera: la misma gota con más luz, más hondo y en negritas. */}
-                <DropletButton onClick={abrirNueva} disabled={mapaNaciendo} title={mapaNaciendo ? 'Preparando el mapa…' : undefined} className="font-semibold"><PlusIcon /> Nueva parcela</DropletButton>
+              <span data-origen-nueva="" data-guia="nav-nueva" className="group/nueva ms-2 inline-flex rounded-full shadow-[0_1px_1px_color-mix(in_srgb,var(--primary)_40%,transparent),0_3px_6px_-1px_color-mix(in_srgb,var(--primary)_30%,transparent),0_8px_16px_-6px_color-mix(in_srgb,var(--primary)_35%,transparent)] transition-transform duration-300 ease-(--resorte) hover:scale-[1.04] active:scale-[0.97] motion-reduce:transition-none">
+                {/* La acción principal de la app: relleno primario sólido, sombra en capas y un «+» con su propio disco que da un cuarto de vuelta con rebote al pasar. */}
+                <DropletButton onClick={abrirNueva} disabled={mapaNaciendo} title={mapaNaciendo ? 'Preparando el mapa…' : undefined} className="h-10 ps-2 pe-4 font-semibold">
+                  <span className="grid size-6 place-items-center rounded-full bg-primary-foreground/20 transition-transform duration-500 ease-(--resorte) group-hover/nueva:rotate-90 motion-reduce:transition-none"><PlusIcon className="size-4" /></span>
+                  Nueva parcela{cupo?.restantes === 0 && <span className="font-normal opacity-80">, {cupo.usados} de {cupo.limite}</span>}
+                </DropletButton>
               </span>
             </div>
           </header>
@@ -395,7 +419,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
     { id: 'mapa', running: vista === 'mapa', name: 'Mapa', icon: <MapIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-2)_16%,var(--card))] text-info-foreground' },
     { id: 'parcelas', running: vista === 'parcelas', name: 'Mis parcelas', icon: <SproutIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-1)_16%,var(--card))] text-success-foreground' },
     // El asistente se abre creciendo desde aquí hacia arriba y al cerrar regresa (`origen`).
-    { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', origen: true, deshabilitada: mapaNaciendo, motivo: 'preparando el mapa' },
+    { id: 'nueva', name: 'Nueva parcela', icon: <PlusIcon />, tile: 'bg-primary text-primary-foreground', principal: true, origen: true, deshabilitada: mapaNaciendo, motivo: 'preparando el mapa' },
     { id: 'resumen', running: vista === 'resumen', name: 'Mi resumen', icon: <GaugeIcon />, tile: 'bg-[color-mix(in_srgb,var(--chart-3)_22%,var(--card))] text-warning-foreground' },
     // Solo el técnico ve Administración; los demás (agricultor, invitado), en ese lugar, su perfil:
     // abre el menú de cuenta y Preferencias.

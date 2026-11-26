@@ -1,6 +1,7 @@
 import { navegar } from '@/lib/ruta'
 import { perezoso } from '@/lib/perezoso'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { useSeccionVista } from '@/lib/seccionVista'
+import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { ArrowRightIcon } from 'lucide-react'
 import { Area, AreaChart } from '@/components/charts/area-chart'
@@ -25,7 +26,7 @@ import { Tarjeta, ent } from '@/simdes/Tarjeta'
 import { Cifras } from '@/simdes/Cifras'
 import { Diferido } from '@/simdes/Diferido'
 import { CLASE_OBJETIVO, Liquido, objetivo } from '@/simdes/Liquido'
-import { Carga } from '@/simdes/Carga'
+import { EsqueletoAdmin, EsqueletoOperacion } from '@/simdes/Esqueletos'
 import { Fallo } from '@/simdes/Fallo'
 import { SeccionesDeslizables } from '@/simdes/SeccionesDeslizables'
 const Secciones = { usuarios: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Usuarios }))), catalogo: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Catalogo }))), candidatos: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Candidatos }))), agronomia: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Agronomia }))), auditoria: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Auditoria }))) }
@@ -55,7 +56,11 @@ export default function Administracion({ movil }) {
     addEventListener('popstate', seguir)
     return () => removeEventListener('popstate', seguir)
   }, [])
-  const Seccion = tab === 'operacion' ? Operacion : Secciones[tab]
+  useSeccionVista(`admin-${tab}`)
+  // El contenido sigue a la pestaña DIFERIDA: mientras la nueva sección se resuelve (lazy), se queda la de antes en vez
+  // de pintar el esqueleto de respaldo y luego el propio de la sección (dos esqueletos seguidos, reportado).
+  const tabVista = useDeferredValue(tab)
+  const Seccion = tabVista === 'operacion' ? Operacion : Secciones[tabVista]
   const pestanas = PESTANAS.map((p) => (p.value === 'candidatos' && pendientes ? { ...p, count: pendientes } : p))
   return (
     <div className="flex min-h-full flex-col">
@@ -66,12 +71,13 @@ export default function Administracion({ movil }) {
         {actualizado && <span className="ms-auto hidden shrink-0 text-muted-foreground text-xs @3xl:block">Actualizado a las {hora(actualizado)}</span>}
       </div>
       {/* Gesto: con el dedo se desliza de lado para pasar a la pestaña vecina (el mismo en toda la app) */}
-      <SeccionesDeslizables valor={tab} valores={VALORES} onCambiar={setTab} className="flex-1">
-        {/* Mientras baja el código de la pestaña: Hojita con la barra líquida, diciendo cuál se abre */}
-        <Suspense fallback={<Carga texto={`Abriendo ${PESTANAS.find((p) => p.value === tab)?.label ?? 'la sección'}`} />}>
+      {/* Suspense POR FUERA del deslizador: dentro, cada pestaña (key) montaba un límite nuevo y uno nuevo siempre pinta su
+          respaldo; fuera, al cambiar de pestaña se queda la anterior (tabVista diferida) y el respaldo solo sale al entrar. */}
+      <Suspense fallback={<EsqueletoAdmin tab={tabVista} movil={movil} />}>
+        <SeccionesDeslizables valor={tabVista} valores={VALORES} onCambiar={setTab} className="flex-1">
           <Seccion movil={movil} irA={setTab} alActualizar={setActualizado} pendientes={pendientes} />
-        </Suspense>
-      </SeccionesDeslizables>
+        </SeccionesDeslizables>
+      </Suspense>
     </div>
   )
 }
@@ -99,7 +105,7 @@ function Operacion({ movil, irA, alActualizar, pendientes }) {
   useEffect(() => { if (e?.generado_en) alActualizar?.(new Date(e.generado_en)) }, [e]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!e) {
-    return error ? <div className="p-3 @xl:p-4 @3xl:p-6"><Fallo error={error} reintentar={recargar} que="las cifras" /></div> : <Carga texto="Contando parcelas y propuestas" />
+    return error ? <div className="p-3 @xl:p-4 @3xl:p-6"><Fallo error={error} reintentar={recargar} que="las cifras" /></div> : <EsqueletoOperacion />
   }
   const k = e.kpis
   const altas = e.tendencias?.parcelas ?? []

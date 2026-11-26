@@ -12,13 +12,21 @@ import { borrarGuardado, ocupado } from '@/mapa/guardado'
 import { restablecerRendimiento } from '@/mapa/gobernador'
 import { DEFECTO, PALETAS, TEXTO_MAX, TEXTO_MIN, esOscuro, usePreferencias } from '@/lib/preferencias'
 import { estadoTelemetria } from '@/lib/telemetria'
+import { HAY_WEBGL } from '@/mapa/webgl'
+import { SIN_GPU } from '@/lib/sinGpu'
 import { avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { FirmaCicy } from '@/simdes/LogoCicy'
+import { Creditos } from '@/mapa/Creditos'
 import { Mata } from './Marca'
 
 const VERSION = '1.0.0'
 const ACCESIBILIDAD = ['texto', 'contraste', 'negrita', 'movimiento']
+// Sin WebGL el mapa es el básico (Leaflet): lo que solo existe en el mapa 3D sale deshabilitado, no escondido.
+const SOLO_3D = !HAY_WEBGL
+// El desenfoque al mover nunca se aplica sin GPU ni con «reducir movimiento» del sistema (mapa/movimiento.js, SIN_DESENFOQUE).
+const SIN_DESENFOQUE = SOLO_3D || SIN_GPU || (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+const apagadas = (opciones) => (SOLO_3D ? opciones.map((o) => ({ ...o, disabled: true })) : opciones)
 
 // OJO: estos van FUERA de Preferencias. Definidos dentro, cada cambio creaba un
 // tipo de componente nuevo, React desmontaba el grupo y el deslizador arrancaba
@@ -37,8 +45,8 @@ function Grupo({ titulo, pie, accion, children }) {
 function Renglon({ children }) {
   return <div className="px-3.5 py-3">{children}</div>
 }
-function Interruptor({ label, description, checked, onCheckedChange }) {
-  return <Renglon><LiquidSwitch size="sm" label={label} description={description} className="w-full justify-between" checked={checked} onCheckedChange={onCheckedChange} /></Renglon>
+function Interruptor({ label, description, checked, onCheckedChange, disabled }) {
+  return <Renglon><LiquidSwitch size="sm" label={label} description={description} className="w-full justify-between" checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} /></Renglon>
 }
 
 /**
@@ -102,6 +110,7 @@ function GuardadoMapa() {
 export default function Preferencias({ tema }) {
   const [p, fijar] = usePreferencias()
   const [acerca, setAcerca] = useState(false)
+  const [creditos, setCreditos] = useState(false)
   const [seccion, setSeccion] = useState('pantalla')
   const paleta = PALETAS.find((x) => x.valor === p.paleta)
   const enDefecto = ACCESIBILIDAD.every((k) => p[k] === DEFECTO[k])
@@ -154,27 +163,27 @@ export default function Preferencias({ tema }) {
       {ver('mapa') && <>
       {/* Mapa: lo que se usa (estilo, girar, árboles, el dato). Lo técnico (fluidez, medir, guardar,
           descargas) va en su propio grupo, plegado con un resumen: el menú se hacía muy largo (pedido). */}
-      <Grupo titulo="Mapa">
+      <Grupo titulo="Mapa" pie={SOLO_3D ? 'Tu navegador usa el mapa básico (sin aceleración gráfica): estos ajustes son del mapa 3D y se activan cuando el navegador la tenga.' : null}>
         <Renglon>
           <b className="mb-1.5 block font-medium text-sm">Estilo del mapa</b>
           <LiquidSegments fullWidth size="sm" aria-label="Estilo del mapa" value={p.mapaIndustrial ? 'industrial' : 'natural'} onValueChange={(v) => fijar('mapaIndustrial', v === 'industrial')}
-            options={[{ value: 'natural', label: 'Natural' }, { value: 'industrial', label: 'Industrial' }]} />
+            options={apagadas([{ value: 'natural', label: 'Natural' }, { value: 'industrial', label: 'Industrial' }])} />
           <small className="mt-1.5 block text-muted-foreground text-xs">{p.mapaIndustrial ? 'Como plano técnico: curvas de nivel, retícula de puntos y parcelas como placas. Sin nubes.' : 'Como se ve el campo: colores de la vegetación, cielo y nubes.'}</small>
         </Renglon>
         <Renglon>
           <b className="mb-1.5 block font-medium text-sm">Densidad de árboles</b>
           <LiquidSegments fullWidth size="sm" aria-label="Cuántos árboles" value={p.mapaArboles ?? 'normal'} onValueChange={(v) => fijar('mapaArboles', v)}
-            options={[{ value: 'baja', label: 'Baja' }, { value: 'normal', label: 'Normal' }, { value: 'maxima', label: 'Máxima' }, { value: 'tupida', label: 'Tupida' }]} />
+            options={apagadas([{ value: 'baja', label: 'Baja' }, { value: 'normal', label: 'Normal' }, { value: 'maxima', label: 'Máxima' }, { value: 'tupida', label: 'Tupida' }])} />
           <small className="mt-1.5 block text-muted-foreground text-xs">{p.mapaArboles === 'tupida' ? 'Selva tupida: el doble de árboles, más delgados y juntos. Solo en equipos potentes: en un teléfono lento se moverá a tirones.' : (p.mapaArboles === 'baja' ? 'Baja: cerca de la mitad de los árboles, el monte más ralo y el mapa más suave en teléfonos lentos.' : 'Con menos árboles el mapa se mueve más suave en teléfonos lentos; con más, el monte se ve más tupido.')}</small>
         </Renglon>
-        <Interruptor label="Girar el mapa" description="Con dos dedos o con el clic derecho. Apagado, el norte queda siempre arriba." checked={p.mapaRotar !== false} onCheckedChange={(v) => fijar('mapaRotar', v)} />
+        <Interruptor label="Girar el mapa" description="Con dos dedos o con el clic derecho. Apagado, el norte queda siempre arriba." checked={p.mapaRotar !== false} onCheckedChange={(v) => fijar('mapaRotar', v)} disabled={SOLO_3D} />
         <Renglon>
-          <LiquidSlider label="Qué tan fuerte se pinta el dato del estado" min={30} max={95} step={5} value={p.mapaOpacidadDatos ?? 78} onValueChange={(v) => fijar('mapaOpacidadDatos', v)} formatValue={(v) => `${v}%`} />
+          <LiquidSlider label="Qué tan fuerte se pinta el dato del estado" min={30} max={95} step={5} value={p.mapaOpacidadDatos ?? 78} onValueChange={(v) => fijar('mapaOpacidadDatos', v)} formatValue={(v) => `${v}%`} disabled={SOLO_3D} />
           <small className="mt-1 block text-muted-foreground text-xs">El clima o el suelo que eliges en Capas: más bajo, se ven mejor las calles y la foto debajo.</small>
         </Renglon>
         <Renglon>
-          <LiquidSlider label="Desenfoque al mover el mapa" min={0} max={100} step={10} value={p.mapaDesenfoque ?? 40} onValueChange={(v) => fijar('mapaDesenfoque', v)} formatValue={(v) => (v ? `${v}%` : 'Apagado')} />
-          <small className="mt-1 block text-muted-foreground text-xs">El barrido de movimiento, como en los videojuegos, al arrastrar rápido. En 0 se apaga y el mapa se ve nítido siempre.</small>
+          <LiquidSlider label="Desenfoque al mover el mapa" min={0} max={100} step={10} value={p.mapaDesenfoque ?? 40} onValueChange={(v) => fijar('mapaDesenfoque', v)} formatValue={(v) => (v ? `${v}%` : 'Apagado')} disabled={SIN_DESENFOQUE || p.movimiento} />
+          <small className="mt-1 block text-muted-foreground text-xs">{(SIN_DESENFOQUE || p.movimiento) && !SOLO_3D ? 'No se aplica: sin aceleración gráfica o con «Reducir movimiento» encendido, el mapa se ve nítido siempre.' : 'El barrido de movimiento, como en los videojuegos, al arrastrar rápido. En 0 se apaga y el mapa se ve nítido siempre.'}</small>
         </Renglon>
       </Grupo>
       <Grupo titulo="Rendimiento y almacenamiento" accion={<Button variant="outline" size="xs" onClick={restablecerFluidez}><RotateCcwIcon />Restablecer</Button>} pie={NATIVO ? null : 'En el navegador el mapa no se descarga entero (sin internet la página no abre): se guarda lo que ves.'}>
@@ -189,11 +198,11 @@ export default function Preferencias({ tema }) {
               <Renglon>
                 <b className="mb-1.5 block font-medium text-sm">Fluidez al mover el mapa</b>
                 <LiquidSegments fullWidth size="sm" aria-label="Cuadros por segundo" value={p.mapaFps === 60 ? 60 : 120} onValueChange={(v) => fijar('mapaFps', v)}
-                  options={[{ value: 60, label: '60 cuadros' }, { value: 120, label: '120 cuadros' }]} />
+                  options={apagadas([{ value: 60, label: '60 cuadros' }, { value: 120, label: '120 cuadros' }])} />
                 <small className="mt-1.5 block text-muted-foreground text-xs">Con 60 el procesador trabaja menos y la batería dura más; 120 se siente más suave en pantallas rápidas.</small>
               </Renglon>
               <Interruptor label={<span className="inline-flex items-center gap-1.5">Medir el rendimiento del mapa <Badge size="sm" variant="info">Beta</Badge></span>} description="En prueba. Muestra los cuadros por segundo y controles para bajar la resolución y la cantidad de árboles, y ver qué traba tu aparato." checked={Boolean(p.mapaRendimiento)} onCheckedChange={(v) => fijar('mapaRendimiento', v)} />
-              <Interruptor label="Guardar en este aparato lo que veas" description="El mapa que ya viste carga al instante y se ve aunque se vaya la señal." checked={p.mapaGuardado !== false} onCheckedChange={(v) => fijar('mapaGuardado', v)} />
+              <Interruptor label="Guardar en este aparato lo que veas" description="El mapa que ya viste carga al instante y se ve aunque se vaya la señal." checked={p.mapaGuardado !== false} onCheckedChange={(v) => fijar('mapaGuardado', v)} disabled={SOLO_3D} />
               <GuardadoMapa />
               {/* Predescargar todo el estado solo tiene sentido en la app instalada (abre sin internet). */}
               {NATIVO && <Renglon><span className="block text-sm">Descargas para trabajar sin internet</span><small className="text-muted-foreground text-xs">Vegetación, calles, negocios y datos de todo el estado. Llega con la app para teléfono.</small></Renglon>}
@@ -233,12 +242,14 @@ export default function Preferencias({ tema }) {
           <div className="grid gap-1 px-6 pb-2 text-sm">
             <a className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-accent" href="mailto:soporte@simdes.mx">Soporte<span className="text-muted-foreground">soporte@simdes.mx</span></a>
             <a className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-accent" href="https://simdes.mx" target="_blank" rel="noreferrer">Sitio web<span className="text-muted-foreground">simdes.mx</span></a>
+            <button type="button" onClick={() => { setAcerca(false); setCreditos(true) }} className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-accent">Créditos del mapa<span className="text-muted-foreground">datos y software libre</span></button>
             <FirmaCicy className="px-2 pt-3" />
             <p className="px-2 pt-2 text-muted-foreground text-xs">© 2026 SIMDES. Unidad de Energía Renovable, Centro de Investigación Científica de Yucatán.</p>
           </div>
           <AlertDialogFooter><AlertDialogClose render={<Button />}>Listo</AlertDialogClose></AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+      <Creditos abierta={creditos} onCerrar={() => setCreditos(false)} />
     </div>
   )
 }

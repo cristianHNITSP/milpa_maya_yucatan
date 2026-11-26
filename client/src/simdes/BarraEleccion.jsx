@@ -43,7 +43,7 @@ export function BarraEleccion({ e, todos, femenino = true, children }) {
     <AnimatePresence>
       {e.activa && (
         <motion.div key="lote" role="toolbar" aria-label="Lo elegido" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-          className="fixed inset-x-3 bottom-[calc(var(--alto-dock,0px)+16px)] z-40 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-2xl border bg-background/90 p-2 shadow-lg/10 backdrop-blur-xl">
+          className="fixed inset-x-3 bottom-[calc(var(--alto-dock,0px)+16px)] z-40 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-2xl border bg-background/90 p-2 shadow-lg/10">
           <span className="px-2 font-medium text-sm tabular-nums">{n ? `${n} ${n === 1 ? `elegid${o}` : `elegid${o}s`}` : `Toca l${o}s que quieras`}</span>
           <button type="button" onClick={() => e.poner(completos ? [] : todos)} className="rounded-md px-2 py-1 font-medium text-primary text-sm hover:bg-primary/8">
             {completos ? `Ningun${o}` : `Elegir tod${o}s`}

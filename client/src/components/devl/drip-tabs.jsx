@@ -1,13 +1,15 @@
 "use client";;
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
-import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, useVelocity } from "motion/react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { goo } from "@/components/devl/goo-defs";
 
-const leadSpring = { stiffness: 480, damping: 36, mass: 0.7 };
-const trailSpring = { stiffness: 200, damping: 25, mass: 1 };
-const DROP = 0.55;
+// Líquido por movimiento, sin filtro: la gota es UNA sola, definida por sus dos bordes. El borde que va en la dirección del
+// viaje llega primero (firme, sin rebasarse): la gota se estira de la pestaña vieja a la nueva; unos 110 ms después el
+// de atrás la alcanza con poco amortiguamiento y rebota al llegar.
+const FIRME = { type: "spring", stiffness: 900, damping: 60 };
+const REBOTE = { type: "spring", stiffness: 380, damping: 24 }; // rebota ~10 % como la maqueta (con 18 dejaba la etiqueta fuera un instante)
+const RETRASO_MS = 110;
 
 export function DripTabs({
   items,
@@ -30,40 +32,37 @@ export function DripTabs({
   const tabRefs = useRef(new Map());
   const ready = useRef(false);
 
-  const targetY = useMotionValue(0);
-  const targetH = useMotionValue(0);
-  const leadY = useSpring(targetY, leadSpring);
-  const leadH = useSpring(targetH, leadSpring);
-  const trailY = useSpring(targetY, trailSpring);
-  const trailH = useSpring(targetH, trailSpring);
-
-  const leadV = useVelocity(leadY);
-  const trailV = useVelocity(trailY);
-  const leadThin = useTransform(leadV, (v) => 1 - Math.min(Math.abs(v) / 6000, 0.08));
-  const trailThin = useTransform(trailV, (v) => 0.5 - Math.min(Math.abs(v) / 3000, 0.14));
-  const dropY = useTransform(() => trailY.get() + (trailH.get() * (1 - DROP)) / 2);
-  const dropH = useTransform(trailH, (h) => h * DROP);
+  // `ini`/`fin` son "a lo largo": en fila, el borde izquierdo y el derecho.
+  const ini = useMotionValue(0);
+  const fin = useMotionValue(0);
+  const gotaY = useTransform(() => Math.min(ini.get(), fin.get()));
+  const gotaH = useTransform(() => Math.abs(fin.get() - ini.get()));
+  const centroPrevio = useRef(null);
+  const retraso = useRef(undefined);
+  useEffect(() => () => clearTimeout(retraso.current), []);
 
   const place = useCallback(
     (instant) => {
       const el = value ? tabRefs.current.get(value) : undefined;
       if (!el) return;
-      // `Y`/`H` son "a lo largo" y "de grosor": en fila, eso es izquierda y ancho.
       const desde = fila ? el.offsetLeft : el.offsetTop;
-      const tam = fila ? el.offsetWidth : el.offsetHeight;
-      targetY.set(desde);
-      targetH.set(tam);
+      const hasta = desde + (fila ? el.offsetWidth : el.offsetHeight);
+      const centro = (desde + hasta) / 2;
+      clearTimeout(retraso.current);
       if (instant) {
-        for (const [mv, v] of [
-          [leadY, desde],
-          [trailY, desde],
-          [leadH, tam],
-          [trailH, tam]
-        ])
-          mv.jump(v);
+        ini.jump(desde);
+        fin.jump(hasta);
+      } else {
+        const dir = Math.sign(centro - (centroPrevio.current ?? centro));
+        const delante = dir >= 0 ? [fin, hasta] : [ini, desde];
+        const detras = dir >= 0 ? [ini, desde] : [fin, hasta];
+        animate(delante[0], delante[1], FIRME);
+        if (dir === 0) animate(detras[0], detras[1], FIRME);
+        else retraso.current = setTimeout(() => animate(detras[0], detras[1], REBOTE), RETRASO_MS);
       }
+      centroPrevio.current = centro;
     },
-    [fila, value, targetY, targetH, leadY, trailY, leadH, trailH],
+    [fila, value, ini, fin],
   );
 
   useLayoutEffect(() => {
@@ -112,19 +111,13 @@ export function DripTabs({
         className={cn("relative isolate flex shrink-0 gap-0.5 p-2", fila ? "border-b" : "flex-col border-r")}
         ref={listRef}
       >
-        {/* An opaque fill (never an alpha token) so the goo threshold leaves clean edges with no fringe. */}
         <span
           aria-hidden
           className="pointer-events-none absolute inset-0 -z-10 [--drip-fill:color-mix(in_srgb,var(--color-foreground)_7%,var(--color-card))] dark:[--drip-fill:color-mix(in_srgb,var(--color-foreground)_10%,var(--color-card))]"
-          style={{ filter: goo.suave }}
         >
-          {fila ? <>
-            <motion.span className="absolute inset-y-2 left-0 rounded-full bg-(--drip-fill)" style={{ x: dropY, width: dropH, scaleY: trailThin }} />
-            <motion.span className="absolute inset-y-2 left-0 rounded-lg bg-(--drip-fill)" style={{ x: leadY, width: leadH, scaleY: leadThin }} />
-          </> : <>
-            <motion.span className="absolute inset-x-2 top-0 rounded-full bg-(--drip-fill)" style={{ y: dropY, height: dropH, scaleX: trailThin }} />
-            <motion.span className="absolute inset-x-2 top-0 rounded-lg bg-(--drip-fill)" style={{ y: leadY, height: leadH, scaleX: leadThin }} />
-          </>}
+          {fila
+            ? <motion.span className="absolute inset-y-2 left-0 rounded-lg bg-(--drip-fill)" style={{ x: gotaY, width: gotaH }} />
+            : <motion.span className="absolute inset-x-2 top-0 rounded-lg bg-(--drip-fill)" style={{ y: gotaY, height: gotaH }} />}
         </span>
         {items.map((item) => (
           <TabsPrimitive.Tab

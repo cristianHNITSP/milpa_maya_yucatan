@@ -1,6 +1,7 @@
 import { ChevronRightIcon, ChevronsUpDownIcon, LogOutIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, Settings2Icon, UserRoundIcon } from 'lucide-react'
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from '@/components/coss/tooltip'
+import { Kbd, KbdGroup } from '@/components/coss/kbd'
 import { cn } from '@/lib/utils'
 import { Sello, Nombre, subtituloDe } from './Marca'
 import { NAV } from './navegacion'
@@ -11,6 +12,15 @@ import { useConteos } from '@/lib/conteos'
 // plegada o no, los iconos quedan en la misma columna (antes se movían).
 const FILA = 'group/fila relative flex h-10 w-full cursor-pointer items-center rounded-xl text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const CELDA = 'grid size-10 shrink-0 place-items-center'
+
+const ES_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+const TECLAS = 'h-4.5 min-w-4.5 text-[10px]' // el mismo estilo de tecla que el pie de la paleta de comandos
+const AtajoPlegar = ({ plegada }) => (
+  <span className="flex items-center gap-2">{plegada ? 'Desplegar' : 'Plegar'}
+    <Kbd className={TECLAS}>[</Kbd>
+    <KbdGroup><Kbd className={TECLAS}>{ES_MAC ? '⌘' : 'Ctrl'}</Kbd><Kbd className={TECLAS}>B</Kbd></KbdGroup>
+  </span>
+)
 
 function ConGlobo({ plegada, texto, children }) {
   if (!plegada) return children
@@ -103,10 +113,12 @@ export default function Barra({ vista, ir, plegada, onPlegar, sub, setSub }) {
           <div className="flex h-16 shrink-0 items-center px-2">
             <span className={CELDA}><Sello className="size-8" tecnico={puedeAdministrar} /></span>
             <span className={cn('grid leading-tight', ocultar)}><Nombre /><small className="text-muted-foreground text-xs">{subtituloDe(esInvitado ? 'invitado' : rol)}</small></span>
-            <ConGlobo plegada={plegada} texto={<span>Desplegar <kbd className="ms-1 rounded border px-1 text-[10px]">[</kbd></span>}>
+            <ConGlobo plegada texto={<AtajoPlegar plegada={plegada} />}>
               <button type="button" onClick={onPlegar} aria-label={plegada ? 'Desplegar barra' : 'Plegar barra'}
-                className={cn('grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground', plegada ? 'absolute top-14 left-4 mt-2 hidden' : 'ms-auto')}>
+                className={cn('group/plegar flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground', plegada ? 'absolute top-14 left-4 mt-2 hidden' : 'ms-auto')}>
                 {plegada ? <PanelLeftOpenIcon className="size-4" /> : <PanelLeftCloseIcon className="size-4" />}
+                {/* El atajo a la vista sin pasar el mouse (pedido): discreto, se aviva al señalarlo; el globo da los dos. */}
+                {!plegada && <Kbd className={cn(TECLAS, 'opacity-60 transition-opacity group-hover/plegar:opacity-100')}>[</Kbd>}
               </button>
             </ConGlobo>
           </div>
@@ -114,9 +126,11 @@ export default function Barra({ vista, ir, plegada, onPlegar, sub, setSub }) {
             {menu}
           </div>
           {plegada && (
-            <button type="button" onClick={onPlegar} aria-label="Desplegar barra" className="m-2 mt-0 grid h-10 place-items-center rounded-xl text-muted-foreground hover:bg-accent hover:text-foreground">
-              <PanelLeftOpenIcon className="size-4" />
-            </button>
+            <ConGlobo plegada texto={<AtajoPlegar plegada />}>
+              <button type="button" onClick={onPlegar} aria-label="Desplegar barra" className="m-2 mt-0 grid h-10 place-items-center rounded-xl text-muted-foreground hover:bg-accent hover:text-foreground">
+                <PanelLeftOpenIcon className="size-4" />
+              </button>
+            </ConGlobo>
           )}
         </div>
     </TooltipProvider>

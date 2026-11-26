@@ -481,12 +481,9 @@ html.alto-contraste { --muted-foreground: var(--foreground); --border: color-mix
 html.negrita body { font-weight: 500; }
 html.negrita :is(b, strong, h1, h2, h3, .font-medium) { font-weight: 650; }
 html.sin-movimiento *, html.sin-movimiento *::before, html.sin-movimiento *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
-/* Sin GPU (lib/sinGpu.js): fuera lo que más cuesta pintar por software. El vidrio esmerilado queda
-   liso (su fondo ya es casi opaco), los filtros SVG (el líquido de las gotas) y los halos difuminados
-   decorativos no se pintan. */
-html.sin-gpu *, html.sin-gpu *::before, html.sin-gpu *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* Sin GPU (lib/sinGpu.js): fuera lo que más cuesta pintar por software. La interfaz ya no usa vidrio esmerilado
+   ni filtros SVG; quedan los halos difuminados decorativos (no se pintan) y lo que aún pinte `filter: url(...)`. */
 html.sin-gpu [style*="filter: url"] { filter: none !important; }
-html.sin-gpu .np-vidrio--desenfoque { background: var(--card); }
 html.sin-gpu [aria-hidden="true"]:is(.blur-xl, .blur-2xl, .blur-3xl) { display: none; }
 
 /* Las opciones líquidas (liquid-segments) nunca se salen de su caja: si con letra
@@ -806,8 +803,9 @@ html.np-abierta [data-scroll-app] { overflow: hidden !important; }
   --np-vidrio-luz: color-mix(in srgb, white 16%, transparent);
 }
 .np-vidrio { background: var(--np-vidrio); color: var(--foreground); border: 1px solid var(--np-vidrio-filo); box-shadow: inset 0 1px 0 var(--np-vidrio-luz), 0 8px 20px -10px rgb(0 0 0 / 0.45); }
-/* Las pastillas y tarjetas (no los botones redondos: muchos desenfoques sobre el mapa cuestan en el iPhone). */
-.np-vidrio--desenfoque { -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+/* Las pastillas y tarjetas (no los botones redondos): sin desenfoque de fondo (solo el mapa se desenfoca), más opacas
+   para que se lea lo que hay debajo. */
+.np-vidrio--desenfoque { background: color-mix(in srgb, var(--card) 92%, transparent); }
 button.np-vidrio { transition: background-color 160ms ease; }
 button.np-vidrio:hover { background: var(--np-vidrio-hover); }
 .np-vidrio[aria-pressed="true"], button.np-vidrio[aria-pressed="true"]:hover { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }

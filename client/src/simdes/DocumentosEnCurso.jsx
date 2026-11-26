@@ -5,13 +5,14 @@ import { DeployPipeline } from '@/components/devl/deploy-pipeline'
 import { apiFetch } from '@/lib/apiCliente'
 import { avisoError } from '@/lib/avisos'
 import { descargarReporte } from '@/lib/miResumen'
+import { useSinBajar } from '@/lib/documentosListos'
 import { cn } from '@/lib/utils'
 
 /**
  * Los documentos que se están preparando, como en Deploy Pipeline + Run List de devl: cada uno con
  * sus etapas (en fila → leyendo el cálculo → dibujando → guardando), su reloj y su lugar en la fila;
  * con varios a la vez, apilados con la cuenta de cuántos van en cada estado. Al terminar se quedan
- * un rato con «Descargar» (o «Reintentar» si fallaron) y luego salen.
+ * con «Descargar» y se van al descargarlos (los que fallaron, con «Reintentar», un rato).
  *
  * El avance lo publica el worker (`REPORTE_PROGRESO`: `progreso` 5/30/60/90 y `paso`); el lugar en
  * la fila lo calcula GET /api/reportes (`lugar_en_fila`). Quien lo usa recarga con esos avisos.
@@ -22,7 +23,7 @@ const ETAPAS = [
   { id: 'dibujar', name: 'Dibujando', icon: PenToolIcon },
   { id: 'guardar', name: 'Guardando', icon: FileTextIcon },
 ]
-const QUEDA_MS = 90_000 // lo terminado sigue a la vista minuto y medio
+const QUEDA_MS = 90_000 // lo que falló sigue a la vista minuto y medio; lo que salió, hasta que se descargue
 
 function etapasDe(r, inicios) {
   // La etapa en curso según el avance del worker: 0 = aún en la fila.
@@ -58,9 +59,11 @@ export function DocumentosEnCurso({ reportes, alCambiar, className }) {
   const inicios = useRef(new Map()).current
   const vistos = useRef(new Map()).current // id → cuándo lo vimos terminar
   const [reintentando, setReintentando] = useState(null)
+  const sinBajar = useSinBajar() // listos que aún no se descargan: se quedan
   const ahora = Date.now()
   const lista = (reportes ?? []).filter((r) => {
     if (r.estado === 'generando') { vistos.set(r.id, null); return true }
+    if (r.estado === 'listo') return sinBajar.has(r.id) // lo avisa el hub (REPORTE_LISTO) y se quita al descargarlo
     if (!vistos.has(r.id)) return false // terminó antes de verlo aquí: ya está en la lista de siempre
     if (vistos.get(r.id) == null) vistos.set(r.id, ahora)
     return ahora - vistos.get(r.id) < QUEDA_MS

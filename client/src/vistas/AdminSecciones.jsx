@@ -23,7 +23,7 @@ import { FichaUsuario } from './FichaUsuario'
 import { DripTabs } from '@/components/devl/drip-tabs'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { Fallo } from '@/simdes/Fallo'
-import { Carga } from '@/simdes/Carga'
+import { EsqueletoUsuarios } from '@/simdes/Esqueletos'
 import { BarraEleccion, BotonElegir, MarcaEleccion, avisarFallidos, useEleccion } from '@/simdes/BarraEleccion'
 export { Agronomia, Candidatos, Catalogo } from './AdminCatalogo'
 
@@ -81,7 +81,7 @@ function AltoSuave({ children }) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  return <motion.div className="overflow-hidden" initial={false} animate={{ height: alto }} transition={{ type: 'spring', stiffness: 320, damping: 36 }}><div ref={ref}>{children}</div></motion.div>
+  return <motion.div className="overflow-hidden" initial={false} animate={{ height: alto }} transition={{ type: 'spring', stiffness: 320, damping: 36 }}><div ref={ref} className="relative">{children}</div></motion.div>
 }
 
 /* ── Usuarios: facetas (devl) + reparto que filtra + lista por páginas + ficha ── */
@@ -111,9 +111,7 @@ export function Usuarios({ alActualizar, movil }) {
   const todos = useMemo(() => (datos?.usuarios ?? []).map(persona).map((p) => (p.id in cambios ? { ...p, activo: cambios[p.id] } : p)), [datos, cambios])
 
   if (error && !datos) return <div className={marco}><Fallo error={error} reintentar={recargar} que="las cuentas" /></div>
-  if (cargando && !datos) {
-    return <Carga texto="Cargando las cuentas" />
-  }
+  if (cargando && !datos) return <EsqueletoUsuarios movil={movil} />
 
   const cuentas = todos.filter((p) => !p.invitado)
   const porRol = contar(todos, (p) => p.rol)
@@ -265,7 +263,7 @@ export function Usuarios({ alActualizar, movil }) {
           </BarraEleccion>
           {vistaLista === 'papelera' ? <Papelera estado={papelera} alCambiar={recargarTodo} /> : (<>
           <AltoSuave>
-            <AnimatePresence mode="wait" initial={false} custom={sentido}>
+            <AnimatePresence mode="popLayout" initial={false} custom={sentido}>
               <motion.ul key={`${pag}|${JSON.stringify(filtro)}`} custom={sentido} className="-mx-2 divide-y"
                 variants={{ entra: (d) => ({ opacity: 0, x: d * 16 }), quieta: { opacity: 1, x: 0 }, sale: (d) => ({ opacity: 0, x: d * -16 }) }}
                 initial="entra" animate="quieta" exit="sale" transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}>
@@ -360,7 +358,7 @@ function Papelera({ estado, alCambiar }) {
       </span>
     </div>
     <AltoSuave>
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence mode="popLayout" initial={false}>
         <motion.ul key={pag} className="-mx-2 divide-y" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>
           {vista.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-2 py-2.5">

@@ -18,11 +18,13 @@ import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { croquisSvg, recargarMisParcelas, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
+import { croquisSvg, recargarMisParcelas, tomarPedidoDeElegir, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
+import { suscribir } from '@/lib/hub'
+import { useMotivo } from '@/lib/motivo'
 import { PasosMini } from '@/simdes/PasosMini'
 import { QuotaRing } from '@/components/devl/quota-ring'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
-import { Carga } from '@/simdes/Carga'
+import { EsqueletoParcelas, EsqueletoPapelera } from '@/simdes/Esqueletos'
 import { Fallo } from '@/simdes/Fallo'
 import { CuerpoDetalle } from './DetalleParcela'
 import { Gotita } from '@/simdes/Carga'
@@ -109,16 +111,24 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
   // (Antes del regreso temprano de abajo: los hooks siempre en el mismo orden.)
   const eleccion = useEleccion()
   const { activa: eligiendo, ids: elegidas, alternar: alternarElegida, salir: dejarDeElegir } = eleccion
+  // Quien llega pidiendo borrar (el aviso del tope al calcular, «Nueva parcela» sin lugar): el modo de elegir ya abierto.
+  useEffect(() => {
+    const abrir = () => { if (tomarPedidoDeElegir()) eleccion.entrar() }
+    abrir()
+    return suscribir('ELEGIR_PARCELAS', abrir)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (filtro === 'eliminadas') dejarDeElegir() }, [filtro]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!datos) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tus parcelas" /></div> : <Carga texto="Trayendo tus parcelas" />
-  const { parcelas, limite } = datos
+  if (!datos) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tus parcelas" /></div> : <EsqueletoParcelas />
+  const { parcelas, limite, usados, restantes } = datos
+  // El cupo lo cuenta el SERVIDOR (parcelas calculadas, no trazadas); sin su respuesta, las de la lista.
+  const enUso = usados ?? parcelas.length
   // recargar: la lista al instante; parcelasCambiaron: las demás copias (Mi resumen) también se enteran.
   const alCambiar = () => { recargar({ silencioso: true }); parcelasCambiaron(); recargarConteos() }
   const listas = parcelas.filter((p) => p.conPropuesta)
   // Las pestañas y la búsqueda las resuelve el servidor (?con_propuesta, ?q): ver useParcelasFiltradas.
   const lista = filtradas.lista
-  const libres = filtro === 'todas' && !q.trim() ? Math.max(0, limite - parcelas.length) : 0
+  const libres = filtro === 'todas' && !q.trim() ? Math.max(0, restantes ?? limite - parcelas.length) : 0
   const sel = parcelas.find((p) => String(p.id) === String(abierta))
 
   // Como en la app (confirmarBorradoPar.js): la parcela y su cálculo son dos filas pero una
@@ -194,7 +204,7 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @3xl:px-6">
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-sm">
           {/* El cupo del piloto (quota-ring de devl): se pone ámbar al llenarse; señalarlo lo desglosa */}
-          <QuotaRing label="Lugares para parcelas" used={parcelas.length} limit={limite} unit=" parcelas" locale="es-MX" warnAt={5 / 6} criticalAt={1}
+          <QuotaRing label="Lugares para parcelas" used={enUso} limit={limite} unit=" parcelas" locale="es-MX" warnAt={5 / 6} criticalAt={1}
             breakdown={[{ label: 'Con propuesta', value: listas.length }, { label: 'Sin propuesta', value: parcelas.length - listas.length }]} /></p>
         {/* El buscador (InputGroup de coss): en pantalla angosta toma su propio renglón, abajo, a lo ancho. */}
         <InputGroup className="order-last basis-full rounded-full @3xl:order-none @3xl:max-w-80 @3xl:flex-1 @3xl:basis-auto">
@@ -291,15 +301,7 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
               </motion.li>
             ))}
             {/* Los lugares libres del piloto: lo que queda para trazar */}
-            {Array.from({ length: libres }, (_, k) => (
-              <motion.li key={`libre-${k}`} layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                <button type="button" onClick={onNueva} disabled={SOLO_LECTURA || mapaNaciendo} aria-busy={mapaNaciendo || undefined}
-                  className="flex h-full min-h-[128px] w-full items-stretch gap-3.5 rounded-[18px] border border-dashed p-3 text-left text-muted-foreground transition-colors enabled:hover:border-solid enabled:hover:bg-accent/40 enabled:hover:text-foreground">
-                  <span className="grid w-[92px] shrink-0 place-items-center rounded-xl border border-dashed"><PlusIcon className="size-6" /></span>
-                  <span className="grid content-center gap-0.5"><b className="font-medium text-[15px]">Lugar libre</b><small className="text-xs">{SOLO_LECTURA ? 'Queda un lugar para otra parcela' : 'Traza otra parcela en el mapa'}</small></span>
-                </button>
-              </motion.li>
-            ))}
+            {Array.from({ length: libres }, (_, k) => <LugarLibre key={`libre-${k}`} onNueva={onNueva} mapaNaciendo={mapaNaciendo} />)}
           </AnimatePresence>
           {lista.length === 0 && libres === 0 && !filtradas.cargando && <li className="py-10 text-center text-muted-foreground text-sm @xl:col-span-2">{q.trim() ? `Ninguna parcela se llama o está en «${q.trim()}».` : 'Ninguna parcela en este filtro.'}</li>}
         </motion.ul>
@@ -313,6 +315,23 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
         {sel && <Detalle key={sel.id} p={sel} movil={movil} onCerrar={() => setAbierta(null)} onEliminar={() => eliminar(sel)} alCambiar={alCambiar} onEditar={onEditar} />}
       </AnimatePresence>
     </div>
+  )
+}
+
+// Un lugar libre del piloto; mientras nace el mapa dice por qué no se puede tocar (lib/motivo.jsx).
+function LugarLibre({ onNueva, mapaNaciendo }) {
+  const m = useMotivo(mapaNaciendo ? 'Preparando el mapa…' : null, 'h-full')
+  return (
+    <motion.li layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <span {...m.envoltura}>
+        <button type="button" onClick={onNueva} {...m.boton} disabled={SOLO_LECTURA || mapaNaciendo} aria-busy={mapaNaciendo || undefined}
+          className="flex h-full min-h-[128px] w-full items-stretch gap-3.5 rounded-[18px] border border-dashed p-3 text-left text-muted-foreground transition-colors enabled:hover:border-solid enabled:hover:bg-accent/40 enabled:hover:text-foreground">
+          <span className="grid w-[92px] shrink-0 place-items-center rounded-xl border border-dashed"><PlusIcon className="size-6" /></span>
+          <span className="grid content-center gap-0.5"><b className="font-medium text-[15px]">Lugar libre</b><small className="text-xs">{SOLO_LECTURA ? 'Queda un lugar para otra parcela' : 'Traza otra parcela en el mapa'}</small></span>
+        </button>
+      </span>
+      {m.aviso}
+    </motion.li>
   )
 }
 
@@ -457,7 +476,7 @@ function Eliminadas({ alCambiar, irAMisParcelas }) {
       traer(); alCambiar()
     } catch (err) { avisoError(err, que === 'restaurar' ? 'No se pudieron restaurar.' : 'No se pudo vaciar la papelera.') } finally { setOcupado(null) }
   }
-  if (lista == null) return <Carga texto="Abriendo Eliminadas" />
+  if (lista == null) return <EsqueletoPapelera />
   if (!lista.length) return <p className="p-10 text-center text-muted-foreground text-sm">La papelera está vacía.</p>
   return (
     <>

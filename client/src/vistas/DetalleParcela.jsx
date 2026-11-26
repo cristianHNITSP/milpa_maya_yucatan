@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { motion } from 'motion/react'
+import { animate, motion, useReducedMotion } from 'motion/react'
 import { ChevronRightIcon, FileCheckIcon, HelpCircleIcon, MapPinIcon, AlertTriangleIcon, PencilIcon, CalendarIcon, ArrowLeftIcon, CableIcon, LayersIcon, PanelTopIcon, WavesIcon, ChevronDownIcon, ClockIcon, DownloadIcon, DropletsIcon, FilePlus2Icon, GaugeIcon, MapIcon, RouteIcon, SproutIcon, SunIcon, Trash2Icon, ZapIcon, ExternalLinkIcon, PhoneIcon } from 'lucide-react'
 import { Area, AreaChart } from '@/components/charts/area-chart'
 import { Grid } from '@/components/charts/grid'
@@ -18,6 +18,9 @@ import { avisoError, avisoOk, mensajeDeError } from '@/lib/avisos'
 import { useAuth } from '@/lib/sesion'
 import { usePreferencias } from '@/lib/preferencias'
 import { confirmar } from '@/lib/confirmar'
+import { useMotivo } from '@/lib/motivo'
+import { resortes } from '@/lib/resortes'
+import { useSinBajar } from '@/lib/documentosListos'
 import { descargarReporte } from '@/lib/miResumen'
 import { calcularParcela, guardarPropuesta, useDetalleCalculo } from '@/lib/misParcelas'
 import { CATEGORIAS, riegoDeZona } from '@/lib/propuesta'
@@ -95,6 +98,28 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
   const terminarGuia = () => { setGuia(false); marcarGuiaVista('detalle') }
   const [llamarGuia, setLlamarGuia] = useState(0) // «Guíame» con la guía minimizada: la retoma en su paso
   const conPdf = Boolean((p.conPropuesta || (p.precalculo && !p.proyecto)) && (p.doc || !SOLO_LECTURA))
+  const mPdf = useMotivo(pidiendo ? 'Pidiendo el documento…' : null)
+  // El documento salió (con el detalle abierto) o se llegó desde su aviso: «Descargar PDF» recibe el foco y da un
+  // rebote corto (solo transform). Se apaga al descargarlo (lib/documentosListos.js).
+  const sinBajar = useSinBajar()
+  const resalta = Boolean(p.doc && sinBajar.has(p.doc.id))
+  const quieto = useReducedMotion()
+  useEffect(() => {
+    const boton = resalta ? mPdf.envoltura.ref.current?.querySelector('button') : null
+    if (!boton) return undefined
+    let vivo = true, intentos = 0
+    // Con reintentos: si se llegó desde la campana, su menú sigue cerrándose (deja lo de fuera inerte y devuelve
+    // el foco al cerrar), y un solo `focus()` se perdía. Se insiste hasta que el botón lo tenga (o ~2 s).
+    const t = setInterval(() => {
+      if (!vivo || document.activeElement === boton || ++intentos > 14) { clearInterval(t); return }
+      boton.focus({ preventScroll: true })
+      if (document.activeElement === boton) {
+        clearInterval(t)
+        if (!quieto) animate(boton, { scale: 1.16 }, { duration: 0.1, ease: 'easeOut' }).then(() => vivo && animate(boton, { scale: 1 }, resortes.gota))
+      }
+    }, 150)
+    return () => { vivo = false; clearInterval(t); animate(boton, { scale: 1 }, { duration: 0.1 }) }
+  }, [resalta, conPdf]) // eslint-disable-line react-hooks/exhaustive-deps
   const pdf = async () => {
     if (p.doc) { try { await descargarReporte(p.doc.id, `Propuesta ${p.nombre}`) } catch (err) { avisoError(err, 'No se pudo descargar.') } return }
     setPidiendo(true)
@@ -113,7 +138,8 @@ export function CuerpoDetalle({ p, Croquis, onCerrar, irMapa, onEliminar, alCamb
           <span className="ms-auto flex gap-2">
             <DropletButton tone="neutral" size="sm" aria-label="Ver en el mapa" onClick={irMapa}><MapIcon /><span className="@max-xl:hidden">Ver en el mapa</span></DropletButton>
             <DropletButton tone="neutral" size="sm" aria-label="Guíame por esta pantalla" onClick={() => { setGuia(true); setLlamarGuia((n) => n + 1) }}><HelpCircleIcon /><span className="@max-xl:hidden">Guíame</span></DropletButton>
-            {conPdf && <DropletButton data-guia="det-pdf" size="sm" disabled={pidiendo} onClick={pdf} aria-label={p.doc ? 'Descargar PDF' : 'Preparar PDF'}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton>}
+            {conPdf && <span {...mPdf.envoltura}><DropletButton data-guia="det-pdf" size="sm" {...mPdf.boton} disabled={pidiendo} onClick={pdf} aria-label={p.doc ? 'Descargar PDF' : 'Preparar PDF'}>{p.doc ? <DownloadIcon /> : <FilePlus2Icon />}<span className="@max-xl:hidden">{p.doc ? 'Descargar PDF' : 'Preparar PDF'}</span></DropletButton></span>}
+            {mPdf.aviso}
             {onEliminar && <DropletButton tone="neutral" size="sm" aria-label="Mandar a la papelera" onClick={onEliminar}><Trash2Icon /></DropletButton>}
           </span>
         </div>
@@ -205,6 +231,7 @@ function CalcularYGuardar({ p, alCambiar, etiqueta = 'Calcular y guardar la prop
   const [estado, setEstado] = useState(null) // null | 'calculando' | texto del fallo
   // Guardar pide cuenta (409 `necesita_cuenta`): el invitado va directo al registro.
   const { esInvitado, pedirRegistro } = useAuth()
+  const m = useMotivo(estado === 'calculando' ? 'Calculando…' : null)
   const hacer = async () => {
     if (esInvitado) { pedirRegistro(); return }
     setEstado('calculando')
@@ -219,7 +246,8 @@ function CalcularYGuardar({ p, alCambiar, etiqueta = 'Calcular y guardar la prop
   }
   return (
     <span className="grid justify-items-start gap-1.5">
-      <DropletButton size={grande ? 'lg' : 'sm'} disabled={estado === 'calculando'} onClick={hacer}>{estado === 'calculando' ? 'Calculando…' : esInvitado ? <><GaugeIcon /> Crea tu cuenta para guardarla</> : <><GaugeIcon /> {etiqueta}</>}</DropletButton>
+      <span {...m.envoltura}><DropletButton size={grande ? 'lg' : 'sm'} {...m.boton} disabled={estado === 'calculando'} onClick={hacer}>{estado === 'calculando' ? 'Calculando…' : esInvitado ? <><GaugeIcon /> Crea tu cuenta para guardarla</> : <><GaugeIcon /> {etiqueta}</>}</DropletButton></span>
+      {m.aviso}
       <EsperaCalculo activo={estado === 'calculando'} />
       {estado && estado !== 'calculando' && <small role="alert" className="text-destructive-foreground text-xs">{estado}</small>}
     </span>

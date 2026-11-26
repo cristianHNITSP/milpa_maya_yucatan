@@ -9,6 +9,7 @@ import { Label } from '@/components/coss/label'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { PourProgress } from '@/components/devl/pour-progress'
 import { Cifras } from '@/simdes/Cifras'
+import { EsqueletoSesiones } from '@/simdes/Esqueletos'
 import { Consejo, Hojita } from '@/simdes/Hojita'
 import { Tarjeta, ent } from '@/simdes/Tarjeta'
 import { DripTabs } from '@/components/devl/drip-tabs'
@@ -208,7 +209,7 @@ function PerfilCuenta() {
         <div className="border-t px-3 pb-3 pt-3 @3xl:px-5">
           {/* Las tres en una fila también en el teléfono (en dos columnas la tercera dejaba un hueco o, a
               lo ancho, un número más grande que sus vecinas). A letra grande no caben: una columna. */}
-          <Cifras columnas={3} className="@[20rem]:[&_.auto-rows-fr]:grid-cols-3 @[20rem]:@max-3xl:[&_button]:px-3" cifras={[
+          <Cifras columnas={3} cargando={resumen == null} className="@[20rem]:[&_.auto-rows-fr]:grid-cols-3 @[20rem]:@max-3xl:[&_button]:px-3" cifras={[
             { etiqueta: 'Parcelas', valor: n('parcelas'), nota: 'trazadas por ti', color: 'var(--chart-1)', onClick: () => navegar('/parcelas') },
             { etiqueta: 'Propuestas', valor: n('propuestas'), nota: 'calculadas', color: 'var(--chart-2)', onClick: () => navegar('/resumen') },
             { etiqueta: 'Borradores', valor: n('borradores'), nota: 'sin terminar', color: 'var(--oro)', onClick: () => navegar('/parcelas') },
@@ -430,7 +431,7 @@ function Seguridad({ onTotal, conClave = false }) {
           <Button variant="destructive-outline" size="sm" loading={cerrando === 'todas'} onClick={cerrarLasDemas}>Cerrar las demás</Button>
         </div>
       )}
-      <ul className="-mx-1 grid gap-0.5">
+      {total == null ? <EsqueletoSesiones /> : <ul className="-mx-1 grid gap-0.5">
         <AnimatePresence initial={false}>
           {lista.map((s) => {
             const I = iconoDe(s.dispositivo)
@@ -445,8 +446,8 @@ function Seguridad({ onTotal, conClave = false }) {
             )
           })}
         </AnimatePresence>
-      </ul>
-      {hayMas && (
+      </ul>}
+      {hayMas && total != null && (
         <div ref={fin} className="flex justify-center pt-1">
           <Button variant="ghost" size="sm" loading={cargando} onClick={() => traer(pagina + 1)}>Ver más sesiones</Button>
         </div>

@@ -1,6 +1,6 @@
 "use client";;
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useEscalaTexto } from "@/simdes/escala";
 
@@ -33,7 +33,6 @@ export function DripBadge({
   const k = useEscalaTexto();
   const H = H_BASE * k, PAD = PAD_BASE * k;
   const reduce = useReducedMotion();
-  const filterId = `drip-badge-${useId().replace(/:/g, "")}`;
   const previous = useRef(count);
   const nextId = useRef(0);
   const [splashes, setSplashes] = useState([]);
@@ -68,13 +67,7 @@ export function DripBadge({
         className={cn("pointer-events-none absolute", TONES[tone])}
         style={{ top: -6 - PAD, left: `calc(100% - ${12 + PAD}px)`, width: 48 + PAD * 2, height: H + PAD * 2 + 22 }}
       >
-        <svg className="absolute size-0">
-          <filter colorInterpolationFilters="sRGB" height="100%" id={filterId} width="100%" x="0" y="0">
-            <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation="2.6" />
-            <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10" />
-          </filter>
-        </svg>
-        <span className="absolute inset-0" style={{ filter: `url(#${filterId})` }}>
+        <span className="absolute inset-0">
           <AnimatePresence initial={false}>
             {visible && (
               <motion.span

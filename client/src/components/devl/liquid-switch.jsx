@@ -6,9 +6,9 @@ import { cn } from "@/lib/utils";
 import { useEscalaTexto } from "@/simdes/escala";
 
 const SIZES = {
-  sm: { w: 34, h: 20, pad: 2, blur: 3 },
-  default: { w: 44, h: 26, pad: 3, blur: 3.5 },
-  lg: { w: 58, h: 34, pad: 3, blur: 4.5 }
+  sm: { w: 34, h: 20, pad: 2 },
+  default: { w: 44, h: 26, pad: 3 },
+  lg: { w: 58, h: 34, pad: 3 }
 };
 
 const TONES = {
@@ -33,17 +33,15 @@ export function LiquidSwitch({
   const [inner, setInner] = useState(defaultChecked);
   const checked = checkedProp ?? inner;
   const reduce = useReducedMotion();
-  const filterId = `liquid-switch-${useId().replace(/:/g, "")}`;
   const descriptionId = useId();
   const k = useEscalaTexto();
-  const { w, h, pad, blur } = Object.fromEntries(Object.entries(SIZES[size]).map(([n, v]) => [n, v * k]));
+  const { w, h, pad } = Object.fromEntries(Object.entries(SIZES[size]).map(([n, v]) => [n, v * k]));
   const thumb = h - pad * 2;
   const travel = w - h;
 
   const target = useMotionValue(checked ? travel : 0);
-  const x = useSpring(target, { stiffness: 560, damping: 34, mass: 0.9 });
-  const trailA = useSpring(target, { stiffness: 300, damping: 26 });
-  const trailB = useSpring(target, { stiffness: 170, damping: 20 });
+  // Líquido por movimiento, sin filtro: resorte con un rebote corto y la perilla que se estira al viajar.
+  const x = useSpring(target, { stiffness: 560, damping: 28, mass: 0.9 });
   const velocity = useVelocity(x);
   const scaleX = useTransform(velocity, [-1400, 0, 1400], [1.3, 1, 1.3], { clamp: true });
   const scaleY = useTransform(velocity, [-1400, 0, 1400], [0.86, 1, 0.86], { clamp: true });
@@ -51,11 +49,11 @@ export function LiquidSwitch({
   useEffect(() => {
     const next = checked ? travel : 0;
     if (reduce) {
-      for (const value of [target, x, trailA, trailB]) value.jump(next);
+      for (const value of [target, x]) value.jump(next);
     } else {
       target.set(next);
     }
-  }, [checked, travel, reduce, target, x, trailA, trailB]);
+  }, [checked, travel, reduce, target, x]);
 
   const setChecked = (next) => {
     if (checkedProp === undefined) setInner(next);
@@ -81,30 +79,13 @@ export function LiquidSwitch({
       style={{ width: w, height: h }}
       {...props}
     >
-      <svg aria-hidden className="absolute size-0">
-        <filter colorInterpolationFilters="sRGB" height="300%" id={filterId} width="300%" x="-100%" y="-100%">
-          <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={blur} />
-          <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
-          <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-        </filter>
-      </svg>
-      <span aria-hidden className="pointer-events-none absolute inset-0 drop-shadow-sm">
-        <span className="absolute inset-y-0" style={{ left: pad, right: pad, filter: `url(#${filterId})` }}>
+      <span aria-hidden className="pointer-events-none absolute inset-y-0" style={{ left: pad, right: pad }}>
         <motion.span
-          className={blob}
-          style={{ x: trailB, width: thumb * 0.6, height: thumb * 0.6, marginLeft: thumb * 0.2, marginTop: -thumb * 0.3 }}
-        />
-        <motion.span
-          className={blob}
-          style={{ x: trailA, width: thumb * 0.84, height: thumb * 0.84, marginLeft: thumb * 0.08, marginTop: -thumb * 0.42 }}
-        />
-        <motion.span
-          className={cn(blob, "origin-center")}
+          className={cn(blob, "origin-center shadow-sm")}
           style={{ x, scaleX, scaleY, width: thumb, height: thumb, marginTop: -thumb / 2 }}
         >
           <span className="absolute inset-0 rounded-full bg-inherit transition-[scale] duration-200 group-active/switch:scale-x-[1.18] group-active/switch:scale-y-90" />
         </motion.span>
-        </span>
       </span>
     </SwitchPrimitive.Root>
   );

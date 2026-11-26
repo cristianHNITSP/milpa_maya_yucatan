@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/sesion'
 import { traerReportes, useAvisosUsuario } from '@/lib/avisosUsuario'
 import { avisoError } from '@/lib/avisos'
 import { Hojita } from '@/simdes/Hojita'
+import { Carga } from '@/simdes/Carga'
 import { ent } from '@/simdes/Tarjeta'
 
 // La cara de cada tipo (las mismas tintas que la campana).
@@ -46,6 +47,8 @@ export default function Notificaciones() {
   }
   const abrir = (n) => { if (n.ir === 'registro') pedirRegistro(); else if (n.ir) navegar(n.ir) }
 
+  // Esperar avisos no tiene forma conocida: Hojita con su entrada (no un esqueleto).
+  if (cargando && lista.length === 0) return <Carga texto="Trayendo tus avisos" />
   if (!cargando && lista.length === 0) {
     return (
       <div className="mx-auto grid max-w-3xl gap-3 p-3 @xl:p-6">

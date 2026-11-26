@@ -79,8 +79,7 @@ export const StaticSeriesPointMarker = memo(function StaticSeriesPointMarker({
 
 /** Marker style once the enter fade has finished (what Motion left inline). */
 const MARKER_ENTERED_STYLE = {
-  opacity: 1,
-  filter: "blur(0px)"
+  opacity: 1
 };
 
 /**
@@ -131,7 +130,7 @@ export function SeriesPointMarker({
     const timing = timingRef.current;
     const animation = element.animate(
       [
-        { opacity: 0, filter: `blur(${timing.enterBlur}px)` },
+        { opacity: 0 },
         MARKER_ENTERED_STYLE,
       ],
       {

@@ -60,7 +60,7 @@ TOPE_AUDITORIA = 10
 
 
 SQL_AUDITORIA = """
-        SELECT a.accion, a.tabla_afectada, a.created_at,
+        SELECT a.accion, a.tabla_afectada, a.created_at, a.datos_despues->>'seccion' AS seccion,
                -- NULLIF(...,'') porque el nombre existe pero puede estar
                -- vacío: COALESCE solo salta NULL y dejaría la fila sin
                -- autor visible, con el email a un lado sin usarse.
@@ -104,6 +104,7 @@ AMBITOS_AUDITORIA = {
     "parcelas": (r"PARCELA\_%",),
     "proyectos": (r"PROYECTO\_%",),
     "reportes": (r"REPORTE\_%",),
+    "navegacion": (r"SECCION\_VISTA",),
 }
 
 

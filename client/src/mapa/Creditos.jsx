@@ -52,7 +52,7 @@ export function Creditos({ abierta, onCerrar, base }) {
       <div className="grid gap-5 p-4">
         <FirmaCicy className="rounded-2xl border bg-card p-3" texto="SIMDES se desarrolló en la" />
         {CREDITOS.map((g) => {
-          const items = g.items.filter((c) => !c.capa || c.capa.includes(base))
+          const items = g.items.filter((c) => !base || !c.capa || c.capa.includes(base)) // sin base (Acerca de): todos
           if (!items.length) return null
           return (
             <section key={g.grupo} className="grid gap-2">

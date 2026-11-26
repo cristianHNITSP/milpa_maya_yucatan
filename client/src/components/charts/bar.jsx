@@ -85,11 +85,10 @@ function AnimatedBar({
         <m.rect
           animate={{
             opacity: isFaded ? fadedOpacity : 1,
-            filter: "blur(0px)",
           }}
           fill={fill}
           height={height}
-          initial={{ opacity: 0, filter: "blur(2px)" }}
+          initial={{ opacity: 0 }}
           key={`fade-${index}-${revealEpoch}`}
           rx={rx}
           ry={ry}

@@ -147,7 +147,15 @@ async function construirEquipo() {
       anisotropia: () => dGl(lim.anisotropia, 'sin la extensión'), textura3d: () => dGl(lim.textura3d, 'solo en WebGL 2'),
       extensiones: () => gl.extensiones, totalExtensiones: () => gl.totalExtensiones, relojGpu: () => dato(Boolean(e.relojGpu), 'informado'),
       webgpuMaxBuffer: () => dWg(w?.limites?.maxBufferSize), webgpuMaxTextura2D: () => dWg(w?.limites?.maxTextureDimension2D) },
-    pantalla: { fisica: () => [screen.width, screen.height], disponible: () => [screen.availWidth, screen.availHeight], dpr: () => dato(devicePixelRatio, 'informado'),
+    // Firefox con su protección contra huellas digitales falsea estas medidas: lo «disponible» igual a la pantalla entera
+    // y, en el modo estricto (resistFingerprinting), la pantalla igual a la ventana. `alteradas` dice cuáles no tomar por reales.
+    pantalla: { fisica: () => [screen.width, screen.height], disponible: () => [screen.availWidth, screen.availHeight],
+      alteradas: () => (e.navegador.motor !== 'Gecko' ? dato([], 'deducido') : dato([
+        ...(screen.width === innerWidth && screen.height === innerHeight ? ['fisica'] : []),
+        ...(screen.availWidth === screen.width && screen.availHeight === screen.height ? ['disponible'] : []),
+      ], 'deducido')),
+      notaAlteradas: () => 'probable en Firefox con protección contra huellas: medidas iguales a la ventana o sin barra de tareas',
+      dpr: () => dato(devicePixelRatio, 'informado'),
       colorDepth: () => dato(screen.colorDepth, 'informado'), gamaColor: () => dato(media('(color-gamut: rec2020)') ? 'rec2020' : media('(color-gamut: p3)') ? 'p3' : 'srgb', 'informado'),
       hdr: () => dato(media('(dynamic-range: high)'), 'informado'), orientacion: () => dato(screen.orientation?.type, 'informado', 'sin screen.orientation'),
       refrescoHz: () => dato(hzMedido, 'medido', hz.error ?? hz.v?.error ?? 'no se pudo medir'), toquesMax: () => dato(navigator.maxTouchPoints, 'informado'),

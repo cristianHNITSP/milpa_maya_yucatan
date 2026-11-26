@@ -23,6 +23,7 @@ import { guardarCamara, leerCamara, useVista } from './vista'
 import { aplanarDesdeArriba, seguirCercania } from './cercania'
 import { cargarMarcas, marcaFaltante } from './marcaParcela'
 import { saltoAlSuelo } from './saltoAlSuelo'
+import { IDENTIFICABLES, elegirQueEs } from './queEs'
 
 // El detector del «corte» del suelo queda apagado (no se borra): true para volver a vigilarlo en desarrollo.
 const DETECTAR_CORTE = false
@@ -464,6 +465,10 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   // La tarjeta del punto: un solo popup de MapLibre cuyo contenido es un portal de React.
   // `tarjetaInicial`: la que estaba abierta cuando el mapa se soltó (vistas/Mapa.jsx la devuelve al volver).
   const [tarjeta, setTarjeta] = useState(tarjetaInicial)
+  // «Esto es: …»: lo que se toca y no abre tarjeta propia (pozo, negocio, edificio, agua, municipio), 1.8 s.
+  const [globo, setGlobo] = useState(null)
+  const globoT = useRef(0)
+  useEffect(() => () => clearTimeout(globoT.current), [])
   // En el teléfono las tarjetas no van pegadas al punto (tapaban la columna de botones y se salían por
   // la orilla, reportado): van en una hoja abajo, sobre el Dock, como en las apps de mapas.
   const enHoja = GAMA.tactil || (typeof matchMedia !== 'undefined' && matchMedia('(max-width: 640px)').matches)
@@ -585,7 +590,15 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       // En Clima, tocar el mapa deja una banderita con el valor de ese punto (hasta 5).
       const habia = props.current.tarjeta?.fija
       setTarjeta(null)
+      setGlobo(null)
       if (clima.current.length) { banderas.current?.fijar(e.lngLat, valoresEn(e.lngLat)); return }
+      // Sin datos encendidos: si lo tocado es algo que se sabe nombrar, un globo dice qué es (y no acerca).
+      if (!habia) {
+        const capas = IDENTIFICABLES.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
+        let que = null
+        try { if (capas.length) que = elegirQueEs(map.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: capas })) } catch { /* reacomodando íconos */ }
+        if (que) { setGlobo({ ...que, x: e.point.x, y: e.point.y }); clearTimeout(globoT.current); globoT.current = setTimeout(() => setGlobo(null), 1800); return }
+      }
       // Mapa grande: tocar un punto vacío ACERCA, con un vuelo suave, hasta ver las calles. No si el toque
       // solo cerraba una tarjeta, ni si ya se ven (de cerca, tocar no mueve nada). MapLibre no da `click`
       // tras un arrastre, y las parcelas y piezas ya salieron arriba con su tarjeta.
@@ -607,6 +620,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
       cede: (pt) => { const r = [[pt.x - 6, pt.y - 6], [pt.x + 6, pt.y + 6]]; return Boolean(riegoCapa.current?.piezaEn?.(pt, 5) || (riegoIds.current.length && cintaCerca(map, cintasDibujadas.current, riegoIds.current, pt, 8)) || map.queryRenderedFeatures(r, { layers: visibles() }).length) },
       cedeClic: () => clima.current.length > 0 || Boolean(props.current.tarjeta?.fija) || map.getZoom() < ZOOM_CALLE - 0.5,
     }) : null
+    map.on('movestart', () => setGlobo(null))
     map.on('pitchend', () => props.current.onInclinado?.(map.getPitch() > 6))
     map.on('rotate', () => props.current.onRumbo?.(map.getBearing()))
     map.on('pitch', () => props.current.onInclinacion?.(map.getPitch()))
@@ -713,7 +727,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
         const c = el?.querySelector('.maplibregl-popup-content'), antes = !nuevo && c?.getBoundingClientRect()
         c?.__flip?.cancel()
         anclaje = quiere; desliz = s; pp.options.anchor = quiere; pp.setOffset(off)
-        if (antes && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (antes && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('sin-movimiento')) {
           const d = c.getBoundingClientRect(), dx = antes.left - d.left, dy = antes.top - d.top
           try { if (Math.hypot(dx, dy) > 2) c.__flip = c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 620, easing: getComputedStyle(c).getPropertyValue('--resorte').trim() || 'ease-out' }) } catch { /* sin resorte: salta */ }
         }
@@ -1469,6 +1483,17 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
           <HojaMapa abierta={Boolean(tarjeta)} clave={`${tarjeta?.tipo}:${tarjeta?.id ?? ''}:${tarjeta?.lngLat?.lng}`} onCerrar={() => setTarjeta(null)}>
             {tarjeta ? contenido : ultimaHoja.current}
           </HojaMapa>
+        )
+      })()}
+      {globo && (() => {
+        const W = caja.current?.clientWidth ?? 600
+        const abajo = globo.y < 70
+        return (
+          <div role="status" className="pointer-events-none absolute z-(--z-en-mapa) w-max max-w-64 animate-in fade-in zoom-in-95 rounded-2xl border bg-popover px-3 py-2 text-popover-foreground text-xs shadow-lg/10"
+            style={{ left: Math.min(Math.max(globo.x, 136), Math.max(136, W - 136)), top: abajo ? globo.y + 16 : globo.y - 12, transform: abajo ? 'translateX(-50%)' : 'translate(-50%, -100%)' }}>
+            <b className="block font-semibold text-sm">Esto es: {globo.titulo}</b>
+            {globo.datos.map(([k, v]) => <span key={k} className="block text-muted-foreground">{k}: {v}</span>)}
+          </div>
         )
       })()}
       <Banderitas ref={banderas} mapa={mapa} listo={mapaListo} dims={dimsClima} tapado={relleno} popup={popup} />

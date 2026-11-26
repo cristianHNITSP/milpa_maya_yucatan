@@ -221,7 +221,8 @@ def listar():
         Reporte.deleted_at.isnot(None) if ver_eliminados
         else Reporte.deleted_at.is_(None)
     )
-    if not _es_investigador():
+    # `?mios=1`: solo los de quien pregunta, aunque sea investigador (la campana avisa de lo suyo, no de lo ajeno).
+    if request.args.get("mios") == "1" or not _es_investigador():
         consulta = consulta.filter(Reporte.usuario_id == get_jwt_identity())
     # ── El invitado SÍ ve el suyo ───────────────────────────────────────
     #

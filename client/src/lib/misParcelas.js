@@ -6,15 +6,18 @@ import { VIGENTE_MS } from './panel'
 import { conEstado, docsPorProyecto } from './estadoParcela'
 import { esInvitadoAhora } from './sesion'
 import { resultadoAPropuesta } from './propuesta'
+import { navegar } from './ruta'
+import { confirmar } from './confirmar'
 
 /**
  * Mis parcelas con datos reales. Sin paginar: el piloto deja 6 por cuenta
- * (MAX_PROYECTOS_POR_USUARIO; 3 a un invitado), así que se piden todas de una:
+ * (MAX_PROYECTOS_POR_USUARIO, 12; 3 a un invitado), así que se piden todas de una:
  *   GET /api/gis/parcelas, /api/calculos/proyectos (el cálculo guardado de cada
  *   una, para el detalle), /api/reportes (si ya tiene su PDF) y
  *   /api/calculos/proyectos/limite (el cupo).
  */
-export const CUPO = 6
+// Solo el respaldo: el número de verdad lo dice el servidor (`limite` de /proyectos/limite).
+export const CUPO = 12
 
 async function cargar() {
   const [ps, prs, rps, lim] = await Promise.all([
@@ -29,6 +32,9 @@ async function cargar() {
     // `reportes`: los documentos de su propuesta (el detalle enseña los que se están preparando).
     parcelas: (ps.parcelas ?? []).map((p) => ({ ...conEstado(p, docs, { invitado: esInvitadoAhora() }), proyecto: proyectoDe[p.id] ?? null, reportes: (rps.reportes ?? []).filter((r) => r.parcela_id === p.id) })),
     limite: lim?.limite ?? CUPO,
+    // Lo que cuenta el SERVIDOR: parcelas calculadas (con proyecto) y las que aún caben. `null` si no respondió.
+    usados: lim?.usados ?? null,
+    restantes: lim?.restantes ?? null,
   }
 }
 
@@ -90,6 +96,43 @@ export function useMisParcelas() {
   }, [])
   return { ...estado, recargar: recargarMisParcelas }
 }
+
+/**
+ * Mis parcelas con el modo de ELEGIR ya abierto, para borrar las que sobran (lo piden el aviso del tope al
+ * calcular y el botón «Nueva parcela» cuando no queda lugar). La pantalla lo toma al verse: `tomarPedidoDeElegir`.
+ */
+let pedidoElegir = false
+export function verParcelasParaBorrar() {
+  pedidoElegir = true
+  navegar('/parcelas')
+  avisarLocal('ELEGIR_PARCELAS', {})
+}
+export function tomarPedidoDeElegir() { const q = pedidoElegir; pedidoElegir = false; return q }
+
+/** El cupo del piloto tal como lo cuenta el servidor, o `null` si todavía no se sabe. */
+export function useCupo() {
+  const { datos } = useSyncExternalStore(suscribirse, () => tienda)
+  return datos?.usados == null ? null : { usados: datos.usados, limite: datos.limite, restantes: datos.restantes ?? Math.max(0, datos.limite - datos.usados) }
+}
+
+/**
+ * Antes de trazar otra parcela sin lugar para calcularla: avisa y deja ir a borrar. Devuelve `true` si
+ * la persona quiere trazar de todos modos (el trazo es libre; lo que se acota es calcularla).
+ */
+export async function avisarSinLugar({ usados, limite }) {
+  const r = await confirmar({
+    titulo: `Ya tienes ${usados} de ${limite} parcelas calculadas`,
+    descripcion: 'Puedes trazar otra, pero para calcularla tendrás que borrar una. Tu trazo se guarda.',
+    confirmar: 'Trazar de todos modos',
+    cancelar: 'Ahora no',
+    extra: { etiqueta: 'Ver mis parcelas', valor: 'ver' },
+  })
+  if (r === 'ver') verParcelasParaBorrar()
+  return r === true
+}
+
+/** La parcela de un proyecto, de la lista ya traída (el aviso de «documento listo» solo trae el proyecto). */
+export const parcelaDeProyecto = (proyectoId) => tienda.datos?.parcelas.find((p) => (p.propuesta?.proyecto_id ?? p.proyecto?.id) === proyectoId)
 
 /** Avisa a toda la app que la lista cambió (borrar, restaurar, calcular…). */
 export const parcelasCambiaron = () => avisarLocal('PARCELAS_CAMBIARON', {})
@@ -175,7 +218,7 @@ export function formaSvg(vertices, margen = 6) {
 // Los detalles ya traídos, por firma (ruta, zonas y la firma del cálculo): abrir otra vez la misma parcela, o
 // volver a Mis parcelas con su detalle a medio cerrar (la pantalla oculta lo termina al verse), no los vuelve
 // a pedir. Se vacía cada vez que llega la lista nueva (algo cambió) y guarda pocos: son pesados (memoria
-// de cálculo, horario) y el piloto deja 6 parcelas por cuenta.
+// de cálculo, horario) y el piloto deja 12 parcelas por cuenta.
 const detalles = new Map()
 const DETALLES_MAX = 6
 

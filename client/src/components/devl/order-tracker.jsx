@@ -110,9 +110,9 @@ export function OrderTracker({
           <div className="relative min-w-0 flex-1">
             <AnimatePresence initial={false} mode="popLayout">
               <motion.div
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6, filter: "blur(2px)" }}
-                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, filter: "blur(2px)" }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -6 }}
+                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6 }}
                 key={head.title}
                 transition={{ duration: 0.24, ease }}
               >

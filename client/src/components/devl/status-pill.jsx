@@ -77,10 +77,10 @@ export function StatusPill({
         </span>
         <AnimatePresence initial={false} mode="popLayout">
           <motion.span
-            animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
+            animate={{ y: 0, opacity: 1 }}
             className="whitespace-nowrap"
-            exit={reduce ? { opacity: 0 } : { y: -10, opacity: 0, filter: "blur(2px)" }}
-            initial={reduce ? { opacity: 0 } : { y: 10, opacity: 0, filter: "blur(2px)" }}
+            exit={reduce ? { opacity: 0 } : { y: -10, opacity: 0 }}
+            initial={reduce ? { opacity: 0 } : { y: 10, opacity: 0 }}
             key={text}
             transition={{ duration: 0.3, ease: easeOut }}
           >

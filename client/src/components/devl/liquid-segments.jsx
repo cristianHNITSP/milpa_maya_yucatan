@@ -1,9 +1,13 @@
 "use client";;
-import { motion, useReducedMotion, useSpring, useTransform } from "motion/react";
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { goo } from "@/components/devl/goo-defs";
 import { resortes } from "@/lib/resortes";
+
+// El borde delantero: firme y sin rebasarse. El trasero: poco amortiguamiento, rebota al llegar.
+const FIRME = { type: "spring", stiffness: 900, damping: 60 };
+const REBOTE = { type: "spring", stiffness: 380, damping: 24 }; // rebota ~10 % como la maqueta (con 18 dejaba la etiqueta fuera un instante)
+const RETRASO_MS = 110;
 
 export function LiquidSegments(
   {
@@ -146,36 +150,46 @@ export function LiquidSegments(
   const settled = rects[activeIndex];
   const lead = settled && dragX !== null ? { x: Math.min(Math.max(dragX - settled.w / 2, rects[0].x), (rects.at(-1)?.x ?? 0) + (rects.at(-1)?.w ?? 0) - settled.w), w: settled.w } : settled;
 
-  // SIMDES: resortes más firmes (pedido: «muy lenta, poco fluida»). La cola sigue detrás de la
-  // píldora —el estiramiento líquido— pero ya no se arrastra (antes 230/24 tardaba ~0.6 s).
-  const leadX = useSpring(0, { stiffness: 700, damping: 40, mass: 0.6 });
-  const leadW = useSpring(0, { stiffness: 700, damping: 40, mass: 0.6 });
-  const trailX = useSpring(0, { stiffness: 420, damping: 32, mass: 0.6 });
-  const trailW = useSpring(0, { stiffness: 420, damping: 32, mass: 0.6 });
+  // La píldora es UNA sola, definida por sus dos bordes (izquierdo y derecho), sin filtros. Al cambiar de opción:
+  //  1. el borde que va en la dirección del viaje llega primero al borde de la opción nueva, firme y sin rebasarse
+  //     (la píldora cubre desde la vieja hasta la nueva: el estirón);
+  //  2. unos 110 ms después el borde de atrás lo alcanza con poco amortiguamiento y rebota al llegar (el asiento).
+  // Solo cambian x y width (el radio queda fijo); sin aplastamiento a lo alto.
+  const borde = {
+    izq: useMotionValue(0),
+    der: useMotionValue(0),
+  };
+  const pillX = useTransform(() => Math.min(borde.izq.get(), borde.der.get()));
+  const pillW = useTransform(() => Math.abs(borde.der.get() - borde.izq.get()));
   const placed = useRef(false);
+  const centroPrevio = useRef(null);
+  const retraso = useRef(undefined);
+  useEffect(() => () => clearTimeout(retraso.current), []);
 
   useLayoutEffect(() => {
     if (!lead || !settled || !settled.w) return;
-    const targets = [
-      [leadX, lead.x],
-      [leadW, lead.w],
-      [trailX, settled.x + settled.w * 0.1],
-      [trailW, settled.w * 0.8],
-    ];
-    for (const [value, to] of targets) {
-      if (!placed.current || reduce) value.jump(to);
-      else value.set(to);
+    const izq = lead.x, der = lead.x + lead.w, centro = lead.x + lead.w / 2
+    clearTimeout(retraso.current);
+    if (!placed.current || reduce) {
+      borde.izq.jump(izq); borde.der.jump(der);
+    } else {
+      const dir = Math.sign(centro - (centroPrevio.current ?? centro));
+      const delante = dir >= 0 ? [borde.der, der] : [borde.izq, izq];
+      const detras = dir >= 0 ? [borde.izq, izq] : [borde.der, der];
+      animate(delante[0], delante[1], FIRME);
+      // Arrastrando con el dedo, el borde de atrás sigue enseguida; al cambiar de opción espera su turno.
+      if (dragX !== null || dir === 0) animate(detras[0], detras[1], dir === 0 ? FIRME : REBOTE);
+      else retraso.current = setTimeout(() => animate(detras[0], detras[1], REBOTE), RETRASO_MS);
     }
+    centroPrevio.current = centro;
     placed.current = true;
-  }, [lead?.x, lead?.w, settled?.x, settled?.w, reduce, leadX, leadW, trailX, trailW]);
+  }, [lead?.x, lead?.w, settled?.x, settled?.w, reduce, dragX !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The selected labels sit in a copy of the row, clipped to the blob, so text under the pill always reads.
-  const clipPath = useTransform([leadX, leadW, trailX, trailW], ([lx, lw, tx, tw]) => {
-    const left = Math.min(lx, tx);
-    const right = Math.max(lx + lw, tx + tw);
+  const clipPath = useTransform([pillX, pillW], ([x, w]) => {
     // SIMDES: el borde derecho contra el ancho de la COPIA (100%), no el visible: si la barra se
-    // desplaza, la copia es más ancha y con trackWidth las etiquetas de la orilla salían en blanco.
-    return `inset(4px calc(100% - ${right}px) 4px ${left}px round 999px)`;
+    // desplaza, la copia es más ancha y las etiquetas de la orilla salían en blanco.
+    return `inset(4px calc(100% - ${x + w}px) 4px ${x}px round 999px)`;
   });
 
   const segmentClass = cn(
@@ -218,10 +232,8 @@ export function LiquidSegments(
       <span
         aria-hidden
         className={cn("pointer-events-none absolute inset-y-1 left-0 -z-10 w-full", (!settled || (ninguno && dragX === null)) && "hidden")}
-        style={{ filter: goo.suave }}
       >
-        <motion.span className="absolute inset-y-px left-0 rounded-full bg-primary" style={{ x: trailX, width: trailW }} />
-        <motion.span className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ x: leadX, width: leadW }} />
+        <motion.span className="absolute inset-y-0 left-0 rounded-full bg-primary" style={{ x: pillX, width: pillW }} />
       </span>
       {options.map((option, index) => {
         const checked = !ninguno && index === selectedIndex;

@@ -3,7 +3,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva } from "class-variance-authority";
 import { animate, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const dropletButtonVariants = cva(
@@ -101,7 +101,6 @@ function LiquidDots({
   size,
   reduce
 }) {
-  const filterId = `droplet-dots-${useId().replace(/:/g, "")}`;
   const { dot } = SIZES[size];
   const travel = dot * 1.5;
   const swing = {
@@ -118,19 +117,9 @@ function LiquidDots({
       initial={{ opacity: 0, scale: 0.85 }}
       transition={{ duration: 0.16, delay: 0.05, ease: [0.23, 1, 0.32, 1] }}
     >
-      <svg className="absolute size-0">
-        <filter colorInterpolationFilters="sRGB" height="100%" id={filterId} width="100%" x="0" y="0">
-          <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={dot * 0.5} />
-          <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" />
-          <feMerge>
-            <feMergeNode in="goo" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </svg>
       <span
         className="relative flex items-center justify-center"
-        style={{ width: travel * 2 + dot * 4, height: dot * 4, filter: reduce ? undefined : `url(#${filterId})` }}
+        style={{ width: travel * 2 + dot * 4, height: dot * 4 }}
       >
         {[-1, 1].map((side) => (
           <motion.span
@@ -168,7 +157,6 @@ export function DropletButton(
   const key = size ?? "default";
   const { rise: height, drop, blur } = SIZES[key];
   const reduce = useSafeReducedMotion();
-  const filterId = `droplet-${useId().replace(/:/g, "")}`;
   const boxRef = useRef(null);
   const [pressed, setPressed] = useState(false);
   const [splashes, setSplashes] = useState([]);
@@ -263,23 +251,10 @@ export function DropletButton(
     onBlur: () => release(false),
     children: (
       <>
-        <svg aria-hidden className="absolute size-0">
-          <filter colorInterpolationFilters="sRGB" height="100%" id={filterId} width="100%" x="0" y="0">
-            <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={blur} />
-            <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -11" />
-            <feMerge>
-              <feMergeNode in="goo" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </svg>
         <span
           aria-hidden
           className="pointer-events-none absolute"
-          style={{
-            inset: `-${room.top}px -${room.x}px -${room.bottom}px`,
-            filter: `${reduce ? "" : `url(#${filterId}) `}drop-shadow(0 1px 1.5px var(--droplet-shadow))`,
-          }}
+          style={{ inset: `-${room.top}px -${room.x}px -${room.bottom}px` }}
         >
           <span
             className="absolute"
@@ -287,7 +262,7 @@ export function DropletButton(
             style={{ inset: `${room.top}px ${room.x}px ${room.bottom}px` }}
           >
             <motion.span
-              className="absolute inset-0 rounded-full bg-(--goo) transition-colors duration-150"
+              className="absolute inset-0 rounded-full bg-(--goo) shadow-[0_1px_1.5px_var(--droplet-shadow)] transition-colors duration-150"
               style={{ scaleX, scaleY, transformOrigin }}
             />
             {splashes.map((s) => (

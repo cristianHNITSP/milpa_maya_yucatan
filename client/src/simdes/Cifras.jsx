@@ -1,6 +1,7 @@
 import { LiquidCursor, liquidTarget } from '@/components/devl/liquid-cursor'
 import { Odometer } from '@/components/devl/odometer'
 import { PourProgress } from '@/components/devl/pour-progress'
+import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { cn } from '@/lib/utils'
 
 /** La hojita de color de cada cifra (la serie a la que pertenece). */
@@ -21,9 +22,10 @@ export function Brote({ color = 'var(--primary)' }) {
  * número rueda (odómetro) y, si la cifra es una parte de un todo, un vaso
  * (pour-progress) se llena hasta ese porcentaje.
  * `cifras`: [{ etiqueta, valor, unidad, prefijo, decimales, nota, color, vaso, onClick }]
+ * `cargando`: los números aún no llegan; en su lugar va una barra con el barrido de devl.
  */
-export function Cifras({ cifras, columnas = 4, className, ancha }) {
-  return (
+export function Cifras({ cifras, columnas = 4, className, ancha, cargando = false }) {
+  const cuadro = (
     <LiquidCursor gota={false} className={cn('@container overflow-hidden rounded-2xl border bg-card', className)} role="region" aria-label="Cifras">
       <div className={cn('grid h-full auto-rows-fr grid-cols-1 @[20rem]:grid-cols-2', columnas === 4 && '@3xl:grid-cols-4', columnas === 3 && '@3xl:grid-cols-3')}>
         {cifras.map((c) => {
@@ -42,7 +44,7 @@ export function Cifras({ cifras, columnas = 4, className, ancha }) {
             <span className={cn('flex items-center gap-1.5 text-muted-foreground text-xs transition-colors', c.vaso != null && 'pe-12')}><Brote color={c.color} />{c.etiqueta}</span>
             {/* El tamaño sigue al ancho de la celda (cqi) y la unidad baja de renglón si no cabe. */}
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-semibold text-[clamp(1.25rem,14cqi,1.875rem)] tracking-tight transition-colors">
-              <span className="whitespace-nowrap">{c.prefijo}<Odometer className="num" value={valor} locale="es-MX" format={formato} /></span>
+              {cargando ? <SkeletonSweepBlock className="my-1 h-6 w-14 rounded-md" /> : <span className="whitespace-nowrap">{c.prefijo}<Odometer className="num" value={valor} locale="es-MX" format={formato} /></span>}
               {unidad && <small className="font-medium text-muted-foreground text-sm transition-colors">{unidad}</small>}
             </span>
             {c.nota && <span className="line-clamp-2 text-muted-foreground text-xs transition-colors">{c.nota}</span>}
@@ -56,4 +58,5 @@ export function Cifras({ cifras, columnas = 4, className, ancha }) {
       {ancha}
     </LiquidCursor>
   )
+  return cargando ? <SkeletonSweep aria-label="Trayendo tus cifras">{cuadro}</SkeletonSweep> : cuadro
 }

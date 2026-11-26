@@ -39,6 +39,10 @@
 /* El trazado del asistente en el mapa básico (vistas/asistente/LienzoBasico.jsx): los colores del Lienzo normal. */
 .mb-trazo { stroke: var(--oro); fill: var(--oro); stroke-linejoin: round; stroke-linecap: round; }
 .mb-trazo--error { stroke: var(--destructive); fill: var(--destructive); }
+/* El hilo de la siguiente esquina con su distancia (solo con ratón): sin relleno, la pastilla es la de las orillas del mapa completo. */
+.mb-hilo { stroke: var(--oro); stroke-linecap: round; stroke-linejoin: round; }
+.mb-pastilla { background: none; border: 0; }
+.mb-pastilla .np-medida { position: absolute; translate: -50% -50%; }
 .mb-mecate { stroke: white; stroke-opacity: 0.55; }
 .mb-equipo { stroke: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill-opacity: 0.55; }
 .mb-equipo--recinto { fill-opacity: 0.1; stroke-dasharray: 6 4; }

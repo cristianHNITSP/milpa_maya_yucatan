@@ -551,7 +551,7 @@ function TooltipBoxInner({
     backgroundColor === chartCssVars.tooltipBackground
       ? " bg-chart-tooltip-background"
       : ""
-  }${panelStyle?.backdropFilter === undefined ? " backdrop-blur-md" : ""}`;
+  }`;
   const panelStyleResolved = {
     ...(panelStyle?.backgroundColor === undefined && {
       backgroundColor,

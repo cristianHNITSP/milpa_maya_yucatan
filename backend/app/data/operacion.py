@@ -42,7 +42,7 @@ NUM_PANELES_MAX: int = 16
 # Vive aquí y no en el código que lo aplica para que subirlo sea cambiar un
 # número en un sitio; el frontend lee su propio gemelo en
 # `src/data/limites.js`, y los dos apuntan a este comentario.
-MAX_PROYECTOS_POR_USUARIO: int = 6
+MAX_PROYECTOS_POR_USUARIO: int = 12
 
 # Cuánto puede tardar un documento antes de darlo por perdido.
 #

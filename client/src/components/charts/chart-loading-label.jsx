@@ -22,7 +22,6 @@ export function ChartLoadingLabel({
       animate={{
         y: exiting ? LOADING_LABEL_EXIT_Y_PX : 0,
         opacity: exiting ? 0 : 1,
-        filter: exiting ? "blur(2px)" : "blur(0px)",
       }}
       aria-live="polite"
       className={cn(

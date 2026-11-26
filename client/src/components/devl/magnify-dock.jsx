@@ -7,11 +7,9 @@ import {
   useReducedMotion,
   useSpring,
   useTransform,
-  useVelocity,
 } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { goo } from "@/components/devl/goo-defs";
 import { DripBadge } from "@/components/devl/drip-badge";
 import { APRIETA } from "@/lib/resortes";
 import { useEscalaTexto } from "@/simdes/escala";
@@ -19,6 +17,14 @@ import { useEscalaTexto } from "@/simdes/escala";
 const LAUNCH_MS = 1100;
 // El prensado de las teselas: se aplastan contra la barra y rebotan al soltar.
 const SQUASH = { type: "spring", stiffness: 650, damping: 15, mass: 0.5 };
+// Táctil: se mantiene presionado ARMAR_MS y el aumento sigue al dedo (como el Dock de macOS); soltar sobre un icono lo abre.
+// Si el dedo se corre más de MOVER_PX antes de armarse, no es un mantener: no pasa nada (un toque corto sigue abriendo directo).
+const ARMAR_MS = 300;
+const MOVER_PX = 10;
+// Lo vertical cancela: el dedo sale de la barra más de esto hacia arriba o abajo.
+const SALIDA_PX = 48;
+// La acción principal (`app.principal`) es más grande y se alza sobre la barra.
+const K_PRINCIPAL = 1.2;
 
 export function MagnifyDock({
   apps,
@@ -45,11 +51,15 @@ export function MagnifyDock({
   const labelTimer = useRef(undefined);
   const launchTimer = useRef(undefined);
   const refs = useRef([]);
+  const toque = useRef(null); // el dedo que arrastra: { x, armado, fuera }
+  const armar = useRef(undefined);
+  const sinClickHasta = useRef(0); // al soltar un arrastre el navegador aún manda un `click`: se ignora
   const [dockEl, setDockEl] = useState(null); // en estado: el punto se monta cuando la barra ya existe (sin un cuadro mal puesto)
   useEffect(
     () => () => {
       clearTimeout(labelTimer.current);
       clearTimeout(launchTimer.current);
+      clearTimeout(armar.current);
     },
     [],
   );
@@ -91,6 +101,26 @@ export function MagnifyDock({
     pointerX.set(r.left + r.width / 2);
   };
 
+  // ¿Qué icono está bajo el dedo? (con el aumento actual: lo que el dedo ve es lo que abre)
+  const bajoDedo = (x) => all.findIndex((_, i) => {
+    const r = refs.current[i]?.getBoundingClientRect();
+    return r && x >= r.left && x <= r.right;
+  });
+  const sigueElDedo = (x) => {
+    pointerX.set(x);
+    const i = bajoDedo(x);
+    if (i >= 0) {
+      warm.current = true;
+      setLabel(all[i].id);
+    } else setLabel(null);
+  };
+  const sueltaElDedo = () => {
+    clearTimeout(armar.current);
+    toque.current = null;
+    pointerX.set(Number.POSITIVE_INFINITY);
+    hideLabels();
+  };
+
   const onKeyDown = (event) => {
     const n = all.length;
     let next = -1;
@@ -126,7 +156,10 @@ export function MagnifyDock({
         }
       }}
       onHover={() => showLabel(app.id)}
-      onOpen={() => open(app)}
+      onOpen={() => {
+        if (performance.now() < sinClickHasta.current) return;
+        open(app);
+      }}
       pointerX={pointerX}
       reach={reach}
       ref={(el) => {
@@ -143,7 +176,7 @@ export function MagnifyDock({
       aria-label="Dock"
       aria-orientation="horizontal"
       className={cn(
-        "relative flex w-max max-w-full items-end gap-1 rounded-2xl border bg-background/70 px-1.5 pt-1.5 pb-2.5 shadow-lg/5 backdrop-blur-xl",
+        "relative flex w-max max-w-full touch-none select-none items-end gap-1 rounded-2xl border [-webkit-touch-callout:none] bg-background/90 px-1.5 pt-1.5 pb-2.5 shadow-lg/5",
         "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[inset_0_1px_--theme(--color-white/40%)] dark:before:shadow-[inset_0_1px_--theme(--color-white/8%)]",
         className,
       )}
@@ -153,9 +186,46 @@ export function MagnifyDock({
         pointerX.set(Number.POSITIVE_INFINITY);
         hideLabels();
       }}
-      onPointerMove={(event) => {
-        if (event.pointerType !== "touch") pointerX.set(event.clientX);
+      onPointerDown={(event) => {
+        if (event.pointerType !== "touch" || !event.isPrimary) return;
+        clearTimeout(armar.current);
+        const t = { x: event.clientX, y: event.clientY, armado: false, fuera: false };
+        toque.current = t;
+        armar.current = window.setTimeout(() => {
+          if (toque.current !== t) return;
+          t.armado = true;
+          sigueElDedo(t.x);
+        }, ARMAR_MS);
       }}
+      onPointerMove={(event) => {
+        if (event.pointerType !== "touch") return pointerX.set(event.clientX);
+        const t = toque.current;
+        if (!t || t.fuera) return;
+        if (!t.armado) {
+          if (Math.hypot(event.clientX - t.x, event.clientY - t.y) > MOVER_PX) sueltaElDedo();
+          return;
+        }
+        const r = dockEl?.getBoundingClientRect();
+        if (r && (event.clientY < r.top - SALIDA_PX || event.clientY > r.bottom + SALIDA_PX)) {
+          t.fuera = true;
+          pointerX.set(Number.POSITIVE_INFINITY);
+          hideLabels();
+          return;
+        }
+        t.x = event.clientX;
+        sigueElDedo(event.clientX);
+      }}
+      onPointerUp={(event) => {
+        if (event.pointerType !== "touch") return;
+        const t = toque.current;
+        sueltaElDedo();
+        if (!t?.armado) return; // toque corto: lo abre el click de siempre
+        sinClickHasta.current = performance.now() + 500;
+        if (t.fuera) return;
+        const i = bajoDedo(event.clientX);
+        if (i >= 0) open(all[i]);
+      }}
+      onPointerCancel={() => toque.current && sueltaElDedo()}
       role="toolbar"
       style={{ height: size + 18 }}
     >
@@ -167,16 +237,16 @@ export function MagnifyDock({
   );
 }
 
-// SIMDES: el punto de la pantalla en la que estás. UN solo punto en la barra que VIAJA al tocar otra: dos gotas (la
-// de adelante firme, la de atrás blanda) que el filtro funde; al arrancar se estiran y al llegar la de atrás cae sobre
-// la otra. En reposo son una sola, idéntica al punto de antes (el 70 % va en el conjunto, no en cada gota: las gotas
-// son opacas para que el filtro deje la orilla limpia). Solo transform; los resortes se duermen al llegar.
+// SIMDES: el punto de la pantalla en la que estás. UN solo punto en la barra que VIAJA al tocar otra: dos resortes (el de
+// adelante firme y con un rebote corto, el de atrás blando) y el punto se estira del borde de uno al del otro; al llegar
+// la cola alcanza al líder. En reposo es el punto de siempre (el 70 % va en el conjunto). Sin filtros; los resortes se duermen.
 function PuntoActivo({ activo, dock, refs, reduce }) {
   const objetivo = useMotionValue(0);
-  const lider = useSpring(objetivo, { stiffness: 560, damping: 36, mass: 0.7 });
+  const lider = useSpring(objetivo, { stiffness: 560, damping: 28, mass: 0.7 });
   const cola = useSpring(objetivo, { stiffness: 440, damping: 30, mass: 0.75 });
-  const vel = useVelocity(lider);
-  const estira = useTransform(vel, (v) => 1 + Math.min(Math.abs(v) / 1800, 0.9));
+  // Sin filtro: UN punto que va del borde más atrasado al más adelantado de los dos resortes (se estira al viajar).
+  const izq = useTransform(() => Math.min(lider.get(), cola.get()));
+  const ancho = useTransform(() => Math.max(lider.get(), cola.get()) - Math.min(lider.get(), cola.get()) + 4);
   const listo = useRef(false);
   const medir = useRef(null);
   medir.current = (salto) => {
@@ -204,11 +274,9 @@ function PuntoActivo({ activo, dock, refs, reduce }) {
       aria-hidden
       className="pointer-events-none absolute inset-x-0 bottom-0.5 h-1"
       initial={false}
-      style={{ filter: reduce ? undefined : goo.punto }}
       transition={{ duration: 0.2 }}
     >
-      <motion.span className="absolute top-0 left-0 size-1 rounded-full bg-foreground" style={{ x: cola }} />
-      <motion.span className="absolute top-0 left-0 size-1 rounded-full bg-foreground" style={{ x: lider, scaleX: estira }} />
+      <motion.span className="absolute top-0 left-0 h-1 rounded-full bg-foreground" style={{ x: izq, width: ancho }} />
     </motion.span>
   );
 }
@@ -239,7 +307,8 @@ function DockTile({
     if (!r || !Number.isFinite(x)) return reach * 2;
     return x - (r.left + r.width / 2);
   });
-  const target = useTransform(distance, [-reach, 0, reach], [size, magnification, size], { clamp: true });
+  const kp = app.principal ? K_PRINCIPAL : 1;
+  const target = useTransform(distance, [-reach, 0, reach], [size * kp, magnification * kp, size * kp], { clamp: true });
   const width = useSpring(target, { stiffness: 380, damping: 32, mass: 0.6 });
 
   useEffect(() => {
@@ -251,7 +320,7 @@ function DockTile({
   }, [launching, bounce, size]);
 
   return (
-    <motion.div className="relative flex shrink-0 flex-col items-center" style={{ width }}>
+    <motion.div className={cn("relative flex shrink-0 flex-col items-center", app.principal && "mb-3")} style={{ width }}>
       <AnimatePresence>
         {label && !launching && (
           <motion.span
@@ -282,6 +351,8 @@ function DockTile({
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "active:brightness-90 [&_svg]:size-[52%] [&_svg]:drop-shadow-[0_1px_1px_--theme(--color-black/18%)]",
           // El «+» (Nueva parcela) da un cuarto de vuelta con rebote mientras se aprieta.
+          // La principal: alzada sobre la barra, con un aro del color de la barra que la recorta y una sombra del color primario.
+          app.principal && "shadow-[0_0_0_3px_var(--background),0_8px_16px_-4px_color-mix(in_srgb,var(--primary)_55%,transparent),0_2px_4px_color-mix(in_srgb,var(--primary)_30%,transparent),inset_0_1px_--theme(--color-white/25%)] [&_svg]:size-[58%]",
           app.id === "nueva" && "[&_svg]:transition-transform [&_svg]:duration-500 [&_svg]:ease-(--resorte) active:[&_svg]:rotate-90 motion-reduce:[&_svg]:transition-none",
           app.tile ?? "bg-muted text-foreground",
           app.deshabilitada && "cursor-wait opacity-55",

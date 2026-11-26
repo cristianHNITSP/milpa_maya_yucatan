@@ -157,6 +157,13 @@ export function ConnectorSearch({
   // arriba del mapa en el teléfono) y este escriben el mismo texto.
   consulta,
   onConsulta,
+  // SIMDES: `popover`: la barra siempre a la vista y lo demás (lista, detalle, pie) cae debajo, como una hoja
+  // flotante que se abre con `abierto` (solo opacidad y escala). `vacioNodo(q)`: qué mostrar en vez del aviso
+  // de «nada» cuando no hay resultados (devuelve null para dejar el de siempre); con él no hay pie ni contador.
+  popover = false,
+  abierto = true,
+  sinCampo = false, // SIMDES: sin su propio campo mientras no hay un detalle abierto (el campo es otro, el de la cabecera de la app)
+  vacioNodo,
 }) {
   const T = { ...TEXTOS, ...textosPropios };
   const [radius, radiusProbe] = useThemeRadius(1.6);
@@ -227,6 +234,8 @@ export function ConnectorSearch({
   };
   useEffect(measureEnd, [query, openId, items]);
   const activeId = flat[activeIndex]?.id;
+  const invitacion = !open && groups.length === 0 && (!buscando || !query.trim()) ? vacioNodo?.(query) ?? null : null;
+  const Envoltura = popover ? Desplegable : Directo;
 
   useEffect(() => {
     if (!activeId || openId) return;
@@ -354,15 +363,20 @@ export function ConnectorSearch({
   return (
     <motion.div
       className={cn(
-        "w-full max-w-[440px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-xs/5",
+        popover ? "relative w-full" : "w-full max-w-[440px] overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-xs/5",
         className,
       )}
       layout={!sinLayout}
-      style={{ borderRadius: radius }}
+      style={popover ? undefined : { borderRadius: radius }}
       transition={spring}
     >
       {radiusProbe}
-      <motion.div className="flex h-12 items-center gap-2 border-b px-3" layout="position" transition={spring}>
+      <motion.div
+        className={cn("flex h-12 items-center gap-2 px-3", popover ? "rounded-2xl border bg-popover text-popover-foreground shadow-lg/10" : "border-b", sinCampo && !open && "hidden")}
+        layout="position"
+        onClick={popover ? (e) => { if (e.target === e.currentTarget || !e.target.closest("button, input")) inputRef.current?.focus(); } : undefined}
+        style={popover ? { borderRadius: radius } : undefined}
+        transition={spring}>
         {open ? (
           <>
             <Button aria-label={T.volver} onClick={back} size="icon-sm" variant="ghost">
@@ -425,6 +439,7 @@ export function ConnectorSearch({
         )}
       </motion.div>
 
+      <Envoltura abierto={abierto} radius={radius}>
       <AnimatePresence initial={false} mode="wait">
         {open ? (
           <motion.div
@@ -577,11 +592,14 @@ export function ConnectorSearch({
             initial={{ opacity: 0, x: -slide }}
             key="list"
           >
+            {/* SIMDES: la invitación (sin resultados) va fuera de la lista: no se recorta a su alto máximo. */}
+            {invitacion}
             <div
               aria-label="Connectors"
               className={cn(
                 "max-h-[292px] scroll-py-1.5 overflow-y-auto p-1.5 transition-[mask-size]",
                 !atEnd && "mask-b-from-[calc(100%-2.5rem)]",
+                invitacion && "hidden",
               )}
               id={listId}
               onScroll={measureEnd}
@@ -607,7 +625,7 @@ export function ConnectorSearch({
                   </motion.div>
                 )}
               </AnimatePresence>
-              {groups.length === 0 && buscando && (
+              {groups.length === 0 && buscando && !invitacion && (
                 <div aria-hidden className="grid gap-1 p-0.5">
                   <span className="mx-1.5 mt-1.5 mb-1 h-3 w-20 animate-pulse rounded bg-muted" />
                   {[0, 1, 2, 3].map((i) => (
@@ -621,7 +639,7 @@ export function ConnectorSearch({
                   ))}
                 </div>
               )}
-              {groups.length === 0 && !buscando && (
+              {groups.length === 0 && !buscando && !invitacion && (
                 <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
                   <SearchXIcon className="size-5 text-muted-foreground" />
                   <p className="text-sm">{query ? T.vacio(query) : T.vacioNota}</p>
@@ -696,7 +714,7 @@ export function ConnectorSearch({
         )}
       </AnimatePresence>
 
-      {!sinPie && <motion.div
+      {!sinPie && !invitacion && <motion.div
         className="flex h-10 items-center gap-3 border-t bg-muted/40 px-3 text-muted-foreground text-xs"
         layout="position"
         transition={spring}
@@ -721,6 +739,29 @@ export function ConnectorSearch({
         )}
         <span className="ms-auto tabular-nums">{T.contador(flat.length)}</span>
       </motion.div>}
+      </Envoltura>
     </motion.div>
+  );
+}
+
+const Directo = ({ children }) => children;
+
+// SIMDES: la hoja que cae bajo la barra (modo `popover`): opacidad y escala desde arriba, nada de alto animado.
+function Desplegable({ abierto, radius, children }) {
+  return (
+    <AnimatePresence initial={false}>
+      {abierto && (
+        <motion.div
+          animate={{ opacity: 1, scaleY: 1, transition: { type: "spring", stiffness: 520, damping: 38 } }}
+          className="absolute inset-x-0 top-full z-10 mt-2 max-h-[var(--alto-hoja,calc(100dvh-8rem))] overflow-y-auto overscroll-contain rounded-2xl border bg-popover text-popover-foreground shadow-lg/10"
+          exit={{ opacity: 0, transition: { duration: 0.1 } }}
+          initial={{ opacity: 0, scaleY: 0.94 }}
+          key="hoja"
+          style={{ transformOrigin: "top", borderRadius: radius }}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

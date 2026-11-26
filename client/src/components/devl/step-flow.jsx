@@ -5,7 +5,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
 import { Input } from "@/components/coss/input";
 import { cn } from "@/lib/utils";
-import { goo } from "@/components/devl/goo-defs";
 
 const STEPS = ["Profile", "Workspace", "Goals"];
 const EMPTY = { name: "", email: "", workspace: "", slug: "", teamSize: "", goals: [] };
@@ -380,7 +379,7 @@ function StepIndicator({
             style={{ left: at(i) }}
           />
         ))}
-        <div aria-hidden className="absolute inset-0" style={{ filter: goo.fino }}>
+        <div aria-hidden className="absolute inset-0">
           <div className="absolute inset-x-3.5 top-1/2 h-1.5 -translate-y-1/2">
             <motion.div animate={{ width: `${fill * 100}%` }} className="h-full rounded-full bg-primary" initial={false} transition={spring} />
           </div>

@@ -1,10 +1,9 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileTextIcon, HistoryIcon, ShieldAlertIcon, SproutIcon } from 'lucide-react'
+import { FileTextIcon, SproutIcon } from 'lucide-react'
 import { suscribir, RECONECTADO } from './hub'
 import { apiFetch } from './apiCliente'
 import { useAuth } from './sesion'
 import { usePreferencias } from './preferencias'
-import { AMBITOS, leerAccion, traerAuditoria } from './panel'
 
 /**
  * Los avisos de la persona (la campana y /notificaciones), con datos reales:
@@ -47,31 +46,6 @@ const cuando = (iso) => {
   return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
 }
 const dinero = (n) => (n == null ? null : `$${Number(n).toLocaleString('es-MX', { maximumFractionDigits: 0 })}`)
-
-/**
- * Para el equipo técnico: lo de la bitácora que pide atención (avisos y graves) y lo que
- * cambió en el catálogo y en las cuentas. Antes era un panel dentro de Auditoría que repetía
- * lo que ya se ve al lado; en la campana se llega desde cualquier pantalla y no ocupa sitio.
- * Van como leídos: son para consultar, no para que la campana se quede con un número para siempre.
- */
-const quienEnAuditoria = (f) => (/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema')
-const avisoDeAuditoria = (f) => {
-  const a = leerAccion(f.accion)
-  const grave = a.tono === 'grave'
-  const atencion = grave || a.tono === 'aviso' || a.tono === 'baja'
-  return {
-    id: `auditoria-${f.created_at}-${f.accion}-${f.usuario ?? ''}`, tipo: atencion ? 'atencion' : 'cambio',
-    group: grupoDe(f.created_at), en: Date.parse(f.created_at) || 0, kind: atencion ? 'alerta' : 'cambio',
-    actor: { name: quienEnAuditoria(f), tone: grave ? 'rose' : atencion ? 'amber' : 'sky', icono: createElement(atencion ? ShieldAlertIcon : HistoryIcon) },
-    action: a.texto, time: cuando(f.created_at), place: AMBITOS.find((x) => x.clave === a.ambito)?.label ?? 'Sistema',
-    read: true, ir: '/admin?pestana=auditoria',
-  }
-}
-const deAuditoria = (filas) => {
-  const avisos = [...filas].sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at)).map(avisoDeAuditoria)
-  const cambios = avisos.filter((n) => n.tipo === 'cambio' && ['Catálogo', 'Usuarios'].includes(n.place))
-  return [...avisos.filter((n) => n.tipo === 'atencion').slice(0, 6), ...cambios.slice(0, 6)]
-}
 
 /** Los pasos que le faltan a la cuenta (mismos criterios que utils/primerosPasos.js de la app anterior). */
 function primerosPasos({ perfil, esInvitado, rol, nProyectos }) {
@@ -126,7 +100,9 @@ const avisoDeReporte = (r) => {
     !listo && !fallo && (r.paso || (r.progreso ? `${r.progreso} %` : null)), fallo && r.error_mensaje].filter(Boolean).join(' · ')
   return {
     id: `reporte-${r.id}`, tipo: 'documento', group: grupoDe(fecha), en: Date.parse(fecha) || 0, kind: 'documento', actor: DOCUMENTO(fallo ? 'rose' : listo ? 'sky' : 'amber'), action: accion,
-    target: de, snippet: detalle || undefined, time: cuando(fecha), place: 'Reportes', read: Boolean(r.leido), ir: '/resumen',
+    target: de, snippet: detalle || undefined, time: cuando(fecha), place: 'Reportes', read: Boolean(r.leido),
+    // Al detalle de ESA parcela (con su documento ya a la mano); sin parcela, a Mi resumen.
+    ir: r.parcela_id ? `/parcelas/${r.parcela_id}` : '/resumen', reporteListo: listo ? r.id : undefined,
   }
 }
 
@@ -143,9 +119,9 @@ const avisoDeAtras = (d, vistos) => ({
 })
 
 export function useAvisosUsuario() {
-  const { perfil, esInvitado, rol, haySesion, puedeAdministrar } = useAuth()
+  const { perfil, esInvitado, rol, haySesion } = useAuth()
   const [prefs] = usePreferencias()
-  const [datos, setDatos] = useState({ proyectos: [], reportes: [], auditoria: [], nProyectos: null, totalReportes: 0, cargando: true })
+  const [datos, setDatos] = useState({ proyectos: [], reportes: [], nProyectos: null, totalReportes: 0, cargando: true })
   const vivo = useRef(true)
   // Encendido en CADA montaje: React (StrictMode) monta, desmonta y vuelve a montar,
   // y apagarlo solo al desmontar lo dejaba apagado para siempre (no llegaba ningún aviso).
@@ -156,19 +132,18 @@ export function useAvisosUsuario() {
       setDatos((d) => ({ ...d, cargando: false }))
       return
     }
-    const [sinVer, reportes, todos, auditoria] = await Promise.all([
+    const [sinVer, reportes, todos] = await Promise.all([
       apiFetch('/api/calculos/proyectos/sin-ver').catch(() => ({ proyectos: [] })),
-      apiFetch(`/api/reportes?pagina=1&por_pagina=${POR_PAGINA}`).catch(() => ({ reportes: [], meta: { total: 0 } })),
+      apiFetch(`/api/reportes?mios=1&pagina=1&por_pagina=${POR_PAGINA}`).catch(() => ({ reportes: [], meta: { total: 0 } })),
       esInvitado ? Promise.resolve(null) : apiFetch('/api/calculos/proyectos?pagina=1&por_pagina=1').catch(() => null),
-      puedeAdministrar ? traerAuditoria('todo', 1, 80).catch(() => null) : Promise.resolve(null),
     ])
     if (!vivo.current) return
     setDatos({
       atras: sinVer.desactualizadas ?? [],
       proyectos: sinVer.proyectos ?? [], reportes: reportes.reportes ?? [], totalReportes: reportes.meta?.total ?? 0,
-      auditoria: auditoria?.auditoria ?? [], nProyectos: todos?.meta?.total ?? null, cargando: false,
+      nProyectos: todos?.meta?.total ?? null, cargando: false,
     })
-  }, [haySesion, prefs.avisos, esInvitado, puedeAdministrar])
+  }, [haySesion, prefs.avisos, esInvitado])
 
   useEffect(() => { recargar() }, [recargar, perfil])
   // En vivo: el hub avisa cuando un documento avanza o termina, o se guarda una
@@ -193,7 +168,6 @@ export function useAvisosUsuario() {
       ...datos.proyectos.map(avisoDeProyecto),
       ...datos.reportes.map(avisoDeReporte),
       ...primerosPasos({ perfil, esInvitado, rol, nProyectos: datos.nProyectos }),
-      ...deAuditoria(datos.auditoria ?? []),
     // Lo más reciente arriba, sin importar de qué tipo sea: venían juntos por tipo y los grupos salían
     // «Ayer, Esta semana, Antes, Hoy» (reportado). «Para empezar» (sin fecha) va primero.
     ].sort((a, b) => (b.tipo === 'paso') - (a.tipo === 'paso') || (b.en ?? 0) - (a.en ?? 0))
@@ -219,6 +193,6 @@ export function useAvisosUsuario() {
 
 /** Los reportes por páginas (para /notificaciones): `pagina` empieza en 1. */
 export async function traerReportes(pagina) {
-  const r = await apiFetch(`/api/reportes?pagina=${pagina}&por_pagina=${POR_PAGINA}`)
+  const r = await apiFetch(`/api/reportes?mios=1&pagina=${pagina}&por_pagina=${POR_PAGINA}`)
   return { avisos: (r.reportes ?? []).map(avisoDeReporte), total: r.meta?.total ?? 0 }
 }

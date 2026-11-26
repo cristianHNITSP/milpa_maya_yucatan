@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { motion, useMotionValue, useTransform } from 'motion/react'
+import { AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react'
 import L from 'leaflet'
-import { LocateFixedIcon, MinusIcon, PlusIcon } from 'lucide-react'
+import { Grid3x3Icon, LocateFixedIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { MapaBasico } from '@/mapa/MapaBasico'
+import { crearMallaBasica } from '@/mapa/mallaEscalaBasica'
+import { colorDe } from '@/mapa/colorDe'
+import { PastillaCuadro } from './PastillaCuadro'
 import { BotonMantener, BotonMapa } from '@/mapa/Brujula'
 import { chinchetaEsquina, chinchetaPozo } from '@/mapa/marcaParcela'
 import { avisoError } from '@/lib/avisos'
+import { distanciaM } from '@/mapa/mecates'
 import { cn } from '@/lib/utils'
 
 /**
@@ -23,10 +27,24 @@ const ZOOM_TRAZO = 15 // el de NuevaParcela (escala de MapLibre; Leaflet va un n
 const BOTON = 'np-vidrio grid size-10 place-items-center rounded-full'
 const ll = ([lng, lat]) => [lat, lng]
 
-export default function LienzoBasico({ mapaRef, esquinaNueva, paso, vertices, setVertices, rejilla, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, movil, yHoja, arribaHoja = 64, colocando = null, onColocar, red = null, equipo = null, errorTrazo = null }) {
+export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, vertices, setVertices, rejilla, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, movil, yHoja, arribaHoja = 64, colocando = null, onColocar, red = null, equipo = null, errorTrazo = null }) {
   const [m, setM] = useState(null)
   const vivo = useRef({})
   vivo.current = { paso, vertices, colocando, onColocar, onPozo, cultivo, esquinaNueva }
+
+  // ── La cuadrícula a escala (mapa/mallaEscalaBasica.js): la misma del lienzo completo, con el mismo interruptor
+  // (y el mismo recuerdo en el aparato) y la misma pastilla «Cada cuadro». Sin cuadrícula dentro de la parcela.
+  const [conMalla, setConMalla] = useState(() => { try { return localStorage.getItem('simdes:np-malla') !== '0' } catch { return true } })
+  const [pasoMalla, setPasoMalla] = useState(null)
+  const malla = useRef(null)
+  useEffect(() => {
+    if (!m) return undefined
+    malla.current = crearMallaBasica(m, { alCambiar: setPasoMalla })
+    return () => { malla.current?.quitar(); malla.current = null }
+  }, [m])
+  useEffect(() => { malla.current?.mostrar(conMalla) }, [conMalla, m])
+  useEffect(() => { malla.current?.huecos(vertices.length >= 3 ? vertices : null) }, [vertices, m])
+  useEffect(() => { malla.current?.color(base === 'satelite' ? 'rgb(255,255,255)' : colorDe('var(--foreground)'), base !== 'satelite') }, [base, m])
 
   // ── Tocar el mapa: esquina (1) o pozo (4) ──
   useEffect(() => {
@@ -46,6 +64,34 @@ export default function LienzoBasico({ mapaRef, esquinaNueva, paso, vertices, se
     m.getContainer().style.cursor = [1, 2, 4].includes(paso) ? 'crosshair' : ''
     return () => m.off('click', toque)
   }, [m, paso, setVertices])
+
+  // ── El hilo de la siguiente esquina, SOLO con ratón (la misma regla de NuevaParcela: `hiloDeGuia`), con su
+  // distancia a la mitad. Un cuadro por movimiento; se quita al arrastrar el mapa, al salir o al alejarse. En reposo, nada.
+  useEffect(() => {
+    if (!m || paso !== 1 || colocando || !vertices.length || !hiloDeGuia) return undefined
+    const caja = m.getContainer()
+    let cuadro = 0, ultimo = null, hilo = null, pastilla = null
+    const quitar = () => { cancelAnimationFrame(cuadro); cuadro = 0; ultimo = null; hilo?.remove(); hilo = null; pastilla?.remove(); pastilla = null }
+    const pintar = () => {
+      cuadro = 0
+      const c = ultimo && hiloDeGuia(vertices, ultimo)
+      if (!c) { hilo?.remove(); hilo = null; pastilla?.remove(); pastilla = null; return }
+      const t = `${Math.round(distanciaM(c[0], c[1]))} m`, medio = [(c[0][1] + c[1][1]) / 2, (c[0][0] + c[1][0]) / 2]
+      if (hilo) hilo.setLatLngs(c.map(ll))
+      else hilo = L.polyline(c.map(ll), { pane: 'trazo', className: 'mb-hilo', weight: 2, dashArray: '4 6', interactive: false }).addTo(m)
+      if (pastilla) { pastilla.setLatLng(medio); pastilla.getElement().firstChild.textContent = t }
+      else pastilla = L.marker(medio, { icon: L.divIcon({ className: 'mb-pastilla', html: `<div class="np-medida">${t}</div>`, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(m)
+    }
+    const mover = (e) => {
+      if (e.pointerType !== 'mouse' || e.buttons || e.target.closest?.('.leaflet-marker-icon') || m.getZoom() - 1 < ZOOM_TRAZO) { if (hilo || ultimo) quitar(); return }
+      const q = m.mouseEventToLatLng(e)
+      ultimo = [q.lng, q.lat]
+      if (!cuadro) cuadro = requestAnimationFrame(pintar)
+    }
+    caja.addEventListener('pointermove', mover); caja.addEventListener('pointerleave', quitar)
+    m.on('dragstart zoomstart', quitar)
+    return () => { caja.removeEventListener('pointermove', mover); caja.removeEventListener('pointerleave', quitar); m.off('dragstart zoomstart', quitar); quitar() }
+  }, [m, paso, vertices, colocando, hiloDeGuia])
 
   // ── Lo dibujado: contorno, mecates, tubería, equipo, pozo y esquinas ──
   const capa = useRef(null)
@@ -100,14 +146,21 @@ export default function LienzoBasico({ mapaRef, esquinaNueva, paso, vertices, se
 
   // Teléfono: la columna de botones va encima de la hoja y la sigue.
   const yQuieto = useMotionValue(0)
-  const colTop = useTransform(yHoja ?? yQuieto, (v) => Math.max(arribaHoja, v - 3 * 46 - 8))
+  const colTop = useTransform(yHoja ?? yQuieto, (v) => Math.max(arribaHoja, v - 4 * 46 - 8))
+  const pillTop = useTransform(yHoja ?? yQuieto, (v) => Math.max(arribaHoja, v - 40))
   return (
     <div className="relative size-full overflow-hidden bg-muted" data-guia="lienzo">
-      <MapaBasico ref={mapaRef} onListo={setM} className="absolute inset-0" base={base} grupos={grupos} parcelas={parcelas} claseLetrero="bottom-4 max-sm:hidden" />
+      <MapaBasico ref={mapaRef} onListo={setM} className="absolute inset-0" base={base} grupos={grupos} parcelas={parcelas} claseLetrero="bottom-16 max-sm:hidden" />
+      <motion.div style={movil ? { top: pillTop } : undefined} className={cn('pointer-events-none absolute z-10 flex flex-wrap items-center gap-1.5', movil ? 'left-3' : 'bottom-4 left-4')}>
+        <AnimatePresence>{conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}</AnimatePresence>
+      </motion.div>
       <motion.div style={movil ? { top: colTop } : undefined} className={cn('absolute right-3 z-10 grid gap-1.5', !movil && 'right-4 bottom-4')}>
         <BotonMantener aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapaRef.current?.acercar()} seguido={() => mapaRef.current?.zoomSeguido(1) ?? (() => {})} className={BOTON}><PlusIcon className="size-4" /></BotonMantener>
         <BotonMantener aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapaRef.current?.alejar()} seguido={() => mapaRef.current?.zoomSeguido(-1) ?? (() => {})} className={BOTON}><MinusIcon className="size-4" /></BotonMantener>
         <BotonMapa aria-label="Ir a donde estoy" onClick={() => mapaRef.current?.ubicar().catch((e) => avisoError(e))} className={BOTON}><LocateFixedIcon className="size-4" /></BotonMapa>
+        <BotonMapa aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
+          onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
+          className={BOTON}><Grid3x3Icon className="size-4" /></BotonMapa>
       </motion.div>
     </div>
   )

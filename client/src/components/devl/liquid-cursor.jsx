@@ -1,6 +1,6 @@
 "use client";;
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 function useReduce() {
@@ -24,14 +24,12 @@ const TAIL = [
 const headSpring = { stiffness: 520, damping: 38, mass: 0.7 };
 
 export function LiquidCursor({
-  goo = 6,
   // SIMDES: sin gota que siga al puntero; el énfasis solo aparece sobre lo marcado y el cursor es el normal.
   gota = true,
   className,
   children,
   ...props
 }) {
-  const filterId = `liquid-cursor-${useId().replace(/:/g, "")}`;
   const reduce = useReduce();
   const ref = useRef(null);
   const tailRefs = useRef([]);
@@ -235,13 +233,7 @@ export function LiquidCursor({
           initial={false}
           transition={{ duration: visible ? 0.12 : 0.2, ease: "easeOut" }}
         >
-          <svg className="absolute size-0">
-            <filter colorInterpolationFilters="sRGB" height="100%" id={filterId} width="100%" x="0" y="0">
-              <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={goo} />
-              <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
-            </filter>
-          </svg>
-          <div className="absolute inset-0" style={{ filter: `url(#${filterId})` }}>
+          <div className="absolute inset-0">
             {gota && TAIL.map((t, i) => (
               <span
                 className="absolute top-0 left-0 rounded-full bg-brand"

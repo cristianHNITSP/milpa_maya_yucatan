@@ -209,7 +209,7 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
   // ── La tarjeta: en la computadora, flotando sobre su punto; en el teléfono, hoja abajo ──
   // No es un L.popup: el mapa va aislado (sus capas no tapan el panel) y la tarjeta, como la del mapa
   // normal (z 12), sí tiene que ir encima del panel. Se acomoda arriba del punto o, si no cabe, abajo;
-  // de lado se recorre para no salirse. Mientras el zoom anima, se esconde.
+  // de lado se recorre para no salirse. Mientras el zoom anima, viaja con él.
   useEffect(() => {
     if (tarjeta) props.current.onTarjeta?.(tarjeta)
   }, [tarjeta])
@@ -228,13 +228,21 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
       tarj.style.setProperty('--punta-x', `${Math.round(q.x - x + w / 2)}px`) // de dónde nace al entrar (mapaBasico.css)
       el.dataset.lado = abajo ? 'abajo' : 'arriba'
     }
-    const esconder = () => { el.style.opacity = '0' }, mostrar = () => { poner(); el.style.opacity = '' }
+    // El zoom animado de Leaflet escala el mapa con una transición CSS de 0.25 s: la tarjeta viaja con él a
+    // donde quedará su punto (lo que hacen los L.popup en `zoomanim`), en vez de esconderse y reaparecer.
+    const viajar = (e) => {
+      const ll = L.latLng(tarjeta.lngLat.lat, tarjeta.lngLat.lng)
+      const q = m.project(ll, e.zoom).subtract(m.project(e.center, e.zoom)).add(m.getSize().divideBy(2))
+      el.style.transition = 'transform 0.25s cubic-bezier(0, 0, 0.25, 1)'
+      el.style.transform = `translate(${q.x}px, ${q.y}px)`
+    }
+    const llegar = () => { el.style.transition = ''; poner() }
     poner()
     const ro = new ResizeObserver(poner) // crece cuando llegan los datos de su riego
     ro.observe(tarj)
     const soltarCrecer = crecerConResorte(tarj, tarj.firstChild) // y crece con resorte, sin escalar su texto
-    m.on('move', poner); m.on('zoomstart', esconder); m.on('zoomend resize', mostrar)
-    return () => { ro.disconnect(); soltarCrecer(); m.off('move', poner); m.off('zoomstart', esconder); m.off('zoomend resize', mostrar) }
+    m.on('move', poner); m.on('zoomanim', viajar); m.on('zoomend resize', llegar)
+    return () => { ro.disconnect(); soltarCrecer(); m.off('move', poner); m.off('zoomanim', viajar); m.off('zoomend resize', llegar) }
   }, [tarjeta, listo, enHoja])
 
   useImperativeHandle(ref, () => ({
@@ -314,13 +322,13 @@ function LetreroBasico({ className = 'bottom-4 max-sm:top-[68px] max-sm:bottom-a
   const [ayuda, setAyuda] = useState(false)
   const nota = hueco
     ? createPortal(
-      <p role="note" className="pointer-events-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full border bg-card/90 ps-2.5 pe-0.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur">
+      <p role="note" className="pointer-events-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full border bg-card/90 ps-2.5 pe-0.5 text-[11px] text-muted-foreground shadow-sm">
         <MonitorIcon aria-hidden className="size-3 shrink-0" />
         <span className="min-w-0 truncate"><b className="font-medium text-foreground">Modo básico</b><span className="max-sm:hidden">: tu navegador no tiene aceleración gráfica</span></span>
         <button type="button" onClick={() => setAyuda(true)} className="h-6 shrink-0 rounded-full px-2 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>
       </p>, hueco)
     : (
-      <p role="note" className={`pointer-events-auto absolute inset-x-4 z-(--z-hud) mx-auto flex w-fit max-w-max items-center gap-2 rounded-full border bg-card/92 py-1 ps-2.5 pe-1 text-muted-foreground text-xs shadow-sm backdrop-blur ${className}`}>
+      <p role="note" className={`pointer-events-auto absolute inset-x-4 z-(--z-hud) mx-auto flex w-fit max-w-max items-center gap-2 rounded-full border bg-card/92 py-1 ps-2.5 pe-1 text-muted-foreground text-xs shadow-sm ${className}`}>
         <MonitorIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0"><b className="whitespace-nowrap font-medium text-foreground">Modo básico</b><span className="max-sm:hidden">: tu navegador no tiene aceleración gráfica</span></span>
         <button type="button" onClick={() => setAyuda(true)} className="h-7 shrink-0 rounded-full px-2.5 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">¿Cómo activarla?</button>

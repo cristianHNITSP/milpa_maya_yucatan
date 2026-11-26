@@ -24,7 +24,6 @@ import { ConfirmarRaiz } from './lib/confirmar'
 import { DocumentoRaiz } from './lib/documento'
 import { Mantenimiento } from './simdes/Mantenimiento'
 import { VersionNueva } from '@/simdes/VersionNueva'
-import { GooDefs } from '@/components/devl/goo-defs'
 
 // Ionic solo como base: sus hojas (avisos) y la detección del dispositivo.
 // Todo lo demás es devl.dev.
@@ -39,7 +38,7 @@ function Raiz() {
     o.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     return () => o.disconnect()
   }, [])
-  return <MotionConfig reducedMotion={quieto || SIN_GPU ? 'always' : 'user'}><IonApp><GooDefs /><AuthProvider><App /><AvisosRaiz /><ConfirmarRaiz /><DocumentoRaiz /><Mantenimiento /><VersionNueva /></AuthProvider></IonApp></MotionConfig>
+  return <MotionConfig reducedMotion={quieto || SIN_GPU ? 'always' : 'user'}><IonApp><AuthProvider><App /><AvisosRaiz /><ConfirmarRaiz /><DocumentoRaiz /><Mantenimiento /><VersionNueva /></AuthProvider></IonApp></MotionConfig>
 }
 
 createRoot(document.getElementById('root')).render(<StrictMode><Raiz /></StrictMode>)

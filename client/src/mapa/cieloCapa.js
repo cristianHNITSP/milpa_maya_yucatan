@@ -46,7 +46,8 @@ import { GAMA } from './gama';
 import { gobierno } from './gobernador.js';
 import { holgura } from './recursos';
 
-const menosMovimiento = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+// «Reducir movimiento» de Preferencias (clase sin-movimiento) o del sistema.
+const menosMovimiento = () => document.documentElement.classList.contains('sin-movimiento') || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 // Mercator de MapLibre (x, y en 0..1; z en las mismas unidades) y cuántas de
 // esas unidades mide un metro a esa latitud.
 const CIRCUNFERENCIA = 40075016.68557849;

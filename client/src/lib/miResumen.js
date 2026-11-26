@@ -5,6 +5,7 @@ import { RECONECTADO, suscribir } from './hub'
 import { useDatos } from './panel'
 import { esInvitadoAhora } from './sesion'
 import { PASOS, conEstado, docsPorProyecto } from './estadoParcela'
+import { marcarDescargado } from './documentosListos'
 
 /**
  * Mi resumen con datos reales, en una sola carga:
@@ -82,4 +83,5 @@ export async function descargarReporte(id, nombre = 'propuesta') {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 4000)
+  marcarDescargado(id)
 }

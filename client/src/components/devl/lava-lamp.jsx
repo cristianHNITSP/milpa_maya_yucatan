@@ -1,6 +1,6 @@
 "use client";;
 import { motion, useInView, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { resortes } from "@/lib/resortes";
 
@@ -8,15 +8,16 @@ import { resortes } from "@/lib/resortes";
 const palette = ["--chart-1", "--oro", "--agua", "--chart-3", "--chart-4"];
 const c = (n) => `var(${palette[n - 1]})`;
 
+// SIMDES (pedido del usuario): la cera se mueve SIEMPRE, pero con menos efectos: 4 manchas en vez de 7, más
+// lentas, y sin el filtro goo (desenfoque + umbral que se repintaba cada cuadro: sin GPU costaba la mitad de los
+// cuadros de Mi resumen). Cada mancha es un degradado radial de orilla suave: solo se mueve con transform.
 const defaultBlobs = [
-  { size: 34, color: c(2), x: [16, 40, 28, 10], y: [30, 58, 80, 52], duration: 19 },
-  { size: 28, color: c(1), x: [82, 60, 72, 92], y: [24, 50, 78, 50], duration: 16 },
-  { size: 20, color: c(3), x: [50, 66, 38, 30], y: [12, 38, 44, 18], duration: 13 },
-  { size: 26, color: c(4), x: [36, 20, 54, 62], y: [88, 62, 52, 80], duration: 21 },
-  { size: 17, color: c(5), x: [68, 86, 56, 46], y: [84, 64, 68, 92], duration: 11 },
-  { size: 14, color: c(1), x: [90, 72, 94, 78], y: [10, 30, 40, 16], duration: 9 },
-  { size: 13, color: c(3), x: [6, 24, 14, 30], y: [10, 20, 36, 12], duration: 12 },
+  { size: 46, color: c(2), x: [16, 40, 28, 10], y: [30, 58, 80, 52], duration: 25 },
+  { size: 40, color: c(1), x: [82, 60, 72, 92], y: [24, 50, 78, 50], duration: 21 },
+  { size: 30, color: c(3), x: [50, 66, 38, 30], y: [12, 38, 44, 18], duration: 17 },
+  { size: 36, color: c(4), x: [36, 20, 54, 62], y: [88, 62, 52, 80], duration: 27 },
 ];
+const blanda = (color) => `radial-gradient(circle closest-side, ${color} 0 55%, color-mix(in srgb, ${color} 55%, transparent) 78%, transparent)`;
 
 const LEG = "cubic-bezier(0.37, 0, 0.63, 1)";
 
@@ -53,7 +54,7 @@ function Blob({
         animate={{ scale: 1 }}
         className="absolute top-0 left-0 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full"
         initial={reduce ? false : { scale: 0 }}
-        style={{ width: `${blob.size}%`, background: blob.color }}
+        style={{ width: `${blob.size}%`, background: blanda(blob.color) }}
         transition={resortes.gota}
       />
     </div>
@@ -64,7 +65,6 @@ export function LavaLamp({
   blobs = defaultBlobs,
   followPointer = true,
   pointerColor = c(3),
-  goo = 10,
   intensity = 0.85,
   className,
   children,
@@ -72,7 +72,6 @@ export function LavaLamp({
   onPointerLeave,
   ...props
 }) {
-  const filterId = `lava-lamp-${useId().replace(/:/g, "")}`;
   const ref = useRef(null);
   const inView = useInView(ref);
   const reduce = useReducedMotion();
@@ -112,17 +111,10 @@ export function LavaLamp({
       ref={ref}
       {...props}
     >
-      <svg aria-hidden className="absolute size-0">
-        <filter colorInterpolationFilters="sRGB" height="140%" id={filterId} width="140%" x="-20%" y="-20%">
-          <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={goo} />
-          <feColorMatrix in="blur" result="goo" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
-          <feComposite in="SourceGraphic" in2="goo" operator="atop" />
-        </filter>
-      </svg>
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 -z-10"
-        style={{ filter: `url(#${filterId})`, opacity: intensity }}
+        style={{ opacity: intensity }}
       >
         {blobs.map((b, i) => (
           <Blob blob={b} key={i} running={inView} />
@@ -130,7 +122,7 @@ export function LavaLamp({
         {followPointer && (
           <motion.div
             className="absolute top-0 left-0 -mt-[8%] -ml-[8%] aspect-square w-[16%] rounded-full"
-            style={{ x: sx, y: sy, scale, opacity, background: pointerColor }}
+            style={{ x: sx, y: sy, scale, opacity, background: blanda(pointerColor) }}
           />
         )}
       </div>

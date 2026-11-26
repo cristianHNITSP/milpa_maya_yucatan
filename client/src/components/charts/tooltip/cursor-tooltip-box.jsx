@@ -178,7 +178,6 @@ function CursorTooltipPanel({
           panelStyle?.backgroundColor === undefined &&
             backgroundColor === chartCssVars.tooltipBackground &&
             "bg-chart-tooltip-background",
-          panelStyle?.backdropFilter === undefined && "backdrop-blur-md"
         )}
         entrance={reducedMotion ? false : { scale: 0.85 }}
         style={{

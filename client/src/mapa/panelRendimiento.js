@@ -373,13 +373,14 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema.root > .title::before { display: none; }
 .lil-gui.gui-tema .gui-icono { width: 0.875rem; height: 0.875rem; flex-shrink: 0; color: var(--primary); }
 .lil-gui.gui-tema .gui-nombre { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lil-gui.gui-tema .gui-cps { font-variant-numeric: tabular-nums; font-weight: 600; }
+.lil-gui.gui-tema .gui-cps { font-variant-numeric: tabular-nums; font-weight: 600; display: inline-block; min-width: 3ch; text-align: end; }
 .lil-gui.gui-tema .gui-cps::after { content: ' FPS'; font-weight: 400; color: var(--muted-foreground); }
-.lil-gui.gui-tema .gui-ram { font-variant-numeric: tabular-nums; font-weight: 600; margin-inline-start: 0.5em; }
+.lil-gui.gui-tema .gui-ram { font-variant-numeric: tabular-nums; font-weight: 600; margin-inline-start: 0.5em; display: inline-block; min-width: 7ch; text-align: end; }
 .lil-gui.gui-tema .gui-ram::after { content: ' RAM'; font-weight: 400; color: var(--muted-foreground); }
-.lil-gui.gui-tema.root.closed { width: auto !important; max-height: none !important; overflow: hidden; border-radius: 999px;
+/* scrollbar-gutter: la raíz abierta reserva el hueco de la barra; cerrada no desplaza y dejaba el resaltado del título 12 px corto a la derecha. */
+.lil-gui.gui-tema.root.closed { width: auto !important; max-height: none !important; overflow: hidden !important; scrollbar-gutter: auto; border-radius: 999px;
   background: var(--card); border-color: var(--border); box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
-.lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); line-height: var(--title-height); padding: 0 0.875rem 0 0.75rem; background: transparent; font-size: 0.8125rem; }
+.lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); line-height: var(--title-height); padding: 0 0.875rem 0 0.75rem; background: transparent; font-size: 0.8125rem; border-radius: inherit; transition: background-color 0.12s, opacity 0.12s; }
 .lil-gui.gui-tema.root.closed > .title:hover { background: var(--accent); opacity: 1; }
 .lil-gui.gui-tema.root.closed .gui-nombre { display: none; }
 /* En el asistente los botones son de vidrio (np-vidrio, index.css): la pastilla también. */
@@ -389,7 +390,7 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema.root.closed.gui-telefono > .title { --title-height: calc(2.75rem - 2px); }
 [aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed > .title { --title-height: calc(2.5rem - 2px); }
 [aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed { background: var(--np-vidrio); border-color: var(--np-vidrio-filo);
-  box-shadow: inset 0 1px 0 var(--np-vidrio-luz), 0 8px 20px -10px rgb(0 0 0 / 0.45); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+  box-shadow: inset 0 1px 0 var(--np-vidrio-luz), 0 8px 20px -10px rgb(0 0 0 / 0.45); }
 [aria-label='Nueva parcela'] .lil-gui.gui-tema.root.closed > .title:hover { background: var(--np-vidrio-hover); }
 /* La carga del equipo: un punto de color en la pastilla y una línea en el menú. */
 .lil-gui.gui-tema .gui-carga-punto { width: 0.5rem; height: 0.5rem; border-radius: 999px; flex-shrink: 0; background: var(--carga); }

@@ -1,6 +1,6 @@
 "use client";;
 import { animate, motion, useInView, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { resortes } from "@/lib/resortes";
 
@@ -18,12 +18,10 @@ export function DripLoader({
   style,
   ...props
 }) {
-  const filterId = `drip-loader-${useId().replace(/:/g, "")}`;
   const ref = useRef(null);
   const onScreen = useInView(ref);
   const prefersReduced = !!useReducedMotion();
   const reduce = prefersReduced || (!onScreen && !siempre);
-  const blur = Math.max(1.5, size / 22);
 
   let body;
   if (variant === "spin") body = <Spin duration={speed ?? 1.4} reduce={reduce} size={size} />;
@@ -39,18 +37,11 @@ export function DripLoader({
       {...props}
     >
       <span className="sr-only">{label}</span>
-      <svg aria-hidden className="absolute size-0">
-        <filter colorInterpolationFilters="sRGB" height="160%" id={filterId} width="160%" x="-30%" y="-30%">
-          <feGaussianBlur in="SourceGraphic" result="blur" stdDeviation={blur} />
-          <feColorMatrix in="blur" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" />
-        </filter>
-      </svg>
       <motion.span
         animate={prefersReduced && onScreen ? { opacity: [1, 0.45, 1] } : { opacity: 1, scale: 1 }}
         aria-hidden
         className="absolute inset-0"
         initial={prefersReduced ? undefined : { scale: 0.4 }}
-        style={{ filter: `url(#${filterId})` }}
         transition={prefersReduced ? { duration: 1.8, ease: "easeInOut", repeat: forever } : resortes.gota}
       >
         {body}

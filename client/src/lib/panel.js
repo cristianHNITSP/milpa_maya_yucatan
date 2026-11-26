@@ -129,6 +129,7 @@ export const AMBITOS = [
   { clave: 'parcelas', label: 'Parcelas' },
   { clave: 'proyectos', label: 'Proyectos' },
   { clave: 'reportes', label: 'Reportes' },
+  { clave: 'navegacion', label: 'Navegación' },
 ]
 const EXCEPCIONES = {
   LOGIN_OK: { texto: 'inició sesión', ambito: 'sesion', tono: 'neutro' },
@@ -140,6 +141,7 @@ const EXCEPCIONES = {
   CERRAR_OTRAS_SESIONES: { texto: 'cerró sus otras sesiones', ambito: 'sesion', tono: 'aviso' },
   REPORTE_SOLICITADO: { texto: 'pidió un reporte', ambito: 'reportes', tono: 'neutro' },
   REPORTE_DESCARGADO: { texto: 'descargó un reporte', ambito: 'reportes', tono: 'neutro' },
+  SECCION_VISTA: { texto: 'abrió la sección', ambito: 'navegacion', tono: 'neutro' },
   SESION_INVITADO: { texto: 'entró sin cuenta', ambito: 'sesion', tono: 'neutro' },
   SESION_INVITADO_RESUME: { texto: 'volvió a su sesión sin cuenta', ambito: 'sesion', tono: 'neutro' },
   CATALOGO_VERSION_RESTAURAR: { texto: 'restauró una versión del catálogo', ambito: 'catalogo', tono: 'aviso' },
@@ -181,6 +183,12 @@ export function leerAccion(codigo) {
   return { texto: `${verbo.verbo} ${cosa}`, ambito, tono: verbo.tono, codigo: clave }
 }
 
+// Cómo se llama cada sección que registra `lib/seccionVista.js` (los mismos valores que `SECCIONES` en backend/app/diagnostico/routes.py).
+const NOMBRE_SECCION = {
+  mapa: 'Mapa', parcelas: 'Mis parcelas', detalle: 'Detalle de una parcela', resumen: 'Mi resumen', perfil: 'Mi perfil', notificaciones: 'Notificaciones', hojita: 'Hojita',
+  'admin-operacion': 'Administración, Operación', 'admin-usuarios': 'Administración, Usuarios', 'admin-catalogo': 'Administración, Catálogo',
+  'admin-candidatos': 'Administración, Candidatos', 'admin-agronomia': 'Administración, Agronomía', 'admin-auditoria': 'Administración, Auditoría',
+}
 /** Una fila de GET /api/panel/auditoria como renglón del log-stream de devl. */
 const NIVEL = { neutro: 'info', alta: 'info', aviso: 'warn', baja: 'warn', grave: 'error' }
 export const renglonDeAuditoria = (f) => {
@@ -194,6 +202,6 @@ export const renglonDeAuditoria = (f) => {
     // Parámetros, cultivos y métodos de riego no son de ningún ámbito: son las reglas del cálculo.
     service: /^(PARAMETRO|CULTIVO|METODO_RIEGO)_/.test(a.codigo) ? 'cálculo' : AMBITOS.find((x) => x.clave === a.ambito)?.label.toLowerCase() ?? 'sistema',
     // Las sesiones sin cuenta llegan con su correo interno (invitado-…@invitado.local).
-    message: `${/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema'} ${a.texto}`,
+    message: `${/@invitado\.local$/.test(f.usuario ?? '') ? 'Un invitado' : f.usuario ?? 'El sistema'} ${a.texto}${f.seccion ? ` ${NOMBRE_SECCION[f.seccion] ?? f.seccion}` : ''}`,
   }
 }

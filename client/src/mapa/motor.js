@@ -1,5 +1,6 @@
 import { suavizarMapa } from './suavizadoMapa'
 import maplibregl from 'maplibre-gl'
+import { colorDe } from './colorDe'
 import { obtenerPreferencias } from '@/lib/preferencias'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { Protocol } from 'pmtiles'
@@ -178,21 +179,7 @@ export function permitirRelieve(map, base, sin3d = true) {
   map.__revisarRelieve?.()
 }
 
-/** Un color del tema (var(--chart-1), color-mix, oklch…) en rgb() que MapLibre entiende. */
-let sonda = null
-export function colorDe(css) {
-  sonda ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  const el = document.createElement('span')
-  el.style.color = css
-  document.body.append(el)
-  const c = getComputedStyle(el).color
-  el.remove()
-  sonda.clearRect(0, 0, 1, 1); sonda.fillStyle = c; sonda.fillRect(0, 0, 1, 1)
-  const [r, g, b] = sonda.getImageData(0, 0, 1, 1).data
-  return `rgb(${r}, ${g}, ${b})`
-}
-
-export { maplibregl }
+export { colorDe, maplibregl }
 
 /**
  * Tope de cuadros al moverse (pedido: «de 60 a 120»). MapLibre pinta en CADA refresco de la pantalla

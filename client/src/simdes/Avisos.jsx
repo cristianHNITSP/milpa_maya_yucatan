@@ -12,19 +12,19 @@ import { useAuth } from '@/lib/sesion'
 import { navegar } from '@/lib/ruta'
 import { Hojita } from './Hojita'
 import { suscribir } from '@/lib/hub'
-import { avisoOk } from '@/lib/avisos'
+import { avisoError, avisoOk } from '@/lib/avisos'
+import { descargarReporte } from '@/lib/miResumen'
+import { marcarListo } from '@/lib/documentosListos'
+import { parcelaDeProyecto } from '@/lib/misParcelas'
 
 // Las pestañas por TIPO de aviso (las de tipo solo aparecen si hay alguno).
-// «Todos» se queda con lo TUYO; lo de la bitácora (solo el equipo técnico) va en sus dos pestañas.
-const DE_AUDITORIA = new Set(['atencion', 'cambio'])
+// Lo de la bitácora (atención y cambios) ya no va en la campana: es de Auditoría.
 const PESTANAS = [
-  { value: 'all', label: 'Todos', siempre: true, filtro: (n) => !DE_AUDITORIA.has(n.tipo) },
+  { value: 'all', label: 'Todos', siempre: true, filtro: () => true },
   { value: 'unread', label: 'Sin leer', siempre: true, filtro: (n) => !n.read },
   { value: 'propuestas', label: 'Propuestas', filtro: (n) => n.tipo === 'propuesta' },
   { value: 'documentos', label: 'Documentos', filtro: (n) => n.tipo === 'documento' },
   { value: 'pasos', label: 'Para empezar', filtro: (n) => n.tipo === 'paso' },
-  { value: 'atencion', label: 'Atención', filtro: (n) => n.tipo === 'atencion' },
-  { value: 'cambios', label: 'Cambios', filtro: (n) => n.tipo === 'cambio' },
 ]
 
 const QUE_BUSCA = { bomba: 'bombas', panel_solar: 'paneles', controlador: 'controladores', tuberia: 'accesorios' }
@@ -137,13 +137,17 @@ export default function Avisos({ verMas }) {
   }, [abierto]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Tu documento está listo" se dice al momento, estés donde estés (el hub lo avisa).
+  // El evento trae `reporte_id` y `proyecto_id`: «Descargar» baja el PDF ahí mismo, con el nombre de su parcela.
   useEffect(() => suscribir('REPORTE_LISTO', (ev) => {
-    if (ev?.estado === 'error') return
-    avisoOk('Tu documento está listo.', { accion: { label: 'Ver', onClick: () => setAbierto(true) } })
+    if (ev?.estado === 'error' || ev?.reporte_id == null) return
+    marcarListo(ev.reporte_id)
+    const nombre = parcelaDeProyecto(ev.proyecto_id)?.nombre
+    avisoOk('Tu documento está listo.', { accion: { label: 'Descargar', onClick: () => descargarReporte(ev.reporte_id, nombre ? `Propuesta ${nombre}` : 'propuesta').catch((err) => avisoError(err, 'No se pudo descargar.')) } })
   }), [])
 
   const abrirAviso = (n) => {
     setAbierto(false)
+    if (n.reporteListo != null) marcarListo(n.reporteListo) // llega al detalle con «Descargar PDF» resaltado
     if (n.ir === 'registro') pedirRegistro()
     else if (n.ir) navegar(n.ir)
   }

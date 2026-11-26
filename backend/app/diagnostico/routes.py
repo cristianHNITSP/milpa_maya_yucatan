@@ -13,16 +13,21 @@ propio límite por IP. Si la base falla, el fallo igual queda en el log (y el er
 ── Rendimiento ──
 `POST /rendimiento` recibe los lotes de client/src/lib/telemetria.js (ver rendimiento.py). La lectura es solo
 para técnico o administrador.
+
+── Secciones ──
+`POST /seccion` deja en la auditoría que una cuenta abrió una sección de la app (ver `SECCIONES`).
 """
 import json
 import os
 
 from flask import Blueprint, current_app, request
+from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import text
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from app import db, limiter
-from app.common.decorators import investigador_required
+from app.common.audit import log_accion
+from app.common.decorators import es_invitado, investigador_required
 from app.diagnostico import rendimiento as rend
 
 diagnostico_bp = Blueprint("diagnostico", __name__)
@@ -109,6 +114,37 @@ def rendimiento_del_cliente():
         db.session.rollback()
         current_app.logger.exception("[rendimiento] no se pudo guardar el lote")
         return {"error": "no se pudo guardar"}, 503  # el cliente lo trata como fallo y reintenta
+    return "", 204
+
+
+# Las secciones de la app que se registran al abrirlas (client/src/lib/seccionVista.js). Lista cerrada: lo que
+# llega de fuera nunca entra a la bitácora tal cual.
+SECCIONES = frozenset({
+    "mapa", "parcelas", "detalle", "resumen", "perfil", "notificaciones", "hojita",
+    "admin-operacion", "admin-usuarios", "admin-catalogo", "admin-candidatos", "admin-agronomia", "admin-auditoria",
+})
+
+
+@diagnostico_bp.route("/seccion", methods=["POST"])
+@jwt_required()
+@limiter.limit("60 per minute")  # por IP; el cliente ya espera 1 s entre envíos, esto solo frena a quien lo llame a mano
+def seccion_vista():
+    """Una persona con cuenta abrió una sección de la app: queda en la bitácora (`SECCION_VISTA`).
+    Los invitados no se registran (204 sin fila): su paso ya lo cuenta su sesión."""
+    datos = _json_o_none()
+    seccion = datos.get("seccion") if isinstance(datos, dict) else None
+    if not isinstance(seccion, str) or seccion not in SECCIONES:  # una lista no es hashable: sin esto `in` lanzaba TypeError
+        return {"error": "sección inválida"}, 400
+    if es_invitado():
+        return "", 204
+    try:
+        log_accion(accion="SECCION_VISTA", tabla_afectada="ui", usuario_id=int(get_jwt_identity()),
+                   datos_despues={"seccion": seccion})
+        db.session.commit()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        current_app.logger.exception("[seccion] no se pudo guardar")
+        return {"error": "no se pudo guardar"}, 503
     return "", 204
 
 

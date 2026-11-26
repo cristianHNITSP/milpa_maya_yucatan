@@ -10,7 +10,7 @@ import { confirmar } from '@/lib/confirmar'
 import { actualizar, crear, eliminar, listar, simularParametro } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
-import { Carga } from '@/simdes/Carga'
+import { EsqueletoAgronomia } from '@/simdes/Esqueletos'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
 import { Hoja, Formulario, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
@@ -113,7 +113,7 @@ export function Parametros() {
     return { porClave, grupos }
   }, [filas])
 
-  if (!filas) return error ? <Fallo error={error} reintentar={traer} que="los parámetros" /> : <Carga texto="Abriendo los parámetros" />
+  if (!filas) return error ? <Fallo error={error} reintentar={traer} que="los parámetros" /> : <EsqueletoAgronomia tipo="parametros" />
   const def = RECURSOS_CATALOGO.parametros
   const sel = porClave[clave] ?? Object.values(grupos)[0]?.[0]
   const distintos = Object.values(porClave).filter((x) => x.por.neutro && x.por.estudio && x.por.neutro.valor !== x.por.estudio.valor).length

@@ -28,15 +28,17 @@ import { CreditGauge } from '@/components/devl/credit-gauge'
 import { Energia } from '@/vistas/DetalleParcela'
 import { confirmar } from '@/lib/confirmar'
 import { avisarLocal } from '@/lib/hub'
-import { calcularParcela, guardarPropuesta, useMisParcelas } from '@/lib/misParcelas'
+import { calcularParcela, guardarPropuesta, useMisParcelas, verParcelasParaBorrar } from '@/lib/misParcelas'
 import { useDatos } from '@/lib/panel'
 import { cn } from '@/lib/utils'
+import { useMotivo } from '@/lib/motivo'
 import { buscarLugares } from '@/mapa/Buscador'
 import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
-import { crearMalla, textoPaso } from '@/mapa/mallaEscala'
+import { crearMalla } from '@/mapa/mallaEscala'
+import { PastillaCuadro } from '@/vistas/asistente/PastillaCuadro'
 import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
 import { useVista } from '@/mapa/vista'
 import { colorDeZona, pozosDeParcela, zonaDeCeldas } from '@/lib/zonaColor'
@@ -106,6 +108,16 @@ function bordeMasCercano(vertices, punto) {
     if (!mejor || d < mejor.d) mejor = { q: L.b(q), d, i }
   })
   return mejor
+}
+/** El hilo de la siguiente esquina: de la última al puntero y de vuelta a la 1; con la parcela cerrada, por la
+ *  orilla donde entraría. `null` si el puntero está dentro. Lo usan el mapa completo y el básico (LienzoBasico). */
+function hiloDeGuia(vs, p) {
+  if (vs.length >= 3) {
+    if (pointInRing(p[0], p[1], vs)) return null
+    const { i } = bordeMasCercano(vs, p)
+    return [vs[i], p, vs[(i + 1) % vs.length]]
+  }
+  return vs.length === 2 ? [vs[1], p, vs[0]] : [vs[0], p]
 }
 /** Tocar el mapa en el paso 1: las esquinas con la nueva, o null si el toque cayó dentro de la parcela ya
  *  cerrada (ahí tocar es agarrarla, no otra esquina). Ya cerrada, la nueva entra en la orilla más
@@ -641,7 +653,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
 
   const ElLienzo = HAY_WEBGL ? Lienzo : LienzoBasico
   const mapa = (
-    <ElLienzo esquinaNueva={esquinaNueva} mapaRef={mapaRef} paso={paso} vertices={vertices} setVertices={setVertices} rejilla={rejilla} porClave={porClave} vigentes={vigentes} setCeldas={setCeldas}
+    <ElLienzo esquinaNueva={esquinaNueva} hiloDeGuia={hiloDeGuia} mapaRef={mapaRef} paso={paso} vertices={vertices} setVertices={setVertices} rejilla={rejilla} porClave={porClave} vigentes={vigentes} setCeldas={setCeldas}
       cultivo={cultivo} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} onPozo={zonas.ajustando ? zonas.tocarMecate : quitandoTubo ? alternarTubo : intentarPozo} parcelas={mis?.parcelas} sinTuberia={paso === 4 ? sinTuberia : null}
       base={base} grupos={grupos} industrial={industrial} movil={movil} tapadoAbajo={tapadoAbajo} cultivos={cultivos}
       expandidas={expandidas} partir={partir} unir={unir} zonasConflicto={zonasConflicto}
@@ -654,6 +666,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   // Cerrado el asistente (o salir sin guardar), la guía no se queda armada para la próxima vez que abra.
   useEffect(() => { if (!abierta) setGuiando(false) }, [abierta])
   const mensajePie = !puede && falta
+  const motivoContinuar = useMotivo(guardando ? 'Guardando…' : mensajePie || null)
   const contenido = guardada ? <Resultado p={guardada} area={area} usados={usados} cuantos={cuantos} cultivoDe={cultivoDe} tubo={tubo} vertices={vertices} rejilla={rejilla} vigentes={vigentes} pozo={pozo} otra={reiniciar} onCerrar={onCerrar} ver={() => { onCerrar(); guardada.id && verParcela?.(guardada.id) }} /> : (
     <>
       <Stepper paso={paso} ir={ir} puedeSeguir={puede && paso < 5 && !guardando} />
@@ -697,9 +710,12 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
             si la persona apagó los consejos de Hojita: si no, no habría quién dijera por qué «Continuar» no se puede. */}
         <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs" role={consejos ? undefined : 'status'}>{!consejos && mensajePie}</span>
         {guardando && <LiquidProgress value={null} size="sm" className="w-24" aria-label="Guardando la parcela" />}
-        <DropletButton data-guia="continuar" disabled={!puede || guardando} onClick={() => (paso < 5 ? ir(paso + 1) : guardar())}>
-          {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
-        </DropletButton>
+        <span {...motivoContinuar.envoltura}>
+          <DropletButton data-guia="continuar" {...motivoContinuar.boton} disabled={!puede || guardando} onClick={() => (paso < 5 ? ir(paso + 1) : guardar())}>
+            {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
+          </DropletButton>
+        </span>
+        {motivoContinuar.aviso}
       </footer>
     </>
   )
@@ -1145,14 +1161,23 @@ function Stepper({ paso, ir, puedeSeguir = false }) {
       </div>
       <LiquidProgress value={(paso / PASOS.length) * 100} size="sm" aria-label="Avance del trazado" />
       <ol className="mt-1.5 flex gap-1" aria-label="Pasos">
-        {PASOS.map((p, k) => (
-          <li key={p} className="flex-1">
-            <button type="button" disabled={k + 1 > paso} onClick={() => ir(k + 1)} aria-label={`Paso ${k + 1}: ${p}`} aria-current={k + 1 === paso ? 'step' : undefined}
-              className="block h-6 w-full rounded-md text-[11px] text-muted-foreground transition-colors enabled:hover:bg-accent disabled:opacity-40">{k + 1}</button>
-          </li>
-        ))}
+        {PASOS.map((p, k) => <BotonPaso key={p} k={k} p={p} paso={paso} ir={ir} />)}
       </ol>
     </div>
+  )
+}
+
+// Un paso del indicador; los que vienen después del actual dicen qué falta (ver lib/motivo.jsx).
+function BotonPaso({ k, p, paso, ir }) {
+  const m = useMotivo(k + 1 > paso ? `Completa el paso ${paso} primero` : null, 'w-full')
+  return (
+    <li className="flex-1">
+      <span {...m.envoltura}>
+        <button type="button" {...m.boton} disabled={Boolean(m.motivo)} onClick={() => ir(k + 1)} aria-label={`Paso ${k + 1}: ${p}`} aria-current={k + 1 === paso ? 'step' : undefined}
+          className="block h-6 w-full rounded-md text-[11px] text-muted-foreground transition-colors enabled:hover:bg-accent disabled:opacity-40">{k + 1}</button>
+      </span>
+      {m.aviso}
+    </li>
   )
 }
 
@@ -1590,20 +1615,34 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
   useEffect(() => {
     const fuente = map?.getSource('np-guia')
     if (!fuente) return undefined
-    let cuadro = 0, ultimo = null
-    const limpiar = () => { cancelAnimationFrame(cuadro); cuadro = 0; ultimo = null; fuente.setData(VACIO) }
+    let cuadro = 0, ultimo = null, pastilla = null
+    // La distancia del primer tramo del hilo, a la mitad de él (la misma pastilla DOM de las orillas).
+    const ponerPastilla = (c) => {
+      if (!c && !pastilla) return
+      if (!pastilla) {
+        const el = document.createElement('div')
+        el.className = 'np-medida np-medida--oculta'
+        pastilla = new maplibregl.Marker({ element: el, anchor: 'center', opacity: '1', opacityWhenCovered: '1' })
+        pastilla._updateOpacity = () => {}
+        pastilla.setLngLat(vertices[0]).addTo(map)
+      }
+      const el = pastilla.getElement()
+      el.classList.toggle('np-medida--oculta', !c)
+      if (!c) return
+      const t = `${Math.round(distanciaM(c[0], c[1]))} m`
+      if (el.textContent !== t) el.textContent = t
+      pastilla.setLngLat([(c[0][0] + c[1][0]) / 2, (c[0][1] + c[1][1]) / 2])
+    }
+    const limpiar = () => { cancelAnimationFrame(cuadro); cuadro = 0; ultimo = null; fuente.setData(VACIO); ponerPastilla(null) }
     if (paso !== 1 || colocando || !vertices.length) { limpiar(); return undefined }
     const linea = (c) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } })
     const pintar = () => {
       cuadro = 0
       const e = ultimo
       if (!e || map._removed) return
-      const p = [e.lngLat.lng, e.lngLat.lat], vs = vertices
-      if (vs.length >= 3) {
-        if (pointInRing(p[0], p[1], vs)) { fuente.setData(VACIO); return }
-        const { i } = bordeMasCercano(vs, p)
-        fuente.setData(linea([vs[i], p, vs[(i + 1) % vs.length]]))
-      } else fuente.setData(linea(vs.length === 2 ? [vs[1], p, vs[0]] : [vs[0], p]))
+      const c = hiloDeGuia(vertices, [e.lngLat.lng, e.lngLat.lat])
+      fuente.setData(c ? linea(c) : VACIO)
+      ponerPastilla(c)
     }
     const mover = (e) => {
       const o = e.originalEvent
@@ -1612,7 +1651,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       if (!cuadro) cuadro = requestAnimationFrame(pintar)
     }
     map.on('mousemove', mover); map.on('mouseout', limpiar)
-    return () => { map.off('mousemove', mover); map.off('mouseout', limpiar); if (!map._removed) limpiar() }
+    return () => { map.off('mousemove', mover); map.off('mouseout', limpiar); if (!map._removed) limpiar(); pastilla?.remove() }
   }, [map, paso, colocando, vertices])
   // Si el trazo tiene un problema (se encima, se cruza, es enorme…), el contorno lo dice en rojo.
   const hayError = Boolean(errorTrazo)
@@ -1987,17 +2026,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
           del mecate. En el teléfono va justo encima de la hoja y la sigue. */}
       <motion.div style={movil ? { top: pillTop } : undefined} className={cn('pointer-events-none absolute z-10 flex flex-wrap items-center gap-1.5', movil ? 'left-3' : 'bottom-4 left-4')}>
         <AnimatePresence>
-          {conMalla && pasoMalla && (
-            <motion.span key="malla" layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }}
-              className="np-vidrio np-vidrio--desenfoque flex h-8 items-center gap-1.5 rounded-full px-3 font-medium text-xs">
-              <Grid3x3Icon className="size-3.5 text-primary" />
-              <AnimatePresence mode="popLayout" initial={false}>
-                <motion.span key={pasoMalla} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="tabular-nums">
-                  Cada cuadro: {textoPaso(pasoMalla)}, {mecatesHumano(pasoMalla * pasoMalla)}
-                </motion.span>
-              </AnimatePresence>
-            </motion.span>
-          )}
+          {conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}
           {paso === 2 && !movil && <motion.span key="nota" layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="np-vidrio np-vidrio--desenfoque flex h-8 items-center rounded-full px-3 text-xs">Mantén presionado un mecate para su menú</motion.span>}
         </AnimatePresence>
       </motion.div>
@@ -2361,6 +2390,7 @@ function IlustracionMarcar({ className, tactil = true }) {
 }
 
 function Paso2({ cultivos, cultivo, setCultivo, cuantos, hayPintado, todo, limpiar }) {
+  const sinPintar = useMotivo(hayPintado ? null : 'Todavía no pintas ningún cultivo')
   return (
     <>
       <p className="text-muted-foreground text-sm">Elige un cultivo y pinta sus mecates: toca uno o arrastra sobre varios. Para mover el mapa, arrastra desde fuera de la parcela o con dos dedos.</p>
@@ -2378,7 +2408,8 @@ function Paso2({ cultivos, cultivo, setCultivo, cuantos, hayPintado, todo, limpi
       </div>
       <div className="flex flex-wrap gap-2">
         <DropletButton tone="neutral" size="sm" onClick={todo}><PaintRollerIcon />{cultivo === SIN_USAR ? 'Dejar toda sin usar' : 'Pintar toda la parcela'}</DropletButton>
-        <DropletButton tone="destructive" size="sm" disabled={!hayPintado} onClick={limpiar}><Trash2Icon />Borrar lo pintado</DropletButton>
+        <span {...sinPintar.envoltura}><DropletButton tone="destructive" size="sm" {...sinPintar.boton} disabled={!hayPintado} onClick={limpiar}><Trash2Icon />Borrar lo pintado</DropletButton></span>
+        {sinPintar.aviso}
       </div>
     </>
   )
@@ -2693,6 +2724,8 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
   // `necesita_cuenta`): el botón lo dice y abre el registro; su trabajo pasa a la cuenta.
   const { esInvitado, pedirRegistro } = useAuth()
   const pozosP = pozosDeParcela(p)
+  const sinId = useMotivo(p.id ? null : 'La parcela todavía no se guarda')
+  const guardandoProp = useMotivo(calc.guardando ? 'Guardando…' : null, 'w-full')
   // Calcula sola al aparecer: antes pedía otro toque («Calcular su riego») justo después de guardar.
   useEffect(() => { if (p.id) calcular() }, [p.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const calcular = async () => {
@@ -2717,6 +2750,11 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
     } catch (err) {
       // Lo que el motor no pudo hacer lo DICE Hojita (no un aviso que se va): por qué y qué hacer.
       const d = err?.data ?? {}
+      // El tope del piloto: el trazo YA quedó guardado, lo que falta es lugar para calcularla (misParcelas.js: CUPO).
+      if (d.codigo === 'limite_proyectos') {
+        setCalc({ estado: 'nada', tope: true, fallo: `Ya tienes ${d.usados} parcelas calculadas, el tope del piloto es ${d.limite}. Tu trazo quedó guardado: borra una en Mis parcelas y la calculo.` })
+        return
+      }
       const texto = d.faltantes?.length ? `Todavía no puedo calcularla: al sistema le faltan datos (${d.faltantes.slice(0, 3).join(', ')}${d.faltantes.length > 3 ? '…' : ''}). Avísale a un técnico.`
         : d.codigo === 'suelo_urbano' ? `No puedo calcularla: ${d.texto ?? 'cae sobre la ciudad'}. Hay que mover sus esquinas.`
         : d.error ? `No pude calcularla: ${d.error}`
@@ -2763,7 +2801,13 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
       {calc.estado !== 'listo' ? (
         <section className="grid gap-2 rounded-2xl border bg-card p-4">
           <p className="text-sm">Ya está en Mis parcelas. <span className="text-muted-foreground">{calc.fallo ? 'No se pudo calcular su riego.' : 'Estoy calculando su riego: cuánta agua pide, cuántos paneles y cuánto cuesta.'}</span></p>
-          {calc.fallo && <DropletButton className="justify-self-start" disabled={!p.id} onClick={calcular}>Intentar de nuevo <ArrowRightIcon /></DropletButton>}
+          {calc.tope
+            ? <div className="flex flex-wrap gap-2">
+              <DropletButton onClick={() => { onCerrar(); verParcelasParaBorrar() }}>Ver mis parcelas <ArrowRightIcon /></DropletButton>
+              <DropletButton tone="neutral" onClick={onCerrar}>Calcular después</DropletButton>
+            </div>
+            : calc.fallo && <span {...sinId.envoltura}><DropletButton className="justify-self-start" {...sinId.boton} disabled={!p.id} onClick={calcular}>Intentar de nuevo <ArrowRightIcon /></DropletButton></span>}
+          {sinId.aviso}
           {calc.estado === 'calculando' && <LiquidProgress value={null} size="sm" aria-label="Calculando el riego" />}
           <EsperaCalculo activo={calc.estado === 'calculando'} />
         </section>
@@ -2793,7 +2837,8 @@ function Resultado({ p, area, usados, cuantos, cultivoDe, tubo, otra, onCerrar, 
         {/* UNA acción: verla. Guardar ya no es un paso (con cuenta se guarda sola; si falló, se reintenta aquí). */}
         {calc.estado === 'listo' && (calc.falloGuardar
           ? <DropletButton className="w-full" onClick={seguir}>Intentar guardar de nuevo</DropletButton>
-          : <DropletButton className="w-full" disabled={calc.guardando} onClick={ver}>{calc.guardando ? 'Guardando la propuesta…' : <>Ver en Mis parcelas <ArrowRightIcon /></>}</DropletButton>)}
+          : <span {...guardandoProp.envoltura}><DropletButton className="w-full" {...guardandoProp.boton} disabled={calc.guardando} onClick={ver}>{calc.guardando ? 'Guardando la propuesta…' : <>Ver en Mis parcelas <ArrowRightIcon /></>}</DropletButton></span>)}
+        {guardandoProp.aviso}
         {calc.estado === 'listo' && esInvitado && <DropletButton className="w-full" tone="neutral" onClick={pedirRegistro}>Crear mi cuenta para guardarla</DropletButton>}
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-1">
           <button type="button" onClick={otra} className="rounded-md px-2 py-1.5 font-medium text-muted-foreground text-sm hover:bg-accent hover:text-foreground">Trazar otra</button>

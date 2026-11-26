@@ -23,7 +23,7 @@ import { SOLO_LECTURA } from '@/lib/soloLectura'
 import { useAuth, useCuenta } from '@/lib/sesion'
 import { Tarjeta, ent } from '@/simdes/Tarjeta'
 import { Cifras } from '@/simdes/Cifras'
-import { Carga } from '@/simdes/Carga'
+import { EsqueletoResumen, EsqueletoEliminados } from '@/simdes/Esqueletos'
 import { Fallo } from '@/simdes/Fallo'
 import { Hojita } from '@/simdes/Hojita'
 import { SplitCard } from '@/components/devl/split-card'
@@ -74,7 +74,7 @@ export default function Resumen({ ir, onNueva }) {
   const { r, error, recargar } = useMiResumen(perfil)
   const [seccion, setSeccion] = useState('resumen')
 
-  if (!r) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tu resumen" /></div> : <Carga texto="Juntando tu resumen" />
+  if (!r) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tu resumen" /></div> : <EsqueletoResumen />
   const recargarTodo = () => { recargar({ silencioso: true }); recargarConteos() }
 
   // Lo primero: sin parcelas, trazar; con pendientes, ir a ellas; sin municipio, el perfil; si todo va bien, las propuestas.
@@ -468,7 +468,7 @@ function ConPapelera({ tipo, alCambiar, children }) {
         options={[{ value: 'activos', label: tipo === 'proyectos' ? 'Tus propuestas' : 'Tus documentos' }, { value: 'eliminados', label: 'Eliminados' }]} />
       {vista === 'activos' ? children(() => cambiar('eliminados')) : (
         <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-2xl border bg-card">
-          {lista == null ? <Carga texto="Abriendo Eliminados" /> : lista.length === 0 ? <p className="p-8 text-center text-muted-foreground text-sm">{cfg.vacio}</p> : (
+          {lista == null ? <EsqueletoEliminados /> : lista.length === 0 ? <p className="p-8 text-center text-muted-foreground text-sm">{cfg.vacio}</p> : (
             <>
             <header className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5">
               <span className="text-muted-foreground text-sm">{lista.length} en Eliminados</span>
