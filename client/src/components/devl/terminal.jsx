@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, FastForwardIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, FastForwardIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/coss/button";
@@ -96,7 +96,7 @@ export function Prompt({ cwd, branch, ok = true }) {
  */
 export function BarraVentana({ titulo, derecha }) {
   return (
-    <div className="grid h-10 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b ps-3.5 pe-1.5 @max-[24rem]/log:grid-cols-[minmax(0,1fr)_auto]">
+    <div className="grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b ps-3.5 pe-1.5 @max-[24rem]/log:grid-cols-[minmax(0,1fr)_auto]">
       <div aria-hidden className="flex gap-1.5 @max-[24rem]/log:hidden">
         <span className="size-2.5 rounded-full bg-muted-foreground/20" />
         <span className="size-2.5 rounded-full bg-muted-foreground/20" />
@@ -105,6 +105,71 @@ export function BarraVentana({ titulo, derecha }) {
       <span title={typeof titulo === "string" ? titulo : undefined} className="min-w-0 truncate font-mono text-muted-foreground text-xs">{titulo}</span>
       <div className="flex justify-end">{derecha}</div>
     </div>
+  );
+}
+
+/**
+ * Copia `texto` al portapapeles. `navigator.clipboard` solo existe en contextos seguros (en la LAN por
+ * HTTP no está): ahí se usa el respaldo clásico (textarea + execCommand) devolviendo el foco a donde estaba.
+ */
+export async function copiarTexto(texto) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch { /* sin API o sin permiso: respaldo */ }
+  const previo = document.activeElement;
+  const ta = document.createElement("textarea");
+  ta.value = texto;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none;font-size:16px";
+  document.body.appendChild(ta);
+  try {
+    ta.select();
+    ta.setSelectionRange(0, texto.length);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+    previo?.focus?.({ preventScroll: true });
+  }
+}
+
+/**
+ * «Copiar» de toda terminal: `obtener()` devuelve el texto plano. Confirma ~1,5 s con un check y lo
+ * anuncia (aria-live). Angosta, solo el ícono (la palabra sigue para el lector de pantalla).
+ */
+export function BotonCopiar({ obtener, disabled }) {
+  const [estado, setEstado] = useState(null);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copiar = async () => {
+    const ok = await copiarTexto(obtener());
+    setEstado(ok ? "ok" : "fallo");
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setEstado(null), 1500);
+  };
+  const ok = estado === "ok";
+  return (
+    <>
+      <button
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-background px-2.5 text-xs shadow-xs/5 outline-none transition-[background-color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:text-muted-foreground/60 @max-[34rem]/log:px-2 dark:bg-input/32 [@media(hover:hover)]:enabled:hover:bg-accent"
+        disabled={disabled}
+        onClick={copiar}
+        title={ok ? "Copiado" : "Copiar lo que se ve"}
+        type="button"
+      >
+        <span className="relative grid size-3.5 place-items-center">
+          <AnimatePresence initial={false} mode="popLayout">
+            <motion.span animate={{ opacity: 1, scale: 1 }} className="grid place-items-center" exit={{ opacity: 0, scale: 0.6 }} initial={{ opacity: 0, scale: 0.6 }} key={ok ? "y" : "n"} transition={{ duration: 0.15 }}>
+              {ok ? <CheckIcon className="size-3.5 text-success-foreground" /> : <CopyIcon className="size-3.5" />}
+            </motion.span>
+          </AnimatePresence>
+        </span>
+        <span className="min-w-[3.25rem] text-start @max-[34rem]/log:sr-only">{ok ? "Copiado" : "Copiar"}</span>
+      </button>
+      <span aria-live="polite" className="sr-only" role="status">{estado === "ok" ? "Copiado" : estado === "fallo" ? "No se pudo copiar" : ""}</span>
+    </>
   );
 }
 
@@ -117,7 +182,7 @@ export const reloj = (ms) => {
 export function Estado({ estado, haciendo, resumen, ms, extra }) {
   const reduce = useReducedMotion();
   return (
-    <div className="flex h-9 items-center gap-2 border-t px-3.5 text-xs">
+    <div className="flex h-9 shrink-0 items-center gap-2 border-t px-3.5 text-xs">
       <AnimatePresence initial={false} mode="popLayout">
         <motion.span
           animate={{ opacity: 1, scale: 1 }}
@@ -274,7 +339,7 @@ export function Terminal({
   return (
     <div className={cn("flex w-full min-w-0 max-w-[540px] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-xs/5", className)}>
       <BarraVentana
-        titulo={`${cwd.split("/").pop()} — ${title}`}
+        titulo={`${cwd.split("/").pop()}: ${title}`}
         derecha={
           <Button
             aria-label={running ? "Saltar al final" : status === "idle" ? "Correr" : "Volver a correr"}
@@ -342,7 +407,7 @@ export function Terminal({
         estado={running ? "corriendo" : status === "done" ? "listo" : status === "failed" ? "fallo" : "quieto"}
         haciendo={current}
         ms={elapsed}
-        resumen={status === "idle" ? "Lista · toca Correr" : <>{status === "done" ? "Todo salió bien" : "Algo falló"}<span className="text-muted-foreground"> · {commands} {commands === 1 ? "orden" : "órdenes"}</span></>}
+        resumen={status === "idle" ? "Lista, toca Correr" : <>{status === "done" ? "Todo salió bien" : "Algo falló"}<span className="text-muted-foreground">, {commands} {commands === 1 ? "orden" : "órdenes"}</span></>}
       />
     </div>
   );

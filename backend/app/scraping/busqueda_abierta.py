@@ -21,6 +21,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import deque
+
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +102,18 @@ class Bitacora:
             "Suele ser un enlace de rastreo con la búsqueda entera dentro. "
             "Busca el producto en esa tienda y captura el enlace limpio a "
             "mano."),
+        "bloqueada": (
+            "{n} página(s) bloquearon la consulta (respondieron 403 o 429).",
+            "La tienda no quiere ser leída por un programa y no se insiste. "
+            "Si el producto solo se vende ahí, el enlace hay que capturarlo a mano."),
+        "otro_producto": (
+            "{n} página(s) eran de otro producto, no del que se buscaba.",
+            "Es normal: los buscadores devuelven parecidos. Si ninguna coincide, "
+            "prueba con el modelo exacto que imprime el fabricante."),
+        "muy_pesado": (
+            "{n} archivo(s) pesaban más de lo que se acepta descargar.",
+            "Casi siempre es un catálogo entero en PDF. Busca la ficha del "
+            "modelo suelta."),
         "sin_precio_perfil": (
             "{n} página(s) hablaban de perfil metálico pero sin precio ni "
             "medida.",
@@ -128,6 +143,8 @@ class Bitacora:
             return
         try:
             self._avisar(int(pct), texto)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # noqa: BLE001
             logger.debug("No se pudo publicar el paso de la búsqueda",
                          exc_info=True)
@@ -176,6 +193,8 @@ class Bitacora:
         self._mirada = time.monotonic()
         try:
             self.pausada = bool(self._pausa())
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # noqa: BLE001 — sin saberlo, se sigue trabajando
             logger.debug("No se pudo mirar la pausa", exc_info=True)
         if self.pausada:
@@ -189,9 +208,12 @@ class Bitacora:
     EN_VIVO = {
         "pdf_ilegible": "PDF descartado {de}: sin texto legible",
         "no_abrio": "Descartada {de}: no abrió",
-        "no_es_ficha": "Descartada {de}: es un listado, no una ficha",
+        "no_es_ficha": "Descartada {de}: no es la ficha de un producto",
         "sin_precio_perfil": "Descartada {de}: sin precio ni medida",
         "url_larguisima": "Descartada {de}: dirección demasiado larga",
+        "bloqueada": "Descartada {de}: la tienda bloqueó la consulta",
+        "otro_producto": "Descartada {de}: es otro producto",
+        "muy_pesado": "Descartada {de}: pesa demasiado",
     }
 
     def descarta(self, motivo: str, url: str | None = None) -> None:
@@ -251,6 +273,8 @@ def _dominio(url: str) -> str:
     from urllib.parse import urlparse
     try:
         return (urlparse(url).netloc or url).removeprefix("www.")
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001
         return url
 
@@ -402,7 +426,10 @@ def _a_la_medida(candidato: dict, bitacora: "Bitacora | None" = None) -> dict | 
     for campo, valor in list(candidato.items()):
         if not isinstance(valor, str):
             continue
-        tope = getattr(columnas[campo].type, "length", None)
+        columna = columnas.get(campo)
+        if columna is None:
+            continue  # clave que aún no es columna (precio_original, ficha_pdf_url…)
+        tope = getattr(columna.type, "length", None)
         if tope is None or len(valor) <= tope:
             continue
         if campo == "url":
@@ -418,11 +445,33 @@ def _a_la_medida(candidato: dict, bitacora: "Bitacora | None" = None) -> dict | 
     return candidato
 
 
-def _marca_modelo_de(titulo: str) -> tuple[str | None, str | None]:
+def _marca_en_titulo(texto: str, conocidas) -> str | None:
+    """La marca conocida del catálogo que aparezca, como palabra completa,
+    en CUALQUIER lugar del título ("Bomba solar Pedrollo 1 HP", no solo
+    "Pedrollo bomba…"). Las más largas primero: "Franklin Electric" antes
+    que "Franklin"."""
+    for marca in sorted(conocidas or (), key=len, reverse=True):
+        if re.search(rf"(?<![A-Za-z0-9]){re.escape(marca)}(?![A-Za-z0-9])", texto or "", re.I):
+            return marca
+    return None
+
+
+def _quitar_marca(texto: str, marca: str) -> str | None:
+    resto = re.sub(rf"(?<![A-Za-z0-9]){re.escape(marca)}(?![A-Za-z0-9])", " ", texto, count=1, flags=re.I)
+    return re.sub(r"\s+", " ", resto).strip(" -–|:,") or None
+
+
+def _marca_modelo_de(titulo: str, conocidas=None) -> tuple[str | None, str | None]:
     """Mejor esfuerzo, NO autoritativo — quien revisa el candidato es quien
-    de verdad decide marca/modelo. Toma la primera palabra como marca
-    (mayúsculas suelen serlo en un título de ficha) y el resto como
-    modelo/descripción; falla hacia (None, título completo)."""
+    de verdad decide marca/modelo. Si se pasan las marcas `conocidas`, la
+    marca es la que aparezca en cualquier parte del título; si no, toma la
+    primera palabra como marca (mayúsculas suelen serlo en un título de
+    ficha) y el resto como modelo/descripción; falla hacia (None, título
+    completo)."""
+    if conocidas:
+        marca = _marca_en_titulo(titulo, conocidas)
+        if marca:
+            return marca, _quitar_marca(titulo, marca)
     palabras = (titulo or "").split()
     if not palabras:
         return None, None
@@ -462,7 +511,8 @@ def _marcas_conocidas(tipo_producto: str | None) -> list[str]:
     return sorted({m for (m,) in filas if m})
 
 
-def _marca_confiable(marca_adivinada: str | None, tipo_producto: str | None) -> bool:
+def _marca_confiable(marca_adivinada: str | None, tipo_producto: str | None,
+                     conocidas: list[str] | None = None) -> bool:
     """¿La marca que se adivinó del título coincide (con margen de error de
     tipeo/mayúsculas) con una marca que YA existe en el catálogo real?
 
@@ -476,8 +526,73 @@ def _marca_confiable(marca_adivinada: str | None, tipo_producto: str | None) -> 
     if not marca_adivinada:
         return False
     import difflib
-    conocidas = _marcas_conocidas(tipo_producto)
+    if conocidas is None:
+        conocidas = _marcas_conocidas(tipo_producto)
     return bool(difflib.get_close_matches(marca_adivinada, conocidas, n=1, cutoff=0.8))
+
+
+# ── ¿Es el producto que se buscaba? ─────────────────────────────────────
+
+# La misma unidad escrita de varias formas.
+_UNIDADES = {"mts": "m", "mt": "m", "metros": "m", "metro": "m", "l/h": "lh", "lph": "lh"}
+
+
+def _tokens_de_modelo(texto: str) -> set[str]:
+    """Las piezas que distinguen un modelo: códigos alfanuméricos ("sp3000"),
+    números con su unidad pegada ("16mm", "2.2lh", "500mts") y cifras de dos
+    o más dígitos. "2,2 l/h" y "2.2 L/H" dan la misma pieza."""
+    t = (texto or "").lower()
+    # La unidad escrita de varias formas, a una sola: "500 mts" = "500m".
+    # "SP-3000" y "SP3000" son el mismo código: el guion entre letras y cifras no cuenta.
+    t = re.sub(r"(?<=[a-z])-(?=\d)|(?<=\d)-(?=[a-z])", "", t)
+    t = re.sub(r"(\d)\s*(?:mts?|metros?)\b", r"\1m", t)
+    t = re.sub(r"\b(?:l\s*/\s*h|lph)\b", "lh", t)
+    piezas = {f"{m.group(1).replace(',', '.')}{_UNIDADES.get(m.group(2), m.group(2).replace('/', ''))}"
+              for m in re.finditer(r"(\d+(?:[.,]\d+)?)\s*([a-z]+(?:/[a-z]+)?)", t)}
+    piezas |= {m.group(0).replace(",", ".") for m in re.finditer(r"\d+[.,]\d+", t)}
+    piezas |= {m.group(0) for m in re.finditer(r"[a-z0-9]*\d[a-z0-9]*", t)
+               if len(m.group(0)) >= 2 or not m.group(0).isdigit()}
+    return {p for p in piezas if len(p) >= 2 or not p.isdigit()}
+
+
+# Qué tanto del modelo buscado debe aparecer en el candidato: con 6 piezas se
+# tolera una que falte, con 5 o menos, ninguna. Una "A 75" que pasa a "A 100"
+# es OTRO producto aunque todo lo demás sea igual.
+_SIMILITUD_MINIMA = 0.85
+
+
+def similitud_de_modelo(buscado: str, texto: str) -> float:
+    """Fracción de las piezas distintivas de `buscado` que aparecen en
+    `texto`. Sin piezas numéricas (un modelo "Silent Pro"), se compara por
+    palabras de 4 letras o más."""
+    objetivo = _tokens_de_modelo(buscado)
+    if objetivo:
+        return len(objetivo & _tokens_de_modelo(texto)) / len(objetivo)
+    palabras = {w for w in re.findall(r"[a-záéíóúñ]{4,}", (buscado or "").lower())}
+    if not palabras:
+        return 1.0
+    ajenas = set(re.findall(r"[a-záéíóúñ]{4,}", (texto or "").lower()))
+    return len(palabras & ajenas) / len(palabras)
+
+
+def coincide_producto(marca: str | None, modelo: str | None, texto_candidato: str,
+                      texto_pagina: str | None = None) -> bool:
+    """¿Lo que se encontró es el producto buscado? Misma marca (si se
+    conoce) y modelo con similitud suficiente en el título/nombre/URL del
+    candidato. Un modelo tipo SKU ("SD4100ME300G3") que aparece entero en el
+    texto de la página también vale, con la marca en la página."""
+    from app.scraping.tiendas import _normalizar
+    if not marca and not modelo:
+        return True
+    marca_ok = not marca or _normalizar(marca) in _normalizar(texto_candidato)
+    modelo_ok = not modelo or similitud_de_modelo(modelo, texto_candidato) >= _SIMILITUD_MINIMA
+    if marca_ok and modelo_ok:
+        return True
+    if texto_pagina and modelo and re.search(r"[a-z]", modelo, re.I) and re.search(r"\d", modelo):
+        sku = _normalizar(modelo)
+        if len(sku) >= 6 and sku in _normalizar(texto_pagina):
+            return not marca or _normalizar(marca) in _normalizar(texto_pagina)
+    return False
 
 
 def buscar_ficha_tecnica(marca: str | None, modelo: str | None,
@@ -529,9 +644,9 @@ def _leer_specs_de(url: str, tipo_producto: str) -> dict:
     try:
         if url.lower().endswith(".pdf"):
             from app.scraping.cliente import obtener_bytes
-            from app.tasks import _texto_de_pdf  # import tardío: evita el ciclo tasks→busqueda_abierta→tasks
+            from app.scraping.pdf import texto_legible_de_pdf
             crudo, error = obtener_bytes(url)
-            texto = _texto_de_pdf(crudo) if crudo is not None else None
+            texto = texto_legible_de_pdf(crudo) if crudo is not None else None
             if texto is None:
                 logger.info("Ficha técnica sin texto legible (%s): %s", error, url)
                 return {}
@@ -543,6 +658,8 @@ def _leer_specs_de(url: str, tipo_producto: str) -> dict:
                 return {}
             texto = _texto_visible(html)
         return extraer_specs(texto, tipo_producto)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as exc:  # noqa: BLE001 — mejor sin specs que romper la corrida
         logger.warning("No se pudieron leer specs de %s: %s", url, exc)
         return {}
@@ -579,7 +696,8 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
                       solo_indice: int | None = None,
                       vistos: set | None = None,
                       relacionados: list | None = None,
-                      con_relacionados: bool = True):
+                      con_relacionados: bool = True,
+                      capacidad: dict | None = None):
     """Busca en la web abierta candidatos NUEVOS para `tipo_producto`.
 
     GENERADOR: va CEDIENDO cada candidato en cuanto pasa las pruebas, no
@@ -634,9 +752,19 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
     de principio a fin — es una aproximación honesta, no una cuenta
     exacta de "cuánto falta" cuando ni siquiera se sabe cuántos resultados
     va a traer la consulta que sigue.
+
+    `capacidad` (la calcula quien llama según la carga del servidor; todas
+    las claves son opcionales): `resultados_por_motor` (8), `productos_por_
+    listado` (12), `candidatos_por_tipo` (30) y `bytes_max_pdf` (40 MB).
+
+    Cada candidato cedido trae, además de las claves de siempre,
+    `precio_original`, `moneda`, `tipo_cambio`, `pais_origen` y
+    `ficha_pdf_url`; `precio_mxn` sigue siendo el precio ya en pesos.
     """
     import time
     arranque = time.monotonic()
+    capacidad = capacidad or {}
+    tope_candidatos = int(capacidad.get("candidatos_por_tipo", LIMITE_POR_TIPO))
 
     def sin_tiempo() -> bool:
         # La pausa corta por el mismo lugar que el presupuesto: antes de abrir lo siguiente.
@@ -681,7 +809,7 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
         relacionados = []
 
     for i, consulta in enumerate(consultas):
-        if cuantos >= LIMITE_POR_TIPO:
+        if cuantos >= tope_candidatos:
             break
         if sin_tiempo():
             if bitacora is not None and not bitacora.pausada:
@@ -702,21 +830,22 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
             bitacora.paso(pct, f"Consulta {n + 1} de {len(todas)}: {consulta}")
         for candidato in _buscar_y_procesar(
             consulta, vistos, tipo_producto=tipo_producto, relacionados_out=relacionados,
-            bitacora=bitacora, sin_tiempo=sin_tiempo,
+            bitacora=bitacora, sin_tiempo=sin_tiempo, capacidad=capacidad,
         ):
             cuantos += 1
             yield candidato
-            if cuantos >= LIMITE_POR_TIPO:
+            if cuantos >= tope_candidatos:
                 break
 
     # Los relacionados son pistas GRATIS, pero cuestan peticiones: si ya no
     # queda presupuesto se dejan para la próxima corrida en vez de arriesgar
     # que Celery mate la tarea aquí, con todo lo anterior ya a salvo.
-    if sin_tiempo() or cuantos >= LIMITE_POR_TIPO or not con_relacionados:
+    if sin_tiempo() or cuantos >= tope_candidatos or not con_relacionados:
         return
     if bitacora is not None:
         bitacora.paso(97, "Revisando productos relacionados")
-    for candidato in _expandir_por_relacionados(relacionados, tipo_producto, vistos):
+    for candidato in _expandir_por_relacionados(relacionados, tipo_producto, vistos,
+                                                capacidad=capacidad):
         yield candidato
 
 
@@ -729,6 +858,8 @@ def _texto_visible(html: str) -> str:
     from bs4 import BeautifulSoup
     try:
         return BeautifulSoup(html, "lxml").get_text(separator=" ")
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 — HTML raro: sin texto, no sin candidato
         return ""
 
@@ -795,10 +926,34 @@ def _texto_cerca_de(texto: str, modelo: str | None) -> str | None:
     return texto[inicio:fin]
 
 
+def _specs_de_ficha_pdf(url: str, tipo_producto: str | None, capacidad: dict,
+                        bitacora: "Bitacora | None") -> dict:
+    """Specs de la ficha técnica en PDF que enlaza una página de producto.
+    Respeta robots.txt (lo hace `obtener_bytes`); sin texto legible, vacío."""
+    if not tipo_producto:
+        return {}
+    from app.scraping.cliente import BYTES_MAX_PDF, motivo_de_error, obtener_bytes
+    from app.scraping.extraccion_specs import extraer_specs
+    from app.scraping.pdf import texto_legible_de_pdf
+
+    if bitacora is not None:
+        bitacora.paso(-1, f"Leyendo la ficha en PDF de {_dominio(url)}")
+    crudo, error = obtener_bytes(url, bytes_max=capacidad.get("bytes_max_pdf", BYTES_MAX_PDF))
+    texto = texto_legible_de_pdf(crudo) if crudo is not None else None
+    if texto is None:
+        logger.info("Ficha enlazada sin texto legible (%s): %s", error, url)
+        if bitacora is not None and error:
+            bitacora.descarta(motivo_de_error(error), url)
+        return {}
+    return extraer_specs(texto, tipo_producto)
+
+
 def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                      tipo_producto: str | None = None, modelo_objetivo: str | None = None,
                      relacionados_out: list[str] | None = None,
-                     bitacora: "Bitacora | None" = None) -> dict | None:
+                     bitacora: "Bitacora | None" = None, *,
+                     capacidad: dict | None = None, listados_out: list | None = None,
+                     marca_objetivo: str | None = None) -> dict | None:
     """Una URL → un candidato listo, o `None` si se descarta.
 
     Extraída de lo que antes era el cuerpo del bucle de `_buscar_y_procesar`
@@ -812,14 +967,31 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     `relacionados_out`: si se pasa una lista, cada link "relacionado" que
     se encuentre en la página (cuando SÍ resultó ser una ficha de
     producto) se agrega ahí, para que quien llama decida si los sigue.
-    """
-    from app.scraping.cliente import obtener_html
-    from app.scraping.extraccion_specs import _precio_es_por_metro, extraer_specs
-    from app.scraping.extractor import (
-        enlaces_relacionados, extraer_precio, nombre_marca_desde_jsonld,
-        parece_perfil_metalico_con_precio, puntaje_pagina_producto,
-    )
 
+    `listados_out`: una página que es un LISTADO (búsqueda, categoría) nunca
+    es un candidato. Si se pasa la lista, ahí queda `{"url", "enlaces"}` con
+    los productos que contiene para que quien llama los abra; si no, la
+    página se descarta como "no_es_ficha".
+
+    `marca_objetivo` / `modelo_objetivo`: en una búsqueda dirigida (más
+    tiendas para un producto que se conoce), lo que no coincida con ese
+    producto se descarta como "otro_producto".
+    """
+    from app.scraping.cliente import (
+        BYTES_MAX_PDF, motivo_de_error, obtener_bytes, obtener_html,
+    )
+    from app.scraping.divisas import a_pesos
+    from app.scraping.extraccion_specs import _precio_es_por_metro, extraer_specs, material_de_tuberia
+    from app.scraping.extractor import (
+        enlaces_de_productos, enlaces_pdf, marca_es_la_tienda, nombre_de_producto, enlaces_relacionados,
+        es_listado, extraer_precio_con_moneda, nombre_marca_desde_jsonld,
+        pais_de_tienda, parece_perfil_metalico_con_precio, puntaje_pagina_producto,
+    )
+    from app.scraping.pdf import texto_legible_de_pdf
+    from app.scraping.tiendas import EXCLUIDAS
+    from bs4 import BeautifulSoup
+
+    capacidad = capacidad or {}
     es_pdf = url.lower().split("?")[0].endswith(".pdf")
     # El paso a paso se anuncia ANTES de abrir la página, no después: leer
     # una ficha en PDF puede tardar varios segundos y es justo el rato en
@@ -828,6 +1000,12 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         bitacora.revisando(url, es_pdf=es_pdf)
     marca, modelo = _marca_modelo_de(titulo)
     marca_de_jsonld = False
+    nombre_jsonld = None
+    html = None
+    texto_ficha = None
+    ficha_pdf_url = None
+    documentos: list[dict] = []
+    precio, moneda = None, None
 
     if es_pdf:
         # Ficha técnica en PDF — mismas consultas nuevas de
@@ -839,16 +1017,18 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         # en None a propósito, y `clasificar_ubicacion` casi nunca va
         # a encontrar nada tampoco: la ficha de un fabricante no dice
         # a qué región envía una tienda cualquiera.
-        from app.scraping.cliente import obtener_bytes
-        from app.tasks import _texto_de_pdf  # import tardío: evita el ciclo tasks→busqueda_abierta→tasks
-        crudo, error = obtener_bytes(url)
-        texto = _texto_de_pdf(crudo) if crudo is not None else None
+        crudo, error = obtener_bytes(url, bytes_max=capacidad.get("bytes_max_pdf", BYTES_MAX_PDF))
+        texto = texto_legible_de_pdf(crudo) if crudo is not None else None
         if not texto:
             logger.info("Candidato descartado (PDF sin texto legible, %s): %s", error, url)
             if bitacora is not None:
-                bitacora.descarta("pdf_ilegible", url)
+                # Sin bytes: no abrió, lo bloquearon o pesaba de más; con
+                # bytes pero sin texto: es un escaneo.
+                bitacora.descarta(motivo_de_error(error) if crudo is None else "pdf_ilegible", url)
             return None
-        precio = None
+        texto_ficha = texto
+        ficha_pdf_url = url
+        documentos = [{"url": url, "tipo": "ficha", "titulo": titulo[:200] or url.rsplit("/", 1)[-1]}]
         en_peninsula, envia_rural, señas = False, False, None
         specs = {}
         if tipo_producto:
@@ -862,10 +1042,27 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         if not html:
             logger.info("Candidato descartado (%s): %s", error, url)
             if bitacora is not None:
-                bitacora.descarta("no_abrio", url)
+                bitacora.descarta(motivo_de_error(error), url)
             return None
 
-        precio, _metodo = extraer_precio(html)
+        # Un listado (búsqueda de Amazon, categoría de una tienda) NUNCA es
+        # un candidato: traía un precio suelto, botón de compra y URL con
+        # forma de ficha, y entraba como si fuera UN producto. Se revisa
+        # ANTES del puntaje, que justo ese listado aprobaba.
+        if es_listado(html, url):
+            if listados_out is not None:
+                listados_out.append({
+                    "url": url,
+                    "enlaces": enlaces_de_productos(
+                        html, url, int(capacidad.get("productos_por_listado", 12))),
+                })
+            else:
+                logger.info("Candidato descartado (es un listado): %s", url)
+                if bitacora is not None:
+                    bitacora.descarta("no_es_ficha", url)
+            return None
+
+        precio, moneda, _metodo = extraer_precio_con_moneda(html, url)
         en_peninsula, envia_rural, señas = clasificar_ubicacion(html, url)
 
         # Antes bastaba con CUALQUIER precio extraído para saltarse por
@@ -886,6 +1083,15 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         # ninguna otra seña, ya no.
         puntaje = puntaje_pagina_producto(html, url)
         pasa_filtro_normal = puntaje >= 2 or (precio is not None and puntaje >= 1)
+        # Además de las señales de forma, ESTA página tiene que nombrar un
+        # producto (ver `nombre_de_producto`): un «no encontrado» con botón
+        # de compra y URL de ficha pasaba con 2 puntos.
+        nombre_pagina = nombre_de_producto(html, url)
+        if pasa_filtro_normal and tipo_producto != "estructura" and not nombre_pagina:
+            logger.info("Candidato descartado (la página no nombra ningún producto): %s", url)
+            if bitacora is not None:
+                bitacora.descarta("no_es_ficha", url)
+            return None
 
         # ── Vía alterna, SOLO para estructura ────────────────────────
         #
@@ -925,17 +1131,26 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
             # tienda estructuró (`Product.name`/`brand.name`) sobre la
             # heurística de "primera palabra en mayúsculas del título
             # de búsqueda", que confunde categoría con marca.
-            from bs4 import BeautifulSoup
             marca_jsonld, nombre_jsonld = nombre_marca_desde_jsonld(BeautifulSoup(html, "lxml"))
+            if marca_jsonld and marca_es_la_tienda(marca_jsonld, html, url):
+                # El `brand` es el vendedor, no el fabricante: no es marca.
+                marca_jsonld = None
+                marca = None
             if marca_jsonld:
                 marca, marca_de_jsonld = marca_jsonld, True
             if nombre_jsonld:
-                modelo = nombre_jsonld
+                nombre_pagina = nombre_pagina or nombre_jsonld
+        # El modelo sale de lo que la PÁGINA dice, no del título del buscador.
+        if nombre_pagina:
+            modelo = nombre_pagina
+            nombre_jsonld = nombre_pagina
+        elif modelo and _tokens_de_modelo(modelo) and similitud_de_modelo(modelo, _texto_visible(html)) < _SIMILITUD_MINIMA:
+            modelo = None  # vía alterna sin nombre: el título del buscador no está respaldado
 
         specs = {}
         cerca = None
+        texto_pagina = _texto_visible(html)
         if tipo_producto:
-            texto_pagina = _texto_visible(html)
             if puntaje >= 2 or vino_por_via_alterna:
                 # La página se declara Product Y trae otra seña más
                 # (botón de compra o URL de ficha): es la ficha de UN
@@ -963,6 +1178,40 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                 if cerca:
                     specs = extraer_specs(cerca, tipo_producto)
 
+        # Lo que dice el NOMBRE del producto manda sobre lo leído en la página
+        # entera, cuyos menús y "relacionados" hablan de otros productos.
+        if tipo_producto and modelo:
+            del_nombre = extraer_specs(modelo, tipo_producto)
+            if tipo_producto == "tuberia" and (material := material_de_tuberia(modelo)):
+                del_nombre["material"] = material
+            if any(k.startswith("diametro_nominal") for k in del_nombre):
+                specs = {k: v for k, v in specs.items() if not k.startswith("diametro_nominal")}
+            specs = {**specs, **del_nombre}
+
+        # La ficha técnica que la página enlaza: sus specs completan las de
+        # la página, que mandan si chocan.
+        documentos = [d for d in enlaces_pdf(html, url, int(capacidad.get("pdfs_por_producto", 4)))
+                      if not any(excl in d["url"] for excl in EXCLUIDAS)]
+        ficha_pdf_url = next((d["url"] for d in documentos if d["tipo"] == "ficha"), None)
+        for d in documentos:
+            # Un catálogo trae VARIOS productos y un certificado no trae
+            # specs: se listan, pero solo se leen fichas, curvas y manuales.
+            if d["tipo"] in ("ficha", "curva", "manual"):
+                specs = {**_specs_de_ficha_pdf(d["url"], tipo_producto, capacidad, bitacora), **specs}
+
+    pais = pais_de_tienda(url, html)
+    if precio is not None and moneda is None and pais in (None, "MX"):
+        # Sin seña de moneda y sin seña de otro país: pesos, como siempre
+        # se ha leído una página mexicana que escribe "$".
+        moneda = "MXN"
+
+    def _a_pesos(valor):
+        if valor is None or not moneda:
+            return None, None
+        mxn, tasa, _fecha = a_pesos(valor, moneda)
+        return mxn, tasa
+
+    if not es_pdf:
         # `catalogo.tuberia.precio_mxn` es el TRAMO/ROLLO completo, no
         # el metro — pero una tienda de manguera/riego casi siempre
         # publica su precio por metro. Metido tal cual en `precio_mxn`
@@ -973,9 +1222,12 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         # Mismo caso en 'estructura': una ferretería vende perfil por
         # metro casi siempre ("$45/m"), y `Tuberia.precio_mxn` significa
         # lo mismo para las dos: el TRAMO completo.
-        if tipo_producto in ("tuberia", "estructura") and _precio_es_por_metro(_texto_visible(html), precio):
-            specs = {**specs, "precio_referencia_por_metro_mxn": precio}
-            tramo = specs.get("longitud_tramo_m")
+        tramo = specs.get("longitud_tramo_m")
+        if tipo_producto in ("tuberia", "estructura") and _precio_es_por_metro(
+                texto_pagina, precio, tramo):
+            por_metro_mxn, _ = _a_pesos(precio)
+            if por_metro_mxn is not None:
+                specs = {**specs, "precio_referencia_por_metro_mxn": por_metro_mxn}
             if tramo:
                 # Con las dos piezas (precio/m Y largo del rollo) sí
                 # se puede dar un estimado del tramo completo — se
@@ -997,10 +1249,28 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     # "primera palabra en mayúsculas del título de búsqueda" (usada
     # siempre en PDFs, y en HTML cuando la página no trae JSON-LD)
     # cuando no coincide con ninguna marca ya conocida del catálogo —
-    # mejor vacío y honesto que "paneles merida solar".
-    if marca and not marca_de_jsonld and not _marca_confiable(marca, tipo_producto):
-        marca, modelo = None, titulo or None
+    # mejor vacío y honesto que "paneles merida solar". Pero una marca
+    # conocida que aparezca en CUALQUIER lugar del nombre sí se acepta.
+    if not marca_de_jsonld:
+        conocidas = _marcas_conocidas(tipo_producto)
+        nombre = nombre_jsonld or titulo or ""
+        en_nombre = _marca_en_titulo(nombre, conocidas) or _marca_en_titulo(titulo, conocidas)
+        if en_nombre:
+            marca, modelo = en_nombre, _quitar_marca(nombre, en_nombre)
+        elif marca and not _marca_confiable(marca, tipo_producto, conocidas):
+            marca, modelo = None, titulo or None
 
+    if marca_objetivo or modelo_objetivo:
+        texto_candidato = " ".join(p for p in (marca, modelo, titulo, url) if p)
+        if not coincide_producto(marca_objetivo, modelo_objetivo, texto_candidato,
+                                 texto_ficha if es_pdf else texto_pagina):
+            logger.info("Candidato descartado (es otro producto que %s %s): %s",
+                        marca_objetivo, modelo_objetivo, url)
+            if bitacora is not None:
+                bitacora.descarta("otro_producto", url)
+            return None
+
+    precio_mxn, tipo_cambio = _a_pesos(precio)
     return _a_la_medida({
         "marca": marca,
         "modelo": modelo,
@@ -1008,7 +1278,13 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         "specs_detectadas": specs or None,
         "tienda": re.sub(r"^https?://(www\.)?", "", url).split("/")[0],
         "url": url,
-        "precio_mxn": precio,
+        "precio_mxn": precio_mxn,
+        "precio_original": precio,
+        "moneda": moneda if precio is not None else None,
+        "tipo_cambio": tipo_cambio,
+        "pais_origen": pais,
+        "ficha_pdf_url": ficha_pdf_url,
+        "documentos": documentos,
         "en_peninsula": en_peninsula,
         "envia_zona_rural": envia_rural,
         "señas_ubicacion": señas,
@@ -1021,37 +1297,45 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
                        modelo_objetivo: str | None = None,
                        relacionados_out: list[str] | None = None,
                        bitacora: "Bitacora | None" = None,
-                       sin_tiempo=None) -> list[dict]:
+                       sin_tiempo=None, capacidad: dict | None = None,
+                       marca_objetivo: str | None = None) -> list[dict]:
     """Una consulta → candidatos listos (visita cada URL nueva, saca precio,
     ubicación y specs vía `_procesar_pagina`). Compartido por
     `buscar_candidatos` (categoría amplia) y `buscar_mas_tiendas` (una
     consulta dirigida a un producto puntual) para no duplicar el
     filtrado/extracción entre las dos.
 
-    `modelo_objetivo`: el modelo EXACTO del catálogo a buscar en la página
-    (lo pasa `buscar_mas_tiendas`, que sí lo conoce de antemano). Sin él,
-    se usa el modelo que se adivine del título del resultado — peor
-    ancla, pero es lo único que hay cuando ni siquiera se sabe si el
-    producto existe en el catálogo (`buscar_candidatos`).
+    `modelo_objetivo` / `marca_objetivo`: el producto EXACTO del catálogo a
+    buscar (lo pasa `buscar_mas_tiendas`, que sí lo conoce de antemano): sirve
+    de ancla en la página y lo que no coincida se descarta como
+    "otro_producto". Sin ellos, se usa el modelo que se adivine del título
+    del resultado — peor ancla, pero es lo único que hay cuando ni siquiera
+    se sabe si el producto existe en el catálogo (`buscar_candidatos`).
 
     `sin_tiempo`, si se pasa, es una función sin argumentos que dice si ya
     se agotó el presupuesto de la corrida. Se consulta ANTES de abrir cada
     página, que es donde de verdad se va el tiempo: hasta 8 resultados por
-    consulta a 12 s de espera cada uno (`cliente._TIMEOUT_S`) son 96 s en
-    una sola consulta. Sin esta comprobación, el presupuesto de
-    `buscar_candidatos` solo se miraba entre consultas y podía pasarse por
-    minutos — que es como la tarea acababa muerta por
-    `SoftTimeLimitExceeded` en vez de terminar sola con su resumen."""
+    consulta a la espera de cada uno son mucho en una sola consulta. Sin
+    esta comprobación, el presupuesto de `buscar_candidatos` solo se miraba
+    entre consultas y podía pasarse por minutos — que es como la tarea
+    acababa muerta por `SoftTimeLimitExceeded` en vez de terminar sola con
+    su resumen.
+
+    `capacidad`: ver `buscar_candidatos`. Un resultado que es un LISTADO no
+    se guarda: se abren hasta `productos_por_listado` de sus productos en
+    esta misma corrida, respetando `sin_tiempo`."""
     from app.scraping.motores import buscar_multi_motor
     from app.scraping.tiendas import EXCLUIDAS
 
+    capacidad = capacidad or {}
     # `buscar_multi_motor` ya combina DuckDuckGo con los motores que estén
     # configurados (SearXNG/Brave/Google CSE) y aplica el backoff
     # adaptativo por su cuenta — un fallo de un motor no tumba la
     # consulta entera, solo ese motor se queda sin aportar esta vez.
     if bitacora is not None:
         bitacora.paso(5, "Preguntando a los buscadores")
-    resultados = buscar_multi_motor(consulta, max_resultados_por_motor=max_resultados)
+    resultados = buscar_multi_motor(
+        consulta, max_resultados_por_motor=int(capacidad.get("resultados_por_motor", max_resultados)))
     # ── Primero se descarta, luego se cuenta ────────────────────────────
     #
     # El filtrado va en su propia pasada y no dentro del bucle de abajo
@@ -1090,7 +1374,11 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
                                "Ninguna página que revisar"))
 
     candidatos = []
-    for k, (url, titulo) in enumerate(por_abrir):
+    # (url, título, ¿puede ser un listado?). Los productos que salen de un
+    # listado entran al FRENTE de la cola y no pueden ser listados a su vez.
+    cola = deque((url, titulo, True) for url, titulo in por_abrir)
+    while cola:
+        url, titulo, puede_ser_listado = cola.popleft()
         # El presupuesto se mira ANTES de abrir, no después: abrir es lo
         # que cuesta. Lo ya encontrado se devuelve igual — quien llama lo
         # guarda enseguida.
@@ -1098,16 +1386,34 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
             if bitacora is not None and bitacora.pausada:
                 # En pausa, lo que no se abrió vuelve a la fila: al reanudar
                 # se repite esta consulta y se abren justo esas.
-                for pendiente, _ in por_abrir[k:]:
+                for pendiente in [url] + [u for u, _, _ in cola]:
                     vistos.discard(pendiente)
             elif bitacora is not None:
                 bitacora.descarta("sin_tiempo")
             break
+        listados: list | None = [] if puede_ser_listado else None
         candidato = _procesar_pagina(
             url, titulo, consulta, tipo_producto=tipo_producto,
             modelo_objetivo=modelo_objetivo, relacionados_out=relacionados_out,
-            bitacora=bitacora,
+            bitacora=bitacora, capacidad=capacidad, listados_out=listados,
+            marca_objetivo=marca_objetivo,
         )
+        for listado in listados or []:
+            nuevos = []
+            for href in listado["enlaces"]:
+                if href in vistos or any(excl in href for excl in EXCLUIDAS):
+                    continue
+                vistos.add(href)
+                nuevos.append(href)
+            if not nuevos:
+                if bitacora is not None:
+                    bitacora.descarta("no_es_ficha", listado["url"])
+                continue
+            if bitacora is not None:
+                bitacora.total_a_revisar += len(nuevos)
+                bitacora.paso(-1, f"Listado en {_dominio(listado['url'])}: "
+                                  f"{len(nuevos)} productos por revisar")
+            cola.extendleft((href, "", False) for href in reversed(nuevos))
         if candidato:
             candidatos.append(candidato)
             if bitacora is not None:
@@ -1117,7 +1423,7 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
 
 def _expandir_por_relacionados(
     urls: list[str], tipo_producto: str | None, vistos: set[str],
-    tope: int = 20, profundidad: int = 2,
+    tope: int = 20, profundidad: int = 2, capacidad: dict | None = None,
 ) -> list[dict]:
     """Sigue los links "productos relacionados" que fueron apareciendo
     durante la búsqueda, y los procesa igual que un resultado de búsqueda
@@ -1150,6 +1456,7 @@ def _expandir_por_relacionados(
             candidato = _procesar_pagina(
                 url, "", "recomendado desde una ficha visitada",
                 tipo_producto=tipo_producto, relacionados_out=relacionados_de_este,
+                capacidad=capacidad,
             )
             if candidato:
                 encontrados.append(candidato)
@@ -1167,7 +1474,8 @@ LIMITE_TIENDAS_POR_PRODUCTO = 3
 
 def buscar_mas_tiendas(marca: str | None, modelo: str | None,
                        tipo_producto: str | None = None,
-                       bitacora: "Bitacora | None" = None) -> list[dict]:
+                       bitacora: "Bitacora | None" = None,
+                       capacidad: dict | None = None) -> list[dict]:
     """Busca, en la web ABIERTA (no solo `tiendas.py::TIENDAS`), más
     tiendas para un producto que YA está en el catálogo — a diferencia de
     `buscar_candidatos` (categoría amplia, puede o no tocar un producto
@@ -1176,6 +1484,10 @@ def buscar_mas_tiendas(marca: str | None, modelo: str | None,
     Complementa a `buscar_tiendas_catalogo` (que ya hace esto, pero solo
     contra la lista fija de tiendas conocidas): esta cubre cualquier
     tienda que ese buscador dirigido no tiene motivo para conocer.
+
+    Solo se aceptan resultados que SON ese producto (misma marca y modelo
+    parecido, ver `coincide_producto`); el resto se descarta como
+    "otro_producto".
 
     `tipo_producto`, si se pasa, también intenta leer specs del producto
     en cada página nueva — útil para completar datos que le faltaban al
@@ -1186,8 +1498,12 @@ def buscar_mas_tiendas(marca: str | None, modelo: str | None,
 
     consulta = f"{marca or ''} {modelo} comprar precio México".strip()
     vistos: set[str] = set()
+    tiendas = int((capacidad or {}).get("tiendas_por_producto", LIMITE_TIENDAS_POR_PRODUCTO))
+    # El doble de resultados: parte de lo que devuelven los buscadores es
+    # otro producto o una página que no abre.
     return _buscar_y_procesar(
         consulta, vistos,
-        max_resultados=LIMITE_TIENDAS_POR_PRODUCTO * 2, tipo_producto=tipo_producto,
-        bitacora=bitacora,
-    )[:LIMITE_TIENDAS_POR_PRODUCTO]
+        max_resultados=tiendas * 2, tipo_producto=tipo_producto,
+        modelo_objetivo=modelo, marca_objetivo=marca,
+        bitacora=bitacora, capacidad=capacidad,
+    )[:tiendas]

@@ -19,15 +19,81 @@ import { ETIQUETA_ESCENARIO } from './escenarios';
 // ofrecen aquí.
 //
 // tipo: 'texto' | 'numero' | 'select' | 'toggle' | 'textarea'
-// requerido: solo informativo para el asterisco visual — la validación real
-// la hace el backend (catalogo/schemas.py).
+// requerido: lo que la base de datos o el schema del backend (catalogo/schemas.py) exigen para guardar.
+// La validación real la hace el backend; esto es el asterisco y el aviso antes de mandar.
+//
+// Lo que el CÁLCULO hace con cada dato del equipo (verificado contra backend/app/calculos/selector.py
+// y tuberia.py; el mismo mapa viaja en GET /api/catalogo/diccionario, backend/app/catalogo/campos.py):
+//   unidad       la unidad CANÓNICA en que se guarda y que espera el motor ('m³/h', 'MXN'…).
+//   unidadSegun  { <valor del campo `segun`>: unidad } cuando cambia con el material (el precio de un
+//                aspersor es por pieza; el de un tubo, por tramo).
+//   magnitud     la magnitud del diccionario de unidades (caudal, largo, presion, potencia, carga, diametro,
+//                voltaje, corriente, pulgadas): con ella el formulario ofrece escribir en otra unidad y
+//                guarda convertido. Sin magnitud no hay selector.
+//   base         la grafía de la unidad canónica en el diccionario, cuando no sale de `unidad` ('kw' para kWp).
+//   motor        { usa, indispensable, para, ... }
+//     usa            el cálculo lee este dato.
+//     indispensable  true | false | 'condicion' (sin él el producto no entra al cálculo, o solo en ciertos casos).
+//     para           para qué lo usa, en una frase.
+//     cuando         la condición, en palabras («en bomba de superficie»), si indispensable es 'condicion'.
+//     segun          clave del campo que decide el caso: 'material' (tubería) o 'tipo_bomba'. Por omisión 'material'.
+//     aplica         valores de `segun` en los que el cálculo lo lee; fuera de ellos el chip dice que no lo usa.
+//     indispensableEn valores de `segun` en los que es indispensable.
+//     exigir         true: en esos valores el formulario lo pide (asterisco y error) aunque la base de datos no.
+//     noAplica       qué decir cuando `segun` queda fuera de `aplica`.
+// Un campo sin `motor` es identificación o dato que el mapa del motor no cubre: sin marca.
+// `min` y `max` (campos numéricos) los valida el formulario con el mismo rango que el backend.
+//
+// OJO: alimentacion, tipo_motor y diametro_interior_mm siguen `requerido` aunque el cálculo no los lea
+// (o solo en parte): la base de datos y el schema de alta los exigen, y sin pedirlos el alta falla con 422.
+
+const CONDUCCION = ['pvc', 'pead', 'poliducto']
+const lee = (para, extra = {}) => ({ usa: true, indispensable: false, para, ...extra })
+const noLee = { usa: false, indispensable: false, para: 'El cálculo no lo usa; solo se muestra.' }
+
+/** Lo que el cálculo hace con este campo, según el caso del formulario (material o tipo de bomba), o null si el mapa no lo cubre. */
+export function motorDe(c, valores = {}) {
+    const m = c?.motor
+    if (!m) return null
+    const caso = valores[m.segun ?? 'material']
+    const conocido = caso != null && caso !== ''
+    const fuera = Boolean(m.aplica && conocido && !m.aplica.includes(caso))
+    const usa = m.usa && !fuera
+    const condicional = m.indispensable === 'condicion'
+    const indispensable = usa && (condicional ? conocido && Boolean(m.indispensableEn?.includes(caso)) : m.indispensable === true)
+    return {
+        usa, indispensable,
+        // 'condicion' sin caso elegido: no se sabe todavía si aquí es indispensable.
+        pendiente: usa && condicional && !conocido,
+        para: fuera ? (m.noAplica ?? 'En esta pieza el cálculo no lo usa.') : m.para,
+        cuando: m.cuando ?? null,
+    }
+}
+
+/** Lo que pide el formulario: lo que la base de datos exige, más lo que el motor exige en este caso (`exigir`). */
+export function esRequerido(c, valores = {}) {
+    if (c.requerido) return true
+    const m = c.motor
+    return Boolean(m?.exigir && valores[m.segun ?? 'material'] && m.indispensableEn?.includes(valores[m.segun ?? 'material']))
+}
+
+/** La unidad canónica que se enseña junto al campo (cambia con el material en el precio y poco más). */
+export const unidadDe = (c, valores = {}) => c.unidadSegun?.[valores[c.motor?.segun ?? 'material']] ?? c.unidad ?? null
 
 export const CAMPOS_BOMBA = [
     { clave: 'clave', label: 'Clave', tipo: 'texto', requerido: true },
     { clave: 'marca', label: 'Marca', tipo: 'texto', requerido: true },
     { clave: 'modelo', label: 'Modelo', tipo: 'texto', requerido: true },
-    { clave: 'alimentacion', label: 'Alimentación', tipo: 'texto', requerido: true },
-    { clave: 'tipo_motor', label: 'Tipo de motor', tipo: 'texto', requerido: true },
+    {
+        clave: 'alimentacion', label: 'Alimentación', tipo: 'texto', requerido: true,
+        motor: noLee,
+        ayuda: 'La base de datos la pide, pero el cálculo no la usa.',
+    },
+    {
+        clave: 'tipo_motor', label: 'Tipo de motor', tipo: 'texto', requerido: true,
+        motor: noLee,
+        ayuda: 'La base de datos lo pide, pero el cálculo no lo usa.',
+    },
     {
         clave: 'tipo_bomba', label: 'Tipo de bomba', tipo: 'select',
         placeholder: 'Elige el tipo de bomba',
@@ -35,49 +101,84 @@ export const CAMPOS_BOMBA = [
             { valor: 'sumergible', label: 'Sumergible' },
             { valor: 'superficie', label: 'Superficie' },
         ],
+        motor: lee('Decide la regla de succión.'),
     },
-    { clave: 'profundidad_max_m', label: 'Profundidad máxima (m)', tipo: 'numero' },
+    {
+        clave: 'profundidad_max_m', label: 'Profundidad máxima (m)', tipo: 'numero',
+        unidad: 'm', magnitud: 'largo',
+        motor: lee('Carga de respaldo en una bomba sumergible y límite de succión en una de superficie.', {
+            indispensable: 'condicion', cuando: 'en bomba de superficie', segun: 'tipo_bomba', indispensableEn: ['superficie'], exigir: true,
+        }),
+        ayuda: 'En superficie es hasta dónde puede chupar el agua; en sumergible, hasta dónde puede bajar.',
+    },
     { clave: 'controlador_recomendado', label: 'Controlador recomendado (texto libre)', tipo: 'texto' },
-    { clave: 'fv_min_kwp', label: 'FV mínimo (kWp)', tipo: 'numero' },
-    { clave: 'fv_max_kwp', label: 'FV máximo (kWp)', tipo: 'numero' },
-    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero' },
+    {
+        clave: 'fv_min_kwp', label: 'FV mínimo (kWp)', tipo: 'numero', unidad: 'kWp', base: 'kw', magnitud: 'potencia',
+        motor: lee('Rango de paneles que acepta la bomba.'),
+    },
+    {
+        clave: 'fv_max_kwp', label: 'FV máximo (kWp)', tipo: 'numero', unidad: 'kWp', base: 'kw', magnitud: 'potencia',
+        motor: lee('Rango de paneles que acepta la bomba.'),
+    },
+    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero', unidad: 'MXN', motor: lee('Costo de la propuesta.') },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
     { clave: 'protecciones', label: 'Protecciones', tipo: 'textarea' },
     { clave: 'observaciones', label: 'Observaciones', tipo: 'textarea' },
-    { clave: 'caudal_max_m3h', label: 'Caudal máximo (m³/h)', tipo: 'numero' },
-    { clave: 'carga_max_m', label: 'Carga máxima / CDT (m)', tipo: 'numero' },
-    { clave: 'potencia_hp', label: 'Potencia (HP)', tipo: 'numero' },
-    { clave: 'diametro_descarga_pulg', label: 'Diámetro de descarga (pulg)', tipo: 'numero' },
+    {
+        clave: 'caudal_max_m3h', label: 'Caudal máximo (m³/h)', tipo: 'numero', unidad: 'm³/h', magnitud: 'caudal',
+        motor: lee('Debe alcanzar el caudal que pide la parcela.'),
+    },
+    {
+        clave: 'carga_max_m', label: 'Carga máxima (m)', tipo: 'numero', unidad: 'm', magnitud: 'carga',
+        motor: lee('Se compara con la carga que pide el pozo (la CDT, que se calcula aparte); sin ella la bomba se descarta.', {
+            indispensable: 'condicion', cuando: 'salvo en una sumergible que ya trae su profundidad máxima', segun: 'tipo_bomba', indispensableEn: ['superficie'],
+        }),
+        ayuda: 'Hasta qué altura empuja el agua la bomba. No es la CDT: esa la calcula el sistema y se compara con este dato.',
+    },
+    { clave: 'potencia_hp', label: 'Potencia (HP)', tipo: 'numero', unidad: 'HP', base: 'hp', magnitud: 'potencia', motor: noLee },
+    { clave: 'diametro_descarga_pulg', label: 'Diámetro de descarga (pulg)', tipo: 'numero', unidad: 'pulg', magnitud: 'pulgadas', motor: noLee },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
     { clave: 'specs_fuente', label: 'Fuente de las especificaciones', tipo: 'texto' },
-    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero' },
+    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero', unidad: 'años' },
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 
 export const CAMPOS_PANEL = [
     { clave: 'marca', label: 'Marca', tipo: 'texto', requerido: true },
     { clave: 'modelo', label: 'Modelo', tipo: 'texto', requerido: true },
-    { clave: 'potencia_w', label: 'Potencia (W)', tipo: 'numero', requerido: true },
+    {
+        clave: 'potencia_w', label: 'Potencia (W)', tipo: 'numero', requerido: true, unidad: 'W', magnitud: 'potencia',
+        motor: lee('Con ella se cuenta cuántos paneles hacen falta.', { indispensable: true }),
+    },
     { clave: 'tipo_celda', label: 'Tipo de celda', tipo: 'texto' },
-    { clave: 'voltaje_mpp_v', label: 'Voltaje MPP (V)', tipo: 'numero' },
-    { clave: 'corriente_mpp_a', label: 'Corriente MPP (A)', tipo: 'numero' },
-    { clave: 'voltaje_oc_v', label: 'Voltaje OC (V)', tipo: 'numero' },
-    { clave: 'corriente_sc_a', label: 'Corriente SC (A)', tipo: 'numero' },
-    { clave: 'eficiencia_pct', label: 'Eficiencia (%)', tipo: 'numero' },
-    { clave: 'area_m2', label: 'Área (m²)', tipo: 'numero' },
-    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero' },
+    { clave: 'voltaje_mpp_v', label: 'Voltaje MPP (V)', tipo: 'numero', unidad: 'V', magnitud: 'voltaje', motor: noLee },
+    { clave: 'corriente_mpp_a', label: 'Corriente MPP (A)', tipo: 'numero', unidad: 'A', magnitud: 'corriente', motor: noLee },
+    {
+        clave: 'voltaje_oc_v', label: 'Voltaje OC (V)', tipo: 'numero', unidad: 'V', magnitud: 'voltaje',
+        motor: lee('Avisa si los paneles en serie salen de la ventana MPPT del controlador.'),
+    },
+    { clave: 'corriente_sc_a', label: 'Corriente SC (A)', tipo: 'numero', unidad: 'A', magnitud: 'corriente', motor: noLee },
+    { clave: 'eficiencia_pct', label: 'Eficiencia (%)', tipo: 'numero', unidad: '%', motor: noLee },
+    { clave: 'area_m2', label: 'Área (m²)', tipo: 'numero', unidad: 'm²' },
+    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero', unidad: 'MXN', motor: lee('Costo de la propuesta.') },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
-    { clave: 'num_celdas', label: 'Número de celdas', tipo: 'numero' },
-    { clave: 'largo_mm', label: 'Largo (mm)', tipo: 'numero' },
-    { clave: 'ancho_mm', label: 'Ancho (mm)', tipo: 'numero' },
-    { clave: 'espesor_mm', label: 'Espesor (mm)', tipo: 'numero' },
-    { clave: 'peso_kg', label: 'Peso (kg)', tipo: 'numero' },
-    { clave: 'coef_temp_pmax_pct', label: 'Coef. de temperatura Pmax (%/°C)', tipo: 'numero' },
+    { clave: 'num_celdas', label: 'Número de celdas', tipo: 'numero', unidad: 'celdas' },
+    {
+        clave: 'largo_mm', label: 'Largo (mm)', tipo: 'numero', unidad: 'mm', magnitud: 'diametro',
+        motor: lee('Dibuja el plano del arreglo de paneles.'),
+    },
+    {
+        clave: 'ancho_mm', label: 'Ancho (mm)', tipo: 'numero', unidad: 'mm', magnitud: 'diametro',
+        motor: lee('Fija el riel de la estructura de montaje.', { indispensable: 'condicion', cuando: 'para la estructura de montaje', indispensableEn: [] }),
+    },
+    { clave: 'espesor_mm', label: 'Espesor (mm)', tipo: 'numero', unidad: 'mm' },
+    { clave: 'peso_kg', label: 'Peso (kg)', tipo: 'numero', unidad: 'kg' },
+    { clave: 'coef_temp_pmax_pct', label: 'Coef. de temperatura Pmax (%/°C)', tipo: 'numero', unidad: '%/°C' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
     { clave: 'specs_fuente', label: 'Fuente de las especificaciones', tipo: 'texto' },
-    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero' },
+    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero', unidad: 'años' },
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 
@@ -93,20 +194,25 @@ export const CAMPOS_CONTROLADOR = [
             { valor: 'mppt', label: 'MPPT' },
             { valor: 'directo_dc', label: 'Directo DC' },
         ],
+        motor: lee('Solo un controlador MPPT pasa la prueba de voltaje.'),
     },
-    { clave: 'voltaje_entrada_v', label: 'Voltaje de entrada', tipo: 'texto' },
-    { clave: 'voltaje_salida_v', label: 'Voltaje de salida', tipo: 'texto' },
-    { clave: 'potencia_max_w', label: 'Potencia máxima (W)', tipo: 'numero' },
-    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero' },
+    {
+        clave: 'voltaje_entrada_v', label: 'Voltaje de entrada, mínimo y máximo (VDC)', tipo: 'texto', unidad: 'VDC',
+        motor: lee('Es la ventana MPPT: se compara con el voltaje de los paneles en serie.'),
+        ayuda: 'Un rango en volts de corriente directa, por ejemplo 60-200.',
+    },
+    { clave: 'voltaje_salida_v', label: 'Voltaje de salida', tipo: 'texto', unidad: 'V', motor: noLee },
+    { clave: 'potencia_max_w', label: 'Potencia máxima (W)', tipo: 'numero', unidad: 'W', magnitud: 'potencia', motor: noLee },
+    { clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero', unidad: 'MXN', motor: lee('Costo de la propuesta.') },
     { clave: 'riesgo_stock', label: 'Riesgo de acabarse', tipo: 'toggle' },
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
-    { clave: 'corriente_max_a', label: 'Corriente máxima (A)', tipo: 'numero' },
-    { clave: 'eficiencia_pct', label: 'Eficiencia (%)', tipo: 'numero' },
+    { clave: 'corriente_max_a', label: 'Corriente máxima (A)', tipo: 'numero', unidad: 'A', magnitud: 'corriente', motor: noLee },
+    { clave: 'eficiencia_pct', label: 'Eficiencia (%)', tipo: 'numero', unidad: '%', motor: noLee },
     { clave: 'proteccion_ip', label: 'Protección IP', tipo: 'texto' },
     { clave: 'fases', label: 'Fases (monofásico / trifásico)', tipo: 'texto' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
     { clave: 'specs_fuente', label: 'Fuente de las especificaciones', tipo: 'texto' },
-    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero' },
+    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero', unidad: 'años' },
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 
@@ -137,6 +243,41 @@ export const MATERIALES_TUBERIA = [
     { valor: 'estructura', label: 'Estructura de montaje' },
 ];
 
+/**
+ * La clase de presión escrita a la manera de la tabla: «RD-26», «SDR 11», «Sch 40», «C-7» → «RD 26», «RD 11»,
+ * «Cédula 40», «Clase 7». Una cifra sola no es una clase (null). Lo mismo que hace el servidor al leer la página.
+ */
+export function claseNormalizada(texto) {
+  const t = String(texto ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+  if (/^irr(igacion)?$/.test(t)) return 'Irr'
+  for (const [rx, nombre] of [[/^(?:s?dr|rd)/, 'RD'], [/^(?:ced(?:ula)?|sch(?:edule)?)/, 'Cédula'], [/^(?:clase|cl|c)/, 'Clase']]) {
+    const m = t.match(new RegExp(`${rx.source}\\.?[\\s\\-_]*(\\d+(?:[.,]\\d+)?)$`))
+    if (m) return `${nombre} ${Number(m[1].replace(',', '.'))}`
+  }
+  return null
+}
+
+/**
+ * El diámetro interior que sale de la tabla del fabricante (las que trae GET /api/catalogo/diccionario en
+ * `tablas_tubo`; no se copian al cliente) para el PVC o PEAD de este formulario, con su origen. Pide material,
+ * diámetro nominal en pulgadas y una clase reconocible: sin alguno, null. No toca lo que el técnico escribió.
+ */
+export function sugerirInterior(dic, valores = {}) {
+  const clase = claseNormalizada(valores.clase_presion)
+  const pulg = Number(String(valores.diametro_nominal_pulg ?? '').replace(',', '.'))
+  if (!clase || !(pulg > 0) || !['pvc', 'pead'].includes(valores.material)) return null
+  for (const t of dic?.tablas_tubo ?? []) {
+    const f = t.material === valores.material && t.filas.find((x) => x.clase === clase && x.nominal_pulg === pulg)
+    if (f) {
+      return {
+        interior_mm: f.interior_mm, aproximado: t.aproximado, fuente: t.fuente,
+        texto: `según la tabla de ${t.fabricante}, ${t.titulo} ${clase}${t.aproximado ? ' (espesor mínimo, es aproximado)' : ''}: ${f.interior_mm} mm`,
+      }
+    }
+  }
+  return null
+}
+
 export const CAMPOS_TUBERIA = [
     { clave: 'marca', label: 'Marca', tipo: 'texto' },
     { clave: 'modelo', label: 'Modelo o descripción', tipo: 'texto', requerido: true },
@@ -144,63 +285,78 @@ export const CAMPOS_TUBERIA = [
         clave: 'material', label: 'Material', tipo: 'select', requerido: true,
         placeholder: 'Elige el material',
         opciones: MATERIALES_TUBERIA,
+        motor: lee('Dice qué tipo de pieza es, y con eso qué datos cuentan.', { indispensable: true }),
     },
     {
         clave: 'diametro_interior_mm', label: 'Diámetro INTERIOR (mm)',
-        tipo: 'numero', requerido: true,
-        ayuda: 'El de adentro, no el del nombre. Es el que entra en el cálculo de fricción.',
+        tipo: 'numero', requerido: true, unidad: 'mm', magnitud: 'diametro',
+        motor: lee('Con él se calcula el caudal que admite el tubo y su fricción; sin él el tubo se salta.', {
+            indispensable: 'condicion', cuando: 'en PVC, polietileno y poliducto', indispensableEn: CONDUCCION,
+        }),
+        ayuda: 'El de adentro, no el del nombre. Es el que entra en el cálculo de fricción. En las demás piezas la base de datos lo pide, pero el cálculo no lo exige.',
     },
     {
         clave: 'diametro_nominal_pulg', label: 'Diámetro nominal (pulgadas)',
-        tipo: 'numero',
+        tipo: 'numero', unidad: 'pulg', magnitud: 'pulgadas', motor: noLee,
         ayuda: 'Con el que se pide en la ferretería.',
     },
-    { clave: 'clase_presion', label: 'Clase de presión (RD-26, cédula 40, PN-10…)', tipo: 'texto' },
-    { clave: 'presion_max_kg_cm2', label: 'Presión máxima (kg/cm²)', tipo: 'numero' },
+    { clave: 'clase_presion', label: 'Clase de presión (RD-26, cédula 40, PN-10…)', tipo: 'texto', motor: noLee },
+    { clave: 'presion_max_kg_cm2', label: 'Presión máxima (kg/cm²)', tipo: 'numero', unidad: 'kg/cm²', magnitud: 'presion', motor: noLee },
     {
         clave: 'longitud_tramo_m', label: 'Longitud del tramo o rollo (m)',
-        tipo: 'numero', requerido: true,
+        tipo: 'numero', requerido: true, unidad: 'm', magnitud: 'largo',
+        motor: lee('Con ella se cuentan los tramos o rollos que hacen falta y su costo.', {
+            indispensable: 'condicion', cuando: 'en tubos de conducción, cinta de goteo y estructura', indispensableEn: [...CONDUCCION, 'cinta_goteo', 'estructura'],
+        }),
         ayuda: 'Como se vende: 6 m el tubo de PVC, 50 o 100 el rollo.',
     },
     {
-        clave: 'precio_mxn', label: 'Precio del tramo (MXN)', tipo: 'numero',
-        ayuda: 'Del tramo completo, no del metro. El precio por metro se calcula.',
+        clave: 'precio_mxn', label: 'Precio (MXN)', tipo: 'numero',
+        unidad: 'MXN por tramo', unidadSegun: { aspersor: 'MXN por pieza', cinta_goteo: 'MXN por rollo', estructura: 'MXN por pieza' },
+        motor: lee('Costo de la propuesta.'),
+        ayuda: 'Del tramo o rollo completo, no del metro (el precio por metro se calcula). En un aspersor es el de UNA pieza.',
     },
     {
-        clave: 'rugosidad_mm', label: 'Rugosidad absoluta (mm)', tipo: 'numero',
-        ayuda: 'PVC y polietileno ≈ 0.0015. Solo cambia si la pared no es lisa.',
+        clave: 'rugosidad_mm', label: 'Rugosidad absoluta (mm)', tipo: 'numero', unidad: 'mm', magnitud: 'diametro', motor: noLee,
+        ayuda: 'Referencia de la ficha: PVC y polietileno ≈ 0.0015. El cálculo no la lee.',
     },
     // ── Solo EMISORES (gotero / aspersor): lo que el cálculo lee de ellos ──
     //
-    // Estos cuatro no existían en el formulario: los emisores se cargaban
-    // solo por script o migración, y un aspersor dado de alta aquí nacía
-    // sin caudal, sin alcance y sin presión — o sea, inservible para el
+    // Estos no existían en el formulario: los emisores se cargaban solo por script o migración, y un
+    // aspersor dado de alta aquí nacía sin caudal, sin alcance y sin presión, o sea inservible para el
     // dimensionador sin que nada lo dijera.
     {
-        clave: 'caudal_lph', label: 'Caudal de emisores (L/h)',
-        tipo: 'numero',
-        ayuda: 'Aspersor: litros por hora de UN aspersor a su presión de operación. Cinta: litros por hora por METRO de cinta.',
+        clave: 'caudal_lph', label: 'Caudal por aspersor (l/h)',
+        tipo: 'numero', unidad: 'l/h', magnitud: 'caudal',
+        motor: lee('Agua que entrega UN aspersor a su presión de operación.', { aplica: ['aspersor'], noAplica: 'En cinta de goteo el cálculo usa un valor propio, no este.' }),
+        ayuda: 'Litros por hora de UN aspersor a su presión de operación. La cinta de goteo no lo usa: el cálculo le pone un valor propio.',
     },
     {
         clave: 'alcance_m', label: 'Alcance del chorro de aspersores (m)',
-        tipo: 'numero',
+        tipo: 'numero', unidad: 'm', magnitud: 'largo',
+        motor: lee('Fija la separación entre aspersores y cuántos caben.', {
+            aplica: ['aspersor'], indispensable: 'condicion', cuando: 'en aspersor', indispensableEn: ['aspersor'], exigir: true,
+            noAplica: 'Solo los aspersores lo usan.',
+        }),
         ayuda: 'Radio mojado a la presión de operación, de la ficha. Es lo que se dibuja en el mapa. Cinta de goteo: 0.',
     },
     {
         clave: 'presion_operacion_m', label: 'Presión de operación de emisores (m.c.a.)',
-        tipo: 'numero',
-        ayuda: 'OBLIGATORIA para un gotero o aspersor activo: es la presión que fija la bomba. De la ficha: '
-            + 'con un rango (30–90 psi) el mínimo; con "nominal", esa. 1 psi = 0.7031 m; 1 bar = 10.2 m. '
-            + 'Sin ella el producto no se propone.',
+        tipo: 'numero', unidad: 'm.c.a.', base: 'mca', magnitud: 'presion',
+        motor: lee('Es la presión de diseño: entra en la carga total que debe vencer la bomba.', {
+            indispensable: 'condicion', cuando: 'en aspersor y cinta de goteo', indispensableEn: ['aspersor', 'cinta_goteo'], exigir: true,
+        }),
+        ayuda: 'Indispensable en aspersor y cinta de goteo activos: es la presión que fija la bomba. De la ficha: '
+            + 'con un rango (30-90 psi) el mínimo; con "nominal", esa. Sin ella el producto no se propone.',
     },
     {
-        clave: 'traslape', label: 'Traslape de aspersores (de 0 a 1)',
-        tipo: 'numero',
-        ayuda: 'Fracción del diámetro mojado que se usa como separación entre aspersores. Sin valor, manda el parámetro del escenario.',
+        clave: 'traslape', label: 'Traslape de aspersores (0.3 a 1)',
+        tipo: 'numero', unidad: 'de 0.3 a 1', min: 0.3, max: 1,
+        motor: lee('Fracción del diámetro mojado que se usa como separación entre aspersores.', { aplica: ['aspersor'], noAplica: 'Solo los aspersores lo usan.' }),
+        ayuda: 'Fracción del diámetro mojado que se usa como separación entre aspersores, de 0.3 a 1. Sin valor, manda el parámetro del escenario.',
     },
-    // La tabla entera de la ficha de un aspersor. Los tres campos de arriba
-    // siguen siendo el punto con el que se calcula SIEMPRE (el bajo); esta
-    // tabla solo alimenta la alternativa a más presión (tarjeta "Otra forma
+    // La tabla entera de la ficha de un aspersor. Los de arriba siguen siendo el punto con el que se calcula
+    // SIEMPRE (el bajo); esta tabla solo alimenta la alternativa a más presión (tarjeta "Otra forma
     // de regar"). Ver backend/app/calculos/tuberia.py::al_punto_alto.
     {
         clave: 'curva_operacion', label: 'Tabla de la ficha de aspersores (presión, alcance, caudal)',
@@ -226,7 +382,7 @@ export const CAMPOS_TUBERIA = [
     { clave: 'activo', label: 'Activo (disponible para el dimensionador)', tipo: 'toggle' },
     { clave: 'ficha_tecnica_url', label: 'Ficha técnica (PDF del fabricante)', tipo: 'texto' },
     { clave: 'specs_fuente', label: 'Fuente de las especificaciones', tipo: 'texto' },
-    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero' },
+    { clave: 'garantia_anios', label: 'Garantía (años)', tipo: 'numero', unidad: 'años' },
     { clave: 'descontinuado', label: 'Descontinuado (el fabricante ya no lo hace, deja de proponerse)', tipo: 'toggle' },
 ];
 

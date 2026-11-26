@@ -1446,6 +1446,28 @@ class ProductoCandidato(db.Model):
     # es una búsqueda real contra los motores de `scraping/motores.py`, no
     # instantánea.
     ultima_busqueda_manual_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    # El precio TAL COMO lo publica la tienda (`precio_mxn` ya viene en
+    # pesos), con su moneda ISO 4217 y el tipo de cambio con el que se
+    # convirtió: así quien revisa ve «USD 120, a 17.20» y no solo un total
+    # en pesos que no puede comprobar. `pais_origen` es el país de la tienda
+    # (ISO alfa-2). Todos opcionales: una tienda en pesos no trae nada de esto.
+    precio_original = db.Column(db.Numeric(12, 2), nullable=True)
+    moneda = db.Column(db.String(3), nullable=True)
+    tipo_cambio = db.Column(db.Numeric(12, 6), nullable=True)
+    pais_origen = db.Column(db.String(2), nullable=True)
+    # La ficha técnica en PDF: dónde está en la tienda y, cuando la tarea
+    # `guardar_ficha_candidato` ya la bajó y la comprimió, dónde quedó en el
+    # disco del servidor (relativa a FICHAS_DIR; no se enseña, se sirve por
+    # `GET /candidatos/<id>/ficha`).
+    ficha_pdf_url = db.Column(db.String(500), nullable=True)
+    ficha_pdf_ruta = db.Column(db.String(300), nullable=True)
+    # TODOS los documentos de la tienda (ficha, manual, curva...). Las dos
+    # columnas de arriba se conservan por compatibilidad: son la primera ficha.
+    # `selectin`: un listado de candidatos no hace una consulta por fila.
+    documentos = db.relationship(
+        "CandidatoDocumento", order_by="CandidatoDocumento.id", lazy="selectin",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
     def to_dict(self) -> dict:
         return {
@@ -1483,10 +1505,114 @@ class ProductoCandidato(db.Model):
             "ultima_busqueda_manual_en": (
                 self.ultima_busqueda_manual_en.isoformat() if self.ultima_busqueda_manual_en else None
             ),
+            "precio_original": float(self.precio_original) if self.precio_original is not None else None,
+            "moneda": self.moneda,
+            "tipo_cambio": float(self.tipo_cambio) if self.tipo_cambio is not None else None,
+            "pais_origen": self.pais_origen,
+            "ficha_pdf_url": self.ficha_pdf_url,
+            "ficha_pdf_guardada": bool(self.ficha_pdf_ruta),
+            "documentos": [d.to_dict() for d in self.documentos],
         }
 
     def __repr__(self):
         return f"<ProductoCandidato {self.tipo_producto} '{self.modelo}' ({self.estado})>"
+
+
+TIPOS_DE_DOCUMENTO = ("ficha", "manual", "curva", "certificado", "catalogo", "otro")
+
+
+class CandidatoDocumento(db.Model):
+    """Un documento (ficha técnica, manual, curva...) que la tienda de un
+    candidato publica. `ruta` es el archivo ya guardado y comprimido, relativo
+    a FICHAS_DIR (ver `catalogo/fichas.py`); vacía mientras no se baja.
+
+    `producto_tipo`/`producto_id` se llenan al APROBAR el candidato: el
+    documento queda ligado al producto del catálogo con la misma pareja
+    (tipo, id) que usa `EnlaceProducto`, sin FK real por el mismo motivo.
+    """
+    __tablename__ = "candidato_documento"
+    __table_args__ = (
+        db.CheckConstraint(
+            "tipo IN ('ficha','manual','curva','certificado','catalogo','otro')",
+            name="ck_candidato_documento_tipo",
+        ),
+        db.UniqueConstraint("candidato_id", "url", name="uq_candidato_documento_url"),
+        db.Index("ix_candidato_documento_candidato_id", "candidato_id"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    candidato_id = db.Column(
+        db.Integer, db.ForeignKey("catalogo.producto_candidato.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    url = db.Column(db.String(500), nullable=False)
+    tipo = db.Column(db.String(20), nullable=False, default="otro", server_default="otro")
+    titulo = db.Column(db.String(300), nullable=True)
+    ruta = db.Column(db.String(300), nullable=True)
+    bytes = db.Column(db.BigInteger, nullable=True)
+    sha256 = db.Column(db.String(64), nullable=True)
+    producto_tipo = db.Column(db.String(20), nullable=True)
+    producto_id = db.Column(db.Integer, nullable=True)
+    creado_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def to_dict(self) -> dict:
+        # Sin `ruta`: es un detalle del disco del servidor; se baja por la ruta
+        # GET /candidatos/<id>/documentos/<doc_id>.
+        return {
+            "id": self.id, "tipo": self.tipo, "titulo": self.titulo,
+            "guardado": bool(self.ruta), "url_origen": self.url,
+        }
+
+
+class FormaAprendida(db.Model):
+    """Una forma de escribir un dato (una etiqueta, una unidad) que el bot
+    aprendió cuando una persona corrigió un candidato. Entra al diccionario
+    del extractor mientras no esté 'rechazada'; una persona puede aprobarla o
+    rechazarla a mano. Única por (tipo_producto, campo, clase, forma): si se
+    vuelve a aprender, `veces` sube."""
+    __tablename__ = "forma_aprendida"
+    __table_args__ = (
+        db.CheckConstraint("clase IN ('etiqueta','unidad')", name="ck_forma_aprendida_clase"),
+        db.CheckConstraint("estado IN ('aprendida','aprobada','rechazada')",
+                           name="ck_forma_aprendida_estado"),
+        db.UniqueConstraint("tipo_producto", "campo", "clase", "forma",
+                            name="uq_forma_aprendida_forma"),
+        db.Index("ix_forma_aprendida_tipo_estado", "tipo_producto", "estado"),
+        {"schema": "catalogo"},
+    )
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    tipo_producto = db.Column(db.String(20), nullable=False)
+    campo = db.Column(db.String(60), nullable=False)
+    clase = db.Column(db.String(10), nullable=False)
+    forma = db.Column(db.String(200), nullable=False)
+    factor = db.Column(db.Float, nullable=True)
+    ejemplo = db.Column(db.String(300), nullable=True)
+    estado = db.Column(db.String(10), nullable=False, default="aprendida", server_default="aprendida")
+    candidato_id = db.Column(db.Integer, nullable=True)
+    usuario_id = db.Column(db.Integer, nullable=True)
+    dominio = db.Column(db.String(120), nullable=True)
+    veces = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    creada_en = db.Column(
+        db.DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    revisada_en = db.Column(db.DateTime(timezone=True), nullable=True)
+    revisada_por = db.Column(db.Integer, nullable=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "tipo_producto": self.tipo_producto, "campo": self.campo,
+            "clase": self.clase, "forma": self.forma, "factor": self.factor,
+            "ejemplo": self.ejemplo, "estado": self.estado, "veces": self.veces,
+            "dominio": self.dominio, "candidato_id": self.candidato_id,
+            "creada_en": self.creada_en.isoformat() if self.creada_en else None,
+            "revisada_en": self.revisada_en.isoformat() if self.revisada_en else None,
+        }
 
 
 class MotorBusquedaEstado(db.Model):

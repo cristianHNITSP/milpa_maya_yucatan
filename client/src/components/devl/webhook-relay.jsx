@@ -160,14 +160,19 @@ export function WebhookRelay({
   // SIMDES: modo controlado, con lo que de verdad pasa (el bot de tiendas):
   // { ends: ['idle'|'pending'|'ok'|'fail' ×3], etiquetas: [×3], detalles: [×3],
   //   pastilla: 'texto', signed: bool, entrando: bool }. Sin él, la demo de siempre.
+  //   Cada end: 'idle' | 'pending' | 'ok' | 'fail' (error o descarte: sacudida y rebote, sin reintento) |
+  //   'aviso' (ámbar: la tienda sirve pero no dio esto; anillo, etiqueta y un solo rebote).
   estado,
+  // SIMDES: el ícono del agente (el del centro y el de la píldora del evento); por omisión el de siempre.
+  iconoCentro: IconoCentro,
   className
 }) {
   const reduce = useCalmMotion();
   const root = useRef(null);
   const inView = useInView(root);
   const [hovered, setHovered] = useState(null);
-  const running = inView && hovered === null && !reduce;
+  // SIMDES: señalar un nodo solo abre su globo; el trabajo en vivo sigue corriendo (antes se pausaba y parecía detenido).
+  const running = inView && !reduce;
   const live = useRef(running);
   live.current = running;
 
@@ -256,7 +261,7 @@ export function WebhookRelay({
       />
 
       <div className="relative mx-auto mb-3 flex w-fit items-center gap-1.5 rounded-full border bg-popover py-1 pr-2.5 pl-2 text-xs shadow-xs/5">
-        <WebhookIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        {IconoCentro ? <IconoCentro className="size-4 shrink-0" /> : <WebhookIcon aria-hidden className="size-3.5 text-muted-foreground" />}
         <span className="font-medium font-mono text-foreground">{event}</span>
         <span className="text-muted-foreground tabular-nums">{estado?.pastilla ?? `${snap.delivered} de 3 tiendas revisadas`}</span>
       </div>
@@ -272,6 +277,7 @@ export function WebhookRelay({
                   className={cn(
                     "transition-[stroke] duration-300",
                     snap.ends[i] === "fail" && "stroke-red-500/45",
+                    snap.ends[i] === "aviso" && "stroke-warning/50",
                     snap.ends[i] === "ok" && "stroke-emerald-500/45",
                   )}
                   d={`M${a[0]} ${a[1]} C${b[0]} ${b[1]} ${c[0]} ${c[1]} ${d[0]} ${d[1]}`}
@@ -294,7 +300,9 @@ export function WebhookRelay({
           <motion.g style={{ originX: `${RELAY[0]}px`, originY: `${MID}px`, scale: hubPulse, transformBox: "view-box" }}>
             <rect className="fill-(--hue)" height={HUB} rx={15} width={HUB} x={RELAY[0] - HUB / 2} y={MID - HUB / 2} />
             <rect className="fill-white/20" height={3} rx={1.5} width={HUB - 24} x={RELAY[0] - HUB / 2 + 12} y={MID - HUB / 2 + 5} />
-            <WebhookIcon className="text-white" height={22} width={22} x={RELAY[0] - 11} y={MID - 11} />
+            {IconoCentro
+              ? <svg height={34} overflow="visible" width={34} x={RELAY[0] - 17} y={MID - 17}><IconoCentro className="h-full w-full" /></svg>
+              : <WebhookIcon className="text-white" height={22} width={22} x={RELAY[0] - 11} y={MID - 11} />}
             <motion.g
               animate={{ opacity: snap.signed ? 1 : 0, scale: snap.signed || reduce ? 1 : 0.6 }}
               initial={false}
@@ -318,19 +326,41 @@ export function WebhookRelay({
             return (
               <g key={i}>
                 <motion.g
-                  animate={state === "fail" && !reduce ? { x: [0, -3, 3, -2, 0] } : { x: 0 }}
-                  key={state === "fail" ? `shake-${i}-${snap.retry}` : `still-${i}`}
-                  transition={{ duration: 0.32, ease: "easeOut" }}
+                  animate={
+                    reduce ? { x: 0, scale: 1 }
+                    : state === "fail" ? { x: [0, -3, 3, -2, 0], scale: [1, 1.07, 0.98, 1] }
+                    : state === "aviso" ? { x: 0, scale: [1, 1.1, 0.97, 1] }
+                    : { x: 0, scale: 1 }
+                  }
+                  key={state === "fail" || state === "aviso" ? `shake-${i}-${state}-${snap.retry}` : `still-${i}`}
+                  style={{ originX: `${at[0]}px`, originY: `${at[1]}px`, transformBox: "view-box" }}
+                  transition={{ duration: 0.34, ease: "easeOut" }}
                 >
+                  {state === "aviso" && (
+                    <motion.rect
+                      animate={{ opacity: 0.7, scale: 1 }}
+                      className="fill-none stroke-warning"
+                      height={NODE + 10}
+                      initial={{ opacity: 0, scale: reduce ? 1 : 0.9 }}
+                      rx={16}
+                      strokeWidth={1.5}
+                      style={{ originX: `${at[0]}px`, originY: `${at[1]}px`, transformBox: "view-box" }}
+                      transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
+                      width={NODE + 10}
+                      x={at[0] - NODE / 2 - 5}
+                      y={at[1] - NODE / 2 - 5}
+                    />
+                  )}
                   <rect
                     className={cn(
                       "fill-card stroke-foreground/15 transition-[stroke,fill] duration-300",
                       state === "ok" && "fill-emerald-500/10 stroke-emerald-500",
                       state === "fail" && "fill-red-500/10 stroke-red-500",
+                      state === "aviso" && "fill-warning/10 stroke-warning",
                     )}
                     height={NODE}
                     rx={12}
-                    strokeWidth={state === "ok" || state === "fail" ? 1.5 : 1}
+                    strokeWidth={state === "ok" || state === "fail" || state === "aviso" ? 1.5 : 1}
                     width={NODE}
                     x={at[0] - NODE / 2}
                     y={at[1] - NODE / 2}
@@ -341,8 +371,8 @@ export function WebhookRelay({
                   className={cn(
                     "font-medium font-mono tabular-nums transition-[fill,opacity] duration-300",
                     // SIMDES: una etiqueta en reposo (p. ej. «descartada») va gris, no roja: rojo es solo el fallo.
-                    state === "ok" ? "fill-emerald-600 dark:fill-emerald-400" : state === "fail" || !estado ? "fill-red-600 dark:fill-red-400" : "fill-muted-foreground",
-                    state === "ok" || state === "fail" || (estado && estado.etiquetas?.[i]) ? "opacity-100" : "opacity-0",
+                    state === "ok" ? "fill-emerald-600 dark:fill-emerald-400" : state === "aviso" ? "fill-warning-foreground" : state === "fail" || !estado ? "fill-red-600 dark:fill-red-400" : "fill-muted-foreground",
+                    state === "ok" || state === "fail" || state === "aviso" || (estado && estado.etiquetas?.[i]) ? "opacity-100" : "opacity-0",
                   )}
                   dominantBaseline="central"
                   fontSize={11}
@@ -425,8 +455,9 @@ export function WebhookRelay({
       </div>
 
       <div className="relative mt-3 text-center">
-        <p className="text-balance font-medium text-foreground text-sm">{title}</p>
-        <p className="mx-auto mt-1 max-w-[36ch] text-pretty text-muted-foreground text-xs">{description}</p>
+        {/* SIMDES: una línea de título y dos de descripción SIEMPRE (recortadas): el bloque no cambia de alto al avanzar. */}
+        <p className="truncate font-medium text-foreground text-sm" title={title}>{title}</p>
+        <p className="mx-auto mt-1 line-clamp-2 min-h-[2lh] max-w-[36ch] text-pretty text-muted-foreground text-xs">{description}</p>
       </div>
     </div>
   );

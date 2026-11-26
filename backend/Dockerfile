@@ -34,7 +34,7 @@ RUN groupadd --system --gid 1001 appgroup && \
     # como root:root y el proceso —que corre como appuser— no puede escribir:
     # la tarea de Celery reventaba con `Permission denied` justo al guardar,
     # después de haber construido el PDF entero.
-    mkdir -p /var/lib/simdes/reportes && \
+    mkdir -p /var/lib/simdes/reportes /var/lib/simdes/fichas && \
     chown -R appuser:appgroup /var/lib/simdes
 
 COPY --chown=appuser:appgroup . .

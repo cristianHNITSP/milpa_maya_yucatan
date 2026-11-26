@@ -40,6 +40,8 @@ import logging
 import os
 import re
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 logger = logging.getLogger(__name__)
 
 # Punto de partida y techo por motor. El de partida es deliberadamente
@@ -322,6 +324,8 @@ def buscar_multi_motor(consulta: str, max_resultados_por_motor: int = 8) -> list
             logger.warning("Motor '%s' en rate-limit: %s", motor, exc)
             _ajustar_limite(motor, exito=False)
             continue
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001 — un motor caído no debe tumbar a los demás
             logger.warning("Motor '%s' falló de forma inesperada: %s", motor, exc)
             continue

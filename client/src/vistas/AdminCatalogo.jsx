@@ -19,6 +19,8 @@ import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
 import { useArrastreDeLado } from '@/simdes/SeccionesDeslizables'
 import { Paginador, ent } from '@/simdes/Tarjeta'
 import { Carga } from '@/simdes/Carga'
+import { EsqueletoAgronomia, EsqueletoCatalogo, EsqueletoTabla } from '@/simdes/Esqueletos'
+import { TextoRecortado } from '@/simdes/TextoRecortado'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
 import { Hoja, PieDeHoja, Formulario, FormularioPlegado, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
@@ -32,9 +34,12 @@ import { DripTabs } from '@/components/devl/drip-tabs'
 import { JuntarCandidatos } from '@/simdes/JuntarCandidatos'
 import { TiendasProducto } from '@/simdes/TiendasProducto'
 import { PorRevisarProducto, VersionesProducto } from '@/simdes/FichaProductoExtra'
+import { VisorPdf } from '@/simdes/VisorPdf'
+import { ReglasBot } from '@/simdes/ReglasBot'
 import { CurvaKc, TarjetasKc, kcPromedio } from './CurvaKc'
 import { apiFetch } from '@/lib/apiCliente'
 import { Parametros } from './AdminParametros'
+import { RESORTE_SECCION } from '@/simdes/SeccionesDeslizables'
 
 const marco = 'grid gap-3 p-3 @xl:gap-4 @xl:p-4 @3xl:p-6'
 const pesos = (n) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('es-MX'))
@@ -44,6 +49,19 @@ const num = (n, d = 2) => (n == null ? '—' : Number(n).toLocaleString('es-MX',
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) : '—')
 const MATERIAL = Object.fromEntries(MATERIALES_TUBERIA.map((m) => [m.valor, m.label]))
 const EQUIPO = ['bombas', 'paneles', 'controladores', 'tuberias']
+// Dinero en la moneda de la tienda y país de origen (los campos opcionales que trae el candidato). Si Intl no
+// conoce el código, se escribe tal cual en vez de romper la ficha.
+const dinero = (n, moneda) => { try { return new Intl.NumberFormat('es-MX', { style: 'currency', currency: moneda, currencyDisplay: 'narrowSymbol', maximumFractionDigits: 2 }).format(n) } catch { return `${num(n)} ${moneda}` } }
+const nombreMoneda = (m) => { try { return new Intl.DisplayNames('es', { type: 'currency' }).of(m).toLowerCase() } catch { return m } }
+const nombrePais = (iso) => { try { return new Intl.DisplayNames('es', { type: 'region' }).of(iso) } catch { return iso } }
+// «Tienda de México», «Tienda de España», o «Tienda extranjera, Estados Unidos».
+// Los documentos de un candidato (ficha, manual, curva, certificado…): los que manda el backend, y mientras tanto su ficha única.
+const documentosDe = (c) => {
+  const base = `/api/catalogo/candidatos/${c.id}`
+  if (Array.isArray(c.documentos) && c.documentos.length) return c.documentos.map((d) => ({ ...d, ruta: `${base}/documentos/${d.id}` }))
+  return c.ficha_pdf_guardada || c.ficha_pdf_url ? [{ id: 'ficha', tipo: 'ficha', titulo: 'Ficha técnica', guardado: Boolean(c.ficha_pdf_guardada), url_origen: c.ficha_pdf_url, ruta: `${base}/ficha` }] : []
+}
+const origenTienda = (iso) => (!iso ? null : iso === 'MX' || iso === 'ES' ? `Tienda de ${nombrePais(iso)}` : `Tienda extranjera, ${nombrePais(iso)}`)
 
 /* ── Piezas compartidas ─────────────────────────────────────────────────── */
 
@@ -192,7 +210,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
         {vista === 'activos' && <Button size="sm" onClick={() => abrir('nuevo')}><PlusIcon />{def.nuevoTitulo}</Button>}
       </div>
 
-      {base == null ? <Carga texto={`Abriendo ${def.titulo}`} /> : lista.length === 0 ? (
+      {base == null ? <EsqueletoTabla filas={6} /> : lista.length === 0 ? (
         <div className="grid place-items-center px-4 py-8">
           {q ? <SearchScan hue="emerald" query={q} title={`Nada se llama «${q}»`} description="Prueba con la marca, el modelo o una parte del nombre." />
             : <p className="text-muted-foreground text-sm">{vista === 'eliminados' ? 'No hay nada en Eliminados.' : 'Todavía no hay nada aquí.'}</p>}
@@ -260,7 +278,8 @@ function useListas(recursos) {
 /* ── Lo que trajo el asistente: los candidatos TAL COMO LLEGAN, como hoja de cálculo ──
    El título de la página, a veces sin marca (celda en rojo) y a veces de fuera de la
    Península (en amarillo). La vista entra barriendo de izquierda a derecha. */
-const entraBarriendo = { initial: { clipPath: 'inset(0 100% 0 0)' }, animate: { clipPath: 'inset(0 0% 0 0)' }, exit: { opacity: 0 }, transition: { duration: 0.5, ease: [0.23, 1, 0.32, 1] } }
+// Como SeccionesDeslizables: la sección nueva entra deslizando 40 px con fundido y la vieja sale sin esperar.
+const entraBarriendo = { initial: { opacity: 0, x: 40 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -40 }, transition: RESORTE_SECCION }
 /**
  * La hoja es la mini-sheet de devl: se selecciona, se copia y pega desde otra hoja, se
  * ordena y se deshace. Lo que se corrige aquí (marca, modelo, precio, tienda) se junta y se
@@ -282,7 +301,7 @@ function HojaAsistente({ tipo, titulo, irA }) {
   useEffect(() => { traer(); setCambios({}) }, [traer])
   const filas = datos?.candidatos ?? []
   const originales = useMemo(() => Object.fromEntries(filas.map((c) => [String(c.id), aRenglon(c)])), [filas])
-  if (!datos) return <Carga texto="Abriendo la hoja" />
+  if (!datos) return <EsqueletoTabla filas={8} casilla={false} />
   const total = datos.meta?.total ?? filas.length
 
   // Lo que cambió contra lo que llegó de la tienda, campo por campo.
@@ -353,7 +372,7 @@ export function Catalogo({ irA }) {
   const { listas, error, recargar } = useListas(EQUIPO)
   const [recurso, setRecurso] = useState('bombas')
   const [vista, setVista] = useState('catalogo')
-  if (!listas) return error ? <div className={marco}><Fallo error={error} reintentar={recargar} que="el catálogo" /></div> : <Carga texto="Abriendo el catálogo" />
+  if (!listas) return error ? <div className={marco}><Fallo error={error} reintentar={recargar} que="el catálogo" /></div> : <EsqueletoCatalogo />
   const filas = listas[recurso]
   const precios = filas.map((x) => x.precio_mxn).filter(conPrecio)
   const columnas = [
@@ -373,10 +392,11 @@ export function Catalogo({ irA }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
           <LiquidSegments size="sm" aria-label="Qué ver" value={vista} onValueChange={setVista}
-            options={[{ value: 'catalogo', label: 'Catálogo', count: filas.length }, { value: 'asistente', label: 'Lo que trajo el asistente' }]} />
+            options={[{ value: 'catalogo', label: 'Catálogo', count: filas.length }, { value: 'asistente', label: 'Lo que trajo el asistente' }, { value: 'reglas', label: 'Reglas del bot' }]} />
         </div>
-        <AnimatePresence mode="wait" initial={false}>
-        {vista === 'asistente' ? <motion.div key="hoja" {...entraBarriendo}><HojaAsistente tipo={RECURSOS[recurso].tipo} titulo={RECURSOS_CATALOGO[recurso].titulo} irA={irA} /></motion.div> : (
+        <div className="relative">
+        <AnimatePresence mode="popLayout" initial={false}>
+        {vista === 'reglas' ? <motion.div key="reglas" {...entraBarriendo}><ReglasBot className="p-3 @xl:p-4" /></motion.div> : vista === 'asistente' ? <motion.div key="hoja" {...entraBarriendo}><HojaAsistente tipo={RECURSOS[recurso].tipo} titulo={RECURSOS_CATALOGO[recurso].titulo} irA={irA} /></motion.div> : (
         <motion.div key={`libro-${recurso}`} {...entraBarriendo}>
         <TablaRecurso key={recurso} recurso={recurso} filas={filas} recargar={recargar} columnas={columnas}
           buscarEn={(x) => `${x.marca ?? ''} ${x.modelo ?? ''} ${x.clave ?? ''} ${x.proveedor ?? ''}`}
@@ -390,6 +410,7 @@ export function Catalogo({ irA }) {
           </>} />
         </motion.div>)}
         </AnimatePresence>
+        </div>
       </Marco>
     </div>
   )
@@ -420,6 +441,7 @@ export function Candidatos({ movil }) {
   const [ocupado, setOcupado] = useState(false)
   const [marcados, setMarcados] = useState(() => new Set())
   const [juntando, setJuntando] = useState(null)
+  const [ocultos, setOcultos] = useState(null) // { clave, total, porFiltro } solo si la página sale vacía con filtros
 
   const traer = useCallback(() => listarCandidatos({ tipo: filtro.tipo || null, peninsula: filtro.peninsula, completo: filtro.completo, pagina }).then((d) => { setDatos(d); setError(null) }, setError), [filtro, pagina])
   useEffect(() => { traer(); setMarcados(new Set()) }, [traer])
@@ -437,6 +459,20 @@ export function Candidatos({ movil }) {
   }
 
   const cola = datos?.candidatos ?? []
+  // Página vacía CON filtros: cuántos pendientes se esconden y cuál filtro los esconde. El servidor solo cuenta
+  // lo que pasa los filtros, así que se le pregunta de nuevo sin cada filtro (peticiones de 1 fila, solo aquí).
+  const vacia = Boolean(datos) && cola.length === 0
+  const claveFiltro = `${filtro.tipo}|${filtro.peninsula}|${filtro.completo}`
+  useEffect(() => {
+    const activos = [filtro.tipo && 'tipo', filtro.peninsula && 'peninsula', filtro.completo && 'completo'].filter(Boolean)
+    if (!vacia || !activos.length) return undefined
+    let vivo = true
+    const sin = (quitar) => listarCandidatos({ tipo: quitar.includes('tipo') ? null : filtro.tipo || null, peninsula: !quitar.includes('peninsula') && filtro.peninsula, completo: !quitar.includes('completo') && filtro.completo, pagina: 1, porPagina: 1 }).then((d) => d.meta?.total ?? 0)
+    Promise.all([sin(activos), ...activos.map((k) => sin([k]))]).then(([total, ...uno]) => { if (vivo) setOcultos({ clave: claveFiltro, total, porFiltro: Object.fromEntries(activos.map((k, i) => [k, uno[i]])) }) }, () => {})
+    return () => { vivo = false }
+  }, [vacia, filtro, claveFiltro])
+  const sinVer = vacia && ocultos?.clave === claveFiltro ? ocultos : null // el conteo de OTROS filtros ya no vale
+  const quitarFiltro = (k) => { setFiltro((f) => ({ ...f, ...(k === 'todos' ? { tipo: '', peninsula: false, completo: false } : { [k]: k === 'tipo' ? '' : false }) })); setPagina(1) }
   // En el teléfono NO se elige nadie solo: la ficha se abre en una hoja al tocar, y
   // abrirla sola al entrar taparía la lista. En pantalla ancha sí, que ahí conviven.
   const sel = cola.find((c) => c.id === selId) ?? (movil ? null : cola[0])
@@ -557,9 +593,9 @@ export function Candidatos({ movil }) {
               ) : <span className="text-muted-foreground text-xs">página {meta?.pagina ?? 1} de {meta?.paginas ?? 1}</span>}
             </header>
             <ul className="divide-y">
-              <AnimatePresence initial={false}>
-                {cola.map((c) => (
-                  <motion.li key={c.id} layout exit={{ opacity: 0, x: -40, transition: { duration: 0.18 } }} className="relative">
+              {/* Sin motion.li con layout ni AnimatePresence: medido, hacían ~1,6 s del cambio de categoría (CPU ×4). */}
+              {cola.map((c) => (
+                  <li key={c.id} className="relative">
                     {/* z-[1]: basta para ir sobre su propia fila. Con z-10 se pintaba ENCIMA de la
                         barra de pestañas (también z-10) al pasar por debajo de ella al desplazar. */}
                     <span className="absolute top-3.5 left-3 z-[1]"><LiquidCheckbox size="sm" aria-label={`Marcar ${nombreCand(c)}`} checked={marcados.has(c.id)} onCheckedChange={(v) => setMarcados((m) => { const n = new Set(m); if (v) n.add(c.id); else n.delete(c.id); return n })} /></span>
@@ -577,11 +613,25 @@ export function Candidatos({ movil }) {
                         {!c.marca && <Chip>Sin marca</Chip>}
                       </span>
                     </button>
-                  </motion.li>
+                  </li>
                 ))}
-              </AnimatePresence>
             </ul>
-            {cola.length === 0 && <div className="p-5"><Consejo animo="feliz" titulo="Nada pendiente con esos filtros">Quita alguno, o pide al asistente que busque más.</Consejo></div>}
+            {cola.length === 0 && (
+              <div className="grid gap-3 p-5">
+                <Consejo animo="feliz" titulo={sinVer?.total ? `${sinVer.total} ${sinVer.total === 1 ? 'pendiente escondido' : 'pendientes escondidos'} por los filtros` : 'Nada pendiente con esos filtros'}>
+                  {sinVer?.total ? 'No es que el asistente no haya traído nada: los filtros de arriba los ocultan.'
+                    : filtro.tipo || filtro.peninsula || filtro.completo ? 'Puede que algún filtro esté ocultando candidatos. Quita alguno, o pide al asistente que busque más.' : 'Pide al asistente que busque más.'}
+                </Consejo>
+                {sinVer?.total > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(sinVer.porFiltro).filter(([, n]) => n > 0).map(([k, n]) => (
+                      <Button key={k} size="sm" variant="outline" onClick={() => quitarFiltro(k)}>Quitar «{k === 'tipo' ? NOMBRE_TIPO_CAND[filtro.tipo] : k === 'peninsula' ? 'Solo de la Península' : 'Solo con todos sus datos'}» y ver {n}</Button>
+                    ))}
+                    {!Object.values(sinVer.porFiltro).some((n) => n > 0) && <Button size="sm" variant="outline" onClick={() => quitarFiltro('todos')}>Quitar los filtros y ver {sinVer.total}</Button>}
+                  </div>
+                )}
+              </div>
+            )}
             {(meta?.paginas ?? 1) > 1 && <div className="border-t py-2"><Paginador pagina={pagina} paginas={meta.paginas} onCambio={(p) => { setPagina(p); setSelId(null) }} /></div>}
           </motion.section>
 
@@ -638,7 +688,7 @@ export function Candidatos({ movil }) {
  * asistente (o que se buscaron aquí con «Buscar en más tiendas»). Cada una se queda o se quita
  * (las que se quedan entran como tiendas del producto al aprobarlo) y su precio se puede usar.
  */
-function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
+function TiendasCandidato({ c, campos, valores, setValores, inicial, onCorregido }) {
   const b = useBusqueda(`candidato:${c.id}`)
   const buscando = b && !b.terminadaEn
   // Acaba de terminar: hasta que se pueda repetir, el botón espera (y la línea dice hasta cuándo).
@@ -675,7 +725,7 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
           <h3 className="font-medium text-sm">Dónde se vende</h3>
           <p className="text-muted-foreground text-xs">{activas === 1 ? 'Una tienda.' : `${activas} tiendas${min != null && max > min ? `, de ${pesos(min)} a ${pesos(max)}` : ''}.`} Las que se quedan se suman al producto al aprobarlo.</p>
         </div>
-        {filas.length > 1 && <DropletButton size="sm" disabled={buscando || enEspera} onClick={buscar}><SearchIcon />{buscando ? 'Buscando…' : 'Buscar en más tiendas'}</DropletButton>}
+        {filas.length > 1 && <DropletButton size="sm" disabled={buscando || enEspera} onClick={buscar}><SearchIcon /><span className="inline-grid text-center"><span aria-hidden className="invisible col-start-1 row-start-1">Buscar en más tiendas</span><span className="col-start-1 row-start-1">{buscando ? 'Buscando…' : 'Buscar en más tiendas'}</span></span></DropletButton>}
       </div>
       {/* Con una sola tienda, buscar en otras es lo siguiente que hay que hacer: va al frente, no escondido. */}
       {/* Rejilla y no flex: con `flex-1` el texto se encogía hasta su palabra más larga y
@@ -705,29 +755,34 @@ function TiendasCandidato({ c, campos, valores, setValores, onCorregido }) {
       )}
       {datos.length > 0 && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-          <p className="text-muted-foreground text-xs">Lo que dice cada tienda. <b className="font-medium text-foreground">Toca el valor que es el bueno</b> y pasa a la ficha (luego guárdalo o apruébalo).</p>
+          <p className="text-muted-foreground text-xs">Lo que dice cada tienda. <b className="font-medium text-foreground">Toca el valor que es el bueno</b> y pasa a la ficha (luego guárdalo o apruébalo). Si tocas uno ya elegido, vuelve al valor con el que llegó el candidato.</p>
           <div className="overflow-x-auto rounded-xl border">
-            <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: `${7 + columnas.length * 10}rem` }}>
-              <colgroup><col className="w-28" />{columnas.map((f, i) => <col key={f.id ?? i} />)}</colgroup>
+            <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: `${9 + columnas.length * 10}rem` }}>
+              <colgroup><col className="w-36" />{columnas.map((f, i) => <col key={f.id ?? i} />)}</colgroup>
               <thead>
                 <tr className="text-left text-muted-foreground text-xs">
                   <th className="sticky left-0 z-10 bg-card p-2 font-normal">Dato</th>
-                  {columnas.map((f, i) => <th key={f.id ?? i} className="truncate border-s p-2 font-medium text-foreground">{f.tienda ?? 'Tienda'}</th>)}
+                  {columnas.map((f, i) => <th key={f.id ?? i} className="border-s p-2 font-medium text-foreground"><TextoRecortado foco lineas={2}>{f.tienda ?? 'Tienda'}</TextoRecortado></th>)}
                 </tr>
               </thead>
               <tbody>
                 {datos.map((k) => (
                   <tr key={k.clave}>
-                    <th className="sticky left-0 z-10 truncate border-t bg-card p-2 text-left font-normal text-muted-foreground text-xs">{k.label.replace(/ \(.*\)$/, '')}</th>
+                    <th className="sticky left-0 z-10 border-t bg-card p-2 text-left font-normal text-muted-foreground text-xs"><TextoRecortado foco lineas={2}>{k.label.replace(/ \(.*\)$/, '')}</TextoRecortado></th>
                     {columnas.map((f, i) => {
                       const v = dice(f, k.clave)
                       const vacio = v == null || v === ''
                       const on = !vacio && String(valores[k.clave] ?? '') === String(v)
+                      const dato = k.label.replace(/ \(.*\)$/, '')
+                      // Vacía: se puede tocar, pero solo avisa (no cambia nada). Elegida: al tocarla vuelve al valor original del candidato.
+                      const tocar = vacio ? () => avisoInfo(`${f.tienda ?? 'Esta tienda'} no trae ${dato.toLowerCase()}, deja el valor que tenías.`)
+                        : on ? () => setValores((s) => ({ ...s, [k.clave]: inicial?.[k.clave] ?? '' }))
+                          : () => setValores((s) => ({ ...s, [k.clave]: String(v) }))
                       return (
                         <td key={f.id ?? i} className="border-s border-t p-1">
-                          <button type="button" disabled={vacio} aria-pressed={on} title={vacio ? undefined : String(v)} onClick={() => setValores((s) => ({ ...s, [k.clave]: String(v) }))}
-                            className={cn('flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-1 text-left tabular-nums transition-colors disabled:text-muted-foreground/50', on ? 'bg-primary/10 font-medium text-primary ring-1 ring-primary/30' : 'enabled:hover:bg-accent')}>
-                            {on && <CheckIcon className="size-3 shrink-0" />}<span className="truncate">{vacio ? '—' : k.clave === 'precio_mxn' ? pesos(v) : mostrar(v)}</span>
+                          <button type="button" aria-pressed={vacio ? undefined : on} aria-label={vacio ? `${f.tienda ?? 'Esta tienda'} no trae ${dato.toLowerCase()}` : undefined} title={on ? 'Elegido. Tócalo otra vez para volver al valor original.' : undefined} onClick={tocar}
+                            className={cn('flex w-full min-w-0 items-start gap-1 rounded-md px-2 py-1 text-left tabular-nums transition-colors', vacio && 'text-muted-foreground/50', on ? 'bg-primary/10 font-medium text-primary ring-1 ring-primary/30' : 'hover:bg-accent')}>
+                            {on && <CheckIcon className="mt-0.5 size-3 shrink-0" />}<TextoRecortado lineas={2} className="min-w-0 flex-1">{vacio ? '—' : k.clave === 'precio_mxn' ? pesos(v) : mostrar(v)}</TextoRecortado>
                           </button>
                         </td>
                       )
@@ -786,6 +841,9 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
   const inicial = useMemo(() => valoresDe(campos, { marca: c.marca ?? '', modelo: c.modelo || c.titulo_pagina || '', precio_mxn: conPrecio(c.precio_mxn) ? c.precio_mxn : '', ...c.specs_detectadas }), [c, campos])
   const [valores, setValores] = useState(inicial)
   const [guardando, setGuardando] = useState(false)
+  const [verFicha, setVerFicha] = useState(false)
+  const documentos = useMemo(() => documentosDe(c), [c])
+  const cerrarFicha = useCallback(() => setVerFicha(false), [])
   const tocados = campos.filter((f) => f.tipo !== 'derivado' && JSON.stringify(valores[f.clave] ?? '') !== JSON.stringify(inicial[f.clave] ?? ''))
   const corregidos = Object.fromEntries(tocados.map((f) => [f.clave, valores[f.clave]]))
   const errores = valores.precio_mxn === '' ? { precio_mxn: 'La tienda no mostró precio' } : {}
@@ -839,7 +897,11 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
 
       <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
         {conPrecio(c.precio_mxn)
-          ? <span className="font-semibold text-[34px] leading-none tracking-tight tabular-nums">{pesos(c.precio_mxn)}</span>
+          ? <span className="grid gap-1">
+            <span className="font-semibold text-[34px] leading-none tracking-tight tabular-nums">{pesos(c.precio_mxn)}</span>
+            {c.moneda && c.moneda !== 'MXN' && c.precio_original != null && <small className="text-muted-foreground text-xs tabular-nums">{dinero(c.precio_original, c.moneda)} en la tienda{c.tipo_cambio ? `, a ${dinero(c.tipo_cambio, 'MXN')} por ${nombreMoneda(c.moneda)}` : ''}</small>}
+            {specs.precio_referencia_por_metro_mxn > 0 && <small className="text-muted-foreground text-xs tabular-nums">Unos {dinero(specs.precio_referencia_por_metro_mxn, 'MXN')} por metro (el precio de arriba es el del tramo)</small>}
+          </span>
           : <span className="grid gap-0.5"><span className="font-semibold text-[28px] text-muted-foreground leading-none tracking-tight">Sin precio</span><small className="text-warning-foreground text-xs">La tienda no lo mostró: captúralo en la ficha de abajo.</small></span>}
         {c.descuento_pct && <Chip tono="success">−{Math.round(c.descuento_pct)} %{conPrecio(c.descuento_precio_antes_mxn) ? `, antes ${pesos(c.descuento_precio_antes_mxn)}` : ''}{c.descuento_vigente_hasta ? `, hasta el ${fecha(c.descuento_vigente_hasta)}` : ''}</Chip>}
         <span className="text-muted-foreground text-xs">Encontrado el {fecha(c.encontrado_en)}, revisado el {fecha(c.actualizado_en)}</span>
@@ -849,7 +911,9 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         {[[c.en_peninsula, 'En la Península', 'Fuera de la Península', MapPinIcon], [c.envia_zona_rural, 'Envía a zona rural', 'No dice si envía a zona rural', TruckIcon], [c.enlace_activo, `El enlace responde${c.enlace_verificado_en ? ` (${fecha(c.enlace_verificado_en)})` : ''}`, c.enlace_activo === false ? 'El enlace no responde' : 'Enlace sin revisar', ExternalLinkIcon]].map(([ok, a, b, I]) => (
           <span key={a} className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs', ok ? 'border-success/30 text-success-foreground' : 'text-muted-foreground')}>{ok ? <CheckIcon className="size-3" /> : <I className="size-3" />}{ok ? a : b}</span>
         ))}
+        {c.pais_origen && <Chip tono={c.pais_origen === 'MX' ? 'success' : 'info'}>{origenTienda(c.pais_origen)}</Chip>}
         {c.reingresado && <Chip>Reingresado</Chip>}
+        {documentos.length > 0 && <button type="button" onClick={() => setVerFicha(true)} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-primary text-xs hover:bg-accent"><FileTextIcon className="size-3" />Documentos ({documentos.length})</button>}
       </div>
       {(c['señas_ubicacion'] || c.nota_revision) && (
         <p className="grid gap-0.5 text-muted-foreground text-xs">
@@ -884,7 +948,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         </div>
       </div>
 
-      {listo && <TiendasCandidato c={c} campos={campos} valores={valores} setValores={setValores} onCorregido={onCorregido} />}
+      {listo && <TiendasCandidato c={c} campos={campos} valores={valores} setValores={setValores} inicial={inicial} onCorregido={onCorregido} />}
 
       <AnimatePresence initial={false}>
         {tocados.length > 0 && (
@@ -912,6 +976,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
           <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
         </footer>
       )}
+      <VisorPdf abierta={verFicha} onCerrar={cerrarFicha} documentos={documentos} nombre={nombreCand(c)} />
     </motion.article>
   )
 }
@@ -945,7 +1010,7 @@ function Cultivos() {
   const [kc, setKc] = useState({})
   const [guardando, setGuardando] = useState(false)
   const [resaltar, setResaltar] = useState(null)
-  if (!listas) return error ? <Fallo error={error} reintentar={recargar} que="los cultivos" /> : <Carga texto="Abriendo los cultivos" />
+  if (!listas) return error ? <Fallo error={error} reintentar={recargar} que="los cultivos" /> : <EsqueletoAgronomia tipo="cultivos" />
   const todos = listas.cultivos
   const c = todos.find((x) => x.id === id) ?? todos[0]
   const orig = (x) => ({ ini: x.kc_inicial, med: x.kc_medio, fin: x.kc_final })
@@ -1008,7 +1073,7 @@ function Cultivos() {
 function Agronomico({ recurso }) {
   const recursos = useMemo(() => [recurso], [recurso])
   const { listas, error, recargar } = useListas(recursos)
-  if (!listas) return error ? <Fallo error={error} reintentar={recargar} que="la agronomía" /> : <Carga texto="Abriendo" />
+  if (!listas) return error ? <Fallo error={error} reintentar={recargar} que="la agronomía" /> : <EsqueletoAgronomia />
   const cultivo = recurso === 'cultivos'
   const columnas = cultivo ? [
     { titulo: 'Cultivo', celda: (c) => <span className="flex items-center gap-2"><span className="size-2.5 shrink-0 rounded-full" style={{ background: c.color ?? 'var(--muted-foreground)' }} /><b className="font-medium">{c.nombre}</b></span> },

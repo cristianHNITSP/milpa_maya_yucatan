@@ -116,15 +116,15 @@ def test_la_tarea_avisa_aunque_reviente(app, monkeypatch):
 
 def test_las_dos_tareas_tienen_tope_de_tiempo():
     import app.tasks as tasks
-    # El trozo tiene su propio tope, MUY por debajo del de la categoría
-    # entera: es justo la razón de trocear (ninguna tarea se acerca a su
-    # límite, así que un buscador colgado no la mata).
-    assert tasks.buscar_categoria_paso.soft_time_limit == tasks.SEGUNDOS_PASO_CATEGORIA
+    from app.catalogo import capacidad
+    # Con 150/180 s el worker de producción mató la tarea (SIGKILL a los
+    # 180 s). Ahora el límite de Celery es una red: el paso termina solo
+    # por su presupuesto cooperativo, que sale de `capacidad_actual()`.
+    assert tasks.buscar_categoria_paso.soft_time_limit == tasks.SEGUNDOS_PASO_CATEGORIA == 600
     assert tasks.buscar_categoria_paso.time_limit > tasks.buscar_categoria_paso.soft_time_limit
-    assert tasks.SEGUNDOS_PASO_CATEGORIA < tasks.SEGUNDOS_BUSQUEDA_CATEGORIA
-    # Y su presupuesto propio queda por debajo de su límite blando, para
-    # terminar solo en vez de que lo maten.
-    assert tasks.SEGUNDOS_PRESUPUESTO_PASO < tasks.SEGUNDOS_PASO_CATEGORIA
+    # El presupuesto MÁS largo que puede dar la capacidad queda bien por
+    # debajo del límite blando: queda margen para la página que ya empezó.
+    assert max(capacidad._SEGUNDOS_PRESUPUESTO) + 120 <= tasks.SEGUNDOS_PASO_CATEGORIA
 
 
 def test_buscar_candidatos_reporta_progreso_por_consulta(app, monkeypatch):
@@ -357,15 +357,17 @@ def test_cada_clic_hace_una_consulta_avanza_el_cursor_y_publica(app, monkeypatch
     assert llamadas[3]["solo_indice"] == 0
 
 
-def test_una_consulta_que_se_pasa_de_tiempo_se_da_por_hecha(app, monkeypatch):
-    """Un buscador colgado no atasca la categoría: lo guardado sigue
-    guardado, se publica el final y el siguiente clic pasa a la otra."""
+def test_una_consulta_que_llega_al_limite_de_celery_no_se_da_por_hecha(app, monkeypatch):
+    """Antes se daba la consulta por hecha y el cursor avanzaba: se perdía lo
+    que faltaba por abrir. Ahora el cursor NO avanza y la tarea se encola sola."""
     import app.tasks as tasks
     from celery.exceptions import SoftTimeLimitExceeded
 
-    publicados = []
+    publicados, encolados = [], []
     monkeypatch.setattr("app.tasks.publicar",
                         lambda tipo, payload, **kw: publicados.append((tipo, payload)))
+    monkeypatch.setattr("app.tasks.buscar_categoria_paso.delay",
+                        lambda *a, **k: encolados.append((a, k)))
     monkeypatch.setattr("app.scraping.busqueda_abierta.consultas_de",
                         lambda tipo: ["una", "dos"])
     monkeypatch.setattr(
@@ -374,9 +376,11 @@ def test_una_consulta_que_se_pasa_de_tiempo_se_da_por_hecha(app, monkeypatch):
     cursor = _cursor_en_memoria(monkeypatch)
 
     tasks.buscar_categoria_paso("bomba", 1)
-    finales = [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"]
-    assert len(finales) == 1 and "error" not in finales[0]
-    assert cursor["bomba"]["indice"] == 1
+    assert [p for t, p in publicados if t == "BUSQUEDA_TIENDAS_LISTA"] == [], \
+        "no hay aviso final: la búsqueda sigue"
+    assert len(encolados) == 1, "se vuelve a encolar sola"
+    assert cursor["bomba"]["indice"] == 0, "la misma consulta, sin avanzar"
+    assert cursor["bomba"]["reencolados"] == 1
 
 
 def test_un_trozo_encolado_por_la_version_encadenada_corre_una_vez(app, monkeypatch):

@@ -33,6 +33,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 API = "https://api.mercadolibre.com"
 SITIO = "MLM"  # México
 
@@ -75,9 +77,13 @@ def _pedir(url: str, token: str | None = None, datos: bytes | None = None) -> tu
         # (conexión ya cerrada, lo que sea), se sigue con `cuerpo` vacío. Es
         # un adorno del mensaje de log, no algo de lo que dependa el
         # resultado — `error` ya se devuelve igual dos líneas más abajo.
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # nosec B110
             pass
         return None, f"HTTP {e.code} de Mercado Libre: {cuerpo}"
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:  # red, timeout, JSON inválido
         return None, f"no se pudo consultar Mercado Libre: {e}"
 

@@ -2,6 +2,8 @@ import { useId } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Brillo, Sombra, useMateriales } from './materiales'
 import { cn } from '@/lib/utils'
+import { MarcaMotor } from './Ficha'
+import { esRequerido, unidadDe } from '@/lib/catalogoCampos'
 
 /**
  * El equipo dibujado, con sus datos escritos SOBRE el dibujo: la bomba en su pozo (cuánto
@@ -27,20 +29,22 @@ export function Dato({ c, valores, set, errores, sufijo, ancho = '7ch', etiqueta
   return (
     <label htmlFor={id} style={crece ? { minWidth: `min(100%, calc(${Math.max(8, String(v).length + 2)}ch + 1.5rem))` } : undefined}
       className={cn('pointer-events-auto grid max-w-full grid-cols-[minmax(0,1fr)] gap-0.5 rounded-lg bg-card/90 px-2 py-1 shadow-xs/5 ring-1 ring-border', crece && 'flex-1', err && 'ring-destructive/50', className)}>
-      <span className="text-[10.5px] text-muted-foreground leading-none">{etiqueta ?? c.label.replace(/ \(.*\)$/, '')}{c.requerido && <span className="text-destructive-foreground"> *</span>}</span>
+      <span className="text-[10.5px] text-muted-foreground leading-none">{etiqueta ?? c.label.replace(/ \(.*\)$/, '')}{esRequerido(c, valores) && <span className="text-destructive-foreground"> *</span>}</span>
       <span className="flex min-w-0 items-baseline gap-1">
         {c.tipo === 'select' ? (
           // Ancho de su opción más larga, pero nunca más que el renglón (con letra grande se salía).
           <select id={id} value={v} onChange={(e) => set(c.clave, e.target.value)} className="min-w-0 max-w-full truncate bg-transparent font-medium text-sm outline-none">
             <option value="">—</option>
+            {v && !c.opciones.some((o) => String(o.valor) === String(v)) && <option value={v}>{v}, no está en la lista</option>}
             {c.opciones.map((o) => <option key={o.valor} value={o.valor}>{o.label}</option>)}
           </select>
         ) : (
           <input id={id} value={v} onChange={(e) => set(c.clave, e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} placeholder="—" aria-invalid={Boolean(err) || undefined}
             style={{ width: crece ? '100%' : ancho }} className="min-w-0 bg-transparent font-medium text-sm tabular-nums outline-none placeholder:text-muted-foreground/60 focus:underline focus:decoration-primary focus:underline-offset-4" />
         )}
-        {sufijo && <span className="text-muted-foreground text-xs">{sufijo}</span>}
+        {(sufijo ?? unidadDe(c, valores)) && <span className="text-muted-foreground text-xs">{unidadDe(c, valores) ?? sufijo}</span>}
       </span>
+      <MarcaMotor c={c} valores={valores} />
       {err && <span className="text-[10.5px] text-destructive-foreground">{err}</span>}
     </label>
   )

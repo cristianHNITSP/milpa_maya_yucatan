@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiFetch } from './apiCliente'
 import { avisoAdvertencia, avisoError, avisoOk } from './avisos'
 import { RECONECTADO, suscribir } from './hub'
@@ -270,19 +270,19 @@ function vigilarArranque(clave) {
  */
 function desdeServidor(fila) {
   const t0 = ms(fila.creada_en) ?? Date.now()
-  let b = { clave: fila.clave, titulo: fila.titulo || tituloDe(fila.clave), busquedaId: fila.id, estado: fila.estado, arrancadaEn: t0, terminadaEn: null, error: null, nuevos: null,
+  let b = { clave: fila.clave, titulo: fila.titulo || tituloDe(fila.clave), busquedaId: fila.id, estado: fila.estado, arrancadaEn: t0, terminadaEn: null, error: null, nuevos: null, actualizados: null, fuentes: null,
     progreso: 0, paso: 'Esperando turno', fase: 'cola', tiendas: [], consulta: null, revisadas: 0, porRevisar: null,
     pasos: [{ id: `ini-${fila.id}`, ts: t0, level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] }
   for (const [i, p] of (fila.pasos ?? []).entries()) {
     const frase = frasePaso(p.paso)
-    const pasos = frase && b.pasos.at(-1)?.message !== frase ? [...b.pasos, { id: `s${fila.id}-${i}`, ts: ms(p.ts) ?? t0, level: /^(PDF descartado|Descartada)/.test(frase) ? 'debug' : 'info', service: 'asistente', message: frase }] : b.pasos
+    const pasos = frase && b.pasos.at(-1)?.message !== frase ? [...b.pasos, { id: `s${fila.id}-${i}`, ts: ms(p.ts) ?? t0, level: nivelDe(frase), service: 'asistente', message: frase }] : b.pasos
     b = { ...b, ...leerPaso(b, p.paso || ''), paso: frase, pasos, ...(p.pct >= 0 ? { progreso: p.pct } : {}) }
   }
   if (VIVOS.includes(fila.estado)) return b
   const n = fila.nuevos ?? 0
-  return { ...b, terminadaEn: ms(fila.terminada_en) ?? Date.now(), progreso: null, paso: null, error: fila.error || null, nuevos: fila.nuevos ?? null,
+  return { ...b, terminadaEn: ms(fila.terminada_en) ?? Date.now(), progreso: null, paso: null, error: fila.error || null, nuevos: fila.nuevos ?? null, actualizados: fila.actualizados ?? null, fuentes: fila.fuentes_sumadas ?? null,
     tiendas: b.tiendas.map((t) => (t.estado === 'leyendo' ? { ...t, estado: 'leida' } : t)),
-    pasos: [...b.pasos, { id: `fin-${fila.id}`, ts: ms(fila.terminada_en) ?? Date.now(), level: fila.error ? 'error' : 'info', service: 'asistente', message: fila.error ? `Detenido: ${fila.error}` : `Terminado: ${n} ${n === 1 ? 'nuevo' : 'nuevos'} por revisar` }] }
+    pasos: [...b.pasos, { id: `fin-${fila.id}`, ts: ms(fila.terminada_en) ?? Date.now(), level: fila.error ? 'error' : 'info', service: 'asistente', message: fila.error ? `Detenido: ${fila.error}` : `Terminado: ${resumenDe({ nuevos: n, actualizados: fila.actualizados, fuentes: fila.fuentes_sumadas })}` }] }
 }
 /** Reemplaza la búsqueda entera (escribir() mezcla: aquí no debe quedar nada de la anterior). */
 const poner = (clave, b) => { busquedas = { ...busquedas, [clave]: b }; avisar() }
@@ -313,6 +313,26 @@ function engancharse(clave, err, antes) {
 const conError = (b, texto) => [...(b?.pasos ?? []), { id: `err-${Date.now()}`, ts: Date.now(), level: 'error', service: 'asistente', message: texto }]
 const pasoNuevo = (b, texto, level = 'info') => (texto && b?.pasos?.at(-1)?.message !== texto ? [...(b?.pasos ?? []), { id: `${Date.now()}-${b?.pasos?.length ?? 0}`, ts: Date.now(), level, service: 'asistente', message: texto }] : b?.pasos ?? [])
 
+/* Un descarte trae el motivo tras los dos puntos (scraping/busqueda_abierta.py). Los que NO son duros,
+   la tienda sigue sirviendo, van en ámbar: [patrón del motivo, etiqueta corta del nodo, cómo se dice]. */
+// Descartes duros (sin aviso): «no abrió», «no es la ficha de un producto», «pesa demasiado», «dirección demasiado larga».
+const DESCARTE = /^(PDF descartado|Descartada) (\S+?):\s*(.*)$/
+const LISTADO = /^Listado en (\S+?): (\d+) productos? por revisar/
+const AVISOS = [
+  [/bloque/i, 'bloqueada', 'la tienda bloqueó la consulta'],
+  [/sin precio/i, 'sin precio', 'sin precio'],
+  [/otro producto/i, 'distinto', 'es otro producto'],
+  [/sin texto legible|ilegible/i, 'ilegible', 'PDF ilegible'],
+]
+/** Nivel de la bitácora: avance normal, aviso (ámbar) o descarte duro (tenue). */
+const nivelDe = (frase) => { const m = DESCARTE.exec(frase ?? ''); return !m ? 'info' : AVISOS.some(([re]) => re.test(m[3])) ? 'warn' : 'debug' }
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`
+/** Lo que dejó la búsqueda, solo con cuentas mayores que 0: «2 nuevos, 6 actualizados», o «sin novedades». */
+export function resumenDe(b) {
+  const partes = [[b?.nuevos, 'nuevo', 'nuevos'], [b?.actualizados, 'actualizado', 'actualizados'], [b?.fuentes, 'tienda sumada', 'tiendas sumadas']].filter(([n]) => n > 0).map(([n, a, c]) => plural(n, a, c))
+  return partes.length ? partes.join(', ') : 'sin novedades'
+}
+
 /**
  * Las tiendas que va abriendo, leídas del paso a paso del servidor
  * (scraping/busqueda_abierta.py): «Revisando dominio (n de N)», «Leyendo la ficha
@@ -331,8 +351,21 @@ function leerPaso(b, paso) {
     c.tiendas = [...tiendas, fila]
     c.fase = 'tiendas'
     if (m[3]) { c.revisadas = Number(m[3]); c.porRevisar = Number(m[4]) }
-  } else if ((m = /^(?:PDF descartado|Descartada) (\S+?):/.exec(paso))) {
-    c.tiendas = (b?.tiendas ?? []).map((t) => (t.dominio === m[1] ? { ...t, estado: 'descartada' } : t))
+  } else if ((m = DESCARTE.exec(paso))) {
+    // Descarte duro ('descartada') o aviso (ámbar): la tienda sigue siendo útil, solo no dio esto.
+    const [, , dominio, motivo] = m
+    const av = AVISOS.find(([re]) => re.test(motivo))
+    const fila = { estado: av ? 'aviso' : 'descartada', etiqueta: av?.[1] ?? 'descartada', motivo: av?.[2] ?? motivo }
+    const tiendas = b?.tiendas ?? []
+    c.tiendas = tiendas.some((t) => t.dominio === dominio) ? tiendas.map((t) => (t.dominio === dominio ? { ...t, ...fila } : t)) : [...tiendas, { dominio, guardados: 0, pdf: m[1] !== 'Descartada', ...fila }]
+  } else if ((m = LISTADO.exec(paso))) {
+    // Un listado cuenta como avance: la tienda sigue «leyendo» mientras se abren sus productos.
+    const tiendas = (b?.tiendas ?? []).map((t) => (t.estado === 'leyendo' && t.dominio !== m[1] ? { ...t, estado: 'leida' } : t))
+    const ya = tiendas.findIndex((t) => t.dominio === m[1])
+    const fila = { ...(ya >= 0 ? tiendas[ya] : { dominio: m[1], guardados: 0 }), estado: 'leyendo', pdf: false, listado: Number(m[2]) }
+    if (ya >= 0) tiendas.splice(ya, 1)
+    c.tiendas = [...tiendas, fila]
+    c.fase = 'tiendas'
   } else if ((m = /^Guardado (\d+):/.exec(paso))) {
     c.nuevos = Number(m[1])
     c.tiendas = (b?.tiendas ?? []).map((t) => (t.estado === 'leyendo' ? { ...t, guardados: t.guardados + 1 } : t))
@@ -357,6 +390,7 @@ export function frasePaso(paso) {
   if ((m = /^Leyendo la ficha en PDF de (.*)$/.exec(paso))) return `Leyendo PDF de ${m[1]}`
   if ((m = /^Consulta (\d+) de (\d+): (.*)$/.exec(paso))) return `Buscando «${m[3]}» (consulta ${m[1]} de ${m[2]})`
   if (/^Preguntando a los buscadores/.test(paso)) return 'Buscando tiendas'
+  if ((m = LISTADO.exec(paso))) return `Abriendo ${plural(Number(m[2]), 'producto', 'productos')} del listado de ${m[1]}`
   if ((m = /^(\d+) páginas por revisar(.*)$/.exec(paso))) return `${m[1]} páginas encontradas${m[2]}`
   if ((m = /^Guardado \d+: (.*)$/.exec(paso))) return `Guardado: ${m[1]}`
   return paso
@@ -368,7 +402,7 @@ suscribir('BUSQUEDA_TIENDAS_PROGRESO', (ev) => {
   // Llegó tarde (la cola estaba atrasada): la búsqueda sí arrancó, se quita el error.
   if (b?.motivo === 'sin_arranque') Object.assign(b, { terminadaEn: null, error: null, motivo: null })
   const frase = frasePaso(ev.paso)
-  const campos = { paso: frase, pasos: pasoNuevo(b, frase, /^(PDF descartado|Descartada)/.test(frase ?? '') ? 'debug' : 'info'), ...leerPaso(b, ev.paso || '') }
+  const campos = { paso: frase, pasos: pasoNuevo(b, frase, nivelDe(frase)), ...leerPaso(b, ev.paso || '') }
   if (typeof ev.progreso === 'number' && ev.progreso >= 0) campos.progreso = ev.progreso
   escribir(ev.clave, campos)
   if (!busquedas[ev.clave]?.terminadaEn) vigilar(ev.clave)
@@ -378,21 +412,23 @@ suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
   clearTimeout(vigias.get(ev.clave)); vigias.delete(ev.clave)
   const nuevos = [ev.nuevos, ev.candidatos_nuevos, ev.fuentes_agregadas].find((v) => typeof v === 'number')
   const b = busquedas[ev.clave]
-  const final = ev.error ? `Detenido: ${ev.error}` : `Terminado: ${nuevos ?? 0} ${nuevos === 1 ? 'nuevo' : 'nuevos'} por revisar`
-  escribir(ev.clave, { terminadaEn: Date.now(), progreso: null, paso: null, error: ev.error || null, nuevos: nuevos ?? null,
+  const actualizados = typeof ev.actualizados === 'number' ? ev.actualizados : null
+  const fuentes = typeof ev.fuentes_sumadas === 'number' ? ev.fuentes_sumadas : null
+  const final = ev.error ? `Detenido: ${ev.error}` : `Terminado: ${resumenDe({ nuevos, actualizados, fuentes })}`
+  escribir(ev.clave, { terminadaEn: Date.now(), progreso: null, paso: null, error: ev.error || null, nuevos: nuevos ?? null, actualizados, fuentes,
     tiendas: (b?.tiendas ?? []).map((t) => (t.estado === 'leyendo' ? { ...t, estado: 'leida' } : t)),
     ...(typeof ev.quedan === 'number' ? { consultaN: ev.consulta, consultas: ev.consultas, quedan: ev.quedan } : {}), pasos: [...pasoNuevo(b, null), { id: `fin-${Date.now()}`, ts: Date.now(), level: ev.error ? 'error' : 'info', service: 'asistente', message: final }] })
   alHistorial(ev.busqueda)
   const t = busquedas[ev.clave]
   if (t.error) avisoError(t.error, 'La búsqueda no terminó bien.')
-  else avisoOk(nuevos ? `${t.titulo.replace(/^Buscando /, 'En ')}: ${nuevos} ${nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'} por revisar.` : `${t.titulo}: nada nuevo que revisar.`)
+  else avisoOk(nuevos ? `${t.titulo.replace(/^Buscando /, 'En ')}: ${nuevos} ${nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'} por revisar.` : resumenDe(t) !== 'sin novedades' ? `${t.titulo}: ${resumenDe(t)}.` : `${t.titulo}: nada nuevo que revisar.`)
 })
 
 /** Pide al bot que busque candidatos nuevos de una categoría ('bomba', 'panel_solar'…). */
 export async function buscarCategoria(tipo) {
   const clave = `categoria:${tipo}`
   const antes = busquedas[clave]
-  escribir(clave, { arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
+  escribir(clave, { arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, actualizados: null, fuentes: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
   vigilar(clave); vigilarArranque(clave)
   try {
     const r = await apiFetch(`/api/catalogo/candidatos/buscar-categoria/${tipo}`, { method: 'POST' })
@@ -420,7 +456,7 @@ export const restaurarFuenteCandidato = (id, fuente) => apiFetch(`/api/catalogo/
 async function lanzarBusqueda(clave, nombre, ruta) {
   nombres[clave] = nombre
   const antes = busquedas[clave]
-  escribir(clave, { titulo: tituloDe(clave), arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
+  escribir(clave, { titulo: tituloDe(clave), arrancadaEn: Date.now(), terminadaEn: null, error: null, nuevos: null, actualizados: null, fuentes: null, progreso: 0, paso: 'Esperando turno', tiendas: [], fase: 'cola', consulta: null, revisadas: 0, porRevisar: null, pasos: [{ id: `ini-${Date.now()}`, ts: Date.now(), level: 'debug', service: 'asistente', message: 'Búsqueda pedida, esperando turno' }] })
   vigilar(clave); vigilarArranque(clave)
   try {
     const r = await apiFetch(ruta, { method: 'POST' })
@@ -443,21 +479,27 @@ export function useBusquedas() {
   return b
 }
 /**
- * Solo la búsqueda de `clave`. Con `useBusquedas` cada paso de CUALQUIER búsqueda (varios por
- * segundo mientras el bot trabaja) volvía a pintar la ficha del candidato entera, aunque la
- * búsqueda fuera de otro. `escribir` solo cambia el objeto de la clave que avanza, así que con
- * esto React ve el mismo objeto en las demás y no repinta.
+ * Un dato derivado de las búsquedas (`sel(todas)`): la pieza solo se pinta cuando CAMBIA lo que
+ * eligió (una cadena, un número, el objeto de UNA búsqueda), no con cada paso de cualquier búsqueda.
+ * `sel` debe devolver algo comparable con ===. Va con useState y no con useSyncExternalStore a propósito:
+ * sus avisos son de carril normal, como los de la bitácora, y React los junta en UN solo render por paso
+ * (los de useSyncExternalStore son síncronos y no se juntan: dos renders por aviso).
  */
-export function useBusqueda(clave) {
-  const [b, setB] = useState(() => busquedas[clave])
+export function useBusquedasSel(sel) {
+  const [, forzar] = useState(0)
+  const valor = sel(busquedas)
+  const ultimo = useRef({ sel, valor })
+  useEffect(() => { ultimo.current = { sel, valor } })
   useEffect(() => {
-    const f = (todas) => setB(todas[clave])
+    const f = (todas) => { const u = ultimo.current; if (u.sel(todas) !== u.valor) forzar((n) => n + 1) }
     oyentes.add(f)
-    setB(busquedas[clave])
+    f(busquedas) // por si algo cambió entre pintar y suscribirse
     return () => oyentes.delete(f)
-  }, [clave])
-  return b
+  }, [])
+  return valor
 }
+/** Solo la búsqueda de `clave`: las demás no la repintan (escribir() cambia solo el objeto de la que avanza). */
+export const useBusqueda = (clave) => useBusquedasSel((todas) => todas[clave])
 
 /** Avisa cuando cambian los candidatos (el hub: PANEL_CAMBIO con producto_candidato, o fin de búsqueda). */
 export function useAlCambiarCandidatos(cb) {

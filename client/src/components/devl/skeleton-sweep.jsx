@@ -68,16 +68,20 @@ export function SkeletonSweep({
   const layout = useCallback(() => {
     const group = ref.current;
     if (!group) return;
+    // SIMDES: primero TODAS las lecturas y luego TODAS las escrituras. Intercaladas (leer un bloque tras escribir
+    // el anterior) forzaban un recálculo de estilo y layout por bloque: 0.28 s al montar en Auditoría sin GPU.
     const g = group.getBoundingClientRect();
-    const scale = group.offsetWidth ? g.width / group.offsetWidth : 1;
-    group.style.setProperty("--sweep-w", `${group.offsetWidth}px`);
-    group.style.setProperty("--sweep-h", `${group.offsetHeight}px`);
-    for (const { block } of entries.current) {
-      const r = block.getBoundingClientRect();
-      block.style.setProperty("--sweep-bx", `${(r.left - g.left) / scale}px`);
-      block.style.setProperty("--sweep-by", `${(r.top - g.top) / scale}px`);
-    }
-    setWidth(group.offsetWidth);
+    const w = group.offsetWidth, h = group.offsetHeight;
+    const scale = w ? g.width / w : 1;
+    const bloques = [...entries.current]; // es un Set
+    const cajas = bloques.map(({ block }) => block.getBoundingClientRect());
+    group.style.setProperty("--sweep-w", `${w}px`);
+    group.style.setProperty("--sweep-h", `${h}px`);
+    bloques.forEach(({ block }, i) => {
+      block.style.setProperty("--sweep-bx", `${(cajas[i].left - g.left) / scale}px`);
+      block.style.setProperty("--sweep-by", `${(cajas[i].top - g.top) / scale}px`);
+    });
+    setWidth(w);
   }, []);
 
   useLayoutEffect(() => {
@@ -100,11 +104,17 @@ export function SkeletonSweep({
     };
   }, []);
 
+  // SIMDES: medir UNA vez por tanda de registros. Antes cada bloque medía a todos los demás tras escribir
+  // estilos: con ~100 bloques (Admin Usuarios) eran ~100 layouts forzados al montar.
+  const pendiente = useRef(false);
   const register = useCallback((block, band) => {
     const entry = { block, band };
     entries.current.add(entry);
     observer.current?.observe(block);
-    layout();
+    if (!pendiente.current) {
+      pendiente.current = true;
+      queueMicrotask(() => { pendiente.current = false; layout(); });
+    }
     start(entry);
     return () => {
       entry.anim?.cancel();

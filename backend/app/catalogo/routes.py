@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import sqlalchemy as sa
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from marshmallow import ValidationError
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
@@ -31,6 +31,7 @@ from app.catalogo.models import (
     enlace_en_pesos, enlaces_de, enlaces_por_producto, precios_confiables, candidatos_pendientes_por_producto,
     guardar_version, restaurar_version,
     VersionProducto, CandidatoEvento, registrar_evento_candidato,
+    CandidatoDocumento, FormaAprendida,
 )
 from app.catalogo.schemas import (
     BombaCreateSchema, BombaUpdateSchema,
@@ -1606,6 +1607,47 @@ def _normalizar_url(texto: str) -> str | None:
     return texto[:500]
 
 
+_ESCALARES = (str, int, float)
+
+
+def _cambios_a_aprender(antes: dict, data: dict) -> dict:
+    """{campo: valor_correcto} de lo que ESTE «Guardar corrección» cambió de
+    verdad (marca, modelo, precio y cada spec), para que el bot aprenda cómo
+    estaba escrito. Valores iguales a los de antes no enseñan nada."""
+    def distinto(viejo, nuevo):
+        try:
+            return float(viejo) != float(nuevo)
+        except (TypeError, ValueError):
+            return str(viejo).strip() != str(nuevo).strip()
+
+    pedido = {c: data[c] for c in ("marca", "modelo", "precio_mxn") if c in data}
+    specs = data.get("specs_detectadas")
+    if isinstance(specs, dict):
+        pedido.update(specs)
+    previas = {**(antes.get("specs_detectadas") or {}),
+               **{c: antes.get(c) for c in ("marca", "modelo", "precio_mxn")}}
+    cambios = {}
+    for campo, valor in pedido.items():
+        if (isinstance(campo, str) and 0 < len(campo) <= 60 and isinstance(valor, _ESCALARES)
+                and not isinstance(valor, bool) and str(valor).strip()
+                and (campo not in previas or distinto(previas[campo], valor))):
+            cambios[campo] = valor[:200] if isinstance(valor, str) else valor
+        if len(cambios) >= 30:
+            break
+    return cambios
+
+
+def _encolar_aprendizaje(candidato_id: int, cambios: dict, usuario_id: int) -> None:
+    """Aprender de la corrección va aparte de guardarla: si no hay broker, la
+    corrección ya está guardada y solo se pierde esa lección."""
+    try:
+        from app.tasks import aprender_de_correccion
+        aprender_de_correccion.delay(candidato_id, cambios, usuario_id)
+    except Exception:  # noqa: BLE001
+        current_app.logger.warning("No se pudo encolar el aprendizaje del candidato %s",
+                                   candidato_id, exc_info=True)
+
+
 @catalogo_bp.patch("/candidatos/<int:candidato_id>")
 @jwt_required()
 @investigador_required
@@ -1631,6 +1673,7 @@ def editar_candidato(candidato_id: int):
     data = request.get_json(silent=True) or {}
     antes = candidato.to_dict()
 
+    cambios = _cambios_a_aprender(antes, data)
     campos_editados = [c for c in ("marca", "modelo", "precio_mxn", "tienda") if c in data]
     for campo in campos_editados:
         setattr(candidato, campo, data[campo])
@@ -1680,7 +1723,159 @@ def editar_candidato(candidato_id: int):
         datos_antes=antes, datos_despues=candidato.to_dict(),
     )
     db.session.commit()
+    if cambios:
+        _encolar_aprendizaje(candidato.id, cambios, int(get_jwt_identity()))
     return jsonify({"candidato": candidato.to_dict()}), 200
+
+
+def _enviar_pdf(ruta_guardada: str | None, nombre: str):
+    """Sirve un documento guardado. Solo lo que está dentro de `FICHAS_DIR`:
+    la ruta que dice la base se vuelve a validar (nombre `<sha256>.pdf`, sin
+    barras ni `..`, ya resuelta sigue dentro del directorio) en lugar de
+    fiarse de ella. 404 si no hay archivo, sin decir cuál de las razones fue."""
+    from flask import send_file
+
+    from app.catalogo.fichas import ruta_absoluta
+
+    archivo = ruta_absoluta(ruta_guardada)
+    if archivo is None:
+        return jsonify({"error": "Este documento no está guardado."}), 404
+    respuesta = send_file(archivo, mimetype="application/pdf", as_attachment=False,
+                          download_name=nombre, max_age=0)
+    # Es un archivo de una web ajena: que el navegador no lo reinterprete.
+    respuesta.headers["X-Content-Type-Options"] = "nosniff"
+    return respuesta
+
+
+@catalogo_bp.get("/candidatos/<int:candidato_id>/documentos/<int:doc_id>")
+@jwt_required()
+@investigador_required
+def documento_de_candidato(candidato_id: int, doc_id: int):
+    """Uno de los documentos (ficha, manual, curva...) que el bot guardó de
+    este candidato (ver `catalogo/fichas.py`). El documento tiene que ser DE
+    ESE candidato: el id suelto no abre el de otro."""
+    doc = db.session.get(CandidatoDocumento, doc_id)
+    if doc is None or doc.candidato_id != candidato_id:
+        return jsonify({"error": "Este documento no está guardado."}), 404
+    return _enviar_pdf(doc.ruta, f"{doc.tipo}-candidato-{candidato_id}-{doc.id}.pdf")
+
+
+@catalogo_bp.get("/candidatos/<int:candidato_id>/ficha")
+@jwt_required()
+@investigador_required
+def ficha_de_candidato(candidato_id: int):
+    """Alias de siempre: la primera ficha guardada de este candidato (el
+    primer documento de tipo 'ficha' que ya se bajó; si no, las columnas
+    viejas)."""
+    candidato = db.session.get(ProductoCandidato, candidato_id)
+    if candidato is None:
+        return jsonify({"error": "Este candidato no tiene una ficha guardada."}), 404
+    ruta = next((d.ruta for d in candidato.documentos if d.tipo == "ficha" and d.ruta),
+                candidato.ficha_pdf_ruta)
+    return _enviar_pdf(ruta, f"ficha-candidato-{candidato_id}.pdf")
+
+
+# ── Formas aprendidas y diccionario ──────────────────────────────────────
+#
+# Lo que el bot aprendió de las correcciones de las personas (ver
+# `catalogo/formas.py`) y cómo se revisa a mano.
+
+@catalogo_bp.get("/formas-aprendidas")
+@jwt_required()
+@investigador_required
+def listar_formas_aprendidas():
+    """`?estado=aprendida|aprobada|rechazada&tipo=<tipo_producto>&campo=<campo>`,
+    paginada (`?pagina=`, `?por_pagina=`), más veces vista primero."""
+    from app.catalogo.formas import ESTADOS, TIPOS
+
+    estado, tipo, campo = (request.args.get(k) for k in ("estado", "tipo", "campo"))
+    if estado is not None and estado not in ESTADOS:
+        return jsonify({"error": f"estado debe ser uno de: {', '.join(ESTADOS)}"}), 400
+    if tipo is not None and tipo not in TIPOS:
+        return jsonify({"error": f"tipo debe ser uno de: {', '.join(TIPOS)}"}), 400
+    consulta = FormaAprendida.query
+    if estado:
+        consulta = consulta.filter_by(estado=estado)
+    if tipo:
+        consulta = consulta.filter_by(tipo_producto=tipo)
+    if campo:
+        consulta = consulta.filter_by(campo=campo[:60])
+    consulta = consulta.order_by(FormaAprendida.veces.desc(), FormaAprendida.id)
+    formas, meta = paginar(consulta, serializar=lambda f: f.to_dict())
+    return jsonify({"items": formas, "total": meta["total"], "meta": meta}), 200
+
+
+@catalogo_bp.patch("/formas-aprendidas/<int:forma_id>")
+@jwt_required()
+@investigador_required
+def revisar_forma_aprendida(forma_id: int):
+    """La revisión a mano: `{"estado": "aprobada" | "rechazada"}`. Una
+    rechazada deja de usarla el bot (en menos de un minuto: caché corta)."""
+    from app.catalogo.formas import limpiar_cache
+
+    forma = db.session.get(FormaAprendida, forma_id)
+    if forma is None:
+        return jsonify({"error": "Forma no encontrada"}), 404
+    estado = (request.get_json(silent=True) or {}).get("estado")
+    if estado not in ("aprobada", "rechazada"):
+        return jsonify({"error": "Datos inválidos",
+                        "detalle": {"estado": ["Debe ser 'aprobada' o 'rechazada'."]}}), 400
+    actor_id = int(get_jwt_identity())
+    antes = forma.to_dict()
+    forma.estado = estado
+    forma.revisada_en = datetime.now(timezone.utc)
+    forma.revisada_por = actor_id
+    log_accion(
+        accion="CATALOGO_FORMA_REVISAR", tabla_afectada="catalogo.forma_aprendida",
+        registro_id=forma.id, usuario_id=actor_id,
+        datos_antes=antes, datos_despues=forma.to_dict(),
+    )
+    db.session.commit()
+    limpiar_cache()
+    return jsonify({"forma": forma.to_dict()}), 200
+
+
+# Tope de formas que viajan en el diccionario: las más vistas primero.
+_MAX_FORMAS_EN_DICCIONARIO = 2000
+
+
+@catalogo_bp.get("/diccionario")
+@jwt_required()
+@investigador_required
+def diccionario():
+    """Lo que el bot sabe leer: el diccionario del extractor, las formas que
+    aprendió (todas menos las rechazadas, cada una con su `origen`: 'bot' si
+    nadie la ha revisado, 'persona' si una la aprobó) y, por cada campo del
+    catálogo, si el cálculo lo usa y su unidad."""
+    from app.catalogo.campos import campos_del_catalogo
+
+    try:
+        try:
+            from app.scraping.extraccion_specs import diccionario_publico
+        except ImportError:
+            from app.scraping.diccionario import diccionario_publico
+        base = dict(diccionario_publico())
+    except ImportError:
+        base = {}
+    magnitudes = {m["clave"]: {"canonica": m.get("unidad_base"), "nombre": m.get("nombre"),
+                               "unidades": [{"grafias": u["grafias"], "factor": u["factor"]}
+                                            for u in m.get("unidades", [])]}
+                  for m in base.pop("magnitudes", [])}
+    del_extractor = {(c["tipo_producto"], c["campo"]): c for c in base.pop("campos", [])}
+    campos = []
+    for fila in campos_del_catalogo():
+        e = del_extractor.get((fila["tipo_producto"], fila["campo"]), {})
+        sinonimos: dict[str, list[str]] = {}
+        for g in e.get("etiquetas", []):
+            for idioma, terminos in g.get("terminos", {}).items():
+                sinonimos.setdefault(idioma, []).extend(t for t in terminos if t not in sinonimos.get(idioma, []))
+        campos.append({**fila, "magnitud": e.get("magnitud"), "sinonimos": sinonimos})
+    filas = (FormaAprendida.query.filter(FormaAprendida.estado != "rechazada")
+             .order_by(FormaAprendida.veces.desc(), FormaAprendida.id)
+             .limit(_MAX_FORMAS_EN_DICCIONARIO).all())
+    aprendidas = [{**f.to_dict(), "origen": "persona" if f.estado == "aprobada" else "bot"} for f in filas]
+    return jsonify({"magnitudes": magnitudes, "campos": campos, "aprendidas": aprendidas,
+                    "diccionario": base}), 200
 
 
 @catalogo_bp.get("/candidatos/<int:candidato_id>/historial")
@@ -1883,11 +2078,11 @@ def descartar_varios_candidatos():
 #
 # Ahora la cadena RENUEVA el candado al empezar cada trozo
 # (`candado.renovar` en `buscar_categoria_paso`), así que basta con que
-# dure lo que tarda un trozo más su espera en cola: el tope duro más largo
-# de una búsqueda es 270 s (`SEGUNDOS_BUSQUEDA_TIENDAS_DURO`; el trozo de
-# categoría, 180 s), y 7 minutos deja más de dos de margen para la cola.
-# Una cadena viva lo mantiene tomado de trozo en trozo; una muerta lo
-# suelta sola en 7 minutos en vez de 25.
+# dure lo que tarda un trozo más su espera en cola. Los topes duros ahora
+# son de 660 s (`SEGUNDOS_BUSQUEDA_TIENDAS_DURO`, `SEGUNDOS_PASO_CATEGORIA_DURO`),
+# más que estos 7 minutos, así que el aviso de progreso (`_avisador`) lo
+# renueva cada 10 s mientras el trabajo sigue vivo. Una búsqueda viva lo
+# mantiene tomado; una muerta lo suelta sola en 7 minutos en vez de 25.
 _CANDADO_BUSQUEDA_S = 7 * 60
 
 
@@ -2259,6 +2454,13 @@ def candidatos_pendientes_de_producto(recurso: str, producto_id: int):
     return jsonify({"candidatos": [c.to_dict() for c in candidatos]}), 200
 
 
+def _ligar_documentos(candidato: ProductoCandidato, producto) -> None:
+    """Al aprobar, los documentos del candidato quedan ligados al producto
+    del catálogo con la misma pareja (tipo, id) que usa `EnlaceProducto`."""
+    for doc in candidato.documentos:
+        doc.producto_tipo, doc.producto_id = candidato.tipo_producto, producto.id
+
+
 @catalogo_bp.post("/candidatos/<int:candidato_id>/aprobar")
 @jwt_required()
 @investigador_required
@@ -2371,6 +2573,7 @@ def aprobar_candidato(candidato_id: int):
     candidato.revisado_por = actor_id
     candidato.revisado_en = datetime.now(timezone.utc)
     candidato.nota_revision = (data.get("nota") or "").strip()[:300] or None
+    _ligar_documentos(candidato, producto)
     db.session.commit()
     return jsonify({"producto": producto.to_dict(), "candidato": candidato.to_dict()}), 200
 
@@ -2477,6 +2680,7 @@ def comparar_y_aprobar_candidatos():
         candidato.estado = "aprobado"
         candidato.revisado_por = actor_id
         candidato.revisado_en = datetime.now(timezone.utc)
+        _ligar_documentos(candidato, producto)
 
     # Un solo enlace principal para el lote, no uno por candidato — mismo
     # criterio que `_dejar_un_solo_principal` ya exige en cualquier otro

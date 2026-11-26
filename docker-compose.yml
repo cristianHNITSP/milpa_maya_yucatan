@@ -107,6 +107,9 @@ services:
       # que es exactamente lo que ya nos pasó con la carga del DENUE.
       # El API solo los LEE para servirlos; quien escribe es el worker.
       - reportes_data:/var/lib/simdes/reportes
+      # Las fichas técnicas en PDF de los candidatos del bot de tiendas
+      # (app/catalogo/fichas.py). El API solo las sirve; las escribe el worker.
+      - fichas_data:/var/lib/simdes/fichas
       # Las teselas de la Ciudad 3D (calles, edificios, uso de suelo…), las
       # MISMAS que sirve Nginx: la API las lee para no dejar trazar ni
       # dimensionar una parcela sobre la ciudad (app/gis/suelo_urbano.py).
@@ -162,6 +165,8 @@ services:
     volumes:
       # Quien ESCRIBE los PDF (la generación corre aquí, no en el API).
       - reportes_data:/var/lib/simdes/reportes
+      # Y quien ESCRIBE las fichas PDF de los candidatos (tarea guardar_ficha_candidato).
+      - fichas_data:/var/lib/simdes/fichas
     # Sin bind-mount del código: en producción lo que corre es la imagen.
     # El montaje de `./backend` sobre /app vive en docker-compose.override.yml
     # (solo desarrollo), igual que el del cliente y por el mismo motivo.
@@ -405,6 +410,10 @@ volumes:
   # las reconstrucciones de imagen porque un documento ya entregado a un
   # agricultor no puede desaparecer en el siguiente despliegue.
   reportes_data:
+  # Fichas técnicas en PDF que el bot de tiendas guardó (comprimidas). Las
+  # escribe el worker y las sirve el API; no se pueden regenerar sin volver a
+  # encontrar la tienda, así que sobreviven a las reconstrucciones de imagen.
+  fichas_data:
   pgadmin_data:
   nginx_logs:
   prometheus_data:

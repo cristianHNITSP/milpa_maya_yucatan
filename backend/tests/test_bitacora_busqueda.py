@@ -324,7 +324,7 @@ def test_un_descarte_de_pagina_se_dice_en_vivo_y_uno_por_lote_no():
     b.descarta("no_abrio")  # sin url: solo cuenta
     assert [t for _, t in vistos] == [
         f"PDF descartado {_dominio('https://www.tienda.mx/ficha.pdf')}: sin texto legible",
-        f"Descartada {_dominio('https://otra.mx/buscar?q=x')}: es un listado, no una ficha",
+        f"Descartada {_dominio('https://otra.mx/buscar?q=x')}: no es la ficha de un producto",
     ]
     assert all(pct == -1 for pct, _ in vistos)
     assert b.motivos == {"pdf_ilegible": 1, "no_es_ficha": 1, "excluida": 1, "no_abrio": 1}

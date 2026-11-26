@@ -1,0 +1,15 @@
+                      Tubería hidráulica sistema inglés complementaria irrigación
+
+                                                                                   Irr                 Rd - 51
+                                                  Diámetro Interior
+                          Diámetro Nominal          de campana            Espesor de pared,      Espesor de pared,
+                              en mm                  en mm (De)              en mm (e)              en mm (e)
+                                  19                 26.6 - 26.8                 1.00                  ------------
+                                  25                 33.3 - 33.5                 1.00                  ------------
+                                  32                 42.1 - 42.3                 1.50                  ------------
+                                  38                 48.1 - 48.5                 1.50                  -----------
+                                  50                 60.1 - 60.5                 1.90                    1.20
+                                  60                 72.8 - 73.2                 1.90                  -----------
+                                  75                 88.7 - 89.5                 2.00                    1.70
+                                 100                114.1 - 114.5                2.20                    2.20
+

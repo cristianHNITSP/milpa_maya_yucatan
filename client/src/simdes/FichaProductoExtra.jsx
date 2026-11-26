@@ -108,7 +108,7 @@ export function PorRevisarProducto({ recurso, producto, alCambiar }) {
           <h3 className="font-medium text-sm">{cands?.length ? `Por revisar: ${cands.length} ${cands.length === 1 ? 'hallazgo' : 'hallazgos'}` : 'Buscar más tiendas'}</h3>
           <p className="text-muted-foreground text-xs">El asistente busca este modelo en la web; lo que encuentre queda aquí, no en Candidatos.</p>
         </div>
-        <Button size="sm" variant="outline" disabled={Boolean(b && (!b.terminadaEn || b.esperaHasta))} onClick={buscar}><SearchIcon />{b && !b.terminadaEn ? 'Buscando…' : 'Buscar más tiendas'}</Button>
+        <Button size="sm" variant="outline" className="w-44 shrink-0" disabled={Boolean(b && (!b.terminadaEn || b.esperaHasta))} onClick={buscar}><SearchIcon />{b && !b.terminadaEn ? 'Buscando…' : 'Buscar más tiendas'}</Button>
       </header>
       {b && <div className="-mx-3 border-y"><Rele b={b} /></div>}
 

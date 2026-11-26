@@ -1,0 +1,29 @@
+# robots.txt - https://www.turiego.es/
+# Tienda a medida: categorías (-c.html), productos (-p.html), marcas (/fabricante/)
+
+User-agent: *
+
+# --- Zonas privadas o sin valor para buscadores ---
+Disallow: /carrito.html
+Disallow: /acceso-cliente.html
+Disallow: /backend/
+Disallow: /testeo/
+Disallow: /mantenimientoseguro/
+
+# --- URLs con parámetros: filtros de precio, ordenación, buscador, tracking ---
+# Las URLs canónicas de la web no llevan parámetros, así que se bloquean todas...
+Disallow: /*?
+Disallow: /*precio=
+
+# ...salvo la paginación de categorías y los recursos necesarios para renderizar
+Allow: /*?page=
+Allow: /*.css?
+Allow: /*.js?
+Allow: /images/
+
+# --- Bots sin interés ---
+User-agent: Seekport
+Disallow: /
+
+# --- Sitemap ---
+Sitemap: https://www.turiego.es/sitemap.xml

@@ -9,6 +9,9 @@ import { Textarea } from '@/components/coss/textarea'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
 import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
+import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
+import { esRequerido, motorDe, sugerirInterior, unidadDe } from '@/lib/catalogoCampos'
+import { convertir, diccionario, limpiarUnidad, unidadConGrafia, unidadesDe } from '@/lib/diccionario'
 
 /**
  * La hoja que se abre al lado (en el teléfono, desde abajo) para ver, crear o editar
@@ -213,18 +216,99 @@ export function erroresDe(campos, valores) {
   const e = {}
   for (const c of campos) {
     const v = valores[c.clave]
-    if (c.requerido && c.tipo !== 'toggle' && vacio(v)) e[c.clave] = 'Hace falta'
+    if (esRequerido(c, valores) && c.tipo !== 'toggle' && vacio(v)) e[c.clave] = motorDe(c, valores)?.indispensable ? 'Hace falta: sin este dato el cálculo no usa el producto' : 'Hace falta'
     else if (c.tipo === 'numero' && !vacio(v) && Number.isNaN(Number(String(v).replace(',', '.')))) e[c.clave] = 'Tiene que ser un número'
+    else if (c.tipo === 'numero' && !vacio(v) && c.min != null && (Number(String(v).replace(',', '.')) < c.min || Number(String(v).replace(',', '.')) > (c.max ?? Infinity))) e[c.clave] = `Va de ${c.min} a ${c.max}`
   }
   return e
 }
 
 const control = 'h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-xs/5 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24 aria-invalid:border-destructive/40'
 
+/** El diccionario de unidades, una vez por sesión; null mientras llega o si la API no contesta (sin selector). */
+export function useDiccionario() {
+  const [d, setD] = useState(null)
+  useEffect(() => { let vivo = true; diccionario().then((x) => vivo && setD(x)); return () => { vivo = false } }, [])
+  return d
+}
+
+/** Lo que el cálculo hace con el dato, como chip tintado; el motivo sale en un globo. Sin mapa del motor no pinta nada. */
+export function MarcaMotor({ c, valores }) {
+  const m = motorDe(c, valores)
+  if (!m) return null
+  const [texto, tono] = !m.usa ? ['no lo usa el cálculo', 'bg-muted text-muted-foreground']
+    : m.indispensable ? ['indispensable para el cálculo', 'bg-warning/12 text-warning-foreground']
+      : m.pendiente ? ['lo usa el cálculo', 'bg-primary/10 text-primary']
+        : ['lo usa el cálculo', 'bg-primary/10 text-primary']
+  return (
+    <Popover>
+      <PopoverTrigger type="button" aria-label={`${texto}: ver por qué`} onClick={(e) => e.preventDefault()}
+        className={cn('shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 font-normal text-[11px] leading-none', tono)}>{texto}</PopoverTrigger>
+      <PopoverPopup tooltipStyle className="max-w-72 px-3 py-2">
+        <p className="grid gap-1 text-xs"><span>{m.para}</span>{m.usa && m.cuando && <span className="text-muted-foreground">Indispensable {m.cuando}.</span>}</p>
+      </PopoverPopup>
+    </Popover>
+  )
+}
+
+/** La unidad canónica siempre a la vista. */
+export const Unidad = ({ c, valores }) => { const u = unidadDe(c, valores); return u ? <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs">{u}</span> : null }
+
+/**
+ * Un número con selector de unidad (si el campo tiene magnitud y el diccionario ya llegó): escribes «3», eliges «l/s»
+ * y se guarda en la unidad del motor, con la conversión a la vista. Sin diccionario es el Input de siempre.
+ */
+function CampoNumero({ c, valores, id, value, onChange, invalido, bloqueado, dic }) {
+  const unidades = useMemo(() => (c.magnitud ? unidadesDe(dic, c.magnitud) : []), [dic, c.magnitud])
+  const destino = unidades.length ? unidadConGrafia(unidades, c.base ?? limpiarUnidad(c.unidad)) : null
+  const [eleg, setEleg] = useState(null) // la unidad en que se escribe (null = la del motor)
+  const [crudo, setCrudo] = useState('')
+  const desde = eleg != null ? unidades[eleg] : null
+  const ok = desde && destino && desde !== destino
+  const num = Number(String(crudo).replace(',', '.'))
+  const conv = ok && crudo !== '' ? convertir(num, desde, destino) : null
+  const unidad = unidadDe(c, valores)
+  return (
+    <>
+      <span className="flex items-center gap-2">
+        <Input id={id} value={ok ? crudo : value} inputMode="decimal" className="tabular-nums" aria-invalid={invalido || undefined} disabled={bloqueado}
+          onChange={(e) => {
+            if (!ok) return onChange(e.target.value)
+            setCrudo(e.target.value)
+            const n = Number(e.target.value.replace(',', '.'))
+            onChange(e.target.value === '' ? '' : String(convertir(n, desde, destino) ?? ''))
+          }} />
+        {unidades.length > 1 ? (
+          <select aria-label={`Unidad de ${c.label}`} value={eleg ?? unidades.indexOf(destino)} disabled={bloqueado}
+            onChange={(e) => { const i = Number(e.target.value); setEleg(unidades[i] === destino ? null : i); setCrudo('') }}
+            className="h-9 max-w-[45%] shrink-0 rounded-lg border border-input bg-background px-2 text-xs">
+            {unidades.map((u, i) => <option key={u.etiqueta} value={i}>{u === destino ? (c.unidad ?? u.grafias[0]) : u.grafias[0]}</option>)}
+          </select>
+        ) : <Unidad c={c} valores={valores} />}
+      </span>
+      {ok && <small className="text-muted-foreground text-xs">{conv == null ? `Escribe un número en ${desde.grafias[0]}` : `= ${conv.toLocaleString('es-MX')} ${unidad}, que es lo que usa el cálculo`}</small>}
+    </>
+  )
+}
+
+/** El interior que dice la tabla del fabricante para este material, nominal y clase: se ofrece, no se pone solo. */
+function SugerenciaInterior({ dic, valores, onAceptar, bloqueado }) {
+  const s = sugerirInterior(dic, valores)
+  if (!s || Number(String(valores.diametro_interior_mm).replace(',', '.')) === s.interior_mm) return null
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-primary/5 px-2.5 py-1.5 text-xs">
+      <span className="min-w-0 text-muted-foreground">Sugerido {s.texto}</span>
+      <button type="button" disabled={bloqueado} onClick={() => onAceptar(String(s.interior_mm))}
+        className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50">Usar {s.interior_mm} mm</button>
+    </span>
+  )
+}
+
 /** El formulario, armado desde las definiciones de campos (lib/catalogoCampos.js). */
 export function Formulario({ campos, valores, onCambio, errores = {}, soloLectura = [], resaltar = [] }) {
   const set = (k) => (v) => onCambio({ ...valores, [k]: v })
   const uid = useId()
+  const dic = useDiccionario()
   const ordenados = useMemo(() => [...campos.filter((c) => c.requerido), ...campos.filter((c) => !c.requerido)], [campos])
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-3.5 sm:grid-cols-[repeat(2,minmax(0,1fr))]">
@@ -246,7 +330,8 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
           <label key={c.clave} htmlFor={id} className={cn('grid content-start gap-1.5', ancho && 'sm:col-span-2')}>
             {/* flex-wrap y el chip entero: sin esto se encogía y quedaba en dos renglones. */}
             <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-medium text-[13px]">
-              <span className="min-w-0">{c.label}{c.requerido && <span className="text-destructive-foreground" aria-hidden>*</span>}</span>
+              <span className="min-w-0">{c.label}{esRequerido(c, valores) && <span className="text-destructive-foreground" aria-hidden>*</span>}</span>
+              <MarcaMotor c={c} valores={valores} />
               {nuevo && <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-1.5 py-0.5 font-normal text-[11px] text-primary leading-none">de la tienda</span>}
             </span>
             {c.tipo === 'derivado' ? (
@@ -256,10 +341,14 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
             ) : c.tipo === 'select' ? (
               <select id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} aria-invalid={Boolean(err) || undefined} disabled={bloqueado} className={control}>
                 <option value="">{c.placeholder ?? 'Elige una opción'}</option>
+                {/* Un valor que no está en la lista se enseña tal cual: si no, el select muestra la primera opción y miente. */}
+                {valores[c.clave] && !c.opciones.some((o) => String(o.valor) === String(valores[c.clave])) && <option value={valores[c.clave]}>{valores[c.clave]}, no está en la lista</option>}
                 {c.opciones.map((o) => <option key={o.valor} value={o.valor}>{o.label}</option>)}
               </select>
             ) : c.tipo === 'tabla' ? (
               <TablaCampo c={c} filas={valores[c.clave]} onCambio={set(c.clave)} />
+            ) : c.tipo === 'numero' && (c.unidad || c.magnitud) ? (
+              <CampoNumero c={c} valores={valores} id={id} value={valores[c.clave]} onChange={set(c.clave)} invalido={Boolean(err)} bloqueado={bloqueado} dic={dic} />
             ) : (
               <Input id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} type={c.tipo === 'fecha' ? 'date' : undefined}
                 aria-invalid={Boolean(err) || undefined} disabled={bloqueado} className={cn(c.tipo === 'numero' && 'tabular-nums')} />
@@ -274,6 +363,7 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
                 ))}
               </span>
             )}
+            {c.clave === 'diametro_interior_mm' && <SugerenciaInterior dic={dic} valores={valores} onAceptar={set(c.clave)} bloqueado={bloqueado} />}
             {err ? <small className="text-destructive-foreground text-xs">{err}</small> : c.ayuda && <small className="text-muted-foreground text-xs leading-snug">{c.ayuda}</small>}
           </label>
         )

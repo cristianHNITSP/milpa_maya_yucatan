@@ -35,6 +35,10 @@ from app.services.weather import NASAWeatherClient
 REDIS_URL = os.getenv("CELERY_BROKER_URL", "redis://simdes-redis:6379/0")
 celery_app = Celery("simdes_tasks", broker=REDIS_URL, backend=REDIS_URL)
 celery_app.conf.broker_connection_retry_on_startup = True
+# Tareas largas (bot de tiendas, PDF): cada proceso toma UNA a la vez. Con el
+# prefetch por omisión (4) un PDF quedaba reservado detrás de un trozo del
+# bot sin que `capacidad.en_cola()` lo viera en la cola.
+celery_app.conf.worker_prefetch_multiplier = 1
 # El servidor corre en UTC por defecto (Docker), sin esto los `crontab(...)`
 # de más abajo se evalúan en UTC y hay que estar convirtiendo mentalmente
 # cada hora a la hora real de Yucatán — con esto, los horarios del
@@ -1637,23 +1641,11 @@ def _texto_de_pagina(url: str) -> str | None:
 
 
 def _texto_de_pdf(crudo: bytes) -> str | None:
-    """Texto de una ficha técnica en PDF, o None si no se pudo leer.
-
-    Recibe BYTES, no texto: decodificar un PDF a str lo corrompe y pypdf
-    falla con "Cannot find Root object in pdf" (comprobado en vivo con la
-    ficha de Solarever) — por eso existe `obtener_bytes` en
-    app/scraping/cliente.py.
-    """
-    try:
-        import io
-
-        from pypdf import PdfReader
-
-        lector = PdfReader(io.BytesIO(crudo))
-        return "\n".join((pagina.extract_text() or "") for pagina in lector.pages)
-    except Exception as e:  # PDF escaneado (sin capa de texto), cifrado, corrupto
-        logger.info("No se pudo extraer texto del PDF: %s", e)
-        return None
+    """Texto de una ficha técnica en PDF, o None si no se pudo leer o no hay
+    texto real (escaneado, cifrado, corrupto). Recibe BYTES, no texto: ver
+    `scraping.cliente.obtener_bytes`. La lectura vive en `scraping/pdf.py`."""
+    from app.scraping.pdf import texto_legible_de_pdf
+    return texto_legible_de_pdf(crudo)
 
 
 @celery_app.task(name="validar_fichas_catalogo")
@@ -1875,27 +1867,43 @@ def _completitud_candidato(c) -> int:
 
 
 def _candidato_hermano_de(tipo_producto: str, candidato: dict):
-    """Un candidato PENDIENTE del mismo tipo con la MISMA marca+modelo
-    (no la misma URL) — es el mismo producto encontrado en otra
-    tienda, no uno nuevo. Coincidencia estricta (las dos normalizadas
-    e IGUALES, no solo una contenida en la otra) para no fundir
-    productos distintos que comparten marca — a diferencia de
-    `_producto_relacionado_de_candidato`, que sí admite coincidencia parcial
-    porque ahí el texto de origen es una página entera, no un campo
-    `modelo` ya extraído."""
+    """Un candidato PENDIENTE del mismo tipo que es el MISMO producto (no la
+    misma URL) — encontrado en otra tienda, no uno nuevo.
+
+    Antes exigía marca y modelo normalizados IDÉNTICOS, y el mismo producto
+    escrito distinto en dos tiendas ("SP3000 1 HP" y "Bomba SP-3000 1HP")
+    quedaba como dos candidatos. Ahora usa el mismo criterio que la búsqueda
+    de más tiendas (`busqueda_abierta.coincide_producto`: misma marca y modelo
+    con similitud suficiente) en AMBOS sentidos, para no fundir productos
+    distintos que comparten marca ("SP3000" no es "SP4000")."""
     from app.catalogo.models import ProductoCandidato
+    from app.scraping.busqueda_abierta import coincide_producto
     from app.scraping.tiendas import _normalizar
 
-    marca_norm = _normalizar(candidato.get("marca") or "")
-    modelo_norm = _normalizar(candidato.get("modelo") or "")
-    if len(modelo_norm) < 4 or not marca_norm:
+    marca = candidato.get("marca") or ""
+    modelo = candidato.get("modelo") or ""
+    if len(_normalizar(modelo)) < 4 or not _normalizar(marca):
         return None
+
+    def texto(m, mod, titulo):
+        return " ".join(p for p in (m, mod, titulo) if p)
+
+    mio = texto(marca, modelo, candidato.get("titulo_pagina"))
     for c in ProductoCandidato.query.filter_by(
         tipo_producto=tipo_producto, estado="pendiente",
     ).all():
-        if _normalizar(c.modelo or "") == modelo_norm and _normalizar(c.marca or "") == marca_norm:
+        if not _normalizar(c.marca or "") or len(_normalizar(c.modelo or "")) < 4:
+            continue
+        if (coincide_producto(marca, modelo, texto(c.marca, c.modelo, c.titulo_pagina))
+                and coincide_producto(c.marca, c.modelo, mio)):
             return c
     return None
+
+
+# Lo que una tienda extra conserva de su página (JSONB: solo tipos de JSON).
+_CLAVES_DE_FUENTE = ("specs_detectadas", "marca", "modelo", "titulo_pagina",
+                     "precio_original", "moneda", "tipo_cambio", "pais_origen",
+                     "ficha_pdf_url", "documentos")
 
 
 def _como_fuente_de(url_, tienda_, precio_, encontrado_en_, datos_=None):
@@ -1917,8 +1925,231 @@ def _como_fuente_de(url_, tienda_, precio_, encontrado_en_, datos_=None):
         # compara las tiendas dato por dato y deja elegir el bueno. Antes se
         # perdía y de cada tienda extra solo quedaban la URL y el precio.
         **{k: v for k, v in (datos_ or {}).items()
-           if k in ("specs_detectadas", "marca", "modelo", "titulo_pagina") and v},
+           if k in _CLAVES_DE_FUENTE and v},
     }
+
+
+# Lo que A (scraping) puede ceder de más en cada candidato. Viene de una página
+# ajena: se sanea antes de tocar la base, porque un valor que no cabe en su
+# columna haría perder el candidato entero en `confirmar`.
+_CAMPOS_DIVISA_Y_FICHA = ("precio_original", "moneda", "tipo_cambio", "pais_origen",
+                          "ficha_pdf_url")
+
+
+def _sanear_divisa_y_ficha(candidato: dict) -> None:
+    """Deja en `candidato` solo valores que caben en su columna (se mutan)."""
+    def numero(clave, limite):
+        valor = candidato.get(clave)
+        try:
+            ok = valor is not None and 0 < float(valor) < limite
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            candidato.pop(clave, None)
+
+    numero("precio_original", 1e10)  # Numeric(12, 2)
+    numero("tipo_cambio", 1e6)       # Numeric(12, 6)
+    for clave, largo in (("moneda", 3), ("pais_origen", 2)):
+        valor = candidato.get(clave)
+        if isinstance(valor, str) and len(valor.strip()) == largo and valor.strip().isalpha():
+            candidato[clave] = valor.strip().upper()
+        else:
+            candidato.pop(clave, None)
+    ficha = candidato.get("ficha_pdf_url")
+    if not (isinstance(ficha, str) and ficha.startswith(("http://", "https://")) and len(ficha) <= 500):
+        candidato.pop("ficha_pdf_url", None)
+
+
+def _aplicar_divisa_y_ficha(fila, candidato: dict) -> None:
+    """Copia a la fila los campos nuevos que el candidato SÍ trae (el que no
+    los trae no borra lo que la fila ya tenía)."""
+    # Otra ficha = hay que volver a bajarla.
+    if candidato.get("ficha_pdf_url") and candidato["ficha_pdf_url"] != fila.ficha_pdf_url:
+        fila.ficha_pdf_ruta = None
+    for campo in _CAMPOS_DIVISA_Y_FICHA:
+        if campo in candidato:
+            setattr(fila, campo, candidato[campo])
+
+
+MAX_DOCUMENTOS_POR_CANDIDATO = 12
+
+
+def _kw_si_acepta(funcion, **kw) -> dict:
+    """Solo los argumentos con nombre que `funcion` declara (o todos si
+    acepta **kwargs). Deja pasar parámetros nuevos del extractor sin romper si
+    todavía no los trae.
+
+    ponytail: mirar la firma es un puente; cuando `buscar_candidatos` y
+    `buscar_mas_tiendas` declaren `aprendidas` se puede pasar directo."""
+    import inspect
+    try:
+        params = inspect.signature(funcion).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return kw
+    return {k: v for k, v in kw.items() if k in params}
+
+
+def _extraer_documentos(candidato: dict) -> list[dict]:
+    """Saca de `candidato` la clave `documentos` ([{url, tipo, titulo}]) y la
+    deja saneada, con la ficha PDF (`ficha_pdf_url`) como un documento más de
+    tipo 'ficha'. Viene de una página ajena: solo http(s), sin repetir URL,
+    tipo dentro de la lista y todo cabiendo en su columna."""
+    from app.catalogo.models import TIPOS_DE_DOCUMENTO
+
+    crudos = candidato.pop("documentos", None)
+    lista = [d for d in crudos if isinstance(d, dict)] if isinstance(crudos, (list, tuple)) else []
+    if candidato.get("ficha_pdf_url"):
+        lista.append({"url": candidato["ficha_pdf_url"], "tipo": "ficha"})
+    vistos, salida = set(), []
+    for d in lista:
+        url = d.get("url")
+        if not (isinstance(url, str) and url.startswith(("http://", "https://"))
+                and len(url) <= 500) or url in vistos:
+            continue
+        vistos.add(url)
+        titulo = d.get("titulo")
+        titulo = re.sub(r"\s+", " ", titulo).strip()[:300] if isinstance(titulo, str) else None
+        salida.append({"url": url, "titulo": titulo or None,
+                       "tipo": d.get("tipo") if d.get("tipo") in TIPOS_DE_DOCUMENTO else "otro"})
+        if len(salida) >= MAX_DOCUMENTOS_POR_CANDIDATO:
+            break
+    return salida
+
+
+def _registrar_documentos(fila, documentos: list[dict]) -> None:
+    """Suma a `fila` los documentos que aún no tiene (por URL). Sin commit: lo
+    hace quien llama, junto con el resto del candidato."""
+    from app.catalogo.models import CandidatoDocumento
+
+    tiene = {d.url for d in fila.documentos}
+    for d in documentos:
+        if d["url"] not in tiene:
+            tiene.add(d["url"])
+            fila.documentos.append(CandidatoDocumento(**d))
+
+
+def _encolar_documentos(fila) -> None:
+    """Pide guardar los documentos que falten, en otra tarea. Sin broker no
+    pasa nada: la próxima vez que se encuentre se vuelve a pedir."""
+    if not any(not d.ruta for d in fila.documentos):
+        return
+    try:
+        guardar_ficha_candidato.delay(fila.id)
+    except Exception:  # noqa: BLE001
+        logger.warning("No se pudo encolar los documentos del candidato %s", fila.id, exc_info=True)
+
+
+def _como_documentos(fila) -> list[dict]:
+    return [{"url": d.url, "tipo": d.tipo, "titulo": d.titulo} for d in fila.documentos]
+
+
+@celery_app.task(name="guardar_ficha_candidato", soft_time_limit=540, time_limit=600)
+def guardar_ficha_candidato(candidato_id: int):
+    """Baja y guarda TODOS los documentos pendientes de un candidato
+    (catalogo/fichas.py: deduplicados por sha256 y comprimidos).
+
+    Aparte de la búsqueda a propósito: bajar un PDF y comprimirlo es lo más
+    pesado en memoria que hace el bot, y no debe comerle el presupuesto de
+    tiempo a la búsqueda ni tumbarla si algo falla. Cada documento se
+    confirma al guardarse, así que lo ya bajado no se pierde si el siguiente
+    falla o se acaba el tiempo (ése se reintenta la próxima vez que el bot
+    encuentre el candidato)."""
+    from app.catalogo.fichas import directorio, guardar_ficha
+    from app.catalogo.models import CandidatoDocumento, ProductoCandidato
+
+    app = create_app()
+    with app.app_context():
+        candidato = db.session.get(ProductoCandidato, candidato_id)
+        if candidato is None:
+            return {"estado": "nada_que_hacer"}
+        # Candidatos de antes de la tabla de documentos: su ficha vive en las
+        # dos columnas viejas.
+        if candidato.ficha_pdf_url and all(d.url != candidato.ficha_pdf_url for d in candidato.documentos):
+            candidato.documentos.append(CandidatoDocumento(
+                url=candidato.ficha_pdf_url, tipo="ficha", ruta=candidato.ficha_pdf_ruta))
+            db.session.commit()
+        pendientes = [d for d in candidato.documentos if not d.ruta]
+        if not pendientes:
+            return {"estado": "nada_que_hacer"}
+        guardadas, hubo_error, rutas = 0, False, []
+        for doc in pendientes:
+            try:
+                nombre = guardar_ficha(doc.url)
+            except SoftTimeLimitExceeded:
+                logger.warning("Los documentos del candidato %s tardaron demasiado", candidato_id)
+                return {"estado": "tardo", "guardadas": guardadas}
+            except Exception:  # noqa: BLE001 — un documento malo no es un fallo del sistema
+                logger.exception("No se pudo guardar el documento %s del candidato %s", doc.id, candidato_id)
+                db.session.rollback()
+                hubo_error = True
+                continue
+            if nombre is None:
+                continue
+            doc.ruta, doc.sha256 = nombre, nombre[:-4]
+            try:
+                doc.bytes = (directorio() / nombre).stat().st_size
+            except OSError:
+                doc.bytes = None
+            if doc.url == candidato.ficha_pdf_url:
+                candidato.ficha_pdf_ruta = nombre
+            db.session.commit()
+            guardadas += 1
+            rutas.append(nombre)
+        if guardadas:
+            return {"estado": "guardada", "ruta": rutas[0], "guardadas": guardadas}
+        return {"estado": "error" if hubo_error else "sin_ficha"}
+
+
+@celery_app.task(name="aprender_de_correccion", soft_time_limit=120, time_limit=150)
+def aprender_de_correccion(candidato_id: int, cambios: dict, usuario_id: int | None = None):
+    """Aprende de una corrección hecha a mano («Guardar corrección»).
+
+    `cambios` es {campo: valor_correcto}. Se vuelve a leer la página del
+    candidato (con el cliente que respeta robots.txt) y, por cada campo, el
+    extractor dice cómo estaba escrito ese valor (`aprender_de_texto`). Lo que
+    devuelva se sanea y se guarda en `catalogo.forma_aprendida` o suma una
+    vez a `veces` si ya estaba. Nada de esto toca el candidato ni el catálogo."""
+    from urllib.parse import urlparse
+
+    from app.catalogo import formas
+    from app.catalogo.models import ProductoCandidato
+
+    app = create_app()
+    with app.app_context():
+        candidato = db.session.get(ProductoCandidato, candidato_id)
+        if candidato is None or not isinstance(cambios, dict) or not cambios:
+            return {"estado": "nada_que_hacer"}
+        try:
+            from app.scraping.extraccion_specs import aprender_de_texto
+        except ImportError:
+            logger.warning("El extractor no sabe aprender todavía (falta aprender_de_texto)")
+            return {"estado": "sin_extractor"}
+        try:
+            texto = _texto_de_pagina(candidato.url)
+        except SoftTimeLimitExceeded:
+            return {"estado": "tardo"}
+        if not texto:
+            return {"estado": "sin_pagina"}
+        texto = texto[:500_000]
+        saneadas = []
+        for campo, valor in list(cambios.items())[:30]:
+            try:
+                crudas = aprender_de_texto(texto, candidato.tipo_producto, campo, valor)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:  # noqa: BLE001 — un campo raro no tumba a los demás
+                logger.exception("aprender_de_texto falló con el campo %s", campo)
+                continue
+            buenas = [f for f in (formas.sanear(c, candidato.tipo_producto, str(campo))
+                                  for c in (crudas or [])) if f]
+            saneadas += buenas[:formas.MAX_FORMAS_POR_CAMPO]
+        tocadas = formas.guardar(
+            saneadas, candidato_id=candidato.id, usuario_id=usuario_id,
+            dominio=urlparse(candidato.url).hostname)
+        db.session.commit()
+        return {"estado": "listo", "formas": tocadas}
 
 
 def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
@@ -1978,6 +2209,8 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
     omitidos_conocidos = 0
     fuentes_sumadas = 0
     reingresados = 0
+    # Para el promedio móvil de segundos por página (catalogo/capacidad.py).
+    inicio_corrida = time.monotonic()
 
     # Cada rama del bucle acaba en `continue` o en el `add` del final, y
     # todas tienen que confirmarse igual. En vez de repetir el `commit` en
@@ -1997,9 +2230,15 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
         # `**busqueda` reenvía lo del troceado (`solo_indice`, `vistos`,
         # `relacionados`, `con_relacionados`) sin que esta función tenga que
         # saber de tareas de Celery: ver `buscar_candidatos`.
+        # Lo que el bot aprendió de las correcciones de las personas (todo lo
+        # que no esté rechazado), para que el extractor lo use.
+        from app.catalogo.formas import formas_para
+        extra_busqueda = _kw_si_acepta(buscar_candidatos, aprendidas=formas_para(tipo_producto))
         for candidato in buscar_candidatos(tipo_producto, bitacora=bitacora,
-                                           segundos_max=segundos_max, **busqueda):
+                                           segundos_max=segundos_max, **extra_busqueda, **busqueda):
             url = candidato["url"]
+            _sanear_divisa_y_ficha(candidato)
+            documentos = _extraer_documentos(candidato)
 
             # Ya es un enlace de un producto que SÍ está en el
             # catálogo — no es un candidato nuevo, es justo lo que
@@ -2035,6 +2274,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                                   "en_peninsula", "envia_zona_rural", "señas_ubicacion",
                                   "consulta_busqueda"):
                         setattr(existente, campo, candidato.get(campo))
+                    _aplicar_divisa_y_ficha(existente, candidato)
                     existente.estado = "pendiente"
                     existente.reingresado = True
                     reingresados += 1
@@ -2042,6 +2282,9 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                         existente.id, "reingresado",
                         "Se volvió a encontrar con más datos que cuando se descartó.",
                     )
+                    _registrar_documentos(existente, documentos)
+                    if confirmar(url):
+                        _encolar_documentos(existente)
                     continue
                 if existente.estado != "pendiente":
                     continue
@@ -2050,7 +2293,11 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                               "en_peninsula", "envia_zona_rural", "señas_ubicacion",
                               "consulta_busqueda"):
                     setattr(existente, campo, candidato.get(campo))
+                _aplicar_divisa_y_ficha(existente, candidato)
                 actualizados += 1
+                _registrar_documentos(existente, documentos)
+                if confirmar(url):
+                    _encolar_documentos(existente)
                 continue
 
             # ── ¿Ya es candidato, pero en otra tienda? ───────────────
@@ -2072,31 +2319,52 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                     fuentes.append(_como_fuente(
                         hermano.url, hermano.tienda, hermano.precio_mxn, hermano.encontrado_en,
                         {"specs_detectadas": hermano.specs_detectadas, "marca": hermano.marca,
-                         "modelo": hermano.modelo, "titulo_pagina": hermano.titulo_pagina},
+                         "modelo": hermano.modelo, "titulo_pagina": hermano.titulo_pagina,
+                         "precio_original": (float(hermano.precio_original)
+                                             if hermano.precio_original is not None else None),
+                         "moneda": hermano.moneda,
+                         "tipo_cambio": (float(hermano.tipo_cambio)
+                                         if hermano.tipo_cambio is not None else None),
+                         "pais_origen": hermano.pais_origen,
+                         "ficha_pdf_url": hermano.ficha_pdf_url,
+                         "documentos": _como_documentos(hermano)},
                     ))
                     for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
                                   "tienda", "url", "precio_mxn", "producto_relacionado_id",
                                   "en_peninsula", "envia_zona_rural", "señas_ubicacion",
                                   "consulta_busqueda"):
                         setattr(hermano, campo, candidato.get(campo))
+                    # El precio ganador trae SU moneda y SU ficha: se copian
+                    # completos (o se vacían) para no mezclar dos tiendas.
+                    for campo in _CAMPOS_DIVISA_Y_FICHA:
+                        setattr(hermano, campo, candidato.get(campo))
+                    hermano.ficha_pdf_ruta = None
                 elif not any(f.get("url") == url for f in fuentes):
                     # No duplicar la misma URL si ya se había archivado
                     # en una corrida anterior.
                     fuentes.append(_como_fuente(
                         url, candidato.get("tienda"), candidato.get("precio_mxn"),
-                        datetime.now(timezone.utc), candidato,
+                        datetime.now(timezone.utc), {**candidato, "documentos": documentos},
                     ))
                 hermano.fuentes_adicionales = fuentes
+                # Los documentos de la otra tienda cuelgan del mismo candidato.
+                _registrar_documentos(hermano, documentos)
                 fuentes_sumadas += 1
                 registrar_evento_candidato(
                     hermano.id, "fuente_agregada",
                     f"Se volvió a encontrar en {candidato.get('tienda') or 'otra tienda'}.",
                 )
+                if confirmar(url):
+                    _encolar_documentos(hermano)
                 continue
 
-            db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
+            fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **candidato)
+            db.session.add(fila_nueva)
             if confirmar(url):
                 nuevos += 1
+                _registrar_documentos(fila_nueva, documentos)
+                if confirmar(url):
+                    _encolar_documentos(fila_nueva)
                 # El recuento EN VIVO: es lo que convierte la barra en
                 # "van 7 productos nuevos" en vez de un porcentaje que no
                 # dice si está sirviendo de algo.
@@ -2108,6 +2376,13 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
         # `continue` sin pasar por `confirmar` (actualizados, fuentes
         # sumadas, reingresados: esos tocan filas que ya existen).
         confirmar(f"cierre de {tipo_producto}")
+
+    # ponytail: `revisadas` se reinicia en cada lote de páginas, así que con
+    # varios lotes cuenta de menos y los segundos por página salen de más:
+    # el error va hacia el lado prudente (el servidor se ve más lento).
+    if bitacora is not None:
+        from app.catalogo import capacidad
+        capacidad.anotar_corrida(time.monotonic() - inicio_corrida, bitacora.revisadas)
 
     return {
         "nuevos": nuevos, "actualizados": actualizados,
@@ -2243,7 +2518,9 @@ def descubrir_productos_candidatos():
         # criterio de "no todo el catálogo de una vez" del comentario.
         LIMITE_POR_TIPO = 5
         tiendas_encontradas = 0
+        from app.catalogo.formas import formas_para
         from app.scraping.busqueda_abierta import buscar_mas_tiendas
+        filas_con_documentos = []
         for tipo_producto, Modelo in MODELOS_POR_TIPO.items():
             productos = (Modelo.query
                         .filter(Modelo.deleted_at.is_(None), Modelo.descontinuado.is_(False))
@@ -2254,16 +2531,27 @@ def descubrir_productos_candidatos():
             # evita un JOIN/subconsulta más solo para ordenar.
             productos.sort(key=lambda p: len(enlaces_de(tipo_producto, p.id)))
             for producto in productos[:LIMITE_POR_TIPO]:
-                for candidato in buscar_mas_tiendas(producto.marca, producto.modelo, tipo_producto):
+                for candidato in buscar_mas_tiendas(
+                        producto.marca, producto.modelo, tipo_producto,
+                        **_kw_si_acepta(buscar_mas_tiendas,
+                                        aprendidas=formas_para(tipo_producto))):
                     url = candidato["url"]
                     if EnlaceProducto.query.filter_by(url=url).first():
                         continue
                     if ProductoCandidato.query.filter_by(tipo_producto=tipo_producto, url=url).first():
                         continue
                     candidato["producto_relacionado_id"] = producto.id
-                    db.session.add(ProductoCandidato(tipo_producto=tipo_producto, **candidato))
+                    _sanear_divisa_y_ficha(candidato)
+                    documentos = _extraer_documentos(candidato)
+                    fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **candidato)
+                    _registrar_documentos(fila_nueva, documentos)
+                    db.session.add(fila_nueva)
+                    filas_con_documentos.append(fila_nueva)
                     tiendas_encontradas += 1
             db.session.commit()
+            for fila_nueva in filas_con_documentos:
+                _encolar_documentos(fila_nueva)
+            filas_con_documentos.clear()
 
         # ── Cuarta pasada: estructura de montaje, DIRECTO al catálogo ────
         #
@@ -2408,12 +2696,32 @@ SEGUNDOS_PRESUPUESTO_CATEGORIA = SEGUNDOS_BUSQUEDA_CATEGORIA - 60
 # (`_cursor_categoria`), no en los argumentos de una tarea siguiente que
 # ya no existe. Al agotar las consultas se hace la coda de relacionados y
 # el cursor vuelve al principio: el siguiente clic empieza otra vuelta.
-SEGUNDOS_PASO_CATEGORIA = 150
-SEGUNDOS_PASO_CATEGORIA_DURO = 180
+SEGUNDOS_PASO_CATEGORIA = 600
+SEGUNDOS_PASO_CATEGORIA_DURO = 660
 
-# El presupuesto de UN trozo, por debajo de su límite blando y por el mismo
-# motivo que el de la búsqueda entera: terminar solo en vez de que lo maten.
-SEGUNDOS_PRESUPUESTO_PASO = SEGUNDOS_PASO_CATEGORIA - 40
+# ── Nada de muertes: el paso se corta SOLO y la tarea se vuelve a encolar ──
+#
+# Con 150/180 s el worker de producción mató la tarea a las 14:48 y a las
+# 14:56 ("Hard time limit (180s) exceeded for buscar_categoria_paso ...
+# exited with signal 9"): las búsquedas se quedaban «corriendo» o «Se
+# perdió». Ahora los límites de Celery son una red que NO debería tocarse:
+#
+#   · El presupuesto cooperativo sale de `capacidad_actual()` (de 110 s con
+#     el servidor apretado a 420 s con holgura) y está más de 3 minutos por
+#     debajo del límite blando.
+#   · Al agotarse, con consultas o páginas por hacer, el paso hace lo mismo
+#     que una pausa de la persona: guarda el cursor SIN avanzarlo y devuelve
+#     a `vistos` lo que no abrió. La diferencia es que NO se queda en pausa:
+#     se encola otra vez con la misma `busqueda_id`, sin que nadie pulse nada,
+#     mientras la fila siga «corriendo» (si la pausaron o la cancelaron, manda
+#     la persona).
+#   · Si aun así llega `SoftTimeLimitExceeded`, se trata igual: cursor sin
+#     avanzar y a la cola. No se da la consulta por hecha.
+#
+# Freno de seguridad: un paso que no logra abrir ni una página (buscador
+# caído, tienda que no responde) se encolaría sin fin. Tras estos
+# re-encolados seguidos de la MISMA consulta se da por hecha y se sigue.
+_REENCOLADOS_MAX = 12
 
 # Cuánto se recuerda por dónde iba una categoría entre clics. Una semana:
 # quien busca tubería hoy y sigue mañana no vuelve a la consulta 1; quien
@@ -2450,6 +2758,30 @@ def _guardar_cursor_categoria(tipo_producto: str, cursor: dict | None) -> None:
             cliente.set(clave, json.dumps(cursor), ex=_CURSOR_CATEGORIA_S)
     except Exception:  # noqa: BLE001
         logger.debug("No se pudo guardar el cursor de %s", tipo_producto, exc_info=True)
+
+
+def _bitacora_con_presupuesto(presupuesto_s: float, **kw):
+    """Una `Bitacora` que se declara «en pausa» sola al agotarse el presupuesto.
+
+    Así el presupuesto corta por el MISMO sitio que la pausa de la persona
+    (antes de abrir la página siguiente, y devolviendo a `vistos` lo que no
+    se abrió: ver `busqueda_abierta._buscar_y_procesar`), y no por el camino
+    de «sin tiempo», que daría las páginas por perdidas. `sin_presupuesto`
+    distingue las dos pausas: la de la persona se queda esperando; esta se
+    vuelve a encolar sola."""
+    from app.scraping.busqueda_abierta import Bitacora
+    hasta = time.monotonic() + presupuesto_s
+
+    class _BitacoraConPresupuesto(Bitacora):
+        sin_presupuesto = False
+
+        def pidio_pausa(self) -> bool:
+            if not self.pausada and time.monotonic() >= hasta:
+                self.pausada = self.sin_presupuesto = True
+                self.paso(-1, "Sigo con lo que falta en un momento, sin que hagas nada")
+            return self.pausada or super().pidio_pausa()
+
+    return _BitacoraConPresupuesto(**kw)
 
 
 @celery_app.task(name="buscar_categoria_paso",
@@ -2502,6 +2834,7 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
             indice, cursor = 0, {}
         vistos_set = set(cursor.get("vistos") or [])
         pendientes = list(cursor.get("relacionados") or [])
+        reencolados = int(cursor.get("reencolados") or 0)
         ultimo = indice >= len(consultas) - 1
 
         # Qué consulta es y cuántas quedan: va en cada aviso, que es lo
@@ -2514,23 +2847,34 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
                  "quedan": max(len(consultas) - indice - 1, 0),
                  "iniciada_en": datetime.now(timezone.utc).isoformat()}
         extra["busqueda_id"] = busqueda_id
-        bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra),
-                            pausa=(lambda: busquedas.estado_de(busqueda_id) == "pausando") if busqueda_id else None)
+        # Lo que el servidor aguanta AHORA (catalogo/capacidad.py): cuántos
+        # resultados y productos por consulta y cuánto tiempo trabajar antes
+        # de devolver el hilo. El presupuesto lo lleva la bitácora (ver
+        # `_bitacora_con_presupuesto`), así que a `buscar_candidatos` no se le
+        # pasa `segundos_max`: su camino de «sin tiempo» perdería las páginas.
+        from app.catalogo.capacidad import capacidad_actual
+        capacidad = capacidad_actual()
+        bitacora = _bitacora_con_presupuesto(
+            capacidad["segundos_presupuesto"],
+            avisar=_avisador(clave, usuario_id, extra),
+            pausa=(lambda: busquedas.estado_de(busqueda_id) == "pausando") if busqueda_id else None)
         resultado: dict = {}
         try:
             resultado = _descubrir_candidatos_nuevos(
                 [tipo_producto], bitacora=bitacora,
-                segundos_max=SEGUNDOS_PRESUPUESTO_PASO,
+                capacidad=capacidad,
                 solo_indice=indice, vistos=vistos_set, relacionados=pendientes,
                 # Los relacionados son la coda de la categoría: los hace la
                 # última consulta de la vuelta, no cada una.
                 con_relacionados=ultimo)
         except SoftTimeLimitExceeded:
-            # Se pasó de tiempo. Lo que guardó SIGUE guardado y la
-            # consulta se da por hecha: el siguiente clic pasa a la otra,
-            # en vez de atascarse en un buscador colgado.
-            logger.warning("La consulta %s de la categoría %s se pasó de tiempo",
+            # Llegó al límite de Celery (no debería: el presupuesto es 3
+            # minutos menor). Lo guardado SIGUE guardado; la consulta NO se
+            # da por hecha: sigue por el camino del presupuesto agotado.
+            logger.warning("La consulta %s de la categoría %s llegó al límite de Celery",
                            indice + 1, tipo_producto)
+            db.session.rollback()
+            bitacora.pausada = bitacora.sin_presupuesto = True
         except Exception as exc:  # noqa: BLE001
             logger.exception("Falló la consulta %s de la categoría %s",
                              indice + 1, tipo_producto)
@@ -2546,15 +2890,31 @@ def buscar_categoria_paso(tipo_producto: str, usuario_id: int, indice: int | Non
         # la fila (`_buscar_y_procesar`), y el cursor se queda en ESTA
         # consulta con lo ya visto. Reanudar = encolar este mismo trozo.
         if bitacora.pausada:
-            _guardar_cursor_categoria(tipo_producto, {
-                "indice": indice, "vistos": sorted(vistos_set), "relacionados": pendientes})
-            if busquedas.confirmar_pausa(busqueda_id):
-                _avisador(clave, usuario_id, extra)(-1, "En pausa: lo encontrado ya quedó en Candidatos")
-                soltar(f"busqueda-tiendas:{clave}")
-            else:
-                # La reanudaron justo mientras se detenía: se sigue.
+            estado_fila = busquedas.estado_de(busqueda_id) if busqueda_id else "corriendo"
+            pidio_la_persona = not bitacora.sin_presupuesto or estado_fila == "pausando"
+            if pidio_la_persona:
+                _guardar_cursor_categoria(tipo_producto, {
+                    "indice": indice, "vistos": sorted(vistos_set), "relacionados": pendientes})
+                if busquedas.confirmar_pausa(busqueda_id):
+                    _avisador(clave, usuario_id, extra)(-1, "En pausa: lo encontrado ya quedó en Candidatos")
+                    soltar(f"busqueda-tiendas:{clave}")
+                else:
+                    # La reanudaron justo mientras se detenía: se sigue.
+                    buscar_categoria_paso.delay(tipo_producto, usuario_id, busqueda_id=busqueda_id)
+                return {**extra, **resultado, "estado": "pausada"}
+            if estado_fila == "corriendo" and reencolados < _REENCOLADOS_MAX:
+                # Se acabó el presupuesto con la consulta a medias: cursor SIN
+                # avanzar y otra vez a la cola, solo. Lo ya guardado sigue
+                # guardado y lo que no se abrió volvió a `vistos`.
+                _guardar_cursor_categoria(tipo_producto, {
+                    "indice": indice, "vistos": sorted(vistos_set), "relacionados": pendientes,
+                    "reencolados": reencolados + 1})
                 buscar_categoria_paso.delay(tipo_producto, usuario_id, busqueda_id=busqueda_id)
-            return {**extra, **resultado, "estado": "pausada"}
+                return {**extra, **resultado, "estado": "continua"}
+            # Ya no hay a quién devolverle el hilo (la fila no sigue corriendo,
+            # o el freno de seguridad saltó): se da la consulta por hecha.
+            logger.warning("La consulta %s de %s se da por hecha sin terminar (fila %s, %s re-encolados)",
+                           indice + 1, tipo_producto, estado_fila, reencolados)
 
         # El cursor avanza SIEMPRE que la consulta se hizo (o se agotó su
         # tiempo): un clic = una consulta. Al cerrar la vuelta se borra.
@@ -3188,11 +3548,17 @@ def _avisador(clave: str, usuario_id: int, extra: dict):
         # Y en Redis: quien cierra la hoja (o recarga) y vuelve, ve por dónde iba.
         from app.catalogo.busquedas import anotar_paso
         anotar_paso(extra.get("busqueda_id"), pct, paso)
-        # El latido de la fila: sin él, el rescate la daría por muerta.
-        if extra.get("busqueda_id") and time.monotonic() - ultimo[0] >= 10:
+        # El latido de la fila (sin él, el rescate la daría por muerta) y el
+        # candado de la búsqueda: un paso ahora puede durar varios minutos,
+        # más de lo que dura el candado que tomó la ruta.
+        if time.monotonic() - ultimo[0] >= 10:
             ultimo[0] = time.monotonic()
-            from app.catalogo.busquedas import latir
-            latir(extra["busqueda_id"])
+            from app.catalogo.routes import _CANDADO_BUSQUEDA_S
+            from app.common.candado import renovar
+            renovar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S)
+            if extra.get("busqueda_id"):
+                from app.catalogo.busquedas import latir
+                latir(extra["busqueda_id"])
     return avisar
 
 
@@ -3232,8 +3598,14 @@ def _terminar_busqueda(clave: str, usuario_id: int, extra: dict) -> None:
 # más lenta medida, con ocho páginas y una ficha en PDF). El límite duro va
 # 30 s por detrás del blando, para que dé tiempo a publicar el aviso final
 # antes de que Celery mate el proceso sin contemplaciones.
-SEGUNDOS_BUSQUEDA_TIENDAS = 240
-SEGUNDOS_BUSQUEDA_TIENDAS_DURO = 270
+#
+# Subidos de 240/270 a 600/660 por lo mismo que el paso de categoría
+# (`SEGUNDOS_PASO_CATEGORIA`): el límite duro mataba con SIGKILL y la búsqueda
+# se quedaba «corriendo». Estas búsquedas son de una sola consulta y no se
+# pueden partir, así que el límite es una red y el tiempo de espera por
+# silencio de `scraping/cliente.py` es quien las acota.
+SEGUNDOS_BUSQUEDA_TIENDAS = 600
+SEGUNDOS_BUSQUEDA_TIENDAS_DURO = 660
 
 
 def _motivo_humano(exc: Exception, segundos_limite: int = SEGUNDOS_BUSQUEDA_TIENDAS) -> str:
@@ -3305,9 +3677,14 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
             }
 
             bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
-            encontrados = buscar_mas_tiendas(producto.marca, producto.modelo,
-                                             tipo_producto, bitacora=bitacora)
+            from app.catalogo.capacidad import capacidad_actual
+            from app.catalogo.formas import formas_para
+            encontrados = buscar_mas_tiendas(
+                producto.marca, producto.modelo, tipo_producto, bitacora=bitacora,
+                capacidad=capacidad_actual(),
+                **_kw_si_acepta(buscar_mas_tiendas, aprendidas=formas_para(tipo_producto)))
             nuevos = 0
+            filas_nuevas = []
             for hallazgo in encontrados:
                 url = hallazgo.get("url")
                 if not url:
@@ -3333,19 +3710,25 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
                     continue
 
                 hallazgo["producto_relacionado_id"] = producto.id
+                _sanear_divisa_y_ficha(hallazgo)
+                documentos = _extraer_documentos(hallazgo)
                 # Cada alta en su punto de retorno: dos búsquedas a la vez
                 # sobre productos distintos pueden encontrar la MISMA tienda,
                 # y la comprobación de arriba no cierra esa carrera. Con el
                 # savepoint, un choque cuesta ese candidato y no los demás.
                 try:
                     with db.session.begin_nested():
-                        db.session.add(ProductoCandidato(
-                            tipo_producto=tipo_producto, **hallazgo))
+                        fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **hallazgo)
+                        _registrar_documentos(fila_nueva, documentos)
+                        db.session.add(fila_nueva)
+                    filas_nuevas.append(fila_nueva)
                     nuevos += 1
                 except IntegrityError:
                     logger.info("Candidato ya registrado por otra búsqueda: %s", url)
                     bitacora.descarta("ya_registrada")
             db.session.commit()
+            for fila_nueva in filas_nuevas:
+                _encolar_documentos(fila_nueva)
 
             _terminar_busqueda(clave, usuario_id, {
                 **extra, "candidatos_nuevos": nuevos,
@@ -3404,10 +3787,13 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
             # que trae la tienda cuando el producto es desconocido, y con
             # eso el bot puede encontrarle sus otras tiendas (y de paso su
             # marca y su modelo). Ver la ruta, que ya solo pide esto.
-            encontrados = buscar_mas_tiendas(candidato.marca,
-                                             candidato.modelo or candidato.titulo_pagina,
-                                             candidato.tipo_producto,
-                                             bitacora=bitacora)
+            from app.catalogo.capacidad import capacidad_actual
+            from app.catalogo.formas import formas_para
+            encontrados = buscar_mas_tiendas(
+                candidato.marca, candidato.modelo or candidato.titulo_pagina,
+                candidato.tipo_producto, bitacora=bitacora, capacidad=capacidad_actual(),
+                **_kw_si_acepta(buscar_mas_tiendas,
+                                aprendidas=formas_para(candidato.tipo_producto)))
 
             fuentes = list(candidato.fuentes_adicionales or [])
             agregadas = 0
@@ -3418,6 +3804,11 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
                         bitacora.descarta("ya_conocida")
                     continue
                 urls_conocidas.add(url)
+                _sanear_divisa_y_ficha(hallazgo)
+                documentos = _extraer_documentos(hallazgo)
+                _registrar_documentos(candidato, documentos)
+                if documentos:
+                    hallazgo["documentos"] = documentos
                 fuentes.append({
                     "id": _uuid.uuid4().hex,
                     "url": url,
@@ -3427,13 +3818,13 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
                     "agregado_a_mano": False,
                     "activo": True,
                     # Sus datos, para compararla dato por dato con las demás.
-                    **{k: hallazgo.get(k) for k in ("specs_detectadas", "marca", "modelo", "titulo_pagina")
-                       if hallazgo.get(k)},
+                    **{k: hallazgo.get(k) for k in _CLAVES_DE_FUENTE if hallazgo.get(k)},
                 })
                 agregadas += 1
 
             candidato.fuentes_adicionales = fuentes
             db.session.commit()
+            _encolar_documentos(candidato)
 
             _terminar_busqueda(clave, usuario_id, {
                 **extra, "fuentes_agregadas": agregadas,
