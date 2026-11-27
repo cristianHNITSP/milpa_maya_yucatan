@@ -39,6 +39,10 @@ const TOPES = SIN_GPU ? { escala: [0.4, TOPES_GPU.escala[1]], dprMin: 0.5, dprRe
 // aparato táctil (en el iPhone X costaba ~26 ms por cuadro). `?relieve` lo fuerza (pruebas por software).
 // Además, solo con una GPU INFORMADA y buena (lib/equipo.js: puntaje ≥ 0.5): Safari no dice cuál es y lo que no se
 // sabe es el peor caso (regla del usuario); con relieve, WebKit por software se quedaba sin memoria al acercarse.
-const RELIEVE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('relieve') ? true : !SIN_GPU && !tactil && (EQUIPO.puntajeGpu.valor ?? 0) >= 0.5
+// Umbral 0.6 (antes 0.5): solo gráfica dedicada o fuerte (RTX/GTX 1, RX 0.9, Arc 0.85, Apple M 1). Telemetría real
+// (laptop Windows con Radeon Vega 8 integrada, 1920x911): al pasar a Calles con 3D, 35 s a 2-11 fps con cuadros de
+// 430-770 ms y cero tareas largas en el hilo principal (atasco en la gráfica); a 31-34 fps cuando el gobernador
+// soltó el relieve. Con 0.6 quedan fuera Vega/Radeon integrada, Iris Xe (0.55), MX/GT y R7/R9 (todos 0.5).
+const RELIEVE = typeof location !== 'undefined' && new URLSearchParams(location.search).has('relieve') ? true : !SIN_GPU && !tactil && (EQUIPO.puntajeGpu.valor ?? 0) >= 0.6
 
 export const GAMA = { nivel: NIVEL, ios, tactil, sinGpu: SIN_GPU, relieve: RELIEVE, ...PERFIL, topes: TOPES, dpr }

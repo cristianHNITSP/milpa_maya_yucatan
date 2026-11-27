@@ -14,6 +14,7 @@
 // MapLibre en cada cuadro, recursos recreados al restaurar el contexto.
 import { rendererDe, soltarRenderer, proyectarCamara } from '../../rendererCompartido.js';
 import { dibujarABaja, enMovimiento, precompilarABaja } from '../../dibujoABaja.js';
+import { precalentada } from '../../precalentar.js';
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { perfEvento } from './perfLog';
@@ -702,6 +703,7 @@ export class CapaRiego3D {
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).
         // Solo lo OPACO (capa 0): lo transparente no escribe profundidad y el pegado lo pondría
         // encima de todo; va después, nítido y contra la profundidad del mapa (CAPA_TRANSPARENTE).
+        if (!precalentada(this.map, this.renderer, this.scene, this.camera)) return;
         const deshacer = this._animarPiezas();
         const v = this.map?.__velocidadPx ?? 0;
         this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5);

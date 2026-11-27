@@ -23,6 +23,7 @@ import { Hojita } from '@/simdes/Hojita'
 import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
+import { AvisoPreparando3d } from '@/mapa/AvisoPreparando3d'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
 import { soltarReservado } from '@/mapa/motor'
 import { useVista } from '@/mapa/vista'
@@ -490,6 +491,8 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   </>)
   // Al girar o inclinar: cuántos grados y hacia dónde (pedido), arriba al centro del mapa.
   const indicadorGiro = vivo && HAY_WEBGL && <IndicadorGiro mapa={dameMapa} className="absolute bottom-4 left-1/2 z-(--z-hud) -translate-x-1/2 max-sm:bottom-[calc(var(--alto-dock,92px)+16px)]" />
+  // Una pastilla chica, solo si preparar el 3D tarda y es la primera vez en este aparato (mapa/AvisoPreparando3d.jsx).
+  const avisoPreparando = vivo && HAY_WEBGL && <div data-tapa-mapa="" className="pointer-events-none absolute bottom-16 left-1/2 z-(--z-hud) -translate-x-1/2 max-sm:bottom-[calc(var(--alto-dock,92px)+64px)]"><AvisoPreparando3d /></div>
   // La columna de controles (la misma en el teléfono y en la computadora), fundida en líquido.
   // + y −: un toque da un paso; dejarlos presionados acerca o aleja sin parar.
   // Hojita y su consejo, arriba y a la vista: en el teléfono a la derecha; en la computadora junto a
@@ -531,7 +534,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
     const elegida = parcelas?.find((x) => x.id === selId)
     const interior = (
         <>
-          {mapaVivo}{indicadorGiro}{anilloUI}
+          {mapaVivo}{indicadorGiro}{avisoPreparando}{anilloUI}
           <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
           {/* Hojita arriba a la derecha; el menú del panel arriba a la izquierda; los controles abajo,
               encima del Dock; los créditos abajo a la izquierda. */}
@@ -586,7 +589,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   // ── Computadora: el panel a la izquierda, el mapa y la columna de controles ──
   return (
     <div ref={caja} data-vista-mapa="" className="relative h-full min-h-[480px] overflow-hidden bg-background">
-      {mapaVivo}{indicadorGiro}{anilloUI}
+      {mapaVivo}{indicadorGiro}{avisoPreparando}{anilloUI}
       <Recorrido pasos={pasosGuia} activo={guia} onTerminar={terminarGuia} llamada={llamarGuia} etiqueta="Bienvenida" />
       {/* La columna de controles abajo a la derecha, como en el teléfono (pedido). */}
       <div data-tapa-mapa="" className="pointer-events-none absolute right-4 bottom-4 z-(--z-hud)">{controles(false)}</div>

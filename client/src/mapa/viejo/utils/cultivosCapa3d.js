@@ -24,6 +24,7 @@
 // frontera las dos representaciones se funden (12 % del radio).
 import { rendererDe, soltarRenderer, proyectarCamara } from '../../rendererCompartido.js';
 import { dibujarABaja, enMovimiento, precompilarABaja } from '../../dibujoABaja.js';
+import { precalentada } from '../../precalentar.js';
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { tramosDeSurcos, plantasDeSurcos, perfilDeCultivo, hilerasDeMecates, hexARgb } from './cultivosSurcos';
@@ -776,6 +777,7 @@ varying vec3 vColorPlanta;`)
         }
         // SIMDES (client): al MOVER la cámara se pinta pixelado a baja resolución, como los árboles
         // (pedido: «cuando nos movemos, los componentes y los cultivos como tuberías no se pixelean»).
+        if (!precalentada(this.map, this.renderer, this.scene, this.camera)) return;
         const v = this.map?.__velocidadPx ?? 0;
         this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5);
         if (this._aBaja) dibujarABaja(this.renderer, gl, enMovimiento.escala, () => this.renderer.render(this.scene, this.camera));

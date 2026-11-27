@@ -13,6 +13,7 @@
 // acuesta hacia el suelo igual que todo lo demás.
 import { rendererDe, soltarRenderer } from './rendererCompartido.js';
 import { dibujarABaja, enMovimiento, precompilarABaja } from './dibujoABaja.js';
+import { precalentada } from './precalentar.js';
 import * as THREE from 'three';
 import { MercatorCoordinate } from 'maplibre-gl';
 // Misma curva de achatado que árboles y edificios del mapa viejo (data/arbolesAjustes.js).
@@ -311,6 +312,7 @@ export class CapaPuentes3D {
     render(gl, options) {
         if (!this.renderer || !this._origen || !this._visible) return;
         if (this._root.children.length === 0) return;
+        if (!precalentada(this.map, this.renderer, this.scene, this.camera)) return;
         // Achatado hacia el suelo en picado: la Y del grupo entero (la base
         // de todo puente está en y = 0, así que baja hacia el suelo).
         this._root.scale.y = ACHATADO_MIN + (1 - ACHATADO_MIN) * this._volumen;

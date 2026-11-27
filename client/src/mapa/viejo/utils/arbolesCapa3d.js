@@ -21,6 +21,7 @@
 import { rendererDe, soltarRenderer, proyectarCamara } from '../../rendererCompartido.js';
 import * as THREE from 'three';
 import { dibujarABaja, enMovimiento, precompilarABaja } from '../../dibujoABaja.js'; // pixelados al moverse (pedido: «pixela un poco más»)
+import { precalentada } from '../../precalentar.js';
 import { MercatorCoordinate } from 'maplibre-gl';
 import { TOPE_ARBOLES } from './arbolesDatos';
 import { PITCH_SIN_VOLUMEN, PITCH_VOLUMEN_PLENO } from '../data/arbolesAjustes';
@@ -1822,6 +1823,7 @@ export class CapaArboles3D {
         // mapa/movimiento.js) los árboles —lo más pesado del mapa— se pintan a media resolución y
         // se pegan con su profundidad (mapa/dibujoABaja.js); el barrido de movimiento lo disimula.
         // `?arbolesNitidos` lo apaga, para comparar.
+        if (!precalentada(this.map, this.renderer, this.scene, this.camera)) return;
         const v = this.map.__velocidadPx ?? 0;
         this._aBaja = enMovimiento.escala < 1 && (this._aBaja ? v > 0.5 : v > 1.5);
         if (this._aBaja) dibujarABaja(this.renderer, gl, enMovimiento.escala, () => this.renderer.render(this.scene, this.camera));

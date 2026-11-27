@@ -24,6 +24,16 @@
 # no da valores por defecto a SECRET_KEY, JWT_SECRET_KEY ni DATABASE_URL).
 # Ver docs/deploy-config-REFERENCIA.local.md.
 
+# ── Registros que sobreviven a cada despliegue ──────────────────────────
+# Con el driver por defecto (json-file) los registros viven DENTRO de cada contenedor y `docker compose up`
+# los borra al recrearlo en cada despliegue (se perdieron los de nginx del 26-nov). journald los guarda en
+# el journal del droplet (/var/log/journal, persistente, con su tope de tamaño): `docker logs` sigue
+# funcionando y lo de antes del despliegue se lee con `journalctl CONTAINER_NAME=simdes-nginx --since ...`.
+x-registro: &registro
+  driver: journald
+  options:
+    tag: "{{.Name}}"
+
 services:
 
   # ── App (SPA de React: client/) ─────────────────────────────────────────
@@ -33,6 +43,7 @@ services:
   # /interno (panel de Flask) y /ws a sus servicios. Reemplaza al antiguo
   # `simdes-frontend` (el cliente Ionic de antes, ya eliminado del repo).
   simdes-client:
+    logging: *registro
     container_name: simdes-client
     build:
       context: ./client
@@ -52,6 +63,7 @@ services:
 
   # ── API (Flask/Gunicorn) ────────────────────────────────────────────────
   simdes-api:
+    logging: *registro
     build:
       target: prod
     restart: unless-stopped
@@ -66,6 +78,7 @@ services:
 
   # ── Celery ──────────────────────────────────────────────────────────────
   simdes-worker:
+    logging: *registro
     build:
       target: prod
     restart: unless-stopped
@@ -79,6 +92,7 @@ services:
           memory: 768M
 
   simdes-beat:
+    logging: *registro
     build:
       target: prod
     restart: unless-stopped
@@ -92,6 +106,7 @@ services:
 
   # ── Base de datos ───────────────────────────────────────────────────────
   simdes-db:
+    logging: *registro
     restart: unless-stopped
     # Sin `ports`: en desarrollo el override publica 127.0.0.1:5432 para
     # poder conectarse con un cliente. En producción no se expone ni a
@@ -104,6 +119,7 @@ services:
           memory: 1536M
 
   simdes-redis:
+    logging: *registro
     restart: unless-stopped
     deploy:
       resources:
@@ -111,6 +127,7 @@ services:
           memory: 256M
 
   simdes-nginx:
+    logging: *registro
     restart: unless-stopped
     # Espera a la app para no arrancar con un nombre que aún no resuelve
     # (`location /` daría 502 hasta reiniciarlo a mano).
@@ -124,6 +141,12 @@ services:
       resources:
         limits:
           memory: 128M
+
+  simdes-hub:
+    logging: *registro
+
+  simdes-searxng:
+    logging: *registro
 
 volumes:
   nginx_dem_cache:

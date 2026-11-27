@@ -18,6 +18,7 @@ import { rendererDe, soltarRenderer, proyectarCamara } from './rendererCompartid
 import { GAMA } from './gama.js'
 import { colorDe } from './colorDe'
 import { dibujarABaja, enMovimiento, precompilarABaja } from './dibujoABaja.js'
+import { precalentada } from './precalentar.js'
 import { MECATE_LADO_M, metrosPorGradoLat, metrosPorGradoLng } from './mecates.js'
 
 const CIRCUNFERENCIA = 2 * Math.PI * 6371008.8 // la de MapLibre (earthRadius)
@@ -299,6 +300,7 @@ export class CapaTrazo3D {
 
   render(gl, options) {
     if (!this.renderer || !this._visible || (!this._nSeg && !this._nSup)) return
+    if (!precalentada(this.map, this.renderer, this.scene, this.camera)) return
     const l = this._lat
     const t = Math.min(1, (performance.now() - l.t0) / LATIDO_MS), e = 1 - (1 - t) ** 3
     for (const k of ['relleno', 'haloA', 'haloW', 'linea']) l[k] = l.desde[k] + (l.hacia[k] - l.desde[k]) * e
