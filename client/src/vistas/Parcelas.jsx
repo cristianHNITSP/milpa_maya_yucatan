@@ -6,7 +6,7 @@ import { startTransition, useEffect, useMemo, useState } from 'react'
 import frontera from '@/mapa/yucatan-frontera.json'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useDragControls } from 'motion/react'
-import { ArrowRightIcon, EllipsisIcon, MapIcon, MapPinIcon, PlusIcon, SearchIcon, SproutIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
+import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon, MapIcon, MapPinIcon, PlusIcon, SearchIcon, SproutIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
@@ -18,13 +18,14 @@ import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { croquisSvg, recargarMisParcelas, tomarPedidoDeElegir, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
+import { POR_PAGINA, croquisSvg, recargarMisParcelas, tomarPedidoDeElegir, useMisParcelas, useParcelasFiltradas, parcelasCambiaron } from '@/lib/misParcelas'
 import { suscribir } from '@/lib/hub'
 import { useMotivo } from '@/lib/motivo'
 import { PasosMini } from '@/simdes/PasosMini'
 import { QuotaRing } from '@/components/devl/quota-ring'
 import { SOLO_LECTURA } from '@/lib/soloLectura'
 import { EsqueletoParcelas, EsqueletoPapelera } from '@/simdes/Esqueletos'
+import { InvitaParcela } from '@/simdes/InvitaParcela'
 import { Fallo } from '@/simdes/Fallo'
 import { CuerpoDetalle } from './DetalleParcela'
 import { Gotita } from '@/simdes/Carga'
@@ -119,7 +120,8 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (filtro === 'eliminadas') dejarDeElegir() }, [filtro]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!datos) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tus parcelas" /></div> : <EsqueletoParcelas />
+  // Con parcelas, el esqueleto sigue hasta que el servidor dice cuáles van en la página (sin saltos al llegar).
+  if (!datos || (filtradas.esperando && datos.parcelas.length > 0)) return error ? <div className="p-3 @xl:p-6"><Fallo error={error} reintentar={recargar} que="tus parcelas" /></div> : <EsqueletoParcelas conAviso={esInvitado} movil={movil} n={datos ? Math.min(POR_PAGINA, datos.parcelas.length) : POR_PAGINA} paginas={!datos || datos.parcelas.length > POR_PAGINA} />
   const { parcelas, limite, usados, restantes } = datos
   // El cupo lo cuenta el SERVIDOR (parcelas calculadas, no trazadas); sin su respuesta, las de la lista.
   const enUso = usados ?? parcelas.length
@@ -128,7 +130,10 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
   const listas = parcelas.filter((p) => p.conPropuesta)
   // Las pestañas y la búsqueda las resuelve el servidor (?con_propuesta, ?q): ver useParcelasFiltradas.
   const lista = filtradas.lista
-  const libres = filtro === 'todas' && !q.trim() ? Math.max(0, restantes ?? limite - parcelas.length) : 0
+  const sinFiltro = filtro === 'todas' && !q.trim()
+  // Los lugares libres solo rellenan los huecos de la ÚLTIMA página (hasta 6); la cabecera ya dice «N / límite».
+  const libres = sinFiltro && parcelas.length > 0 && filtradas.pagina >= filtradas.paginas ? Math.min(Math.max(0, restantes ?? limite - parcelas.length), Math.max(0, POR_PAGINA - lista.length)) : 0
+  const vacio = sinFiltro && parcelas.length === 0
   const sel = parcelas.find((p) => String(p.id) === String(abierta))
 
   // Como en la app (confirmarBorradoPar.js): la parcela y su cálculo son dos filas pero una
@@ -237,7 +242,10 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
           <LiquidSegments size="sm" aria-label="Ver tus parcelas en lista o en el mapa" value={verTel} onValueChange={setVerTel} className="order-first touch-pan-x justify-self-start"
             options={[{ value: 'lista', label: <><SproutIcon className="size-3.5" />Lista</> }, { value: 'mapa', label: <><MapPinIcon className="size-3.5" />Dónde están</> }]} />
         )}
-        <motion.ul layout className={cn('grid grid-cols-1 content-start gap-3 transition-opacity @xl:grid-cols-2', filtradas.cargando && 'opacity-60', movil && verTel === 'mapa' && filtro === 'todas' && !q.trim() && 'hidden')}>
+        {vacio ? (
+          <div className="mx-auto w-full max-w-sm py-2 @xl:my-8"><InvitaParcela abrirNueva={onNueva} grande deshabilitada={SOLO_LECTURA || mapaNaciendo} /></div>
+        ) : <div className={cn('grid content-start gap-3', movil && verTel === 'mapa' && sinFiltro && 'hidden')}>
+        <motion.ul layout className={cn('grid grid-cols-1 content-start gap-3 transition-opacity @xl:grid-cols-2', filtradas.cargando && 'opacity-60')}>
           <AnimatePresence initial={false} mode="popLayout">
             {lista.map((p, i) => (
               <motion.li key={p.id} layout initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
@@ -305,6 +313,8 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
           </AnimatePresence>
           {lista.length === 0 && libres === 0 && !filtradas.cargando && <li className="py-10 text-center text-muted-foreground text-sm @xl:col-span-2">{q.trim() ? `Ninguna parcela se llama o está en «${q.trim()}».` : 'Ninguna parcela en este filtro.'}</li>}
         </motion.ul>
+        <Paginador e={filtradas} />
+        </div>}
         {filtro === 'todas' && !q.trim() && parcelas.length > 0 && <Panorama parcelas={parcelas} abrir={setAbierta} partes={!movil ? 'ambas' : verTel === 'mapa' ? 'mapa' : 'sigue'} />}
         </div>
         </div>
@@ -318,6 +328,18 @@ export default function Parcelas({ movil, abierta, setAbierta, onNueva, onEditar
   )
 }
 
+/** Anterior, «Página 2 de 3», Siguiente. Solo aparece con más de una página (6 tarjetas por página, del servidor). */
+function Paginador({ e }) {
+  if (e.paginas <= 1) return null
+  return (
+    <nav aria-label="Páginas de tus parcelas" className="flex items-center justify-center gap-3 pt-1">
+      <Button size="sm" variant="outline" disabled={e.pagina <= 1} onClick={() => e.setPagina(e.pagina - 1)}><ChevronLeftIcon />Anterior</Button>
+      <span className="text-muted-foreground text-sm tabular-nums" aria-live="polite">Página {e.pagina} de {e.paginas}</span>
+      <Button size="sm" variant="outline" disabled={e.pagina >= e.paginas} onClick={() => e.setPagina(e.pagina + 1)}>Siguiente<ChevronRightIcon /></Button>
+    </nav>
+  )
+}
+
 // Un lugar libre del piloto; mientras nace el mapa dice por qué no se puede tocar (lib/motivo.jsx).
 function LugarLibre({ onNueva, mapaNaciendo }) {
   const m = useMotivo(mapaNaciendo ? 'Preparando el mapa…' : null, 'h-full')
@@ -325,7 +347,7 @@ function LugarLibre({ onNueva, mapaNaciendo }) {
     <motion.li layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <span {...m.envoltura}>
         <button type="button" onClick={onNueva} {...m.boton} disabled={SOLO_LECTURA || mapaNaciendo} aria-busy={mapaNaciendo || undefined}
-          className="flex h-full min-h-[128px] w-full items-stretch gap-3.5 rounded-[18px] border border-dashed p-3 text-left text-muted-foreground transition-colors enabled:hover:border-solid enabled:hover:bg-accent/40 enabled:hover:text-foreground">
+          className="flex h-full min-h-[130px] w-full items-stretch gap-3.5 rounded-[18px] border border-dashed p-3 text-left text-muted-foreground transition-colors enabled:hover:border-solid enabled:hover:bg-accent/40 enabled:hover:text-foreground">
           <span className="grid w-[92px] shrink-0 place-items-center rounded-xl border border-dashed"><PlusIcon className="size-6" /></span>
           <span className="grid content-center gap-0.5"><b className="font-medium text-[15px]">Lugar libre</b><small className="text-xs">{SOLO_LECTURA ? 'Queda un lugar para otra parcela' : 'Traza otra parcela en el mapa'}</small></span>
         </button>

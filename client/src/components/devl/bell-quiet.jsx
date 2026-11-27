@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const hues = {
+  simdes: "[--hue-hi:color-mix(in_srgb,var(--primary)_45%,white)] [--hue:var(--primary)] [--hue-deep:color-mix(in_srgb,var(--primary)_68%,black)]",
   sky: "[--hue-hi:var(--color-sky-300)] [--hue:var(--color-sky-500)] [--hue-deep:var(--color-sky-700)]",
   emerald: "[--hue-hi:var(--color-emerald-300)] [--hue:var(--color-emerald-500)] [--hue-deep:var(--color-emerald-700)]",
   amber: "[--hue-hi:var(--color-amber-300)] [--hue:var(--color-amber-500)] [--hue-deep:var(--color-amber-700)]",
@@ -64,7 +65,7 @@ export function BellQuiet({
     <div
       ref={root}
       className={cn(
-        "relative w-full max-w-[420px] overflow-hidden rounded-2xl border bg-card p-4 shadow-xs/5 sm:p-6",
+        "relative w-full max-w-[420px] overflow-hidden p-4 sm:p-6",
         hues[hue],
         className,
       )}

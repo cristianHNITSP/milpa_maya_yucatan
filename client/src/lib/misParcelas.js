@@ -10,8 +10,8 @@ import { navegar } from './ruta'
 import { confirmar } from './confirmar'
 
 /**
- * Mis parcelas con datos reales. Sin paginar: el piloto deja 6 por cuenta
- * (MAX_PROYECTOS_POR_USUARIO, 12; 3 a un invitado), así que se piden todas de una:
+ * Mis parcelas con datos reales. La LISTA se pide entera (el piloto deja 12 por cuenta, 3 a un invitado; la
+ * usan el mapa y el resumen); la pantalla Mis parcelas pagina de 6 en 6 por el servidor (useParcelasFiltradas):
  *   GET /api/gis/parcelas, /api/calculos/proyectos (el cálculo guardado de cada
  *   una, para el detalle), /api/reportes (si ya tiene su PDF) y
  *   /api/calculos/proyectos/limite (el cupo).
@@ -255,33 +255,52 @@ export function useDetalleCalculo(proyecto, zonas, parcela = null) {
   return res
 }
 
+/** Cuántas tarjetas caben en una página de Mis parcelas (también la forma del esqueleto). */
+export const POR_PAGINA = 6
+
 /**
- * Las pestañas y la búsqueda de Mis parcelas, en el SERVIDOR: `?con_propuesta=1|0` y `?q=`
- * (nombre, municipio o cultivo, sin acentos). El servidor dice cuáles; aquí se toman de la
- * lista ya procesada (con su proyecto y su documento). Con «todas» y sin buscar, no se pide nada.
+ * Una PÁGINA de Mis parcelas, pedida al SERVIDOR: `?pagina=&por_pagina=6` con las pestañas (`?con_propuesta=1|0`)
+ * y la búsqueda (`?q=`, nombre, municipio o cultivo, sin acentos). El servidor dice cuáles son y en qué orden;
+ * aquí se toman de la lista ya procesada (con su proyecto y su documento), que sigue completa para el
+ * resto de la app (mapa, resumen, «Lo que sigue»). Si la lista cambia (crear, borrar, calcular) se vuelve
+ * a pedir la página, dejando la que se ve mientras llega. Cambiar de pestaña o de búsqueda vuelve a la 1.
  */
 export function useParcelasFiltradas(base, filtro, q) {
-  const [ids, setIds] = useState(null) // null = sin filtro
+  const [pagina, setPagina] = useState(1)
+  const [res, setRes] = useState(null) // { ids, meta }
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState(null)
+  const clave = `${filtro}|${q.trim()}`
+  const [claveVista, setClaveVista] = useState(clave)
+  if (claveVista !== clave) { setClaveVista(clave); setPagina(1) } // al renderizar: sin una petición de más con la página vieja
   useEffect(() => {
     const texto = q.trim()
-    if (filtro === 'todas' && !texto) { setIds(null); setCargando(false); return }
     let vivo = true
     setCargando(true)
     const t = setTimeout(() => {
-      const p = new URLSearchParams()
+      const p = new URLSearchParams({ pagina, por_pagina: POR_PAGINA })
       if (filtro === 'listas') p.set('con_propuesta', '1')
       if (filtro === 'borradores') p.set('con_propuesta', '0')
       if (texto) p.set('q', texto)
       apiFetch(`/api/gis/parcelas?${p}`)
-        .then((r) => { if (vivo) { setIds((r.parcelas ?? []).map((x) => x.id)); setError(null) } }, (err) => vivo && setError(err))
+        .then((r) => {
+          if (!vivo) return
+          setRes({ ids: (r.parcelas ?? []).map((x) => x.id), meta: r.meta })
+          setError(null)
+          if (r.meta?.pagina && r.meta.pagina !== pagina) setPagina(r.meta.pagina) // el servidor la acomoda (borraste la última)
+        }, (err) => vivo && setError(err))
         .finally(() => vivo && setCargando(false))
     }, texto ? 300 : 0)
     return () => { vivo = false; clearTimeout(t) }
-  }, [filtro, q])
+  }, [filtro, q, pagina, base]) // `base`: cambia con cada lista nueva del almacén
   const porId = Object.fromEntries((base ?? []).map((p) => [p.id, p]))
-  return { lista: ids == null ? base ?? [] : ids.map((id) => porId[id]).filter(Boolean), cargando, error, filtrando: ids != null }
+  return {
+    lista: res ? res.ids.map((id) => porId[id]).filter(Boolean) : [],
+    cargando, error, pagina, setPagina,
+    total: res?.meta?.total ?? 0, paginas: res?.meta?.paginas ?? 1,
+    // Todavía sin la primera respuesta del servidor (el esqueleto sigue en pantalla).
+    esperando: res == null && !error,
+  }
 }
 
 /**

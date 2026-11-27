@@ -81,7 +81,8 @@ export function montarPanelRendimiento(map) {
   // Minimizado, en el mapa grande, la pastilla vive en el HUD líquido de su vista (vistas/Mapa.jsx deja
   // el hueco `data-hueco-rendimiento`): así se funde con el botón del panel y con el consejo de Hojita
   // en vez de quedar debajo de ellos (reportado: el consejo se le encimaba). Abierto vuelve al mapa.
-  const hueco = () => (dialogo ? null : caja.closest('[data-vista-mapa]')?.querySelector('[data-hueco-rendimiento]') ?? null)
+  // En el asistente de la computadora también: su hueco va junto a la leyenda (si no, caía encima de ella).
+  const hueco = () => (dialogo && telefono ? null : caja.closest('[data-vista-mapa]')?.querySelector('[data-hueco-rendimiento]') ?? null)
   const abiertoEn = () => (telefono && dialogo ? dialogo : caja)
   const subir = () => { const a = abiertoEn(); if (gui.domElement.parentElement !== a) a.append(gui.domElement) }
   const bajar = () => { const a = hueco() ?? caja; if (gui.domElement.parentElement !== a) a.append(gui.domElement) }

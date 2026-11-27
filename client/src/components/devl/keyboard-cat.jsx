@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const hues = {
+  simdes: "[--hue-hi:color-mix(in_srgb,var(--primary)_45%,white)] [--hue:var(--primary)] [--hue-deep:color-mix(in_srgb,var(--primary)_68%,black)]",
   orange:
     "[--hue-hi:var(--color-orange-300)] [--hue:var(--color-orange-400)] [--hue-deep:var(--color-orange-600)] [--soft:var(--color-orange-100)] [--ink:var(--color-orange-950)]",
   amber:
@@ -312,7 +313,7 @@ export function KeyboardCat({
     <div
       ref={root}
       className={cn(
-        "relative w-full max-w-[420px] overflow-hidden rounded-2xl border bg-card p-4 shadow-xs/5 sm:p-6",
+        "relative w-full max-w-[420px] overflow-hidden p-4 sm:p-6",
         hues[hue],
         className,
       )}

@@ -1,4 +1,5 @@
 import { createStore, get, set, clear } from 'idb-keyval'
+import { ampliarPadre, esFotoEsri } from './fotoEsri'
 import { obtenerPreferencias } from '@/lib/preferencias'
 
 /**
@@ -72,13 +73,22 @@ export const conGuardado = (tile) => async (params, abort) => {
 }
 
 /** Para teselas http (satélite, relieve): `guardado://https://…` las pide y las guarda. */
-export async function teselaHttp(params, abort) {
-  const url = params.url.replace(/^guardado:\/\//, '')
+async function traer(url, signal) {
   const g = await leer(url)
-  if (g) return { data: g }
-  const r = await fetch(url, { signal: abort.signal })
+  if (g) return g
+  const r = await fetch(url, { signal })
   if (!r.ok) throw new Error(`La tesela respondió ${r.status}`)
   const data = await r.arrayBuffer()
   guardar(url, data.slice(0))
-  return { data }
+  return data
+}
+export async function teselaHttp(params, abort) {
+  const url = params.url.replace(/^guardado:\/\//, '')
+  try {
+    return { data: await traer(url, abort.signal) }
+  } catch (e) {
+    // La foto de Esri que falta en ese nivel (404 sin CORS): el pedazo del nivel de arriba. Sin red, el error.
+    if (!esFotoEsri(url) || abort.signal.aborted || navigator.onLine === false) throw e
+    return { data: await ampliarPadre(url, (u) => traer(u, abort.signal)) }
+  }
 }

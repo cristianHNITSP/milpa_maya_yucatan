@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react'
+import { BoxIcon, LocateFixedIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { Compass } from '@/components/devl/not-found'
 import { cn } from '@/lib/utils'
 import { APRIETA } from '@/lib/resortes'
+import { avisoError } from '@/lib/avisos'
 
 const PUNTOS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
 const sinPresion = 'touch-none select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
@@ -104,6 +106,42 @@ export function Brujula({ rumbo, inclinacion, orientar, alNorte, className, vari
           </span>
         </motion.span>
       </motion.button>
+    </motion.div>
+  )
+}
+
+/** Los redondos del mapa con la misma textura que los botones de la app (coss/button.jsx); el encendido, con el relieve del principal. */
+export const botonMapa = (activo) => cn('grid size-10 place-items-center rounded-full border shadow-sm transition-colors', activo ? 'border-primary bg-primary text-primary-foreground' : 'bg-card hover:bg-accent')
+
+/**
+ * Los botones de la columna del mapa, en UN solo orden para el mapa grande y el asistente de la parcela:
+ * acercar, alejar, brújula, 3D, ubicar, `extra` y, al final, `final` (la lente de capas). Sin WebGL (mapa básico)
+ * no hay brújula ni 3D: no harían nada. Devuelve [id, nodo]; `clase(activo)` es el estilo de cada redondo.
+ */
+export function botonesMapa({ mapaRef, rumbo, inclinacion, en3d = false, webgl = true, clase = botonMapa, variants, etiquetaUbicar = 'Mi ubicación', extra = [], final = [] }) {
+  const m = () => mapaRef.current
+  return [
+    ['acercar', <BotonMantener key="acercar" variants={variants} aria-label="Acercar (déjalo presionado para seguir)" paso={() => m()?.acercar()} seguido={() => m()?.zoomSeguido(1) ?? (() => {})} className={clase(false)}><PlusIcon className="size-4" /></BotonMantener>],
+    ['alejar', <BotonMantener key="alejar" variants={variants} aria-label="Alejar (déjalo presionado para seguir)" paso={() => m()?.alejar()} seguido={() => m()?.zoomSeguido(-1) ?? (() => {})} className={clase(false)}><MinusIcon className="size-4" /></BotonMantener>],
+    ...(webgl ? [
+      ['brujula', <Brujula key="brujula" variants={variants} rumbo={rumbo} inclinacion={inclinacion} orientar={(r, i) => m()?.orientar(r, i)} alNorte={() => m()?.alNorte()} />],
+      // Plano o en 3D: inclinado se levantan edificios y puentes (y gasta más batería).
+      ['3d', <BotonMapa key="3d" variants={variants} aria-pressed={en3d} aria-label={en3d ? 'Ver plano' : 'Ver en 3D'} onClick={() => m()?.inclinar()} className={clase(en3d)}>
+        {en3d ? <b className="font-semibold text-[11px]">2D</b> : <BoxIcon className="size-4" />}
+      </BotonMapa>],
+    ] : []),
+    ['ubicar', <BotonMapa key="ubicar" variants={variants} aria-label={etiquetaUbicar} onClick={() => m()?.ubicar().catch((e) => avisoError(e?.message ?? e))} className={clase(false)}><LocateFixedIcon className="size-4" /></BotonMapa>],
+    ...extra,
+    ...final,
+  ]
+}
+
+/** La columna: sus botones llegan uno tras otro con rebote (BROTE) y quedan CENTRADOS en un mismo eje aunque la lente (48 px) sea más ancha. */
+export function ColumnaMapa({ children, className }) {
+  return (
+    <motion.div initial="oculto" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.035, delayChildren: 0.05 } } }}
+      className={cn('pointer-events-auto relative flex min-h-0 flex-col flex-wrap-reverse content-start items-center justify-end gap-1.5', className)}>
+      {children}
     </motion.div>
   )
 }

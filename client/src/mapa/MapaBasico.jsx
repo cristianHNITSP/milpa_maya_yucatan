@@ -14,6 +14,7 @@ import { crecerConResorte } from './crecerConResorte'
 import { HojaMapa } from './HojaMapa'
 import { GAMA } from './gama'
 import { leerCamara } from './vista'
+import { SIN_GRIS, ampliarPadre, esFotoEsri, traerDeRed } from './fotoEsri'
 import { usePreferencias } from '@/lib/preferencias'
 
 /**
@@ -33,7 +34,7 @@ const tope = (z) => Math.floor(z + Z)
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services'
 const BASES = {
   satelite: [
-    [`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom: 18 }],
+    [`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}${SIN_GRIS}`, { maxNativeZoom: 18 }],
     [`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom: 17 }],
   ],
   relieve: [['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxNativeZoom: 17, subdomains: 'abc' }]],
@@ -55,6 +56,19 @@ const TeselaSolapada = L.TileLayer.extend({
   },
 })
 const ll = ([lng, lat]) => [lat, lng]
+// La foto que Esri no tiene en ese nivel (404, ver fotoEsri.js): el pedazo ampliado del nivel de arriba.
+const conPadre = (Capa) => Capa.extend({
+  _tileOnError(done, tile, e) {
+    if (!esFotoEsri(tile.src) || tile.dataset.ampliada) return Capa.prototype._tileOnError.call(this, done, tile, e)
+    tile.dataset.ampliada = '1'
+    ampliarPadre(tile.src, traerDeRed).then((datos) => {
+      const u = URL.createObjectURL(new Blob([datos], { type: 'image/jpeg' }))
+      tile.addEventListener('load', () => URL.revokeObjectURL(u), { once: true })
+      tile.src = u // su `load` llama a `done` como cualquier tesela
+    }, () => Capa.prototype._tileOnError.call(this, done, tile, e))
+  },
+})
+const TeselaBase = conPadre(TeselaSolapada)
 
 function guardar(m) {
   try {
@@ -139,7 +153,7 @@ export const MapaBasico = forwardRef(function MapaBasico({ base = 'satelite', gr
     const g = capas.current.base
     if (!listo || !g) return
     g.clearLayers()
-    for (const [url, op] of BASES[base] ?? BASES.satelite) new TeselaSolapada(url, { maxZoom: 20, crossOrigin: false, ...op }).addTo(g)
+    for (const [url, op] of BASES[base] ?? BASES.satelite) new TeselaBase(url, { maxZoom: 20, crossOrigin: false, ...op }).addTo(g)
   }, [base, listo])
 
   // ── Parcelas, chinchetas, pozos y tubería ──

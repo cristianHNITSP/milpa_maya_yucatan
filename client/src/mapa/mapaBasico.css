@@ -43,7 +43,8 @@
 .mb-hilo { stroke: var(--oro); stroke-linecap: round; stroke-linejoin: round; }
 .mb-pastilla { background: none; border: 0; }
 .mb-pastilla .np-medida { position: absolute; translate: -50% -50%; }
-.mb-mecate { stroke: white; stroke-opacity: 0.55; }
+/* Los mecates en el dorado del trazo, para no confundirlos con la cuadrícula a escala (blanca). */
+.mb-mecate { stroke: var(--oro); stroke-opacity: 0.9; stroke-width: 1.3; }
 .mb-equipo { stroke: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill: color-mix(in srgb, var(--tierra) 70%, #a33c1f); fill-opacity: 0.55; }
 .mb-equipo--recinto { fill-opacity: 0.1; stroke-dasharray: 6 4; }
 .mb-equipo--linea { stroke-dasharray: 2 4; }

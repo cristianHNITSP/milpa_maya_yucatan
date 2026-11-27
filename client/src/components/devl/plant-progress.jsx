@@ -13,6 +13,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const hues = {
+  simdes: "[--hue-hi:color-mix(in_srgb,var(--primary)_45%,white)] [--hue:var(--primary)] [--hue-deep:color-mix(in_srgb,var(--primary)_68%,black)]",
   sky: "[--pot:var(--color-sky-400)] [--pot-deep:var(--color-sky-600)]",
   emerald: "[--pot:var(--color-emerald-400)] [--pot-deep:var(--color-emerald-600)]",
   amber: "[--pot:var(--color-amber-400)] [--pot-deep:var(--color-amber-600)]",
@@ -124,7 +125,7 @@ export function PlantProgress({
     <div
       ref={root}
       className={cn(
-        "relative w-full max-w-[380px] overflow-hidden rounded-2xl border bg-card p-4 shadow-xs/5 sm:p-6",
+        "relative w-full max-w-[380px] overflow-hidden p-4 sm:p-6",
         "[--soil:var(--color-amber-900)]",
         hues[hue],
         className,

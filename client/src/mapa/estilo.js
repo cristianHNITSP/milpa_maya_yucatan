@@ -1,4 +1,5 @@
 import { GAMA } from './gama'
+import { SIN_GRIS } from './fotoEsri'
 import frontera from './yucatan-frontera.json'
 import { colorDe } from './motor'
 import { capasPorClase, expresionAnchoVia, idsPorClase } from './anchoVias'
@@ -241,7 +242,7 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       'municipios-nombres': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       'c-calles': pm('calles'), 'c-agua': pm('agua'), 'c-oceano': pm('oceano'), 'c-humedal': pm('humedal'),
       'c-rotulos': pm('rotulos'), 'c-poi': pm('poi'), 'c-historicos': pm('historicos'),
-      satelite: { type: 'raster', tiles: [`guardado://${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`], tileSize: 256, maxzoom: GAMA.satMax, attribution: 'Imagen © Esri, Maxar, Earthstar' },
+      satelite: { type: 'raster', tiles: [`guardado://${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}${SIN_GRIS}`], tileSize: 256, maxzoom: GAMA.satMax, attribution: 'Imagen © Esri, Maxar, Earthstar' },
       etiquetas: { type: 'raster', tiles: [`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`], tileSize: 256, maxzoom: 17 },
       topo: { type: 'raster', tiles: ['a', 'b', 'c'].map((s) => `https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`), tileSize: 256, maxzoom: 16, attribution: '© OpenTopoMap (CC-BY-SA), © OpenStreetMap' },
       // El modelo de elevación: lo comparten el sombreado (Relieve) y el 3D al inclinar.

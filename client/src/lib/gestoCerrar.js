@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMotionValue, useReducedMotion } from 'motion/react'
 import { resortes, useGelatina } from '@/lib/resortes'
+import { EQUIPO } from '@/lib/equipo'
 
 /**
  * UN solo gesto para cerrar lo que se descarta con ✕ (avisos, pila de avisos, consejo de Hojita, guía, banner):
@@ -10,6 +11,11 @@ import { resortes, useGelatina } from '@/lib/resortes'
  * Los avisos (toast-deck, card-pile) importan estas mismas constantes y la salida. La bandeja de
  * notificaciones (una LISTA, donde arrastrar en vertical es desplazarse) sigue de lado.
  */
+/** Sin aceleración gráfica (mapa básico sin WebGL, o WebGL por software: html.sin-gpu) cada cuadro del arrastre cuesta CPU:
+ *  sin la gelatina (dos resortes por cuadro), sin el `scale` del arrastre y con un regreso corto y sin inercia. */
+export const SIN_ACEL = !EQUIPO.hayWebgl || EQUIPO.sinGpu
+/** Lo que cambia del arrastre con `SIN_ACEL`: `whileDrag` y la transición del regreso (se mezclan en `gesto`). */
+export const ARRASTRE_BARATO = { dragMomentum: false, dragElastic: 0.3, dragTransition: { bounceStiffness: 700, bounceDamping: 60 } }
 export const UMBRAL_PX = 80
 export const UMBRAL_VEL = 550
 const largo = (p) => Math.hypot(p?.x ?? 0, p?.y ?? 0)
@@ -40,11 +46,12 @@ export function useGestoCerrar(onCerrar, activo = true) {
   const [dir, setDir] = useState(null)
   const on = Boolean(onCerrar) && activo && !reducir
   const x = useMotionValue(0), y = useMotionValue(0)
-  const gel = useGelatina(x, y, 0.07)
+  const gelOn = useMotionValue(SIN_ACEL ? 0 : 1)
+  const gel = useGelatina(x, y, 0.07, gelOn)
   return {
     estilo: { x, y, ...gel },
     gesto: {
-      drag: on, dragSnapToOrigin: true, dragElastic: 0.6, whileDrag: { scale: 1.02 },
+      drag: on, dragSnapToOrigin: true, dragElastic: 0.6, whileDrag: { scale: 1.02 }, ...(SIN_ACEL && { whileDrag: undefined, ...ARRASTRE_BARATO }),
       onDragEnd: (_, info) => {
         if (pasaElUmbral(info)) { setDir(direccion(info)); onCerrar() }
       },

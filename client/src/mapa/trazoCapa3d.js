@@ -16,6 +16,7 @@
 import * as THREE from 'three'
 import { rendererDe, soltarRenderer, proyectarCamara } from './rendererCompartido.js'
 import { GAMA } from './gama.js'
+import { colorDe } from './colorDe'
 import { dibujarABaja, enMovimiento, precompilarABaja } from './dibujoABaja.js'
 import { MECATE_LADO_M, metrosPorGradoLat, metrosPorGradoLng } from './mecates.js'
 
@@ -92,6 +93,7 @@ void main() { vR = aRejilla; gl_Position = projectionMatrix * modelViewMatrix * 
 const FRAG_SUP = /* glsl */ `
 precision highp float;
 uniform vec3 uColor;
+uniform vec3 uLinea;
 uniform float uRelleno;
 uniform float uMalla;
 uniform float uAnchoPx;
@@ -105,7 +107,7 @@ void main() {
   float aL = uMalla * linea * smoothstep(5.0, 12.0, 1.0 / max(w.x, w.y));
   float a = aL + uRelleno * (1.0 - aL);
   if (a < 0.004) discard;
-  color = vec4((vec3(aL) + uColor * uRelleno * (1.0 - aL)) / a, a);
+  color = vec4((uLinea * aL + uColor * uRelleno * (1.0 - aL)) / a, a);
 }`
 
 // En reposo y arrastrando (el «latido» de antes, que hacían las transiciones de MapLibre).
@@ -148,7 +150,7 @@ export class CapaTrazo3D {
     this._matLinea = linea(QUIETO.linea, 1, 0.75)
     this._matSup = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: VERT_SUP, fragmentShader: FRAG_SUP,
-      uniforms: { uColor: this._uColor, uRelleno: { value: QUIETO.relleno }, uMalla: { value: 0.55 }, uAnchoPx: { value: 1.2 } },
+      uniforms: { uColor: this._uColor, uLinea: { value: new THREE.Color(colorDe('var(--oro)')) }, uRelleno: { value: QUIETO.relleno }, uMalla: { value: 0.9 }, uAnchoPx: { value: 1.3 } },
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
     })
   }
@@ -275,7 +277,7 @@ export class CapaTrazo3D {
         this._nTri = n
       }
       this._nSup = n
-      this._matSup.uniforms.uMalla.value = malla ? 0.55 : 0
+      this._matSup.uniforms.uMalla.value = malla ? 0.9 : 0
       this._matSup.depthTest = !relieve
     }
     this.map.triggerRepaint()

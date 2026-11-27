@@ -392,7 +392,7 @@ function SinCalculo({ p, irMapa, onEditar, alCambiar }) {
   if (p.punto_equipo) return <CalculoAlAbrir p={p} />
   return (
     <div className="grid gap-4 @3xl:col-span-7">
-      <EmptyBag hue="emerald" className="max-w-none" count={0} onAdd={() => onEditar?.(p, 4)} price="0 kWp"
+      <EmptyBag hue="simdes" className="max-w-none" count={0} onAdd={() => onEditar?.(p, 4)} price="0 kWp"
         title="Falta marcar su pozo" description={`Sin el pozo no sé de dónde sale el agua. Márcalo y aquí sale cuántos paneles, qué bomba y cuánta tubería necesita ${p.nombre}.`}
         actionLabel="Marcar el pozo" />
     </div>

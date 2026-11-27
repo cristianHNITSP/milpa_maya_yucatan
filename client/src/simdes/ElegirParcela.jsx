@@ -25,7 +25,7 @@ const deFila = (p) => ({
   category: [p.es_mia ? null : p.propietario, lugarDe(p), p.cultivos?.slice(0, 2).join(' y ')].filter(Boolean).join(', '),
 })
 
-export function ElegirParcela({ elegida, onElegir, cultivoId = null, movil = false, etiqueta = 'Probar con' }) {
+export function ElegirParcela({ elegida, onElegir, onVacia, cultivoId = null, movil = false, etiqueta = 'Probar con' }) {
   const [abierto, setAbierto] = useState(false)
   // Cuántas hay en total para lo buscado (el servidor da 30 por vez): el pie lo dice.
   const total = useRef(null)
@@ -47,6 +47,8 @@ export function ElegirParcela({ elegida, onElegir, cultivoId = null, movil = fal
   }, [buscar])
   // Sin elegida: la primera (tuya y más reciente si tienes; si no, la más reciente de quien sea).
   useEffect(() => { if (!elegida && semilla?.length) onElegir(semilla[0].datos) }, [semilla]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Ni una sembrada de nadie: quien la usa lo dice (sin parcela no hay qué simular).
+  useEffect(() => { if (semilla && !semilla.length) onVacia?.() }, [semilla]) // eslint-disable-line react-hooks/exhaustive-deps
   const esLaElegida = (i) => elegida?.id === i.datos?.id
   const marca = (i) => esLaElegida(i) && <CheckIcon aria-label="La que estás probando" className="size-4 text-primary" />
   const grupos = useCallback((hits) => [

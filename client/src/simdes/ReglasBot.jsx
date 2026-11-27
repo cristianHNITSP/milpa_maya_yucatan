@@ -56,7 +56,7 @@ function Diccionario({ dic, q }) {
   const filas = useMemo(() => (dic.campos ?? []).filter((c) => c.usa_el_calculo != null || Object.values(c.sinonimos ?? {}).some((l) => l.length)), [dic])
   const n = nada(q).trim()
   const vistas = filas.filter((f) => !n || nada([f.campo, f.para, f.unidad, ...Object.values(f.sinonimos ?? {}).flat(), ...(mags[f.magnitud]?.unidades ?? []).flatMap((u) => u.grafias)].join(' ')).includes(n))
-  if (!vistas.length) return <div className="grid place-items-center px-4 py-8"><SearchScan hue="emerald" query={q} title={`El bot no tiene nada de «${q}»`} description="Prueba con el nombre del dato, una palabra de la ficha o una unidad." /></div>
+  if (!vistas.length) return <div className="grid place-items-center px-4 py-8"><SearchScan hue="simdes" query={q} title={`El bot no tiene nada de «${q}»`} description="Prueba con el nombre del dato, una palabra de la ficha o una unidad." /></div>
   const porTipo = Object.entries(TIPOS).map(([t, nombre]) => [t, nombre, vistas.filter((f) => f.tipo_producto === t)]).filter(([, , l]) => l.length)
   return (
     <div className="grid gap-4">
@@ -138,7 +138,7 @@ function Aprendido({ q }) {
         options={[{ value: 'aprendida', label: 'Por revisar' }, { value: 'aprobada', label: 'Aprobadas' }, { value: 'rechazada', label: 'Rechazadas' }]} />
       {error ? <Fallo error={error} reintentar={traer} que="lo que aprendió el bot" />
         : !datos ? <Carga texto="Trayendo lo aprendido" />
-          : lista.length === 0 ? (n ? <div className="grid place-items-center px-4 py-8"><SearchScan hue="emerald" query={q} title={`Nada aprendido de «${q}»`} description="Prueba con otra palabra." /></div>
+          : lista.length === 0 ? (n ? <div className="grid place-items-center px-4 py-8"><SearchScan hue="simdes" query={q} title={`Nada aprendido de «${q}»`} description="Prueba con otra palabra." /></div>
             : <Consejo animo="feliz" titulo={estado === 'aprendida' ? 'Nada por revisar' : 'Todavía no hay nada aquí'}>Cuando alguien corrija un dato de un candidato, el bot aprende cómo lo escribe esa tienda y aparece aquí.</Consejo>)
             : (
               <ul className="grid gap-2">

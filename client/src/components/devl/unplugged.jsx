@@ -153,7 +153,7 @@ export function Unplugged({
     <div
       ref={root}
       className={cn(
-        "relative w-full max-w-[440px] overflow-hidden rounded-2xl border bg-card p-4 shadow-xs/5 sm:p-6",
+        "relative w-full max-w-[440px] overflow-hidden p-4 sm:p-6",
         "[--cable:var(--color-neutral-700)] dark:[--cable:var(--color-neutral-500)]",
         hues[hue],
         className,

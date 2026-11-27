@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 const hues = {
+  simdes: "[--hue-hi:color-mix(in_srgb,var(--primary)_45%,white)] [--hue:var(--primary)] [--hue-deep:color-mix(in_srgb,var(--primary)_68%,black)]",
   sky: "[--hue-hi:var(--color-sky-400)] [--hue:var(--color-sky-500)] [--hue-lo:var(--color-sky-600)]",
   emerald: "[--hue-hi:var(--color-emerald-400)] [--hue:var(--color-emerald-500)] [--hue-lo:var(--color-emerald-600)]",
   amber: "[--hue-hi:var(--color-amber-400)] [--hue:var(--color-amber-500)] [--hue-lo:var(--color-amber-600)]",
@@ -138,7 +139,7 @@ export function UploadCloud({
     <div
       ref={root}
       className={cn(
-        "relative w-full max-w-[440px] overflow-hidden rounded-2xl border bg-card p-3 shadow-xs/5 sm:p-4",
+        "relative w-full max-w-[440px] overflow-hidden p-3 sm:p-4",
         hues[hue],
         className,
       )}

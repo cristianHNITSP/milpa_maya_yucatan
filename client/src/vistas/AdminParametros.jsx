@@ -241,6 +241,9 @@ function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, set
   useEffect(() => {
     const yo = ++vivo.current
     setRes({}); setFalla(null)
+    // Se espera a que el selector elija con qué parcela: sin ella el servidor buscaba una TUYA sembrada, respondía
+    // «sin_parcela» y el aviso tapaba el selector antes de que llegaran las de los demás (se quedaba ahí).
+    if (parcelaId == null) return
     ;(async () => {
       // Primero el de hoy (es la base), luego el resto en orden.
       for (const v of [fila.valor, ...xs.filter((v) => v !== fila.valor)]) {
@@ -281,7 +284,8 @@ function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, set
     try { await actualizar('parametros', fila.id, { valor }); avisoOk(`${x.ficha?.nombre ?? x.clave}: ahora ${fx(valor)}.`); alGuardar() } catch (err) { avisoError(err, 'No se pudo guardar.') } finally { setGuardando(false) }
   }
 
-  const sinParcela = falla?.data?.codigo === 'sin_parcela'
+  const [vacia, setVacia] = useState(false)
+  const sinParcela = vacia || falla?.data?.codigo === 'sin_parcela'
   // De hoy al valor elegido, pasando por los puntos de en medio (la línea de since-you-left).
   const camino = listos.filter((v) => (valor >= fila.valor ? v >= fila.valor && v <= valor : v <= fila.valor && v >= valor))
   const orden = valor >= fila.valor ? camino : [...camino].reverse()
@@ -297,11 +301,13 @@ function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, set
         {x.ficha?.efecto && <p className="text-sm">{x.ficha.efecto}</p>}
       </header>
 
-      {sinParcela ? <div className="p-5"><Consejo animo="pensativo" titulo="Hace falta una parcela calculada">{falla.data.error}</Consejo></div> : (
+      {sinParcela ? <div className="p-5"><Consejo animo="pensativo" titulo="Aún no hay parcelas para probar">Para ver el efecto hace falta una parcela trazada y sembrada, de quien sea.</Consejo></div> : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-3">
           {/* Con qué parcela se prueba: la de cualquier persona, con el buscador de devl. */}
-          <ElegirParcela elegida={elegida} onElegir={setElegida} movil={enHoja} />
+          <ElegirParcela elegida={elegida} onElegir={setElegida} onVacia={() => setVacia(true)} movil={enHoja} />
           {/* Mover el número: arrastrar o escribirlo; hoy contra el elegido, siempre a la vista */}
+          {/* Mientras el selector elige, el deslizador también es esqueleto (antes se veía el campo suelto). */}
+          {!elegida ? <SkeletonSweep aria-hidden className="rounded-xl bg-muted/40 p-3"><SkeletonSweepBlock className="h-11 w-full rounded-lg" /></SkeletonSweep> : (
           <div className="grid gap-3 rounded-xl bg-muted/40 p-3 @md:grid-cols-[auto_minmax(0,1fr)] @md:items-center">
             <div className="flex items-end gap-4">
               <span className="grid gap-0.5"><small className="text-muted-foreground text-xs">Hoy</small><b className="font-medium text-muted-foreground tabular-nums">{fx(fila.valor)}</b></span>
@@ -316,6 +322,7 @@ function Laboratorio({ x, esc, alGuardar, onEditar, enHoja = false, elegida, set
             <LiquidSlider aria-label={`Mover ${x.ficha?.nombre ?? x.clave}`} min={a} max={b} step={paso} value={Math.min(b, Math.max(a, valor))}
               formatValue={fx} onValueChange={(v) => setValor(Number(v.toFixed(decimales)))} onValueCommit={probar} />
           </div>
+          )}
           {simulando && <p className="px-1 text-muted-foreground text-xs">Calculando la parcela con {fx(valor)}…</p>}
           {/* Mientras llegan los primeros valores, el esqueleto con la forma de lo que viene; luego entra suave. */}
           {listos.length < 2 || !hoy ? (

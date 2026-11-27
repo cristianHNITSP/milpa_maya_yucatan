@@ -52,7 +52,7 @@ export default function Notificaciones() {
   if (!cargando && lista.length === 0) {
     return (
       <div className="mx-auto grid max-w-3xl gap-3 p-3 @xl:p-6">
-        <BellQuiet hue="emerald" className="mx-auto" title={apagados ? 'Tienes los avisos apagados' : 'Estás al día'}
+        <BellQuiet hue="simdes" className="mx-auto" title={apagados ? 'Tienes los avisos apagados' : 'Estás al día'}
           description={apagados ? 'Enciéndelos en Preferencias, en General.' : 'Cuando pase algo en tus parcelas, sonará aquí.'} />
       </div>
     )

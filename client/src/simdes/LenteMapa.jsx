@@ -1,30 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ChevronLeftIcon, CloudRainIcon, LayersIcon } from 'lucide-react'
-import { Button } from '@/components/coss/button'
+import { Building2Icon, CaseSensitiveIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LandPlotIcon, LayersIcon, SolarPanelIcon, SquareDashedIcon, StoreIcon, TreesIcon, WavesIcon } from 'lucide-react'
 import { DropletRing } from '@/components/devl/droplet-ring'
 import { cn } from '@/lib/utils'
+import { resortes } from '@/lib/resortes'
 import { BotonMapa } from '@/mapa/Brujula'
 import { DIMENSIONES, mesDe } from '@/mapa/clima'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
 import { FAMILIAS, alternarDato, alternarFamilia, conicoDe, estadoFamilia, numeroDeDato, teselaEn } from '@/mapa/familias'
-import { QueVer } from '@/mapa/QueVer'
 import { MesDeLosDatos } from '@/mapa/PanelCapas'
 import { BASES, useVista } from '@/mapa/vista'
 import { DIBUJOS } from '@/simdes/dibujosLente'
 
 // La lente (abajo a la derecha) y el anillo que abre: las bases del mapa y cuatro familias de «lo que ves».
-// Un toque en una familia la prende o la apaga entera; mantenerla 450 ms muestra sus capas una por una.
-// «Clima y suelo» abre su propio nivel con los datos del estado y el cielo.
+// Un toque en una familia la prende o la apaga entera; al pasar el cursor (o con un primer toque en táctil) brota a su
+// lado una semi rueda con sus capas una por una. «Clima y suelo» abre su propio nivel con los datos del estado y el cielo.
 const CTX = { grupos: GRUPOS, enBase: grupoEnBase }
 const ESRI_SATELITE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile'
-const MANTENER_MS = 450
+const CIERRE_MS = 200 // lo que espera la semi rueda abierta tras salir el cursor
 const SALIDA_MS = 900 // lo que tarda el anillo en recoger sus fichas antes de desmontarse
 // Ángulos (grados horarios, 0 = arriba): las familias en el arco de arriba, las bases abajo; sin WebGL, solo las bases.
 const ANG_FAMILIAS = [292.5, 337.5, 22.5, 67.5]
 const ANG_BASES = [135, 180, 225]
 const ANG_BASICO = [300, 0, 60]
 const GOTA_FICHA = 'white' // el color de la ficha: el dibujo la cubre; sirve para el aro blanco de la que está activa
+// La semi rueda: una circunferencia más chica centrada sobre el borde de la rueda (la rueda queda completa encima, de la
+// otra solo se ve el arco de afuera) con las capas de la familia sobre ese arco. Medidas en px, sin depender del tamaño de la rueda.
+const RC = 108 // radio del arco donde van las capas
+const RS = 134 // radio de la circunferencia secundaria
+const PASO = 70 // separación entre capas sobre el arco
+const ICONOS = { parcelas: LandPlotIcon, mecates: Grid3x3Icon, riego: DropletsIcon, equipo: SolarPanelIcon, vegetacion: TreesIcon, suelo: LayersIcon, agua: WavesIcon, edificios: Building2Icon, rotulos: CaseSensitiveIcon, negocios: StoreIcon, limites: SquareDashedIcon, cielo: CloudRainIcon }
+const CORTO = { parcelas: 'Parcelas', mecates: 'Mecates', riego: 'Riego', equipo: 'Equipo', vegetacion: 'Vegetación', suelo: 'Suelo', agua: 'Agua', edificios: 'Edificios', rotulos: 'Nombres', negocios: 'Negocios', limites: 'Municipios' }
 const sinPresion = 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
 
 /** La foto del centro del mapa (la tesela de Esri que lo contiene), para la lente y el disco del anillo. */
@@ -82,16 +88,93 @@ const Insignia = ({ n, principal }) => (
   <span aria-hidden className={cn('absolute -top-1.5 -right-1.5 z-10 grid size-5 place-items-center rounded-full font-semibold text-[0.625rem] tabular-nums ring-2 ring-white', principal ? 'bg-primary text-primary-foreground' : 'bg-foreground text-background')}>{n}</span>
 )
 
-export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = false }) {
+/** Dónde cae la semi rueda (px desde el centro de la rueda) mirando hacia `ang` (grados horarios, 0 = arriba) con `n` capas. */
+function geoSemi(tam, ang, n, k) {
+  const rm = tam * 0.37 + 26, rc = RC * k, rs = RS * k
+  const a = (ang * Math.PI) / 180, u = { x: Math.sin(a), y: -Math.cos(a) }, v = { x: Math.cos(a), y: Math.sin(a) }
+  const C = { x: u.x * rm, y: u.y * rm }
+  const paso = PASO / RC // el hueco entre fichas no se encoge con k: el rótulo no cabría
+  const chips = Array.from({ length: n }, (_, j) => {
+    const t = (j - (n - 1) / 2) * paso
+    return { x: C.x + rc * (Math.cos(t) * u.x + Math.sin(t) * v.x), y: C.y + rc * (Math.cos(t) * u.y + Math.sin(t) * v.y) }
+  })
+  return { rm, rs, C, chips, punta: { x: C.x + u.x * rs, y: C.y + u.y * rs } }
+}
+
+/** El ángulo y el tamaño con que la semi rueda cabe en `limite` (la caja del mapa): primero gira un poco, luego se achica. */
+function encajar(limite, centro, tam, ang, n) {
+  const dentro = (p, ml, mr, mt, mb) => centro.x + p.x - ml >= limite.left + 8 && centro.x + p.x + mr <= limite.right - 8 && centro.y + p.y - mt >= limite.top + 8 && centro.y + p.y + mb <= limite.bottom - 8
+  for (const k of [1, 0.85, 0.72]) {
+    for (const d of [0, 12, -12, 24, -24, 36, -36, 48, -48]) {
+      const g = geoSemi(tam, ang + d, n, k)
+      if (g.chips.every((p) => dentro(p, 34, 34, 22, 46)) && dentro(g.punta, 0, 0, 0, 0)) return { ang: ang + d, k }
+    }
+  }
+  return { ang, k: 0.72 }
+}
+
+/** Las capas de una familia sobre el arco de afuera de su semi rueda (la rueda principal las tapa por dentro). */
+function SemiRueda({ fam, capa, grupos, tam, geo, ang, calma, alternar }) {
+  const id = useId().replace(/\W/g, '')
+  const g = geoSemi(tam, geo.ang, fam.grupos.length, geo.k)
+  const mitad = tam / 2, radio = tam * 0.37
+  const origen = `${mitad + Math.sin((ang * Math.PI) / 180) * radio}px ${mitad - Math.cos((ang * Math.PI) / 180) * radio}px`
+  return (
+    <motion.div role="group" aria-label={`Capas de ${fam.nombre}`} className="pointer-events-none absolute inset-0 z-20" style={{ transformOrigin: origen }}
+      initial={calma ? false : { opacity: 0, scale: 0.3 }} animate={{ opacity: 1, scale: 1, transition: calma ? { duration: 0 } : { ...resortes.gota, opacity: { duration: 0.12 } } }}
+      exit={{ opacity: 0, scale: calma ? 1 : 0.6, transition: { duration: calma ? 0 : 0.12 } }}>
+      <svg aria-hidden className="absolute inset-0 size-full overflow-visible" style={{ color: 'color-mix(in srgb, black 82%, white)' }}>
+        <defs>
+          <clipPath id={id}>
+            <path clipRule="evenodd" d={`M-4000 -4000H4000V4000H-4000Z M${mitad - g.rm} ${mitad}a${g.rm} ${g.rm} 0 1 0 ${2 * g.rm} 0a${g.rm} ${g.rm} 0 1 0 ${-2 * g.rm} 0Z`} />
+          </clipPath>
+        </defs>
+        <g clipPath={`url(#${id})`}>
+          <circle data-semi cx={mitad + g.C.x} cy={mitad + g.C.y} r={g.rs} fill="color-mix(in srgb, white 52%, transparent)" style={{ pointerEvents: 'auto' }} />
+          <circle cx={mitad + g.C.x} cy={mitad + g.C.y} r={g.rs} fill="none" stroke="currentColor" strokeDasharray="3 7" strokeLinecap="round" strokeOpacity={0.32} />
+        </g>
+      </svg>
+      {fam.grupos.map((gid, j) => {
+        const gr = GRUPOS.find((x) => x.id === gid)
+        if (!gr) return null
+        const Icono = ICONOS[gid] ?? LayersIcon
+        const puede = grupoEnBase(gr, capa), visto = puede && grupos.includes(gid)
+        return (
+          <button key={gid} data-semi type="button" aria-pressed={visto} aria-disabled={!puede || undefined} aria-label={puede ? gr.label : `${gr.label}: ${gr.nota ?? 'no en esta base'}`} title={puede ? gr.label : `${gr.label}: ${gr.nota ?? 'no en esta base'}`}
+            onClick={() => { if (puede) alternar(gid) }}
+            style={{ transform: `translate(${g.chips[j].x}px, ${g.chips[j].y}px)` }}
+            className={cn('group pointer-events-auto absolute top-1/2 left-1/2 -mt-5 -ml-5 grid size-10 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring', !puede && 'cursor-not-allowed')}>
+            <span className={cn('grid size-full place-items-center rounded-[inherit] shadow-md shadow-black/20 transition-[background-color,color,transform] duration-150 active:scale-90',
+              visto ? 'bg-primary text-primary-foreground ring-[3px] ring-white outline-2 outline-black/25' : 'bg-card text-foreground ring-1 ring-black/15', !puede && 'opacity-45',
+              puede && (visto ? 'group-hover:bg-primary/90' : 'group-hover:bg-accent group-hover:ring-primary/40'), puede && 'motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:scale-[1.08]')}>
+              <Icono className="size-[1.1rem]" aria-hidden />
+            </span>
+            <span className={cn('pointer-events-none absolute top-full left-1/2 mt-1 w-max max-w-[4.5rem] -translate-x-1/2 rounded-full border bg-card px-2 py-0.5 text-center font-medium text-[0.6875rem] text-foreground leading-tight shadow-sm transition-colors duration-150', visto && 'font-semibold', !puede && 'opacity-60', puede && 'group-hover:border-primary/40 group-hover:text-primary')}>{CORTO[gid] ?? gr.label}</span>
+          </button>
+        )
+      })}
+    </motion.div>
+  )
+}
+
+const SIN_OCULTAR = []
+export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = false, ocultar = SIN_OCULTAR }) {
+  // Lo que el asistente esconde al trazar (negocios, riego, equipo…) tampoco sale en sus semi-ruedas.
+  const fams = useMemo(() => (ocultar.length ? FAMILIAS.map((f) => ({ ...f, grupos: f.grupos.filter((g) => !ocultar.includes(g)) })) : FAMILIAS), [ocultar])
   const calma = useReducedMotion()
+  const tamUno = movil ? 330 : 380
   const [{ capa, datos, grupos, mes }, fijarVista] = useVista()
   const tesela = useTesela(mapa, capa, abierto)
   const [montado, setMontado] = useState(false)
   const [listo, setListo] = useState(false)
-  const [nivel, setNivel] = useState('uno') // 'uno' | 'clima' | 'capas:<familia>'
+  const [nivel, setNivel] = useState('uno') // 'uno' | 'clima'
+  const [semi, setSemi] = useState(null) // la familia cuya semi rueda está abierta
+  const [geo, setGeo] = useState(null)
+  const capaUno = useRef(null)
+  const cierre = useRef(null)
+  const toque = useRef(null)
   const caja = useRef(null)
   const previo = useRef(null)
-  const largo = useRef({ id: null, hecho: false })
 
   // Monta el anillo y, UN cuadro después, lo abre (así sus fichas brotan con resorte); al cerrar, lo desmonta cuando ya se recogieron.
   useEffect(() => {
@@ -106,27 +189,28 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
     previo.current?.focus?.()
     return () => clearTimeout(t)
   }, [abierto, calma])
-  useEffect(() => () => clearTimeout(largo.current.id), [])
+  useEffect(() => () => clearTimeout(cierre.current), [])
+  useEffect(() => { if (!listo || nivel !== 'uno') setSemi(null) }, [listo, nivel])
 
   // El foco entra al anillo al abrirlo y al cambiar de nivel (a la opción activa, o a la primera).
   useEffect(() => {
     if (!listo) return undefined
     const t = setTimeout(() => {
-      const aro = caja.current?.querySelector(`[data-nivel="${nivel.startsWith('capas') ? 'capas' : nivel}"]`)
+      const aro = caja.current?.querySelector(`[data-nivel="${nivel}"]`)
       ;(aro?.querySelector('[role=menuitemradio][aria-checked=true]') ?? aro?.querySelector('[role=menuitemradio]'))?.focus({ preventScroll: true })
     }, 60)
     return () => clearTimeout(t)
   }, [listo, nivel])
 
   const vista = { capa, grupos, datos }
-  const estados = useMemo(() => Object.fromEntries(FAMILIAS.map((f) => [f.id, estadoFamilia(f, { capa, grupos, datos }, CTX)])), [capa, grupos, datos])
+  const estados = useMemo(() => Object.fromEntries(fams.map((f) => [f.id, estadoFamilia(f, { capa, grupos, datos }, CTX)])), [fams, capa, grupos, datos])
 
   const gotaFamilia = (f, i) => {
     const e = estados[f.id], Dibujo = DIBUJOS[f.id]
     const sinBase = e.total === 0 && f.id !== 'clima'
     return {
       clave: f.id, angulo: ANG_FAMILIAS[i], activa: e.activa, color: GOTA_FICHA, _fam: f,
-      titulo: `${f.nombre}${sinBase ? ' (no se ve sobre esta base)' : e.parcial ? `, ${e.prendidos} de ${e.total} prendidas` : ''}. Mantén presionado para ver sus capas`,
+      titulo: `${f.nombre}${sinBase ? ' (no se ve sobre esta base)' : e.parcial ? `, ${e.prendidos} de ${e.total} prendidas` : ''}.`,
       etiqueta: (
         <>
           <span className={cn('absolute inset-0 overflow-hidden rounded-[inherit]', sinBase && 'opacity-45')}><Dibujo /></span>
@@ -141,7 +225,7 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   })
   const opcionesUno = basico
     ? BASES.map((b, i) => gotaBase(b, i, ANG_BASICO))
-    : [...FAMILIAS.map(gotaFamilia), ...BASES.map((b, i) => gotaBase(b, i, ANG_BASES))]
+    : [...fams.map(gotaFamilia), ...BASES.map((b, i) => gotaBase(b, i, ANG_BASES))]
 
   // Clima y suelo: los diez datos y el cielo, repartidos parejo en el anillo.
   const nClima = DIMENSIONES.length + 1
@@ -170,52 +254,85 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   ]
 
   const elegirUno = (o) => {
-    if (largo.current.hecho) { largo.current.hecho = false; return } // el toque que cerró un «mantener» no cuenta
     if (o._base) { fijarVista({ capa: o._base }); return }
-    if (o._fam.id === 'clima') { setNivel('clima'); return }
-    if (estados[o._fam.id].total === 0) { setNivel(`capas:${o._fam.id}`); return }
+    if (o._fam.id === 'clima') { setSemi(null); setNivel('clima'); return }
+    if (toque.current && !toque.current.abierta) { setSemi(o._fam.id); toque.current = null; return } // en táctil el primer toque abre sus capas
+    if (estados[o._fam.id].total === 0) return // sin capas en esta base: sus capas, deshabilitadas, dicen por qué
     fijarVista({ grupos: alternarFamilia(o._fam, vista, CTX) })
   }
   const elegirClima = (o) => {
     if (o._dato) fijarVista({ datos: (ds) => alternarDato(ds, o._dato) })
     else fijarVista({ grupos: (g) => (g.includes('cielo') ? g.filter((x) => x !== 'cielo') : [...g, 'cielo']) })
   }
-  const abrirCapas = (o) => { if (o?._fam) setNivel(o._fam.id === 'clima' ? 'clima' : `capas:${o._fam.id}`) }
-
-  // Mantener 450 ms sobre una familia = sus capas una por una (delegado: el anillo de devl solo da `onClick`).
-  const opcionDeToque = (e) => {
-    const b = e.target.closest?.('[role=menuitemradio]')
+  // La semi rueda: con el cursor sobre la familia o sobre ella; al salir espera CIERRE_MS (se cruza el hueco entre las dos).
+  const famDe = (el) => {
+    const b = el?.closest?.('[role=menuitemradio]')
     const aro = b?.closest('[data-nivel="uno"]')
     if (!aro) return null
-    const i = [...aro.querySelectorAll('[role=menuitemradio]')].indexOf(b)
-    return opcionesUno[i] ?? null
+    const f = opcionesUno[[...aro.querySelectorAll('[role=menuitemradio]')].indexOf(b)]?._fam
+    return f && f.id !== 'clima' ? f : null
+  }
+  const cancelarCierre = () => { clearTimeout(cierre.current); cierre.current = null }
+  const programarCierre = () => { if (!cierre.current) cierre.current = setTimeout(() => { cierre.current = null; setSemi(null) }, CIERRE_MS) }
+  const alPasar = (e) => {
+    if (basico || e.pointerType !== 'mouse') return
+    if (e.target.closest?.('[data-semi]')) { cancelarCierre(); return }
+    const f = famDe(e.target)
+    if (f) { cancelarCierre(); setSemi(f.id) } else programarCierre()
   }
   const alPresionar = (e) => {
-    if (basico || (e.button && e.pointerType === 'mouse')) return
-    const o = opcionDeToque(e)
-    if (!o?._fam) return
-    clearTimeout(largo.current.id)
-    largo.current = { hecho: false, id: setTimeout(() => { largo.current.hecho = true; navigator.vibrate?.(8); abrirCapas(o); setTimeout(() => { largo.current.hecho = false }, 700) }, MANTENER_MS), x: e.clientX, y: e.clientY }
+    if (basico) return
+    if (e.pointerType === 'mouse') { toque.current = null; return }
+    const f = famDe(e.target)
+    toque.current = f ? { abierta: semi === f.id } : null
+    if (!f && !e.target.closest?.('[data-semi]')) setSemi(null)
   }
-  const alSoltar = () => clearTimeout(largo.current.id)
-  const alMover = (e) => { if (largo.current.id && Math.hypot(e.clientX - largo.current.x, e.clientY - largo.current.y) > 10) clearTimeout(largo.current.id) }
+  const alEnfocar = (e) => {
+    if (basico || e.target.closest?.('[data-semi]')) return
+    const f = famDe(e.target)
+    if (f && e.target.matches?.(':focus-visible') && !e.relatedTarget?.closest?.('[data-semi]')) setSemi(f.id)
+    else if (!f) setSemi(null)
+  }
+  const alDesenfocar = (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSemi(null) }
+  const enRueda = () => caja.current?.querySelector('[data-nivel="uno"]')
+  const fichaDe = (id) => { const i = fams.findIndex((f) => f.id === id); return enRueda()?.querySelectorAll('[role=menuitemradio]')[i] }
+
+  // Ángulo y tamaño con que cabe en pantalla, al abrirse (medido sobre la caja del mapa).
+  useLayoutEffect(() => {
+    const f = semi && fams.find((x) => x.id === semi)
+    if (!f || !capaUno.current || !caja.current) { setGeo(null); return }
+    const r = capaUno.current.getBoundingClientRect()
+    const ang = ANG_FAMILIAS[fams.indexOf(f)]
+    setGeo({ id: semi, ang, ...encajar(caja.current.getBoundingClientRect(), { x: r.left + r.width / 2, y: r.top + r.height / 2 }, tamUno, ang, f.grupos.length) })
+  }, [semi]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const teclas = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (nivel === 'uno') onCerrar(); else setNivel('uno'); return }
-    const aro = caja.current?.querySelector(`[data-nivel="${nivel.startsWith('capas') ? 'capas' : nivel}"]`)
-    const fichas = aro ? [...aro.querySelectorAll('[role=menuitemradio]')] : []
+    const enSemi = e.target.closest?.('[data-semi]')
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation()
+      if (semi) { const id = semi; setSemi(null); fichaDe(id)?.focus({ preventScroll: true }); return }
+      if (nivel === 'uno') onCerrar(); else setNivel('uno')
+      return
+    }
+    const aro = caja.current?.querySelector(`[data-nivel="${nivel}"]`)
+    const fichas = enSemi ? [...(enSemi.parentElement?.querySelectorAll('button[data-semi]') ?? [])] : aro ? [...aro.querySelectorAll('[role=menuitemradio]')] : []
     const k = fichas.indexOf(document.activeElement)
-    if (e.key === 'Enter' && e.shiftKey && nivel === 'uno' && k >= 0) { e.preventDefault(); abrirCapas(opcionesUno[k]); return }
+    if (e.key === 'Tab' && semi && fichas.length) { // Tab entra a las capas desde su familia y sale de ellas hacia ella
+      const rueda = fichaDe(semi), capas = [...(capaUno.current?.querySelectorAll('button[data-semi]') ?? [])]
+      if (!enSemi && !e.shiftKey && document.activeElement === rueda && capas.length) { e.preventDefault(); capas[0].focus() }
+      else if (enSemi && e.shiftKey && enSemi === capas[0]) { e.preventDefault(); rueda?.focus({ preventScroll: true }) }
+      return
+    }
     const paso = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
     if (!paso || !fichas.length) return
     e.preventDefault()
     fichas[(k + paso + fichas.length) % fichas.length]?.focus()
   }
 
-  const fam = nivel.startsWith('capas:') ? FAMILIAS.find((f) => f.id === nivel.slice(6)) : null
+  const famSemi = semi && geo?.id === semi ? fams.find((f) => f.id === semi) : null
   const mensual = datos.some((id) => DIMENSIONES.find((d) => d.id === id)?.mes)
   const hoy = new Date().getMonth() + 1
-  const tamUno = movil ? 330 : 380, tamClima = movil ? 360 : 440
+  const tamClima = movil ? 360 : 440
   const centro = (texto) => (
     <span className="absolute inset-[3px] overflow-hidden rounded-full ring-2 ring-white">
       <MiniBase base={capa} tesela={tesela} />
@@ -226,14 +343,17 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   if (!montado) return null
   const verUno = listo && nivel === 'uno', verClima = listo && nivel === 'clima'
   return (
-    <div ref={caja} onKeyDown={teclas} onPointerDown={alPresionar} onPointerUp={alSoltar} onPointerCancel={alSoltar} onPointerMove={alMover} onContextMenu={(e) => e.preventDefault()}
+    <div ref={caja} onKeyDown={teclas} onPointerDown={alPresionar} onPointerOver={alPasar} onPointerLeave={() => { if (!basico) programarCierre() }} onFocus={alEnfocar} onBlur={alDesenfocar} onContextMenu={(e) => e.preventDefault()}
       className={cn('absolute inset-0 z-(--z-menu) flex flex-col overflow-y-auto overscroll-contain', movil && 'pb-[var(--alto-dock,92px)]', sinPresion)}>
       <motion.div aria-hidden onClick={onCerrar} initial={false} animate={{ opacity: listo ? 1 : 0 }} transition={{ duration: calma ? 0 : 0.18 }} className="absolute inset-0 bg-background/75" />
       <div className="pointer-events-none relative z-10 m-auto flex flex-col items-center gap-3 py-4">
         <div className="grid place-items-center">
-          <div data-nivel="uno" className="col-start-1 row-start-1">
+          <div ref={capaUno} data-nivel="uno" className="relative col-start-1 row-start-1">
             <DropletRing abierto={verUno} elevar vaiven={false} tam={tamUno} label="Capas del mapa" tituloCentro="Cerrar" centro={centro('Cerrar')} onCentro={onCerrar}
               opciones={opcionesUno} onElegir={elegirUno} />
+            <AnimatePresence>
+              {famSemi && listo && <SemiRueda key={famSemi.id} fam={famSemi} capa={capa} grupos={grupos} tam={tamUno} geo={geo} ang={ANG_FAMILIAS[fams.indexOf(famSemi)]} calma={calma} alternar={(id) => fijarVista({ grupos: (g) => (g.includes(id) ? g.filter((x) => x !== id) : [...g, id]) })} />}
+            </AnimatePresence>
           </div>
           {!basico && (
             <div data-nivel="clima" className="col-start-1 row-start-1">
@@ -242,42 +362,12 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
             </div>
           )}
         </div>
-        {verUno && !basico && <p className="pointer-events-auto max-w-64 rounded-2xl border bg-card px-3 py-1.5 text-center text-muted-foreground text-xs shadow-sm">Mantén presionada una familia para ver sus capas</p>}
         {verClima && mensual && (
           <div className="pointer-events-auto w-[min(20rem,calc(100vw-2rem))] rounded-2xl border bg-popover p-3 shadow-lg/10">
             <MesDeLosDatos mes={mes} mesActivo={mesDe({ mes })} hoy={hoy} fijarVista={fijarVista} />
           </div>
         )}
       </div>
-      <AnimatePresence>
-        {fam && (
-          <motion.section key={fam.id} role="dialog" aria-label={`Capas de ${fam.nombre}`} initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1, transition: { type: 'spring', stiffness: 420, damping: 24 } }} exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.1 } }}
-            className="pointer-events-auto absolute top-1/2 left-1/2 z-20 max-h-[calc(100%-2rem)] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border bg-popover p-3 text-popover-foreground shadow-lg/10">
-            <PanelCapasDeFamilia fam={fam} estado={estados[fam.id]} capa={capa} grupos={grupos} setGrupos={(g) => fijarVista({ grupos: g })} volver={() => setNivel('uno')} cambiarBase={(v) => fijarVista({ capa: v })} />
-          </motion.section>
-        )}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-// Las capas de UNA familia, una por una, con los interruptores de «Qué ver»; lo que esta base no deja ver no sale: solo se cuenta.
-function PanelCapasDeFamilia({ fam, estado, capa, grupos, setGrupos, volver, cambiarBase }) {
-  const ocultar = GRUPOS.map((g) => g.id).filter((id) => !estado.aplicables.includes(id))
-  const dondeSi = BASES.filter((b) => b.value !== capa && fam.grupos.some((id) => { const g = GRUPOS.find((x) => x.id === id); return g && grupoEnBase(g, b.value) }))
-  return (
-    <div className="grid gap-3">
-      <div className="flex items-center gap-2">
-        <Button size="icon-sm" variant="ghost" aria-label="Volver" onClick={volver}><ChevronLeftIcon /></Button>
-        <h2 className="min-w-0 flex-1 truncate font-semibold text-base">{fam.nombre}</h2>
-      </div>
-      {estado.aplicables.length > 0 && <QueVer capa={capa} grupos={grupos} setGrupos={setGrupos} ocultar={ocultar} />}
-      {estado.otraBase > 0 && <p className="px-1 text-muted-foreground text-xs">{estado.aplicables.length === 0 ? `Ninguna de sus capas se ve sobre ${BASES.find((b) => b.value === capa)?.label}.` : `${estado.otraBase} más en otra base.`}</p>}
-      {estado.aplicables.length === 0 && dondeSi.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {dondeSi.map((b) => <Button key={b.value} size="sm" variant="outline" onClick={() => { cambiarBase(b.value); volver() }}>Ver sobre {b.label}</Button>)}
-        </div>
-      )}
     </div>
   )
 }

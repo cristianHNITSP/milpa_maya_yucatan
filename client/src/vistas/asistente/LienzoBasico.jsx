@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react'
 import L from 'leaflet'
-import { Grid3x3Icon, LocateFixedIcon, MinusIcon, PlusIcon } from 'lucide-react'
+import { Grid3x3Icon } from 'lucide-react'
 import { MapaBasico } from '@/mapa/MapaBasico'
 import { crearMallaBasica } from '@/mapa/mallaEscalaBasica'
 import { colorDe } from '@/mapa/colorDe'
 import { PastillaCuadro } from './PastillaCuadro'
-import { BotonMantener, BotonMapa } from '@/mapa/Brujula'
+import { BotonMapa, ColumnaMapa, botonMapa, botonesMapa } from '@/mapa/Brujula'
+import { BROTE } from '@/lib/resortes'
+import { AnilloMapa, LenteMapa } from '@/simdes/LenteMapa'
 import { chinchetaEsquina, chinchetaPozo } from '@/mapa/marcaParcela'
-import { avisoError } from '@/lib/avisos'
 import { distanciaM } from '@/mapa/mecates'
 import { cn } from '@/lib/utils'
 
@@ -27,8 +28,10 @@ const ZOOM_TRAZO = 15 // el de NuevaParcela (escala de MapLibre; Leaflet va un n
 const BOTON = 'np-vidrio grid size-10 place-items-center rounded-full'
 const ll = ([lng, lat]) => [lat, lng]
 
-export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, vertices, setVertices, rejilla, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, movil, yHoja, arribaHoja = 64, colocando = null, onColocar, red = null, equipo = null, errorTrazo = null }) {
+export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, vertices, setVertices, rejilla, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, movil, yHoja, arribaHoja = 64, colocando = null, onColocar, red = null, equipo = null, errorTrazo = null, ocultar = [] }) {
   const [m, setM] = useState(null)
+  const [capasAbiertas, setCapasAbiertas] = useState(false) // el anillo de bases de la lente (computadora)
+  const dameMapa = useCallback(() => mapaRef.current?.mapa(), [mapaRef])
   const vivo = useRef({})
   vivo.current = { paso, vertices, colocando, onColocar, onPozo, cultivo, esquinaNueva }
 
@@ -154,14 +157,19 @@ export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, 
       <motion.div style={movil ? { top: pillTop } : undefined} className={cn('pointer-events-none absolute z-10 flex flex-wrap items-center gap-1.5', movil ? 'left-3' : 'bottom-4 left-4')}>
         <AnimatePresence>{conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}</AnimatePresence>
       </motion.div>
-      <motion.div style={movil ? { top: colTop } : undefined} className={cn('absolute right-3 z-10 grid gap-1.5', !movil && 'right-4 bottom-4')}>
-        <BotonMantener aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapaRef.current?.acercar()} seguido={() => mapaRef.current?.zoomSeguido(1) ?? (() => {})} className={BOTON}><PlusIcon className="size-4" /></BotonMantener>
-        <BotonMantener aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapaRef.current?.alejar()} seguido={() => mapaRef.current?.zoomSeguido(-1) ?? (() => {})} className={BOTON}><MinusIcon className="size-4" /></BotonMantener>
-        <BotonMapa aria-label="Ir a donde estoy" onClick={() => mapaRef.current?.ubicar().catch((e) => avisoError(e))} className={BOTON}><LocateFixedIcon className="size-4" /></BotonMapa>
-        <BotonMapa aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
-          onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
-          className={BOTON}><Grid3x3Icon className="size-4" /></BotonMapa>
-      </motion.div>
+      {/* Los mismos botones y en el mismo orden que en el mapa grande y en el lienzo con WebGL (mapa/Brujula.jsx), sin brújula ni 3D. */}
+      {(() => {
+        const botones = botonesMapa({
+          mapaRef, webgl: false, variants: movil ? undefined : BROTE, clase: movil ? () => BOTON : botonMapa, etiquetaUbicar: 'Ir a donde estoy',
+          extra: [['malla', <BotonMapa key="malla" variants={movil ? undefined : BROTE} aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
+            onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
+            className={movil ? BOTON : botonMapa(conMalla)}><Grid3x3Icon className="size-4" /></BotonMapa>]],
+          final: movil ? [] : [['lente', <LenteMapa key="lente" variants={BROTE} mapa={dameMapa} abierto={capasAbiertas} onClick={() => setCapasAbiertas((a) => !a)} />]],
+        }).map(([, boton]) => boton)
+        return movil ? <motion.div style={{ top: colTop }} className="absolute right-3 z-10 grid gap-1.5">{botones}</motion.div>
+          : <div className="pointer-events-none absolute right-4 bottom-4 z-10"><ColumnaMapa>{botones}</ColumnaMapa></div>
+      })()}
+      {!movil && <AnilloMapa abierto={capasAbiertas} onCerrar={() => setCapasAbiertas(false)} mapa={dameMapa} basico movil={false} ocultar={ocultar} />}
     </div>
   )
 }

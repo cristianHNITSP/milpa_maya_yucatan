@@ -23,9 +23,9 @@ export function SinConexion() {
     <AnimatePresence>
       {visible && (
         <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-          className="fixed right-3 bottom-[max(96px,env(safe-area-inset-bottom))] z-50 w-[min(320px,calc(100vw-24px))] md:bottom-4">
+          className="fixed inset-x-0 bottom-[max(96px,env(safe-area-inset-bottom))] z-50 mx-auto w-[min(320px,calc(100vw-24px))] overflow-hidden rounded-2xl border bg-card shadow-lg md:right-3 md:bottom-4 md:left-auto md:mx-0 [&_[role=img]]:max-w-[220px] md:[&_[role=img]]:max-w-[400px]">
           <button type="button" onClick={() => setVisible(false)} aria-label="Ocultar el aviso" className="absolute top-2 right-2 z-10 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-4" /></button>
-          <Unplugged hue="simdes" status={enLinea ? 'online' : undefined}
+          <Unplugged hue="simdes" className="p-3 md:p-4" status={enLinea ? 'online' : undefined}
             onReconnect={() => { if (navigator.onLine && !forzado) setEnLinea(true) }}
             title="Sin internet" description="Lo que marques en el mapa se guarda en este teléfono y se sube cuando vuelva la señal."
             onlineTitle="Ya hay internet" onlineDescription="Tus parcelas ya se subieron. Sigue donde te quedaste."

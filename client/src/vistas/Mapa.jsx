@@ -3,7 +3,7 @@ import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
 import { AnimatePresence, motion, useMotionValue } from 'motion/react'
 import { createPortal } from 'react-dom'
-import { ArrowRightIcon, BookOpenIcon, BoxIcon, BuildingIcon, ChevronRightIcon, CopyrightIcon, CrosshairIcon, DropletsIcon, LayersIcon, LeafIcon, LocateFixedIcon, MapPinIcon, MinusIcon, PanelLeftOpenIcon, PlusIcon, RulerIcon, SearchIcon, SproutIcon, StoreIcon, TreesIcon, WavesIcon, XIcon } from 'lucide-react'
+import { ArrowRightIcon, BookOpenIcon, BoxIcon, BuildingIcon, ChevronRightIcon, CopyrightIcon, CrosshairIcon, DropletsIcon, LayersIcon, LeafIcon, MapPinIcon, PanelLeftOpenIcon, RulerIcon, SearchIcon, SproutIcon, StoreIcon, TreesIcon, WavesIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/coss/button'
 import { Tooltip, TooltipPopup, TooltipTrigger } from '@/components/coss/tooltip'
@@ -17,7 +17,6 @@ import { InvitaParcela } from '@/simdes/InvitaParcela'
 import { cn } from '@/lib/utils'
 import { resortes } from '@/lib/resortes'
 import { EQUIPO } from '@/lib/equipo'
-import { avisoError } from '@/lib/avisos'
 import { useMisParcelas } from '@/lib/misParcelas'
 import { usePreferencias } from '@/lib/preferencias'
 import { Hojita } from '@/simdes/Hojita'
@@ -27,14 +26,14 @@ import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { cuandoPinte, fotografiar } from '@/mapa/fotoMapa'
 import { soltarReservado } from '@/mapa/motor'
 import { useVista } from '@/mapa/vista'
-import { useGestoCerrar } from '@/lib/gestoCerrar'
+import { SIN_ACEL, useGestoCerrar } from '@/lib/gestoCerrar'
 import { PanelCapas } from '@/mapa/PanelCapas'
 import { DIMENSIONES, mesDe } from '@/mapa/clima'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
 import { ZOOM, buscarLugares } from '@/mapa/Buscador'
 import { BROTE, useGelatina } from '@/lib/resortes'
 import { CajonMapa } from '@/mapa/CajonMapa'
-import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
+import { BotonMapa, ColumnaMapa, botonMapa, botonesMapa } from '@/mapa/Brujula'
 import { Creditos } from '@/mapa/Creditos'
 import { Ilustracion } from '@/simdes/Ilustracion'
 import { precargarIlustracion, rutaGenerica } from '@/lib/ilustraciones'
@@ -93,7 +92,7 @@ const bienvenida = (movil, abrirBuscar) => {
 const ESTADOS_PARCELA = [['var(--chart-1)', 'Con propuesta'], ['var(--chart-3)', 'Borrador, sin pozo'], ['var(--agua)', 'Pozo', 'punto']]
 const num = (v, d = 0) => Number(v).toLocaleString('es-MX', { maximumFractionDigits: d })
 // La regla de «Qué ver» de estilo.js (soloEn / noEn) por id de grupo, para la leyenda.
-const grupoIdEnBase = (id, base) => { const g = GRUPOS.find((x) => x.id === id); return g ? grupoEnBase(g, base) : true }
+export const grupoIdEnBase = (id, base) => { const g = GRUPOS.find((x) => x.id === id); return g ? grupoEnBase(g, base) : true }
 // El consejo de Hojita y la tarjeta del mapa conviven mientras no se encimen; si se enciman, cede
 // la más antigua (la regla de las piezas flotantes del mapa viejo).
 const caja = (sel) => document.querySelector(sel)?.getBoundingClientRect()
@@ -393,7 +392,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   // El consejo se arrastra con gelatina (lib/resortes.js) y nace de Hojita y regresa a ella: su origen de escala es el
   // centro de Hojita (se mide al abrirse y si algo cambia de tamaño, nunca por cuadro).
   const cxConsejo = useMotionValue(0), cyConsejo = useMotionValue(0)
-  const gelConsejo = useGelatina(cxConsejo, cyConsejo)
+  const gelConsejo = useGelatina(cxConsejo, cyConsejo, undefined, useMotionValue(SIN_ACEL ? 0 : 1)) // sin aceleración, sin gelatina
   const tarjetaConsejo = useRef(null), filaArribaCaja = useRef(null)
   useLayoutEffect(() => {
     if (!ayuda) return undefined
@@ -447,7 +446,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   // dos a la vez suavizaban cada cuadro dos veces (se sentía lento, como si respirara).
   // Los redondos del mapa con la misma textura que los botones de la app (coss/button.jsx): blancos como un
   // objeto claro de los dibujos de devl; el encendido, con el relieve del principal.
-  const boton = (activo) => cn('grid size-10 place-items-center rounded-full border shadow-sm transition-colors', activo ? 'border-primary bg-primary text-primary-foreground' : 'bg-card hover:bg-accent')
+  const boton = botonMapa
   const buscador = (extra) => (
     <ConnectorSearch key={`b-${selId ?? 'nada'}`} defaultOpenId={selId != null ? `p:${selId}` : undefined} sinLayout
       buscar={buscar} grupos={grupos3} renderDetalle={detalle} renderMeta={meta} alAbrir={alAbrir} consulta={consulta} onConsulta={setConsulta} vacioNodo={telefono ? undefined : invitacion}
@@ -498,33 +497,28 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   // En la computadora, del alto de la barra del panel (se lee alineada con ella); en el teléfono, del
   // tamaño de los botones.
   const hojita = (
-    <div ref={cajaHojita} className="relative">
+    // Escritorio: una caja del alto de la barra del buscador (48 px) con Hojita centrada: queda a la altura de la barra
+    // sin cortarse arriba (con el mapa a 64 px de ella quedaba 9 px más abajo).
+    <div ref={cajaHojita} className={cn('relative', !movil && 'flex h-12 items-center pt-1')}>
       <div data-guia="hojita">
       {/* Pedirle ayuda cierra la tarjeta del mapa que esté abierta (no se enciman: cede la más antigua). */}
-      <Hojita tam={movil ? 46 : 64} animo={ayuda ? 'pensativo' : 'contento'} señala={ayuda ? 'izquierda' : null} onClick={() => { const abre = !ayuda; setAyuda(abre); if (abre) setTimeout(() => { if (seEnciman()) mapa.current?.cerrarTarjeta() }, 320) }} className="-mx-[3px] drop-shadow-sm" />
+      <Hojita tam={movil ? 46 : 56} animo={ayuda ? 'pensativo' : 'contento'} señala={ayuda ? 'izquierda' : null} onClick={() => { const abre = !ayuda; setAyuda(abre); if (abre) setTimeout(() => { if (seEnciman()) mapa.current?.cerrarTarjeta() }, 320) }} className="-mx-[3px] drop-shadow-sm" />
       </div>
     </div>
   )
   const controles = (conHojita) => (
     <div className="pointer-events-none flex h-full flex-col justify-end">
       {/* La columna no se funde entre sí (pedido): sin líquido. Si no cabe en el alto (teléfono con la
-          letra grande: llegaba hasta Hojita y la tapaba), lo que sobra sigue en otra columna a su izquierda. */}
-      {/* Los botones llegan uno tras otro con rebote (BROTE, lib/resortes.js). */}
-      <motion.div initial="oculto" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.035, delayChildren: 0.05 } } }} className="pointer-events-auto relative flex min-h-0 flex-col flex-wrap-reverse content-start justify-end gap-1.5">
+          letra grande: llegaba hasta Hojita y la tapaba), lo que sobra sigue en otra columna a su izquierda.
+          Los botones son los mismos y en el mismo orden que en el asistente de la parcela (mapa/Brujula.jsx). */}
+      <ColumnaMapa>
         {conHojita && hojita}
-        <BotonMantener variants={BROTE} aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapa.current?.acercar()} seguido={() => mapa.current?.zoomSeguido(1) ?? (() => {})} className={boton(false)}><PlusIcon className="size-4" /></BotonMantener>
-        <BotonMantener variants={BROTE} aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapa.current?.alejar()} seguido={() => mapa.current?.zoomSeguido(-1) ?? (() => {})} className={boton(false)}><MinusIcon className="size-4" /></BotonMantener>
-        {HAY_WEBGL && <Brujula variants={BROTE} rumbo={rumbo} inclinacion={inclinacion} orientar={(r, i) => mapa.current?.orientar(r, i)} alNorte={() => mapa.current?.alNorte()} />}
-        <BotonMapa variants={BROTE} aria-label="Mi ubicación" onClick={() => mapa.current?.ubicar().catch((e) => avisoError(e.message))} className={boton(false)}><LocateFixedIcon className="size-4" /></BotonMapa>
-        {telefono ? (<>
-          <BotonMapa variants={BROTE} aria-label="Capas del mapa" aria-pressed={cajon && pestana === 'capas'} onClick={() => abrirCajon('capas')} className={boton(cajon && pestana === 'capas')}><LayersIcon className="size-4" /></BotonMapa>
-          <BotonMapa variants={BROTE} aria-label="Leyenda del mapa" aria-pressed={cajon && pestana === 'leyenda'} onClick={() => abrirCajon('leyenda')} className={boton(cajon && pestana === 'leyenda')}><BookOpenIcon className="size-4" /></BotonMapa>
-        </>) : <LenteMapa variants={BROTE} mapa={dameMapa} abierto={anillo} onClick={() => { setAnillo((a) => !a); setAyuda(false) }} />}
-        {/* Plano o en 3D: inclinado se levantan edificios y puentes (y gasta más batería). */}
-        {HAY_WEBGL && <BotonMapa variants={BROTE} aria-pressed={en3d} aria-label={en3d ? 'Ver plano' : 'Ver en 3D'} onClick={() => mapa.current?.inclinar()} className={boton(en3d)}>
-          {en3d ? <b className="font-semibold text-[11px]">2D</b> : <BoxIcon className="size-4" />}
-        </BotonMapa>}
-      </motion.div>
+        {botonesMapa({ mapaRef: mapa, rumbo, inclinacion, en3d, webgl: HAY_WEBGL, variants: BROTE, clase: boton,
+          final: telefono ? [
+            ['capas', <BotonMapa key="capas" variants={BROTE} aria-label="Capas del mapa" aria-pressed={cajon && pestana === 'capas'} onClick={() => abrirCajon('capas')} className={boton(cajon && pestana === 'capas')}><LayersIcon className="size-4" /></BotonMapa>],
+            ['leyenda', <BotonMapa key="leyenda" variants={BROTE} aria-label="Leyenda del mapa" aria-pressed={cajon && pestana === 'leyenda'} onClick={() => abrirCajon('leyenda')} className={boton(cajon && pestana === 'leyenda')}><BookOpenIcon className="size-4" /></BotonMapa>],
+          ] : [['lente', <LenteMapa key="lente" variants={BROTE} mapa={dameMapa} abierto={anillo} onClick={() => { setAnillo((a) => !a); setAyuda(false) }} />]] }).map(([, nodo]) => nodo)}
+      </ColumnaMapa>
     </div>
   )
   // La leyenda de lo que se ve (abajo a la izquierda); «Créditos y fuentes» queda al final de lo desplegado.

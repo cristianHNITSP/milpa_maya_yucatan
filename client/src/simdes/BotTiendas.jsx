@@ -281,7 +281,7 @@ export const Rele = memo(function Rele({ b }) {
   }, [b.clave])
   return (
     <div className="grid gap-4 p-4 @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] @3xl:items-start">
-      <WebhookRelay hue="emerald" className="max-w-none" estado={estado} endpoints={endpoints} iconoCentro={Sello}
+      <WebhookRelay hue="simdes" className="max-w-none" estado={estado} endpoints={endpoints} iconoCentro={Sello}
         source="SIMDES" event={b.consulta ? `«${b.consulta}»` : b.clave.startsWith('categoria:') ? `${NOMBRE_TIPO[tipo]?.toLowerCase() ?? ''} en tiendas de México` : 'más tiendas de este equipo'}
         relayName="Asistente" relayDetail="revisando páginas"
         title={terminada ? (b.error ? ({ sin_arranque: 'Búsqueda sin arrancar', perdida: 'Asistente sin responder', servidor: 'No se pudo lanzar la búsqueda' }[b.motivo] ?? 'Búsqueda detenida') : capital(resumenDe(b))) : b.fase === 'cola' ? 'Esperando turno' : b.fase === 'buscadores' ? 'Buscando tiendas' : (b.paso ?? 'Revisando tiendas')}

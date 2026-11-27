@@ -22,8 +22,8 @@ const Cabecera = ({ extra, className }) => (
 
 /** La tarjeta de parcela: croquis a la izquierda; dónde, nombre, cifra y camino a la derecha. */
 const TarjetaParcela = () => (
-  <div className="flex min-h-[128px] items-stretch gap-3.5 rounded-[18px] border bg-card p-3 pe-11">
-    <B className="w-[92px] shrink-0 self-stretch rounded-xl" />
+  <div className="flex min-h-[130px] items-stretch gap-3.5 rounded-[18px] border bg-card p-3 pe-11">
+    <B className="h-auto w-[92px] shrink-0 self-stretch rounded-xl" />
     <div className="grid min-w-0 flex-1 content-between gap-2 py-0.5">
       <div className="grid gap-1.5"><B className="h-3 w-2/5" /><B className="h-4 w-3/4" /><B className="h-3 w-3/5" /></div>
       <B className="h-5 w-1/3" />
@@ -32,20 +32,32 @@ const TarjetaParcela = () => (
   </div>
 )
 
-export function EsqueletoParcelas({ n = 4 }) {
+/**
+ * Mis parcelas: la MISMA cabecera, el mismo aviso, la misma rejilla (6 tarjetas, el paginador, «Dónde están» y
+ * «Lo que sigue») con las medidas de la pantalla real, para que al llegar las parcelas no salte nada.
+ * `n`: cuántas tarjetas (6 por página; menos si ya se sabe que hay menos). `conAviso`: la cuenta de invitado
+ * lleva su aviso arriba. `movil`: el selector «Lista | Dónde están». `paginas`: pinta el paginador.
+ */
+export function EsqueletoParcelas({ n = 6, conAviso = false, movil = false, paginas = true }) {
   return (
     <SkeletonSweep className="relative min-h-full" aria-label="Trayendo tus parcelas">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @3xl:px-6">
-        <B className="h-8 w-44 rounded-lg" />
-        <B className="order-last h-9 basis-full rounded-full @3xl:order-none @3xl:max-w-80 @3xl:flex-1 @3xl:basis-auto" />
-        <B className="h-8 w-72 max-w-full rounded-full" />
+        <B className="h-14 w-[189px] rounded-lg" />
+        <B className="order-last h-9 basis-full rounded-full @3xl:order-none @3xl:h-8 @3xl:max-w-80 @3xl:flex-1 @3xl:basis-auto" />
+        <B className="h-9 w-[308px] max-w-full rounded-full" />
       </div>
       <div className="p-3 @xl:p-4 @3xl:p-6">
+        {conAviso && <B className="mb-3 h-48 rounded-2xl @3xl:h-[68px]" />}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 @5xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,1fr)]">
-          <ul className="grid grid-cols-1 content-start gap-3 @xl:grid-cols-2">
-            {Array.from({ length: n }, (_, i) => <li key={i}><TarjetaParcela /></li>)}
-          </ul>
-          <B className="hidden h-80 rounded-2xl @5xl:block" />
+          {movil && <B className="order-first h-9 w-[194px] rounded-full" />}
+          <div className="grid content-start gap-3">
+            <ul className="grid grid-cols-1 content-start gap-3 @xl:grid-cols-2">
+              {Array.from({ length: n }, (_, i) => <li key={i}><TarjetaParcela /></li>)}
+            </ul>
+            {paginas && <B className="mx-auto h-8 w-64 rounded-full" />}
+          </div>
+          <div className="hidden @5xl:grid @5xl:h-0 @5xl:min-h-full"><B className="h-full rounded-[18px]" /></div>
+          <B className="order-first col-span-full h-[83px] rounded-[18px] @5xl:order-none @5xl:h-[88px]" />
         </div>
       </div>
     </SkeletonSweep>

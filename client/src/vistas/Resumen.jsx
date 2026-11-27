@@ -524,7 +524,7 @@ function CalculosDeInvitado({ r, ir, pedirRegistro }) {
 function Vacio({ titulo, texto, boton, onClick }) {
   return (
     <motion.div {...ent(1)} className="grid justify-items-center gap-3 rounded-2xl border bg-card p-8 text-center @4xl:col-span-12">
-      <BellQuiet hue="emerald" title={titulo} description={texto} />
+      <BellQuiet hue="simdes" title={titulo} description={texto} />
       {boton && <DropletButton size="sm" onClick={onClick}>{boton} <ArrowRightIcon /></DropletButton>}
     </motion.div>
   )

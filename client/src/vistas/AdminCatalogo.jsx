@@ -212,7 +212,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
 
       {base == null ? <EsqueletoTabla filas={6} /> : lista.length === 0 ? (
         <div className="grid place-items-center px-4 py-8">
-          {q ? <SearchScan hue="emerald" query={q} title={`Nada se llama «${q}»`} description="Prueba con la marca, el modelo o una parte del nombre." />
+          {q ? <SearchScan hue="simdes" query={q} title={`Nada se llama «${q}»`} description="Prueba con la marca, el modelo o una parte del nombre." />
             : <p className="text-muted-foreground text-sm">{vista === 'eliminados' ? 'No hay nada en Eliminados.' : 'Todavía no hay nada aquí.'}</p>}
         </div>
       ) : (

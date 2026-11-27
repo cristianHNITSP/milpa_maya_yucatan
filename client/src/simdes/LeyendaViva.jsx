@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ChevronDownIcon, CopyrightIcon, ChevronRightIcon } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
+import { ChevronUpIcon, CopyrightIcon, ChevronRightIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { resortes } from '@/lib/resortes'
 import { DIMENSIONES, NOMBRES_MES } from '@/mapa/clima'
 import { candidatas, datoPintado, filasVisibles, resumir, suscribirLeyenda } from '@/mapa/leyendaVisible'
 
@@ -50,6 +49,7 @@ export function LeyendaViva({ mapa, vivo, basico = false, movil = false, base, g
   const calma = useReducedMotion()
   const [plegada, setPlegada] = useState(() => leerPlegada(movil))
   const [todas, setTodas] = useState(false)
+  const [abiertaVacia, setAbiertaVacia] = useState(false) // la abrió a mano estando vacía
   const [dibujadas, setDibujadas] = useState(() => new Set())
   const [zoom, setZoom] = useState(10)
   const tiene = useMemo(() => ({ propuesta: (parcelas ?? []).some((p) => p.cifras), borrador: (parcelas ?? []).some((p) => !p.cifras) }), [parcelas])
@@ -90,20 +90,23 @@ export function LeyendaViva({ mapa, vivo, basico = false, movil = false, base, g
   const { primeras, resto, mas } = resumir(filas, MAX_FILAS)
   const verFilas = todas ? filas : primeras
   const n = filas.length + (dato ? 1 : 0)
-  const plegar = (v) => { setPlegada(v); guardarPlegada(v) }
+  // Sin nada que explicar (n = 0) no se abre sola flotando con «Acércate…»: queda la pastilla, y solo se despliega si la tocan.
+  const vacia = n === 0 && !abiertaVacia
+  const plegar = (v) => { setPlegada(v); guardarPlegada(v); setAbiertaVacia(!v && n === 0) }
+  useEffect(() => { if (n > 0) setAbiertaVacia(false) }, [n])
   if (n === 0 && !onCreditos) return null
 
+  // Una sola pieza: «Leyenda (N)» se queda donde está y lo de adentro se despliega ENCIMA de ella (crece hacia
+  // arriba desde la esquina). Antes la pastilla desaparecía y aparecía otra caja más arriba, con otro título.
+  const abierta = !plegada && !vacia
+  const transicion = calma ? '' : 'transition-[width,grid-template-rows,border-radius] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]'
   return (
-    <div className={cn('relative min-h-8', className)}>
-      <AnimatePresence initial={false}>
-        {!plegada && (
-          <motion.section key="hoja" aria-label="Leyenda del mapa" initial={calma ? false : { opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1, transition: calma ? { duration: 0 } : resortes.gota }} exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.1 } }}
-            style={{ transformOrigin: 'bottom left' }}
-            className="pointer-events-auto absolute bottom-full left-0 mb-2 grid w-[min(18rem,calc(100vw-2.5rem))] gap-2 rounded-2xl border bg-popover p-2.5 text-popover-foreground text-xs shadow-lg/10">
-            <div className="flex items-center justify-between gap-2 ps-1">
-              <h2 className="font-semibold text-xs">Lo que ves</h2>
-              <button type="button" onClick={() => plegar(true)} aria-label="Plegar la leyenda" className="grid size-7 place-items-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><ChevronDownIcon className="size-4" /></button>
-            </div>
+    <div className={cn('pointer-events-auto', className)}>
+      <section aria-label="Leyenda del mapa"
+        className={cn('grid overflow-hidden border bg-popover text-popover-foreground text-xs', transicion,
+          abierta ? 'w-[min(18rem,calc(100vw-2.5rem))] grid-rows-[1fr_auto] rounded-2xl shadow-lg/10' : 'w-[8.25rem] grid-rows-[0fr_auto] rounded-[1rem] shadow-sm')}>
+        <div id="leyenda-contenido" inert={!abierta} className="min-h-0 overflow-hidden">
+          <div className={cn('grid gap-2 p-2.5 pb-1', !calma && 'transition-opacity duration-200', abierta ? 'opacity-100' : 'opacity-0')}>
             {dato && <Dato d={dato} />}
             {verFilas.length > 0 && (
               <ul className="grid gap-1">
@@ -123,15 +126,15 @@ export function LeyendaViva({ mapa, vivo, basico = false, movil = false, base, g
                 <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
               </button>
             )}
-          </motion.section>
-        )}
-      </AnimatePresence>
-      {plegada && (
-        <motion.button type="button" aria-expanded="false" onClick={() => plegar(false)} initial={calma ? false : { opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-          className="pointer-events-auto flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 font-medium text-foreground text-xs shadow-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+          </div>
+        </div>
+        <button type="button" aria-expanded={abierta} aria-controls="leyenda-contenido" onClick={() => plegar(abierta)}
+          aria-label={abierta ? 'Plegar la leyenda' : `Ver la leyenda, ${n} ${n === 1 ? 'cosa' : 'cosas'}`}
+          className="flex h-8 w-full items-center justify-between gap-2 whitespace-nowrap px-3 font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
           Leyenda ({n})
-        </motion.button>
-      )}
+          <ChevronUpIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground', !calma && 'transition-transform duration-300', abierta && 'rotate-180')} />
+        </button>
+      </section>
     </div>
   )
 }

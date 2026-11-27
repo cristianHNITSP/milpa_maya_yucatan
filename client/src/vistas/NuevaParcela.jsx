@@ -12,7 +12,7 @@ import { cloneElement } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
 import { CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, SprayCanIcon, SunIcon } from 'lucide-react'
 import { PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
-import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon, BoxIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CompassIcon, EraserIcon, InfoIcon, LocateFixedIcon, MapPinIcon, MinusIcon, PaintRollerIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, ScissorsIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
+import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CompassIcon, EraserIcon, InfoIcon, MapPinIcon, PaintRollerIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, ScissorsIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { LiquidProgress } from '@/components/devl/liquid-progress'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
@@ -20,6 +20,7 @@ import { Odometer } from '@/components/devl/odometer'
 import { ConnectorSearch } from '@/components/devl/connector-search'
 import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { CajonMapa } from '@/mapa/CajonMapa'
+import { useGestoCerrar } from '@/lib/gestoCerrar'
 import { apiFetch } from '@/lib/apiCliente'
 import { avisoError, avisoInfo, avisoOk, mensajeDeError } from '@/lib/avisos'
 import { useAuth } from '@/lib/sesion'
@@ -35,11 +36,16 @@ import { useMotivo } from '@/lib/motivo'
 import { buscarLugares } from '@/mapa/Buscador'
 import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
-import { BotonMantener, BotonMapa, Brujula } from '@/mapa/Brujula'
+import { BotonMapa, ColumnaMapa, botonMapa, botonesMapa } from '@/mapa/Brujula'
+import { BROTE } from '@/lib/resortes'
+import { AnilloMapa, LenteMapa } from '@/simdes/LenteMapa'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { crearMalla } from '@/mapa/mallaEscala'
 import { PastillaCuadro } from '@/vistas/asistente/PastillaCuadro'
-import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, usePestanasQueQuepan } from '@/vistas/Mapa'
+import { Leyenda, PESTANAS_NIVELES, deLugar, deParcela, grupoIdEnBase, usePestanasQueQuepan } from '@/vistas/Mapa'
+import { LeyendaViva } from '@/simdes/LeyendaViva'
+import { Creditos } from '@/mapa/Creditos'
+import { mesDe } from '@/mapa/clima'
 import { useVista } from '@/mapa/vista'
 import { colorDeZona, pozosDeParcela, zonaDeCeldas } from '@/lib/zonaColor'
 import { PanelCapas } from '@/mapa/PanelCapas'
@@ -655,7 +661,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const mapa = (
     <ElLienzo esquinaNueva={esquinaNueva} hiloDeGuia={hiloDeGuia} mapaRef={mapaRef} paso={paso} vertices={vertices} setVertices={setVertices} rejilla={rejilla} porClave={porClave} vigentes={vigentes} setCeldas={setCeldas}
       cultivo={cultivo} cultivoDe={cultivoDe} pozo={pozo} tubo={tubo} onPozo={zonas.ajustando ? zonas.tocarMecate : quitandoTubo ? alternarTubo : intentarPozo} parcelas={mis?.parcelas} sinTuberia={paso === 4 ? sinTuberia : null}
-      base={base} grupos={grupos} industrial={industrial} movil={movil} tapadoAbajo={tapadoAbajo} cultivos={cultivos}
+      base={base} grupos={grupos} ocultar={NO_AL_TRAZAR} industrial={industrial} movil={movil} tapadoAbajo={tapadoAbajo} cultivos={cultivos}
       expandidas={expandidas} partir={partir} unir={unir} zonasConflicto={zonasConflicto}
       colocando={colocando} onColocar={colocarEn} onCancelarColocar={() => setColocando(null)} setCultivo={setCultivo} cuantos={cuantos} anguloRejilla={anguloRejilla} red={red} equipo={equipo} onOrientar={reacomodo.elegir} orientacion={orientacion} errorTrazo={paso === 1 ? errorTrazo : null} />
   )
@@ -739,6 +745,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   // La guía señala cosas de la columna: si se pide, la columna vuelve.
   useEffect(() => { if (guiando) setColumna(true) }, [guiando])
   const [pestana, setPestana] = useState('lugares')
+  const barra = useBarraBuscador(abierta && !movil)
+  const [creditos, setCreditos] = useState(false)
   const panel = { pestana, setPestana, base, grupos, datos: datosMapa, industrial, buscar, alElegir }
   // La guía paso a paso (GuiaAsistente de la app anterior): la 1a vez sin parcelas arranca sola; luego,
   // desde el consejo de Hojita. Cada paso del asistente trae los suyos y avanzan HACIENDO lo que piden.
@@ -748,8 +756,8 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   // Ahora la guía va por partes (`alFinal="minimizar"`): pasado su último consejo se minimiza y vuelve
   // sola al cambiar de paso; aquí solo llega el final de verdad (guardar) o «Salir».
   const terminarGuia = () => { setGuiando(false); marcarGuiaVista('asistente') }
-  // En la computadora el buscador vive en el panel, que viene plegado: se abre en «Lugares».
-  const abrirBuscador = () => { setPestana('lugares'); setTimeout(() => document.querySelector('[role="dialog"][aria-label="Nueva parcela"] [aria-label="Abrir el panel"]')?.click(), 250) }
+  // En la computadora el buscador es la barra de arriba (como en el mapa grande): la guía la abre.
+  const abrirBuscador = () => { setPestana('lugares'); barra.setAbierta(true) }
   const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta: mensajePie || null, alerta: consejo[0] === 'preocupado' ? consejo : null })
     // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba (el pie con
     // «Continuar» se ve siempre). Los botones del mapa (la lupa, «Ir a donde estoy», orientar) también
@@ -780,13 +788,23 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
             // opción de cerrar el menú»). Se anima el ancho de la rejilla; el mapa sigue a su caja solo.
             <div className={cn('grid h-full transition-[grid-template-columns] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
               columna ? 'grid-cols-[minmax(0,1fr)_440px]' : 'grid-cols-[minmax(0,1fr)_0px]')}>
-              <div className="relative min-w-0">
+              <div data-vista-mapa="" className="relative min-w-0">
                 {mapa}
-                {/* Arriba: salir (ícono), el panel del mapa y, al final, Hojita con su consejo. La columna
+                {/* Abajo a la izquierda, sobre las pastillas de la cuadrícula: la leyenda de lo que se ve (la del mapa grande) y,
+                    encima, el hueco de la pastilla de rendimiento (sube con la leyenda al abrirla). Sin hueco caía encima de la leyenda. */}
+                <div className="pointer-events-none absolute bottom-14 left-4 z-(--z-hud) flex flex-col items-start gap-2">
+                  <div data-hueco-rendimiento="" className="pointer-events-auto shrink-0" />
+                  <LeyendaViva mapa={() => mapaRef.current?.mapa()} vivo basico={!HAY_WEBGL} base={base} grupos={grupos} datos={datosMapa} clima={null} mes={mesDe({ mes: vistaMapa.mes })} parcelas={mis?.parcelas} enBase={grupoIdEnBase} onCreditos={() => setCreditos(true)} />
+                </div>
+                <Creditos abierta={creditos} onCerrar={() => setCreditos(false)} base={base} />
+                {/* Arriba: salir (ícono), el buscador del mapa y, al final, Hojita con su consejo. La columna
                     de botones del mapa va ABAJO a la derecha, como en el mapa grande. */}
                 <div className="pointer-events-none absolute inset-x-4 top-4 z-(--z-consejo) flex items-start gap-2">
                   <button type="button" onClick={salir} aria-label="Salir del trazado" title="Salir del trazado" className="pointer-events-auto grid size-12 shrink-0 place-items-center rounded-full border bg-card shadow-sm hover:bg-accent"><XIcon className="size-[18px]" /></button>
-                  <PanelEscritorio {...panel} />
+                  <div ref={barra.caja} data-guia="buscador" onKeyDown={barra.alTeclear} className="pointer-events-auto relative z-(--z-panel) w-[clamp(300px,28vw,420px)] shrink-0">
+                    <ConnectorSearch sinLayout sinPie popover abierto={barra.abierta} onFocusBuscar={() => barra.setAbierta(true)} buscar={buscar}
+                      alAbrir={(i) => { alElegir(i); barra.setAbierta(false) }} {...BUSQUEDA} textos={{ ...BUSQUEDA.textos, insignia: () => ATAJO }} />
+                  </div>
                   <div className="ms-auto">{hojita}</div>
                   <button type="button" onClick={() => setColumna((c) => !c)} aria-expanded={columna} aria-controls="np-columna"
                     title={columna ? 'Ocultar los pasos (ver el mapa entero)' : 'Mostrar los pasos'}
@@ -915,46 +933,50 @@ function PestanasPanel({ pestana, setPestana, onElegir }) {
   const [caja, opciones] = usePestanasQueQuepan(PESTANAS_PANEL)
   return <div ref={caja} className="min-w-0 flex-1"><LiquidSegments size="sm" fullWidth aria-label="Qué ver en el panel" value={pestana} onValueChange={(v) => { setPestana(v); onElegir?.() }} options={opciones} /></div>
 }
+/** Lo que el buscador del asistente muestra (el de la barra de la computadora y el del cajón del teléfono): sus grupos, su meta y su detalle. */
+const BUSQUEDA = {
+  renderMeta: (i) => (i.tipo === 'parcela' ? <span className="text-muted-foreground text-xs tabular-nums">{i.datos.cifras?.kwp != null ? `${i.datos.cifras.kwp.toLocaleString('es-MX', { maximumFractionDigits: 2 })} kWp` : 'Borrador'}</span> : <span className="text-primary text-xs">Ir</span>),
+  grupos: (hits) => [{ label: 'Tus parcelas', items: hits.filter((i) => i.tipo === 'parcela') }, { label: 'Pueblos y lugares', items: hits.filter((i) => i.tipo === 'lugar') }, { label: 'Negocios', items: hits.filter((i) => i.tipo === 'negocio') }],
+  renderDetalle: (item) => <p className="flex items-center gap-2 p-3 text-muted-foreground text-sm"><MapPinIcon className="size-4 shrink-0 text-primary" />Ya estás en {item.name}. Toca el mapa en las esquinas de tu terreno.</p>,
+  textos: { raiz: 'Mapa', buscar: 'Buscar un pueblo, rancho o negocio', vacio: (q) => `No encontré «${q}»`, vacioNota: 'Escribe el pueblo o el rancho donde está tu terreno.', contador: (n) => `${n} ${n === 1 ? 'resultado' : 'resultados'}` },
+}
+const ATAJO = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+/** Computadora: la barra del buscador del mapa grande. Abierta o no, Ctrl K (⌘K), Esc y tocar fuera; el atajo va en captura para ganarle al del mapa de atrás. */
+function useBarraBuscador(activo) {
+  const [abierta, setAbierta] = useState(false)
+  const caja = useRef(null)
+  useEffect(() => {
+    if (!activo) return undefined
+    const tecla = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return
+      e.preventDefault(); e.stopImmediatePropagation()
+      setAbierta(true)
+      requestAnimationFrame(() => caja.current?.querySelector('input')?.focus())
+    }
+    window.addEventListener('keydown', tecla, true)
+    return () => window.removeEventListener('keydown', tecla, true)
+  }, [activo])
+  useEffect(() => {
+    if (!abierta) return undefined
+    const fuera = (e) => { if (!caja.current?.contains(e.target)) setAbierta(false) }
+    document.addEventListener('pointerdown', fuera)
+    return () => document.removeEventListener('pointerdown', fuera)
+  }, [abierta])
+  const alTeclear = (e) => { if (e.key === 'Escape' && abierta) { e.stopPropagation(); setAbierta(false); e.target.blur?.() } } // Esc cierra SOLO la barra (el asistente se cierra con Esc a nivel de ventana)
+  return { abierta, setAbierta, caja, alTeclear }
+}
 /** Lo de adentro del panel del mapa: lugares (el buscador de devl), capas y leyenda. */
 function CuerpoPanel({ pestana, base, grupos, datos, industrial, buscar, alElegir }) {
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div key={pestana} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
         {pestana === 'lugares' && (
-          <ConnectorSearch className="max-w-none rounded-none border-0 bg-transparent shadow-none" sinPie sinLayout buscar={buscar} alAbrir={alElegir}
-            renderMeta={(i) => (i.tipo === 'parcela' ? <span className="text-muted-foreground text-xs tabular-nums">{i.datos.cifras?.kwp != null ? `${i.datos.cifras.kwp.toLocaleString('es-MX', { maximumFractionDigits: 2 })} kWp` : 'Borrador'}</span> : <span className="text-primary text-xs">Ir</span>)}
-            grupos={(hits) => [{ label: 'Tus parcelas', items: hits.filter((i) => i.tipo === 'parcela') }, { label: 'Pueblos y lugares', items: hits.filter((i) => i.tipo === 'lugar') }, { label: 'Negocios', items: hits.filter((i) => i.tipo === 'negocio') }]}
-            renderDetalle={(item) => <p className="flex items-center gap-2 p-3 text-muted-foreground text-sm"><MapPinIcon className="size-4 shrink-0 text-primary" />Ya estás en {item.name}. Toca el mapa en las esquinas de tu terreno.</p>}
-            textos={{ raiz: 'Mapa', buscar: 'Buscar un pueblo, rancho o negocio', vacio: (q) => `No encontré «${q}»`, vacioNota: 'Escribe el pueblo o el rancho donde está tu terreno.', contador: (n) => `${n} ${n === 1 ? 'resultado' : 'resultados'}` }} />
+          <ConnectorSearch className="max-w-none rounded-none border-0 bg-transparent shadow-none" sinPie sinLayout buscar={buscar} alAbrir={alElegir} {...BUSQUEDA} />
         )}
         {pestana === 'capas' && <PanelCapas ocultar={NO_AL_TRAZAR} />}
         {pestana === 'leyenda' && <Leyenda capa={base} grupos={grupos} clima={null} datos={datos} industrial={industrial} onCreditos={() => {}} />}
       </motion.div>
     </AnimatePresence>
-  )
-}
-/** Computadora: la MISMA pieza del mapa grande (pestañas líquidas y su flecha), junto a «Salir». */
-function PanelEscritorio(props) {
-  const [abierto, setAbierto] = useState(false)
-  return (
-    <motion.section layout transition={{ type: 'spring', stiffness: 420, damping: 36 }} style={{ borderRadius: 24 }} data-guia="buscador"
-      // 48 px de alto plegado: el mismo de «Salir» y de Hojita (se leen como una sola fila).
-      className="pointer-events-auto flex max-h-[calc(100dvh-2rem)] w-[clamp(340px,28vw,420px)] shrink-0 flex-col overflow-hidden border bg-popover shadow-lg/10">
-      <div className="flex h-12 shrink-0 items-center gap-1.5 px-1.5">
-        <PestanasPanel {...props} onElegir={() => setAbierto(true)} />
-        <button type="button" aria-label={abierto ? 'Plegar el panel' : 'Abrir el panel'} aria-expanded={abierto} onClick={() => setAbierto((a) => !a)}
-          className="grid size-9 shrink-0 place-items-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-          <motion.span className="grid" animate={{ rotate: abierto ? 180 : 0 }}><ChevronDownIcon className="size-4" /></motion.span>
-        </button>
-      </div>
-      <AnimatePresence initial={false}>
-        {abierto && (
-          <motion.div key="cuerpo" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:thin]">
-            <CuerpoPanel {...props} alElegir={(i) => { props.alElegir(i); setAbierto(false) }} />
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.section>
   )
 }
 
@@ -1066,6 +1088,8 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinC
   // Con la guía abierta TODO lo dice ella (también los avisos, en el paso que espera lo que los arregla): Hojita
   // se queda quieta. Con los consejos apagados (Preferencias) nunca se abre sola; tocarla sí la abre.
   const [abierto, setAbierto] = useState(() => !oculto && !sinConsejos)
+  // Computadora: la tarjeta se mueve LIBRE y se lanza hacia cualquier lado para cerrarla, igual que la del mapa grande (lib/gestoCerrar.js).
+  const { gesto, salida, estilo } = useGestoCerrar(() => setAbierto(false), !movil)
   // Un AVISO (algo mal, algo que impide seguir) Hojita lo DICE: se abre sola aunque se haya cerrado
   // y aunque la hoja del teléfono esté arriba (reportado: «cuando sale un aviso Hojita no se abre,
   // se queda en silencio»; con cada paso abriendo la hoja completa, el globo vivía escondido).
@@ -1094,16 +1118,16 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinC
       {abierto && (
         // Entra y sale como los avisos (toast-deck): cae como gota y se va subiendo mientras se apaga. Antes se
         // encogía hacia un lado y se leía como «se va mega rápido hacia un lado» (reportado).
-        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, y: -30, scaleX: 0.86, scaleY: 1.18 }} animate={{ opacity: 1, y: 0, scaleX: 1, scaleY: 1 }} exit={{ opacity: 0, y: -16, scale: 0.94, transition: { duration: 0.2 } }}
+        <motion.div role="status" data-tarjeta-hud="" initial={{ opacity: 0, y: -30, scaleX: 0.86, scaleY: 1.18 }} animate={{ opacity: 1, y: 0, scaleX: 1, scaleY: 1 }} exit={(!movil && salida) || { opacity: 0, y: -16, scale: 0.94, transition: { duration: 0.2 } }}
           transition={{ type: 'spring', stiffness: 420, damping: 22, mass: 0.9 }} style={{ transformOrigin: '50% 0%' }}
-          // Escritorio: con física (se avienta a un lado para guardarlo; si no, regresa con resorte).
           // Teléfono: se desliza hacia ARRIBA, hacia Hojita (de lado no: peleaba con el toque y en Safari la
           // deformaba). Sigue al dedo con resistencia; pasado el umbral se recoge en Hojita (su salida) y
           // si no, regresa con resorte. Un toque corto sigue siendo toque («Guíame», ×).
-          drag={movil ? 'y' : 'x'} dragSnapToOrigin whileDrag={movil ? { scale: 0.97 } : undefined}
-          dragConstraints={movil ? { top: 0, bottom: 0 } : { left: 0, right: 0 }} dragElastic={movil ? { top: 0.7, bottom: 0.08 } : 0.5}
-          onDragEnd={(_, i) => { if (movil ? i.offset.y < -48 || i.velocity.y < -450 : Math.abs(i.offset.x) > 70 || Math.abs(i.velocity.x) > 500) setAbierto(false) }}
-          className={cn('absolute z-10 rounded-2xl p-2.5 pe-8 text-sm', movil ? 'np-vidrio np-vidrio--desenfoque' : 'border bg-popover shadow-lg/10', movil ? 'top-12 right-0 w-[calc(100vw-24px)] max-w-[420px]' : 'top-1 right-[60px] w-[min(350px,calc(100vw-160px))] cursor-grab active:cursor-grabbing')}>
+          // Computadora: el arrastre vive en la caja de adentro (la de afuera ya anima su `y`).
+          {...(movil ? { drag: 'y', dragSnapToOrigin: true, whileDrag: { scale: 0.97 }, dragConstraints: { top: 0, bottom: 0 }, dragElastic: { top: 0.7, bottom: 0.08 },
+            onDragEnd: (_, i) => { if (i.offset.y < -48 || i.velocity.y < -450) setAbierto(false) } } : {})}
+          className={cn('absolute z-10', movil ? 'np-vidrio np-vidrio--desenfoque top-12 right-0 w-[calc(100vw-24px)] max-w-[420px] rounded-2xl p-2.5 pe-8 text-sm' : 'top-1 right-[60px] w-[min(350px,calc(100vw-160px))]')}>
+          <motion.div {...(movil ? {} : { ...gesto, style: estilo })} className={cn('relative', !movil && 'cursor-grab rounded-2xl border bg-popover p-2.5 pe-8 text-sm shadow-lg/10 active:cursor-grabbing')}>
           <button type="button" onClick={() => setAbierto(false)} aria-label="Esconder el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
           {/* Un dibujo de lo que pide el paso, junto al texto: se entiende sin leerlo todo. */}
           <div className="flex items-start gap-3">
@@ -1114,6 +1138,7 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinC
           </div>
           {faltante && <p className="mt-1.5 ms-[68px] text-muted-foreground text-xs">Para seguir: {faltante}</p>}
           {onGuia && <button type="button" onClick={() => { setAbierto(false); onGuia() }} className="mt-2 ms-[68px] flex h-7 items-center gap-1 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ArrowRightIcon className="size-3.5" /></button>}
+          </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
@@ -1406,7 +1431,8 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       const debajo = bajoLo3d(m)
       const addLayer = (capa) => m.addLayer(capa, capa.type === 'symbol' ? undefined : debajo)
       addLayer({ id: 'np-celdas', type: 'fill', source: 'np-celdas', paint: { 'fill-color': ['coalesce', ['get', 'color'], 'rgb(255,255,255)'], 'fill-opacity': ['case', ['boolean', ['get', 'sinTubo'], false], 0.88, ['has', 'color'], 0.62, 0.1] } })
-      addLayer({ id: 'np-rejilla', type: 'line', source: 'np-celdas', paint: { 'line-color': 'rgb(255,255,255)', 'line-opacity': 0.55, 'line-width': 1 } })
+      // Los mecates en el dorado del trazo: la cuadrícula a escala es blanca y fina, y se confundían (pedido).
+      addLayer({ id: 'np-rejilla', type: 'line', source: 'np-celdas', paint: { 'line-color': colorDe('var(--oro)'), 'line-opacity': 0.9, 'line-width': 1.3 } })
       // El contorno: relleno tenue, una orilla ancha y suave del mismo oro (se lee como agua que moja el
       // borde) y la línea encima. Laten al arrastrar y al soltar (latido): transiciones de MapLibre que
       // solo pintan mientras duran; en reposo, 0 cuadros.
@@ -1865,6 +1891,7 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
   // zona. Elegir un rumbo gira paneles y controlador hacia ese lado: si la zona queda junto a la parcela,
   // así no se come lo sembrado. El centro (Hojita) vuelve a «hacia fuera de la orilla más cercana».
   const [anillo, setAnillo] = useState(false)
+  const [capasAbiertas, setCapasAbiertas] = useState(false) // el anillo de bases y capas de la lente (computadora)
   const [enPantalla, setEnPantalla] = useState(null) // { centro: {x,y}, pastilla: {x,y}, rumbo }
   // La pastilla y el anillo SIGUEN al equipo en cada cuadro escribiendo su posición directo en el
   // DOM: con un setState por cuadro se volvía a pintar todo el asistente 60 veces por segundo
@@ -2071,24 +2098,27 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       </div>
       <IndicadorGiro mapa={dameMapa} className={cn('absolute left-1/2 z-10 -translate-x-1/2', movil ? 'top-[calc(max(12px,env(safe-area-inset-top))+56px)]' : 'bottom-4')} />
       {/* Mover, girar e inclinar mueven la cámara (dos dedos, clic derecho o la brújula); aquí también los botones. */}
-      <motion.div style={movil ? { top: colTop } : undefined} className={cn('absolute right-3 z-10 grid gap-1.5', !movil && 'right-4 bottom-4')}>
-        <AnimatePresence initial={false}>
-          {[
-            ['acercar', <BotonMantener key="acercar" aria-label="Acercar (déjalo presionado para seguir)" paso={() => mapaRef.current?.acercar()} seguido={() => mapaRef.current?.zoomSeguido(1) ?? (() => {})} className={BOTON}><PlusIcon className="size-4" /></BotonMantener>],
-            ['alejar', <BotonMantener key="alejar" aria-label="Alejar (déjalo presionado para seguir)" paso={() => mapaRef.current?.alejar()} seguido={() => mapaRef.current?.zoomSeguido(-1) ?? (() => {})} className={BOTON}><MinusIcon className="size-4" /></BotonMantener>],
-            ['brujula', <Brujula key="brujula" rumbo={rumbo} inclinacion={inclinacion} orientar={(r, i) => mapaRef.current?.orientar(r, i)} alNorte={() => mapaRef.current?.alNorte()} />],
-            ['ubicar', <BotonMapa key="ubicar" aria-label="Ir a donde estoy" onClick={() => mapaRef.current?.ubicar().catch((e) => avisoError(e))} className={BOTON}><LocateFixedIcon className="size-4" /></BotonMapa>],
-            ['malla', <BotonMapa key="malla" aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
-              onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
-              className={BOTON}><Grid3x3Icon className="size-4" /></BotonMapa>],
-            ['3d', <BotonMapa key="3d" aria-pressed={en3d} aria-label={en3d ? 'Ver plano' : 'Ver en 3D'} onClick={() => mapaRef.current?.inclinar()} className={BOTON}>
-              {en3d ? <b className="font-semibold text-[11px]">2D</b> : <BoxIcon className="size-4" />}
-            </BotonMapa>],
-          ].slice(0, movil ? caben : 6).map(([id, boton]) => (
-            <motion.div key={id} layout initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 48 }} transition={{ type: 'spring', stiffness: 520, damping: 34 }}>{boton}</motion.div>
-          ))}
-        </AnimatePresence>
-      </motion.div>
+      {/* Los botones del mapa, los mismos y en el mismo orden que en el mapa grande (mapa/Brujula.jsx); aquí además la cuadrícula.
+          Computadora: con la lente de capas al final. Teléfono: sin lente (el panel del mapa va en su botón de arriba). */}
+      {(() => {
+        const botones = botonesMapa({
+          mapaRef, rumbo, inclinacion, en3d, webgl: true, variants: movil ? undefined : BROTE, clase: movil ? () => BOTON : botonMapa, etiquetaUbicar: 'Ir a donde estoy',
+          extra: [['malla', <BotonMapa key="malla" variants={movil ? undefined : BROTE} aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
+            onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
+            className={movil ? BOTON : botonMapa(conMalla)}><Grid3x3Icon className="size-4" /></BotonMapa>]],
+          final: movil ? [] : [['lente', <LenteMapa key="lente" variants={BROTE} mapa={dameMapa} abierto={capasAbiertas} onClick={() => setCapasAbiertas((a) => !a)} />]],
+        })
+        return movil ? (
+          <motion.div style={{ top: colTop }} className="absolute right-3 z-10 grid gap-1.5">
+            <AnimatePresence initial={false}>
+              {botones.slice(0, caben).map(([id, boton]) => (
+                <motion.div key={id} layout initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 48 }} transition={{ type: 'spring', stiffness: 520, damping: 34 }}>{boton}</motion.div>
+              ))}
+            </AnimatePresence>
+          </motion.div>
+        ) : <div className="pointer-events-none absolute right-4 bottom-4 z-10"><ColumnaMapa>{botones.map(([, boton]) => boton)}</ColumnaMapa></div>
+      })()}
+      {!movil && <AnilloMapa abierto={capasAbiertas} onCerrar={() => setCapasAbiertas(false)} mapa={dameMapa} basico={!HAY_WEBGL} movil={false} ocultar={NO_AL_TRAZAR} />}
       {/* El anillo de una esquina: quitarla, poner otra entre esta y la siguiente, o que la cuadrícula
           empiece ahí (la 1). Tocar fuera o mover el mapa lo cierra. */}
       {/* Se cierra al BAJAR el dedo: con `click`, el clic sintético del mismo toque que lo abrió caía aquí y lo cerraba. */}
