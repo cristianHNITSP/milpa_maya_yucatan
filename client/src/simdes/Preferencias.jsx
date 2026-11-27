@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/coss/collapsible'
-import { BellRingIcon, ChevronDownIcon, InfoIcon, MapIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SunIcon, SwatchBookIcon } from 'lucide-react'
+import { BellRingIcon, ChevronDownIcon, InfoIcon, MapIcon, MonitorIcon, MoonIcon, RotateCcwIcon, ScrollTextIcon, ShieldCheckIcon, SunIcon, SwatchBookIcon } from 'lucide-react'
+import { navegar } from '@/lib/ruta'
 import { AnimatePresence, motion } from 'motion/react'
 import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from '@/components/coss/alert-dialog'
 import { Badge } from '@/components/coss/badge'
@@ -228,6 +229,8 @@ export default function Preferencias({ tema }) {
       </Grupo>
       <Grupo titulo="Información">
         <button type="button" onClick={() => setAcerca(true)} className="flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm hover:bg-accent"><InfoIcon className="size-4 text-muted-foreground" />Acerca de SIMDES<span className="num ms-auto text-muted-foreground text-xs">{VERSION}</span></button>
+        <button type="button" onClick={() => navegar('/terminos')} className="flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm hover:bg-accent"><ScrollTextIcon className="size-4 text-muted-foreground" />Términos de uso</button>
+        <button type="button" onClick={() => navegar('/privacidad')} className="flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-sm hover:bg-accent"><ShieldCheckIcon className="size-4 text-muted-foreground" />Aviso de privacidad</button>
       </Grupo>
 
       </>}

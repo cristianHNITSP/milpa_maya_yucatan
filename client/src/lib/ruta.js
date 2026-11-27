@@ -20,6 +20,9 @@ export function leerRuta(nombres) {
   return { vista: !v ? '' : nombres[v] ? v : 'no-existe', parcela: p ? decodeURIComponent(p) : null }
 }
 
+/** `terminos` | `privacidad` si la dirección es de un documento legal (se ven con sesión o sin ella). */
+export const rutaLegal = () => ({ '/terminos': 'terminos', '/privacidad': 'privacidad' })[location.pathname.replace(/\/+$/, '')] ?? null
+
 /** Ir a una dirección de la app (`/parcelas/valladolid`). `reemplazar`: sin dejar rastro en el historial. */
 export function navegar(ruta, { reemplazar = false } = {}) {
   if (ruta === location.pathname + location.search) return

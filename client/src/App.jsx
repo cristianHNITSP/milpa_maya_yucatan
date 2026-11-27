@@ -20,7 +20,7 @@ import Preferencias from '@/simdes/Preferencias'
 import { NOMBRE, ORDEN } from '@/simdes/navegacion'
 import { useAuth, useCuenta } from '@/lib/sesion'
 import { useConteos, useConteosVivos } from '@/lib/conteos'
-import { leerRuta, navegar } from '@/lib/ruta'
+import { leerRuta, navegar, rutaLegal } from '@/lib/ruta'
 import { useSeccionVista } from '@/lib/seccionVista'
 import { Carga } from '@/simdes/Carga'
 import { mapaEnTransicion, useMapaEnTransicion } from '@/mapa/transicion'
@@ -30,6 +30,7 @@ import { resortes } from '@/lib/resortes'
 import { avisarSinLugar, useCupo } from '@/lib/misParcelas'
 const Acceso = perezoso(() => import('@/vistas/Acceso'))
 const Administracion = perezoso(() => import('@/vistas/Administracion'))
+const Legal = perezoso(() => import('@/vistas/Legal'))
 const Mapa = perezoso(() => import('@/vistas/Mapa'))
 const NoExiste = perezoso(() => import('@/vistas/NoExiste'))
 const CLAVE_ULTIMA = 'simdes:ultima-seccion'
@@ -62,6 +63,7 @@ export default function App() {
   const [{ vista: vistaHash, parcela }, setRuta] = useState(() => leerRuta(NOMBRE))
   // Sin dirección en la URL, cada rol aterriza donde le toca (técnico: administración).
   const vista = vistaHash || inicio
+  const legal = rutaLegal() // /terminos y /privacidad: ni la sesión ni la 404 los tocan
   // Las pantallas ya visitadas se quedan montadas y OCULTAS (<Activity mode="hidden">, React 19.2): al
   // volver está todo como lo dejaste (filtro, pestaña, búsqueda, desplazamiento) y no se vuelve a pedir
   // todo al servidor (useDatos y misParcelas solo revalidan si el hub avisó de algo o ya es viejo).
@@ -154,7 +156,7 @@ export default function App() {
   // Una dirección que no es de la app (o la de administración sin ser técnico) ya no deja en «Esta
   // página no existe» (pedido): lleva a la ÚLTIMA sección donde estuviste, o a tu inicio, y lo dice.
   useEffect(() => {
-    if (!haySesion || inicioExterno) return
+    if (!haySesion || inicioExterno || legal) return
     const prohibida = vista === 'admin' && !puedeAdministrar
     if (vista !== 'no-existe' && !prohibida) { try { localStorage.setItem(CLAVE_ULTIMA, vista) } catch { /* nada */ } return }
     let ultima = null
@@ -162,7 +164,7 @@ export default function App() {
     const destino = ultima && NOMBRE[ultima] && ultima !== 'no-existe' && (ultima !== 'admin' || puedeAdministrar) ? ultima : inicio
     navegar(`/${destino}`, { reemplazar: true })
     avisoInfo(prohibida ? 'Esa sección es solo para técnicos.' : 'Esa dirección no existe en SIMDES.', { descripcion: `Te llevé a ${NOMBRE[destino] ?? 'tu inicio'}.` })
-  }, [haySesion, vista, puedeAdministrar, inicio, inicioExterno])
+  }, [haySesion, vista, puedeAdministrar, inicio, inicioExterno, legal])
   useEffect(() => {
     // `[` o Ctrl+B (⌘B en Mac) pliegan la barra; no cuentan si se está escribiendo (campo, área de texto o contenteditable).
     const k = (e) => {
@@ -179,8 +181,16 @@ export default function App() {
 
   // Sin sesión (o un invitado que pidió crear su cuenta): el acceso, con la sesión REAL.
   // El panel de administración de Flask (admin) está fuera de esta app: se sale a él.
+  // Sin sesión, el acceso sigue montado (oculto) mientras se leen los términos o el aviso: al volver
+  // sigue lo escrito y la tarjeta en la que ibas (entrar sin cuenta, crear cuenta).
+  const enAcceso = !cargando && (!haySesion || (esInvitado && enRegistro))
+  const acceso = <Acceso enRegistro={enRegistro} onRegistro={pedirRegistro} onVolver={cancelarRegistro} />
+  // La página legal, con SU Suspense: si cargara dentro del del acceso, React ocultaría y volvería a
+  // mostrar todo al llegar su archivo, y en ese ir y venir la gota de las pestañas (DripTabs) quedaba en 0 px.
+  const paginaLegal = legal && <Suspense fallback={<Carga entera />}><Legal doc={legal} /></Suspense>
+  if (legal && !enAcceso) return paginaLegal
   if (cargando) return <Carga entera texto="Revisando tu sesión" />
-  if (!haySesion || (esInvitado && enRegistro)) return <Suspense fallback={<Carga entera />}><Acceso enRegistro={enRegistro} onRegistro={pedirRegistro} onVolver={cancelarRegistro} /></Suspense>
+  if (enAcceso) return <Suspense fallback={<Carga entera />}><Activity mode={legal ? 'hidden' : 'visible'}>{acceso}</Activity>{paginaLegal}</Suspense>
   if (inicioExterno) { location.replace(inicio); return <Carga entera texto="Abriendo el panel de administración" /> }
 
   // La dirección (`parcela`) es de la pantalla que se ve: una oculta no abre el detalle de /mapa/<id>.

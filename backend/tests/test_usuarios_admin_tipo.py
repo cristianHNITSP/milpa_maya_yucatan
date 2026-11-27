@@ -29,7 +29,7 @@ def un_invitado(app):
     from app import db
     with app.app_context():
         c = app.test_client()
-        resp = c.post("/api/auth/invitado")
+        resp = c.post("/api/auth/invitado", json={"acepta_terminos": True})
         assert resp.status_code == 201
         usuario_id = resp.get_json()["user"]["id"]
         yield usuario_id

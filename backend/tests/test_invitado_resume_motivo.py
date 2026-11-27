@@ -8,7 +8,7 @@ from app.auth.routes import NOMBRE_COOKIE_RESUME
 
 
 def _nuevo_invitado(client):
-    r = client.post("/api/auth/invitado")
+    r = client.post("/api/auth/invitado", json={"acepta_terminos": True})
     assert r.status_code == 201, r.get_json()
     return r.get_json()["user"]["id"]
 

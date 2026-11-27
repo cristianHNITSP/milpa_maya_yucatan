@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion, useSpring } from 'motion/react'
-import { ArrowLeftIcon, CircleAlertIcon, EyeIcon, EyeOffIcon } from 'lucide-react'
+import { ArrowLeftIcon, CircleAlertIcon, EyeIcon, EyeOffIcon, HistoryIcon, MapPinnedIcon, UserRoundXIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Input } from '@/components/coss/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/coss/input-group'
@@ -11,6 +11,29 @@ import { Mata } from '@/simdes/Marca'
 import { FirmaCicy } from '@/simdes/LogoCicy'
 import { useAuth } from '@/lib/sesion'
 import { resortes } from '@/lib/resortes'
+import { navegar } from '@/lib/ruta'
+import { usePreferencias } from '@/lib/preferencias'
+
+/**
+ * Lo que se acepta al crear cuenta o al entrar sin ella: los términos y el aviso (obligatorio)
+ * y enviar los datos de rendimiento del equipo (opcional). Esa segunda casilla ES la preferencia
+ * `diagnosticoRendimiento`: la misma que se apaga después en Preferencias, Privacidad. Los dos
+ * documentos se abren en su propia página; el acceso se queda montado y no pierde lo escrito.
+ */
+function Consentimientos({ acepta, onAcepta, extra = '' }) {
+  const [pref, fijar] = usePreferencias()
+  const ver = (doc) => (e) => { e.preventDefault(); e.stopPropagation(); navegar(`/${doc}`) }
+  const enlace = 'cursor-pointer rounded font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  return (
+    <div className="grid gap-3">
+      <LiquidCheckbox checked={acepta} onCheckedChange={onAcepta}
+        label={<>Acepto los <button type="button" className={enlace} onClick={ver('terminos')}>términos de uso</button> y el <button type="button" className={enlace} onClick={ver('privacidad')}>aviso de privacidad</button>{extra}</>} />
+      <LiquidCheckbox checked={pref.diagnosticoRendimiento !== false} onCheckedChange={(v) => fijar('diagnosticoRendimiento', v)}
+        label="Enviar datos de rendimiento de este equipo (opcional)"
+        description="Modelo del equipo y qué tan fluido va el mapa, para mejorar SIMDES. Nunca tu cuenta ni dónde estás. Lo puedes apagar en Preferencias." />
+    </div>
+  )
+}
 
 /**
  * El acceso, con los textos y los campos de la app de antes (LoginPage.jsx y
@@ -28,6 +51,7 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
   const [campo, setCampo] = useState(null)
   const [mirar, setMirar] = useState(null)
   const [riego, setRiego] = useState(0)
+  const [invitado, setInvitado] = useState(false)
   const reduce = useReducedMotion()
   // El alto de lo que hay dentro, medido: la tarjeta lo anima al cambiar de formulario.
   const contenido = useRef(null)
@@ -78,9 +102,13 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
                 <motion.div key="registro" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ type: 'spring', stiffness: 380, damping: 34 }}>
                   <TarjetaRegistro onVolver={onVolver} />
                 </motion.div>
+              ) : invitado ? (
+                <motion.div key="invitado" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ type: 'spring', stiffness: 380, damping: 34 }}>
+                  <TarjetaInvitado onVolver={() => setInvitado(false)} onRegistro={() => { setInvitado(false); onRegistro() }} />
+                </motion.div>
               ) : (
                 <motion.div key="entrar" initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ type: 'spring', stiffness: 380, damping: 34 }}>
-                  <TarjetaEntrar onRegistro={onRegistro} />
+                  <TarjetaEntrar onRegistro={onRegistro} onInvitado={() => setInvitado(true)} />
                 </motion.div>
               )}
             </AnimatePresence>
@@ -101,8 +129,8 @@ export default function Acceso({ enRegistro: registro = false, onRegistro, onVol
  * sesión, Entrar, Entrar sin cuenta y la salida al registro. Mismo marco que
  * la tarjeta de registro para que pasar de una a otra no salte.
  */
-function TarjetaEntrar({ onRegistro }) {
-  const { iniciarSesion, entrarComoInvitado } = useAuth()
+function TarjetaEntrar({ onRegistro, onInvitado }) {
+  const { iniciarSesion } = useAuth()
   const reduce = useReducedMotion()
   const sacudir = useAnimationControls()
   const [usuario, setUsuario] = useState('')
@@ -138,21 +166,6 @@ function TarjetaEntrar({ onRegistro }) {
     if (!r.ok) { fallar(r.error); setEnviando(false) }
   }
 
-  // Entrar sin cuenta abre una sesión de verdad (POST /api/auth/invitado): puede
-  // tardar y puede fallar. Sin el servicio se entra en modo mirar y se dice por qué.
-  const sinCuenta = async () => {
-    setError(null)
-    setEnviando(true)
-    try {
-      const puedeDimensionar = await entrarComoInvitado()
-      if (!puedeDimensionar) fallar('Por ahora solo puedes mirar: el servicio para calcular sin cuenta no está disponible. Inténtalo más tarde o entra con tu cuenta.')
-    } catch (err) {
-      fallar(err?.message || 'No se pudo entrar. Inténtalo de nuevo.')
-    } finally {
-      setEnviando(false)
-    }
-  }
-
   return (
     <div className="overflow-hidden rounded-2xl border bg-card text-card-foreground shadow-xs/5">
       <motion.form animate={sacudir} noValidate onSubmit={enviar} className="grid gap-4 px-6 pt-7 pb-6 sm:px-8">
@@ -186,7 +199,7 @@ function TarjetaEntrar({ onRegistro }) {
         </AnimatePresence>
         <div className="grid gap-2.5">
           <Button type="submit" size="lg" className="w-full" loading={enviando}>Entrar</Button>
-          <Button type="button" size="lg" variant="outline" className="w-full" disabled={enviando} onClick={sinCuenta}>Entrar sin cuenta</Button>
+          <Button type="button" size="lg" variant="outline" className="w-full" disabled={enviando} onClick={onInvitado}>Entrar sin cuenta</Button>
           <p className="text-pretty text-center text-muted-foreground text-xs">Puedes trazar una parcela y calcular su sistema de riego. Para guardarla y tener más de una necesitas una cuenta, y lo que hayas hecho se conserva.</p>
         </div>
       </motion.form>
@@ -223,7 +236,7 @@ function TarjetaRegistro({ onVolver }) {
     if (f.clave.length < 8) return setError('La contraseña necesita al menos 8 caracteres.')
     if (f.clave.length > 128) return setError('La contraseña no puede pasar de 128 caracteres.')
     if (f.clave !== f.repetir) return setError('Las dos contraseñas no coinciden.')
-    if (!acepta) return setError('Para crear una cuenta hay que aceptar el uso de tus datos. Si prefieres no hacerlo, puedes entrar sin cuenta: verás el mapa y podrás medir, solo que nada se guardará.')
+    if (!acepta) return setError('Para crear una cuenta marca que aceptas los términos de uso y el aviso de privacidad.')
     setEnviando(true)
     const r = await registrarse(f.nombre, f.paterno, f.materno, f.correo, f.clave, acepta)
     // Si sale bien no se apaga `enviando`: App.jsx cambia a la app y esto se desmonta.
@@ -265,7 +278,7 @@ function TarjetaRegistro({ onVolver }) {
           </div>
           <div className="sm:col-span-2 lg:col-span-1">{campo('repetir', 'Repite la contraseña', { type: ver ? 'text' : 'password', placeholder: 'La misma de arriba', autoComplete: 'new-password', maxLength: 128 })}</div>
         </div>
-        <LiquidCheckbox checked={acepta} onCheckedChange={(v) => { setAcepta(v); setError(null) }} label="Acepto que se guarden mis parcelas y mis datos de contacto para calcular mis propuestas de riego" />
+        <Consentimientos acepta={acepta} onAcepta={(v) => { setAcepta(v); setError(null) }} extra=", y que se guarden mis parcelas y mis datos de contacto para calcular mis propuestas de riego" />
         <AnimatePresence>
           {error && (
             <motion.p role="alert" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="flex gap-2 overflow-hidden rounded-xl border border-destructive/20 bg-destructive/6 p-3 text-sm">
@@ -276,6 +289,68 @@ function TarjetaRegistro({ onVolver }) {
         <DropletButton type="submit" size="lg" className="w-full" disabled={enviando}>{enviando ? 'Creando cuenta…' : 'Crear cuenta'}</DropletButton>
       </div>
       <footer className="border-t bg-muted/40 px-6 py-3.5 text-center text-muted-foreground text-sm">¿Ya tienes cuenta? <button type="button" onClick={volver} className="font-medium text-foreground underline-offset-4 hover:underline">Entrar</button></footer>
+    </form>
+  )
+}
+
+/**
+ * Entrar sin cuenta: qué puedes hacer, qué se guarda y la aceptación. Solo aquí se pide (no en la
+ * tarjeta de entrar): es el momento en que se abre la sesión. Mismo marco que la de registro.
+ */
+function TarjetaInvitado({ onVolver, onRegistro }) {
+  const { entrarComoInvitado } = useAuth()
+  const [acepta, setAcepta] = useState(false)
+  const [error, setError] = useState(null)
+  const [enviando, setEnviando] = useState(false)
+  // Abre una sesión de verdad (POST /api/auth/invitado, que también exige la aceptación): puede
+  // tardar y puede fallar. Sin el servicio se entra en modo mirar y se dice por qué.
+  const entrar = async (e) => {
+    e.preventDefault()
+    setError(null)
+    if (!acepta) return setError('Para entrar sin cuenta marca que aceptas los términos de uso y el aviso de privacidad.')
+    setEnviando(true)
+    try {
+      const puedeDimensionar = await entrarComoInvitado()
+      if (!puedeDimensionar) setError('Por ahora solo puedes mirar: el servicio para calcular sin cuenta no está disponible. Inténtalo más tarde o entra con tu cuenta.')
+    } catch (err) {
+      setError(err?.message || 'No se pudo entrar. Inténtalo de nuevo.')
+    } finally {
+      setEnviando(false)
+    }
+  }
+  const puntos = [
+    [MapPinnedIcon, 'var(--chart-1)', 'Traza tu parcela y calcula su sistema de riego, con su propuesta en PDF.'],
+    [HistoryIcon, 'var(--agua)', 'Lo que traces se guarda 30 días en este navegador. Si creas tu cuenta en ese plazo, pasa a ella.'],
+    [UserRoundXIcon, 'var(--oro)', 'No te pedimos nombre ni correo. Solo usamos una cookie de sesión para saber que eres tú mientras estás dentro.'],
+  ]
+  return (
+    <form onSubmit={entrar} noValidate className="overflow-hidden rounded-2xl border bg-card shadow-xs/5">
+      <div className="grid gap-4 p-6 sm:px-8 sm:py-6">
+        <button type="button" onClick={onVolver} className="-ms-2 flex h-9 items-center gap-1 justify-self-start rounded-lg px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground"><ArrowLeftIcon className="size-4" />Volver</button>
+        <header className="grid justify-items-center gap-1 text-center">
+          <Mata className="size-9" />
+          <h2 className="mt-2 font-semibold text-lg tracking-tight">Entrar sin cuenta</h2>
+          <p className="text-muted-foreground text-sm">Prueba SIMDES sin registrarte</p>
+        </header>
+        <ul className="grid gap-3">
+          {puntos.map(([Icono, color, texto]) => (
+            <li key={texto} className="flex items-start gap-3 text-sm">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg" style={{ background: `color-mix(in srgb, ${color} 16%, var(--card))`, color: `color-mix(in srgb, ${color} 75%, var(--foreground))` }}><Icono className="size-4" /></span>
+              <span className="pt-1.5 text-pretty">{texto}</span>
+            </li>
+          ))}
+        </ul>
+        <Consentimientos acepta={acepta} onAcepta={(v) => { setAcepta(v); setError(null) }} />
+        <AnimatePresence>
+          {error && (
+            <motion.p role="alert" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="flex gap-2 overflow-hidden rounded-xl border border-destructive/20 bg-destructive/6 p-3 text-sm">
+              <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive-foreground" />{error}
+            </motion.p>
+          )}
+        </AnimatePresence>
+        <Button type="submit" size="lg" className="w-full" loading={enviando}>Entrar sin cuenta</Button>
+      </div>
+      <footer className="border-t bg-muted/40 px-6 py-3.5 text-center text-muted-foreground text-sm">¿Prefieres guardar tus parcelas? <button type="button" onClick={onRegistro} className="font-medium text-foreground underline-offset-4 hover:underline">Crear cuenta</button></footer>
     </form>
   )
 }
@@ -327,7 +402,7 @@ function Mata3({ x, y, s, hojas, elote, ids }) {
 }
 
 /** La milpa: el sol que sale, las colinas, los surcos en perspectiva, las matas que brotan y se mecen, y la línea de riego. */
-function Milpa({ riego }) {
+export function Milpa({ riego }) {
   const reduce = useReducedMotion()
   const viento = useSpring(0, { stiffness: 60, damping: 12 })
   const uid = useId().replace(/:/g, '')

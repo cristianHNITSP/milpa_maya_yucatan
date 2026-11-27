@@ -63,7 +63,7 @@ def test_un_invitado_dimensiona_pero_no_guarda(app):
     cliente = app.test_client()
     creados = []
     try:
-        respuesta = cliente.post("/api/auth/invitado")
+        respuesta = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
         assert respuesta.status_code == 201
         usuario_id = respuesta.get_json()["user"]["id"]
         creados.append(usuario_id)
@@ -123,7 +123,7 @@ def test_al_registrarse_conserva_su_trabajo(app):
             synchronize_session=False)
         db.session.commit()
 
-        usuario_id = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
+        usuario_id = cliente.post("/api/auth/invitado", json={"acepta_terminos": True}).get_json()["user"]["id"]
         creados.append(usuario_id)
         cliente.post("/api/gis/parcelas",
                      json={"nombre": "Mi milpa", "geometry": GEOMETRIA},
@@ -179,7 +179,7 @@ def test_el_invitado_descarga_su_documento_pero_no_guarda_el_proyecto(app):
     cliente = app.test_client()
     creados = []
     try:
-        usuario_id = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
+        usuario_id = cliente.post("/api/auth/invitado", json={"acepta_terminos": True}).get_json()["user"]["id"]
         creados.append(usuario_id)
         parcela = cliente.post("/api/gis/parcelas",
                                json={"nombre": "Mi milpa", "geometry": GEOMETRIA},
@@ -219,7 +219,7 @@ def test_el_invitado_borra_de_verdad_sin_papelera(app):
     cliente = app.test_client()
     creados = []
     try:
-        r = cliente.post("/api/auth/invitado")
+        r = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
         assert r.status_code == 201
         creados.append(r.get_json()["user"]["id"])
         r = cliente.post("/api/gis/parcelas",
@@ -241,7 +241,7 @@ def test_pozo_existente_se_guarda_y_no_acepta_texto(app):
     cliente = app.test_client()
     creados = []
     try:
-        r = cliente.post("/api/auth/invitado")
+        r = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
         creados.append(r.get_json()["user"]["id"])
         r = cliente.post("/api/gis/parcelas",
                          json={"nombre": "Con pozo", "geometry": GEOMETRIA, "pozo_existente": True},
@@ -265,7 +265,7 @@ def test_el_aviso_del_sitio_viaja_con_la_validacion(app):
     cliente = app.test_client()
     creados = []
     try:
-        r = cliente.post("/api/auth/invitado")
+        r = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
         creados.append(r.get_json()["user"]["id"])
         r = cliente.post("/api/gis/parcelas/validar-suelo",
                          json={"geometry": GEOMETRIA}, headers=_csrf(cliente))
@@ -297,8 +297,8 @@ def test_invitados_comparten_el_hash_de_relleno(app):
     cliente = app.test_client()
     creados = []
     try:
-        a = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
-        b = cliente.post("/api/auth/invitado").get_json()["user"]["id"]
+        a = cliente.post("/api/auth/invitado", json={"acepta_terminos": True}).get_json()["user"]["id"]
+        b = cliente.post("/api/auth/invitado", json={"acepta_terminos": True}).get_json()["user"]["id"]
         creados.extend([a, b])
         hash_a = db.session.get(Usuario, a).password_hash
         hash_b = db.session.get(Usuario, b).password_hash
@@ -315,7 +315,7 @@ def test_sitio_de_la_parcela_propia(app):
     cliente = app.test_client()
     creados = []
     try:
-        r = cliente.post("/api/auth/invitado")
+        r = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
         creados.append(r.get_json()["user"]["id"])
         r = cliente.post("/api/gis/parcelas", json={"nombre": "Suelo", "geometry": GEOMETRIA},
                          headers=_csrf(cliente))
@@ -328,3 +328,20 @@ def test_sitio_de_la_parcela_propia(app):
         assert suelo["textura"] in {"arenoso", "franco_arenoso", "franco", "franco_arcilloso", "arcilloso"}
     finally:
         _limpiar(creados)
+
+
+def test_sin_aceptar_los_terminos_no_se_entra_como_invitado(app):
+    """Entrar sin cuenta exige aceptar términos y aviso (y deja constancia)."""
+    cliente = app.test_client()
+    assert cliente.post("/api/auth/invitado").status_code == 400
+    assert cliente.post("/api/auth/invitado", json={"acepta_terminos": False}).status_code == 400
+    r = cliente.post("/api/auth/invitado", json={"acepta_terminos": True})
+    assert r.status_code == 201
+    usuario = db.session.get(Usuario, r.get_json()["user"]["id"])
+    try:
+        assert usuario.consentimiento_en is not None
+        assert usuario.consentimiento_version
+    finally:
+        UsuarioRol.query.filter_by(usuario_id=usuario.id).delete()
+        db.session.delete(usuario)
+        db.session.commit()

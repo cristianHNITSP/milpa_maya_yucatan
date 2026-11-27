@@ -53,7 +53,7 @@ _admin_editar_schema = AdminEditarUsuarioSchema()
 # prueba que la persona aceptó "algo", y no se puede saber si aceptó lo que hoy
 # dice el aviso o una redacción anterior. Es también lo que permite pedir de
 # nuevo el consentimiento a quien aceptó una versión vieja.
-AVISO_DATOS_VERSION = "1.0" 
+AVISO_DATOS_VERSION = "2.0"  # 2.0: términos de uso + aviso de privacidad integral (/terminos, /privacidad)
 
 
 def _hash_token(token: str) -> str:
@@ -1852,9 +1852,9 @@ def sesion_invitado():
     Lo mínimo para que exista la fila. El `username` y el `email` son
     sintéticos —la tabla los pide únicos y no nulos— y llevan el uuid, que
     no dice nada de nadie. NO se pide ni se inventa nombre, teléfono ni
-    correo real: no ha aceptado ningún aviso de datos, así que no hay
-    consentimiento para guardar nada suyo (`consentimiento_en` queda en
-    NULL, que significa "no consta", ver las columnas del modelo).
+    correo real. Sí se guarda CUÁNDO aceptó los términos y el aviso de
+    privacidad y qué versión (`consentimiento_en`/`_version`): sin esa
+    aceptación no se abre la sesión.
 
     La contraseña es aleatoria y se tira: nadie va a entrar con ella. El
     hash es el mismo `hash_relleno()` de verificar_sin_usuario (ver
@@ -1863,12 +1863,22 @@ def sesion_invitado():
     sale), pero ya no cuesta un scrypt completo por cada invitado creado —
     antes esto era el cuello de CPU real al crear muchos a la vez.
     """
+    # Entrar sin cuenta también pide aceptar los términos y el aviso de
+    # privacidad (la casilla de Acceso.jsx). Se exige AQUÍ por lo mismo que en
+    # el registro: si solo lo revisa el navegador, quien llame directo entra
+    # sin aceptar, y la constancia (fecha + versión) no probaría nada.
+    if (request.get_json(silent=True) or {}).get("acepta_terminos") is not True:
+        return jsonify({"error": "Para entrar sin cuenta hay que aceptar los términos de uso y el aviso de privacidad"}), 400
+    ahora = datetime.now(timezone.utc)
     usuario = Usuario(
         username=f"invitado-{_uuid.uuid4().hex[:16]}",
         email=f"invitado-{_uuid.uuid4().hex[:16]}@invitado.local",
         es_invitado=True,
-        invitado_expira_en=datetime.now(timezone.utc) + timedelta(days=DIAS_INVITADO),
-        # Sin nombre, sin teléfono, sin consentimiento: no ha aceptado nada.
+        invitado_expira_en=ahora + timedelta(days=DIAS_INVITADO),
+        # Sin nombre, sin teléfono, sin correo real. Sí con la constancia de
+        # que aceptó los términos y el aviso: cuándo y qué versión.
+        consentimiento_en=ahora,
+        consentimiento_version=AVISO_DATOS_VERSION,
         activo=True,
     )
     usuario.password_hash = hash_relleno()

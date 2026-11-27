@@ -186,7 +186,7 @@ export function AuthProvider({ children }) {
     let perfil = null
     let puedeDimensionar = false
     try {
-      const datos = await apiFetch('/api/auth/invitado', { method: 'POST' })
+      const datos = await apiFetch('/api/auth/invitado', { method: 'POST', body: JSON.stringify({ acepta_terminos: true }) })
       perfil = datos?.user ?? null
       puedeDimensionar = true
     } catch (error) {

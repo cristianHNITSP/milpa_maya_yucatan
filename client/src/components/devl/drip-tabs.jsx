@@ -52,6 +52,12 @@ export function DripTabs({
       if (instant) {
         ini.jump(desde);
         fin.jump(hasta);
+        // SIMDES: la gota (derivada con useTransform) también, sin esperar al cuadro siguiente. Ese
+        // cuadro lo cancela `motion` al limpiar el efecto (StrictMode monta, limpia y vuelve a
+        // montar), y la segunda colocación anima a los MISMOS números, así que nada vuelve a
+        // avisar: la pastilla quedaba en 0 px al llegar a la página hasta tocar otra pestaña.
+        gotaY.jump(desde);
+        gotaH.jump(hasta - desde);
       } else {
         const dir = Math.sign(centro - (centroPrevio.current ?? centro));
         const delante = dir >= 0 ? [fin, hasta] : [ini, desde];
@@ -62,7 +68,7 @@ export function DripTabs({
       }
       centroPrevio.current = centro;
     },
-    [fila, value, ini, fin],
+    [fila, value, ini, fin, gotaY, gotaH],
   );
 
   useLayoutEffect(() => {
