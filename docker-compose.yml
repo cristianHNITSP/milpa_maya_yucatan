@@ -296,6 +296,8 @@ services:
       # en NGINX_ENVSUBST_OUTPUT_DIR. Así el dominio sale del .env y no de un
       # archivo versionado que hay que acordarse de editar.
       - ./backend/nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+      - ./backend/nginx/security.txt.template:/etc/nginx/templates/security.txt.template:ro # RFC 9116 (envsubst -> /etc/nginx/security.txt)
+      - ./backend/nginx/cabeceras_seguridad.conf:/etc/nginx/cabeceras_seguridad.conf:ro
       - ./backend/nginx/certs:/etc/nginx/certs:ro # Let's Encrypt via Certbot
       - ./backend/scripts/data/relieve:/var/www/relieve:ro # DEM (PMTiles) — ver backend/scripts/inegi_cem.py
       - nginx_logs:/var/log/nginx

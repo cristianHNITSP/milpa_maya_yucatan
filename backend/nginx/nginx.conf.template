@@ -143,7 +143,15 @@ http {
         # así que aquí arriba nunca llegaba a la página HTML — comprobado con
         # nginx:1.27-alpine, la respuesta de `/` salía sin la cabecera.
         add_header Permissions-Policy "geolocation=(self), camera=(), microphone=()" always;
+        include /etc/nginx/cabeceras_seguridad.conf;
 
+        # security.txt (RFC 9116); antes de la regla de dotfiles. Plantilla con envsubst.
+        location = /.well-known/security.txt {
+            alias /etc/nginx/security.txt;
+            default_type text/plain;
+            include /etc/nginx/cabeceras_seguridad.conf;
+            add_header Cache-Control "public, max-age=3600" always;
+        }
 
         # ── La app (SPA de React) ──────────────────────────────────────────────
         # Faltaba por completo: este bloque servía /api, /metrics y el relieve,
@@ -175,8 +183,9 @@ http {
             # Mismo hardening que el API: que no se anuncie qué hay detrás.
             proxy_hide_header  Server;
             proxy_hide_header  X-Powered-By;
-            add_header         Server "SIMDES-Gate" always;
             # La del `server` no se hereda aquí (ver arriba): es la página HTML.
+            include /etc/nginx/cabeceras_seguridad.conf;
+            add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://server.arcgisonline.com https://*.tile.opentopomap.org https://tile.openstreetmap.org https://ic.imagery1.arcgis.com https://tiles.openfreemap.org; connect-src 'self' wss: data: blob: https://photon.komoot.io https://nominatim.openstreetmap.org https://tiles.openfreemap.org https://server.arcgisonline.com https://*.tile.opentopomap.org https://tile.openstreetmap.org https://ic.imagery1.arcgis.com; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" always;
             add_header         Permissions-Policy "geolocation=(self), camera=(), microphone=()" always;
 
             proxy_connect_timeout 10s;
@@ -198,8 +207,8 @@ http {
             # Hardening: ocultar que usamos Flask/Werkzeug/Python
             proxy_hide_header  Server;
             proxy_hide_header  X-Powered-By;
-            add_header         Server "SIMDES-Gate" always;
             add_header         X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
 
             # Timeouts — FCAPS-P Desempeño
             proxy_connect_timeout 10s;
@@ -240,8 +249,8 @@ http {
 
             proxy_hide_header  Server;
             proxy_hide_header  X-Powered-By;
-            add_header         Server "SIMDES-Gate" always;
             add_header         X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
 
             proxy_connect_timeout 10s;
             proxy_read_timeout    60s;
@@ -296,6 +305,7 @@ http {
         location /api/relieve/ {
             alias /var/www/relieve/;
             add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
 
             # CORS + Range: el frontend (Vite dev server / la app empaquetada
             # con Capacitor) puede vivir en otro origen que la API. Range
@@ -342,6 +352,7 @@ http {
             location ~ ^/api/relieve/(?<archivo_pmtiles>.+\.pmtiles)$ {
                 alias /var/www/relieve/$archivo_pmtiles;
                 add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+                include /etc/nginx/cabeceras_seguridad.conf;
                 add_header Access-Control-Allow-Origin  "*" always;
                 add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
                 add_header Access-Control-Allow-Headers "Range" always;
@@ -373,6 +384,7 @@ http {
         # la variable, se re-resuelve cada vez que expira el TTL.
         location /teselas/relieve/ {
             add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
             resolver 127.0.0.11 valid=300s;
             resolver_timeout 5s;
             set $terrarium_host "elevation-tiles-prod.s3.amazonaws.com";
@@ -397,6 +409,7 @@ http {
             proxy_set_header Host $host;
             access_log       off;    # no registrar en access.log (evita ruido)
             add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
         }
 
         # ── Métricas Prometheus — FCAPS-P Desempeño ────────────────────────────
@@ -412,6 +425,7 @@ http {
             proxy_set_header Host $host;
             access_log       off;
             add_header       X-Robots-Tag "noindex, nofollow, noarchive" always;
+            include /etc/nginx/cabeceras_seguridad.conf;
         }
 
         # ── Bloquear acceso a rutas sensibles ────────────────────────────────
