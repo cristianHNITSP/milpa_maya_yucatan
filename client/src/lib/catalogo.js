@@ -69,8 +69,17 @@ export const restaurarVersion = (r, id, version) => apiFetch(`/api/catalogo/${r}
 export const candidatosDeProducto = (r, id) => apiFetch(`/api/catalogo/${r}/${id}/candidatos-pendientes`).then((d) => d.candidatos ?? [])
 /** La tabla comparativa: `campos` finales elegidos columna por columna; `aprobar` se suman como tienda; `descartar` salen de la cola. */
 export const compararYAprobar = (tipo, productoId, { campos, aprobar, descartar }) =>
-  apiFetch('/api/catalogo/candidatos/comparar-y-aprobar', { method: 'POST', body: JSON.stringify({ tipo_producto: tipo, producto_id: productoId, campos, aprobar, descartar }) })
-export const descartarVariosCandidatos = (ids, nota = '') => apiFetch('/api/catalogo/candidatos/descartar-varios', { method: 'POST', body: JSON.stringify({ ids, nota }) })
+  apiFetch('/api/catalogo/candidatos/comparar-y-aprobar', { method: 'POST', body: JSON.stringify({ tipo_producto: tipo, producto_id: productoId, campos, aprobar, descartar }) }).then(yRevisado([...(aprobar ?? []), ...(descartar ?? [])]))
+/** Un candidato revisado a media búsqueda la cancela (el servidor la detiene antes de la página siguiente): se dice ya. */
+const CANCELANDO = 'Cancelando: el producto ya se revisó'
+function cancelandoBusquedas(ids) {
+  for (const id of ids) {
+    const k = `candidato:${id}`, b = busquedas[k]
+    if (b && !b.terminadaEn) escribir(k, { paso: CANCELANDO, pasos: pasoNuevo(b, CANCELANDO) })
+  }
+}
+const yRevisado = (ids) => (r) => { cancelandoBusquedas(ids); return r }
+export const descartarVariosCandidatos = (ids, nota = '') => apiFetch('/api/catalogo/candidatos/descartar-varios', { method: 'POST', body: JSON.stringify({ ids, nota }) }).then(yRevisado(ids))
 
 /** "Así cambiaría tu parcela": la parcela calculada con el valor de siempre y con éste, SIN guardar nada. */
 export const simularParametro = ({ clave, escenario, valor, parcelaId }) =>
@@ -86,10 +95,10 @@ export async function listarCandidatos({ tipo = null, peninsula = false, complet
 }
 /** Corregir a mano un candidato pendiente (marca, modelo, precio_mxn, tienda), sin aprobarlo. */
 export const editarCandidato = (id, cambios) => apiFetch(`/api/catalogo/candidatos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) })
-export const descartarCandidato = (id, nota = '') => apiFetch(`/api/catalogo/candidatos/${id}/descartar`, { method: 'POST', body: JSON.stringify({ nota }) })
+export const descartarCandidato = (id, nota = '') => apiFetch(`/api/catalogo/candidatos/${id}/descartar`, { method: 'POST', body: JSON.stringify({ nota }) }).then(yRevisado([id]))
 /** `nuevo`: `datos` son los campos de alta (prellenados del candidato). `actualizar_ficha`: solo `campos` elegidos sobre `productoId`. */
 export const aprobarCandidato = (id, { modo, datos, campos, productoId }) =>
-  apiFetch(`/api/catalogo/candidatos/${id}/aprobar`, { method: 'POST', body: JSON.stringify({ modo, datos, campos, producto_id: productoId }) })
+  apiFetch(`/api/catalogo/candidatos/${id}/aprobar`, { method: 'POST', body: JSON.stringify({ modo, datos, campos, producto_id: productoId }) }).then(yRevisado([id]))
 
 /* ── El bot: búsquedas en tiendas ─────────────────────────────────────────
  * El estado vive en el MÓDULO, no en la pantalla (busquedasEnCurso.js): si la
@@ -414,13 +423,15 @@ suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
   const b = busquedas[ev.clave]
   const actualizados = typeof ev.actualizados === 'number' ? ev.actualizados : null
   const fuentes = typeof ev.fuentes_sumadas === 'number' ? ev.fuentes_sumadas : null
-  const final = ev.error ? `Detenido: ${ev.error}` : `Terminado: ${resumenDe({ nuevos, actualizados, fuentes })}`
+  // Cancelada = el candidato se descartó o aprobó a media búsqueda: es lo que se pidió, no un fallo.
+  const final = ev.cancelada ? ev.error : ev.error ? `Detenido: ${ev.error}` : `Terminado: ${resumenDe({ nuevos, actualizados, fuentes })}`
   escribir(ev.clave, { terminadaEn: Date.now(), progreso: null, paso: null, error: ev.error || null, nuevos: nuevos ?? null, actualizados, fuentes,
     tiendas: (b?.tiendas ?? []).map((t) => (t.estado === 'leyendo' ? { ...t, estado: 'leida' } : t)),
-    ...(typeof ev.quedan === 'number' ? { consultaN: ev.consulta, consultas: ev.consultas, quedan: ev.quedan } : {}), pasos: [...pasoNuevo(b, null), { id: `fin-${Date.now()}`, ts: Date.now(), level: ev.error ? 'error' : 'info', service: 'asistente', message: final }] })
+    ...(typeof ev.quedan === 'number' ? { consultaN: ev.consulta, consultas: ev.consultas, quedan: ev.quedan } : {}), pasos: [...pasoNuevo(b, null), { id: `fin-${Date.now()}`, ts: Date.now(), level: ev.error && !ev.cancelada ? 'error' : 'info', service: 'asistente', message: final }] })
   alHistorial(ev.busqueda)
   const t = busquedas[ev.clave]
-  if (t.error) avisoError(t.error, 'La búsqueda no terminó bien.')
+  if (ev.cancelada) avisoAdvertencia(t.error)
+  else if (t.error) avisoError(t.error, 'La búsqueda no terminó bien.')
   else avisoOk(nuevos ? `${t.titulo.replace(/^Buscando /, 'En ')}: ${nuevos} ${nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'} por revisar.` : resumenDe(t) !== 'sin novedades' ? `${t.titulo}: ${resumenDe(t)}.` : `${t.titulo}: nada nuevo que revisar.`)
 })
 

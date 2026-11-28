@@ -121,13 +121,17 @@ class Bitacora:
             "precio. Ese enlace hay que capturarlo a mano."),
     }
 
-    def __init__(self, avisar=None, pausa=None):
+    def __init__(self, avisar=None, pausa=None,
+                 al_detener="Pausando: termino esta página y me detengo"):
         # `avisar(pct, paso)` — lo engancha quien tenga a alguien mirando.
         self._avisar = avisar
         # `pausa()` → ¿pidieron pausar? (la base, ver app/catalogo/busquedas.py).
         # Se pregunta antes de abrir cada página, como mucho una vez por
         # segundo, y una vez que dice que sí se queda en sí.
         self._pausa = pausa
+        # Lo que se dice al detenerse: pausa de la persona, o un candidato que
+        # se descartó o aprobó a media búsqueda (ver buscar_mas_tiendas_candidato).
+        self._al_detener = al_detener
         self.pausada = False
         self._mirada = 0.0
         self.motivos: dict[str, int] = {}
@@ -198,7 +202,7 @@ class Bitacora:
         except Exception:  # noqa: BLE001 — sin saberlo, se sigue trabajando
             logger.debug("No se pudo mirar la pausa", exc_info=True)
         if self.pausada:
-            self.paso(-1, "Pausando: termino esta página y me detengo")
+            self.paso(-1, self._al_detener)
         return self.pausada
 
     # ── El recuento ──────────────────────────────────────────────────
@@ -1501,9 +1505,13 @@ def buscar_mas_tiendas(marca: str | None, modelo: str | None,
     tiendas = int((capacidad or {}).get("tiendas_por_producto", LIMITE_TIENDAS_POR_PRODUCTO))
     # El doble de resultados: parte de lo que devuelven los buscadores es
     # otro producto o una página que no abre.
+    # La bitácora puede pedir detenerse (el candidato se descartó a media
+    # búsqueda): se mira antes de abrir cada página. Sin esto, la búsqueda de
+    # un producto no se podía parar y seguía abriendo tiendas hasta el final.
     return _buscar_y_procesar(
         consulta, vistos,
         max_resultados=tiendas * 2, tipo_producto=tipo_producto,
         modelo_objetivo=modelo, marca_objetivo=marca,
         bitacora=bitacora, capacidad=capacidad,
+        sin_tiempo=bitacora.pidio_pausa if bitacora is not None else None,
     )[:tiendas]

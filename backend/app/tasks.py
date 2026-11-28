@@ -13,6 +13,7 @@ from celery import Celery, group, chord
 from celery.exceptions import SoftTimeLimitExceeded
 from celery.schedules import crontab
 from celery.signals import task_failure
+import sqlalchemy as sa
 from sqlalchemy import text
 from datetime import date, datetime, timezone
 
@@ -3745,6 +3746,12 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
             raise
 
 
+_CANCELADA_POR = {
+    "descartado": "Producto descartado: búsqueda cancelada.",
+    "aprobado": "Producto aprobado: búsqueda cancelada.",
+}
+
+
 @celery_app.task(name="buscar_mas_tiendas_candidato",
                  soft_time_limit=SEGUNDOS_BUSQUEDA_TIENDAS,
                  time_limit=SEGUNDOS_BUSQUEDA_TIENDAS_DURO)
@@ -3782,7 +3789,22 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
                 if f.get("url")
             }
 
-            bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra))
+            # Descartarlo o aprobarlo a media búsqueda la CANCELA: se mira la
+            # base antes de abrir cada página (como mucho una vez por segundo,
+            # ver Bitacora.pidio_pausa) y, al acabar, otra vez antes de escribir.
+            # Reportado: se descartó un candidato y el bot siguió buscándolo
+            # 73 s más (prod, candidato 347); si hubiera encontrado tiendas,
+            # las habría colgado del descartado.
+            def estado_ahora() -> str | None:
+                e = db.session.execute(
+                    sa.select(ProductoCandidato.estado)
+                    .where(ProductoCandidato.id == candidato_id)).scalar()
+                db.session.commit()  # suelta la transacción: la siguiente mirada ve lo nuevo
+                return e
+
+            bitacora = Bitacora(avisar=_avisador(clave, usuario_id, extra),
+                                pausa=lambda: estado_ahora() != "pendiente",
+                                al_detener="Cancelando: el candidato ya se revisó")
             # Sin modelo se busca con el título de la página: es lo único
             # que trae la tienda cuando el producto es desconocido, y con
             # eso el bot puede encontrarle sus otras tiendas (y de paso su
@@ -3794,6 +3816,14 @@ def buscar_mas_tiendas_candidato_tarea(candidato_id: int, usuario_id: int,
                 candidato.tipo_producto, bitacora=bitacora, capacidad=capacidad_actual(),
                 **_kw_si_acepta(buscar_mas_tiendas,
                                 aprendidas=formas_para(candidato.tipo_producto)))
+
+            estado = estado_ahora()
+            if estado != "pendiente":
+                _terminar_busqueda(clave, usuario_id, {
+                    **extra, "cancelada": True,
+                    "error": _CANCELADA_POR.get(estado, "El candidato ya no está pendiente: búsqueda cancelada.")})
+                return {"estado": "cancelada"}
+            db.session.refresh(candidato)
 
             fuentes = list(candidato.fuentes_adicionales or [])
             agregadas = 0
