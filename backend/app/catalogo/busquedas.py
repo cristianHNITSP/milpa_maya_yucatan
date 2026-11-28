@@ -218,17 +218,23 @@ def pedir_pausa(fila: BusquedaTiendas, pausar: bool, *, encolar_reanudar) -> tup
 # volver a buscar con el nombre bueno— igual que a quien machaca el botón.
 #
 # Ahora el castigo CRECE con la insistencia, como el de pausar/reanudar de
-# arriba: la primera es libre, la segunda espera un par de minutos, la
-# tercera un cuarto de hora y de la cuarta en adelante sí la hora completa.
-# Aparte hay un tope por persona y hora, porque cada búsqueda abre páginas
-# de verdad en tiendas ajenas y eso no se puede disparar sin fin.
+# arriba: la primera es libre, la segunda espera un minuto, la tercera dos y
+# de la cuarta en adelante cinco. Era 2 min / 15 min / 1 h, y quien corrige
+# un dato mal leído y vuelve a buscar lo sentía como castigo (pedido el
+# 28-nov). Aparte hay un tope por persona y hora, porque cada búsqueda abre
+# páginas de verdad en tiendas ajenas y eso no se puede disparar sin fin; con
+# 20 un técnico que revisa productos uno tras otro se topaba con él, así que
+# ahora son 60 (una por minuto de media).
+#
+# La búsqueda por CATEGORÍA solo cuenta para el tope (`repetir=False`): ahí
+# cada clic es la consulta SIGUIENTE de la categoría, no una repetición.
 #
 # Vive en Redis y no en una columna: es un contador que caduca solo, lo
 # comparten los workers de gunicorn y no merece una migración. Redis caído
 # deja pasar, igual que el candado: esto limita el abuso, no protege datos.
-ESPERA_REPETIR_S = (2 * 60, 15 * 60, 60 * 60)
+ESPERA_REPETIR_S = (60, 2 * 60, 5 * 60)
 MEMORIA_REPETIR_S = 6 * 3600
-LIMITE_POR_HORA = 20
+LIMITE_POR_HORA = 60
 
 _K_ESPERA = "simdes:busqueda:espera:{}"
 _K_REPETIR = "simdes:busqueda:repetir:{}"
@@ -240,14 +246,15 @@ def _cliente():
     return _obtener_cliente()
 
 
-def espera_para_buscar(clave: str, usuario_id: int) -> tuple[int, str] | None:
+def espera_para_buscar(clave: str, usuario_id: int, *, repetir: bool = True) -> tuple[int, str] | None:
     """`None` = adelante. Si no, `(segundos que faltan, motivo)`, con motivo
-    'repetida' (la misma búsqueda otra vez) o 'tope' (demasiadas en una hora)."""
+    'repetida' (la misma búsqueda otra vez) o 'tope' (demasiadas en una hora).
+    `repetir=False`: solo el tope por hora."""
     cliente = _cliente()
     if cliente is None:
         return None
     try:
-        falta = cliente.ttl(_K_ESPERA.format(clave))
+        falta = cliente.ttl(_K_ESPERA.format(clave)) if repetir else None
         if falta and falta > 0:
             return falta, "repetida"
         hechas = int(cliente.get(_K_HORA.format(usuario_id)) or 0)
@@ -258,22 +265,28 @@ def espera_para_buscar(clave: str, usuario_id: int) -> tuple[int, str] | None:
     return None
 
 
-def anotar_busqueda(clave: str, usuario_id: int) -> None:
-    """Cuenta una búsqueda que SÍ se lanzó y deja puesta la espera siguiente."""
+def anotar_busqueda(clave: str, usuario_id: int, *, repetir: bool = True) -> int | None:
+    """Cuenta una búsqueda que SÍ se lanzó y deja puesta la espera siguiente
+    (sin espera con `repetir=False`). Devuelve cuántas le quedan esta hora a
+    esa persona, para que la pantalla avise ANTES de toparse con el 429;
+    `None` si no se pudo contar."""
     cliente = _cliente()
     if cliente is None:
-        return
+        return None
     try:
-        veces = cliente.incr(_K_REPETIR.format(clave))
-        if veces == 1:
-            cliente.expire(_K_REPETIR.format(clave), MEMORIA_REPETIR_S)
-        espera = ESPERA_REPETIR_S[min(veces, len(ESPERA_REPETIR_S)) - 1]
-        cliente.set(_K_ESPERA.format(clave), "1", ex=espera)
+        if repetir:
+            veces = cliente.incr(_K_REPETIR.format(clave))
+            if veces == 1:
+                cliente.expire(_K_REPETIR.format(clave), MEMORIA_REPETIR_S)
+            espera = ESPERA_REPETIR_S[min(veces, len(ESPERA_REPETIR_S)) - 1]
+            cliente.set(_K_ESPERA.format(clave), "1", ex=espera)
         hechas = cliente.incr(_K_HORA.format(usuario_id))
         if hechas == 1:
             cliente.expire(_K_HORA.format(usuario_id), 3600)
+        return max(LIMITE_POR_HORA - hechas, 0)
     except Exception:  # noqa: BLE001
         log.debug("No se pudo anotar la búsqueda", exc_info=True)
+        return None
 
 
 def decir_espera(segundos: int, motivo: str) -> str:

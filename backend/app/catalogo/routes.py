@@ -2135,7 +2135,7 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         # del navegador no basta: el segundo clic puede caer en otro worker.
         return jsonify({"error": "Ya se está buscando para este candidato."}), 409
     fila = busquedas.abrir(clave, actor_id, f"Más tiendas de {nombre_busqueda}"[:160])
-    busquedas.anotar_busqueda(clave, actor_id)
+    restan = busquedas.anotar_busqueda(clave, actor_id)
 
     # La marca de tiempo se pone AL ENCOLAR y no al terminar: es lo que
     # sostiene la espera de una hora, y ponerla al final dejaría una ventana
@@ -2151,6 +2151,7 @@ def buscar_mas_tiendas_candidato(candidato_id: int):
         "tarea_id": tarea.id,
         "clave": clave,
         "candidato": candidato.to_dict(),
+        "cupo_restante": restan,
         **({"busqueda": fila.to_dict()} if fila else {}),
     }), 202
 
@@ -2186,7 +2187,7 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para este producto."}), 409
     fila = busquedas.abrir(clave, actor_id, f"Más tiendas de {getattr(producto, 'modelo', '') or ''}"[:160])
-    busquedas.anotar_busqueda(clave, actor_id)
+    restan = busquedas.anotar_busqueda(clave, actor_id)
 
     from app.tasks import buscar_mas_tiendas_producto_tarea
     tarea = buscar_mas_tiendas_producto_tarea.delay(
@@ -2195,6 +2196,7 @@ def buscar_mas_tiendas_producto(recurso: str, producto_id: int):
         "mensaje": "Búsqueda en curso. Se irá informando del avance.",
         "tarea_id": tarea.id,
         "clave": clave,
+        "cupo_restante": restan,
         **({"busqueda": fila.to_dict()} if fila else {}),
     }), 202
 
@@ -2266,6 +2268,15 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
     previa = busquedas.viva(clave)
     if previa is not None and previa.estado == "pausada":
         return jsonify({"error": "Esta búsqueda está en pausa: reanúdala.", "busqueda": previa.to_dict()}), 409
+    # Cuenta para el tope por hora como las otras dos rutas (antes se lo
+    # saltaba, y es la que más páginas ajenas abre). Sin la espera de
+    # repetición: cada clic aquí es la consulta siguiente de la categoría.
+    actor_id = int(get_jwt_identity())
+    frena = busquedas.espera_para_buscar(clave, actor_id, repetir=False)
+    if frena:
+        segundos, motivo = frena
+        return jsonify({"error": busquedas.decir_espera(segundos, motivo),
+                        "motivo": motivo, "reintentar_en": segundos}), 429
     if not tomar(f"busqueda-tiendas:{clave}", _CANDADO_BUSQUEDA_S):
         return jsonify({"error": "Ya se está buscando para esta categoría.",
                         **({"busqueda": previa.to_dict()} if previa else {})}), 409
@@ -2274,11 +2285,12 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
         # de que el rescate la viera). Se cierra con su motivo y se abre otra.
         busquedas.terminar(clave, previa.usuario_id, {
             "error": "Se perdió: el asistente dejó de trabajar en ella."})
-    fila = busquedas.abrir(clave, int(get_jwt_identity()), f"Buscando {tipo_producto}")
+    fila = busquedas.abrir(clave, actor_id, f"Buscando {tipo_producto}")
     if fila is None:
         from app.common.candado import soltar
         soltar(f"busqueda-tiendas:{clave}")
         return jsonify({"error": "Ya se está buscando para esta categoría."}), 409
+    restan = busquedas.anotar_busqueda(clave, actor_id, repetir=False)
 
     # ── Una consulta por clic ────────────────────────────────────────
     #
@@ -2299,6 +2311,7 @@ def buscar_candidatos_de_categoria(tipo_producto: str):
         "mensaje": "Buscando. Se avisará al terminar esta consulta.",
         "tarea_id": tarea.id,
         "clave": clave,
+        "cupo_restante": restan,
         "busqueda": fila.to_dict(),
     }), 202
 

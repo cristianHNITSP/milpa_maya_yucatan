@@ -135,8 +135,8 @@ def sin_cupo(monkeypatch):
     `test_cupo_busquedas.py`. Aquí estorba: vive en Redis, que sobrevive entre
     corridas, así que la segunda vez que se corriera este archivo las rutas
     contestarían 429 en vez de lo que cada prueba mira."""
-    monkeypatch.setattr("app.catalogo.busquedas.espera_para_buscar", lambda clave, usuario_id: None)
-    monkeypatch.setattr("app.catalogo.busquedas.anotar_busqueda", lambda clave, usuario_id: None)
+    monkeypatch.setattr("app.catalogo.busquedas.espera_para_buscar", lambda clave, usuario_id, **k: None)
+    monkeypatch.setattr("app.catalogo.busquedas.anotar_busqueda", lambda clave, usuario_id, **k: None)
 
 
 @pytest.fixture

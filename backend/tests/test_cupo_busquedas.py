@@ -63,11 +63,13 @@ def test_la_espera_crece_con_la_insistencia(redis_vivo, clave, quien):
         segundos, motivo = frena
         assert motivo == "repetida"
         esperas.append(segundos)
-    # 2 min, 15 min, 1 h, y de ahí no sube más (± el segundo que tarda la prueba).
-    assert esperas[0] == pytest.approx(120, abs=5)
-    assert esperas[1] == pytest.approx(900, abs=5)
-    assert esperas[2] == pytest.approx(3600, abs=5)
-    assert esperas[3] == pytest.approx(3600, abs=5)
+    # 1 min, 2 min, 5 min, y de ahí no sube más (± el segundo que tarda la prueba).
+    # Era 2 min / 15 min / 1 h: quien corrige un dato mal leído y vuelve a
+    # buscar lo sentía como castigo.
+    assert esperas[0] == pytest.approx(60, abs=5)
+    assert esperas[1] == pytest.approx(120, abs=5)
+    assert esperas[2] == pytest.approx(300, abs=5)
+    assert esperas[3] == pytest.approx(300, abs=5)
 
 
 def test_el_tope_por_hora_frena_aunque_sea_otro_producto(redis_vivo, quien):
@@ -79,6 +81,52 @@ def test_el_tope_por_hora_frena_aunque_sea_otro_producto(redis_vivo, quien):
     segundos, motivo = frena
     assert motivo == "tope"
     assert 0 < segundos <= 3600
+
+
+def test_el_tope_alcanza_para_un_tecnico_que_revisa_seguido():
+    """Con 20 por hora un técnico revisando productos uno tras otro se topaba
+    con el tope; una por minuto de media no lo frena."""
+    assert busquedas.LIMITE_POR_HORA >= 60
+    assert max(busquedas.ESPERA_REPETIR_S) <= 5 * 60
+
+
+def test_anotar_dice_cuantas_quedan(redis_vivo, quien):
+    """Lo que la pantalla usa para avisar ANTES de toparse con el 429."""
+    restan = [busquedas.anotar_busqueda(f"prueba:{uuid.uuid4().hex[:12]}", quien) for _ in range(3)]
+    assert restan == [busquedas.LIMITE_POR_HORA - n for n in (1, 2, 3)]
+
+
+def test_la_categoria_cuenta_para_el_tope_pero_no_espera_por_repetir(redis_vivo, clave, quien):
+    """En la categoría cada clic es la consulta SIGUIENTE: no hay repetición
+    que castigar, pero sí abre páginas ajenas y cuenta para el tope."""
+    busquedas.anotar_busqueda(clave, quien, repetir=False)
+    assert busquedas.espera_para_buscar(clave, quien, repetir=False) is None
+    assert busquedas.espera_para_buscar(clave, quien) is None, "no dejó espera puesta"
+    assert int(redis_vivo.get(busquedas._K_HORA.format(quien))) == 1
+
+
+def test_la_ruta_de_categoria_respeta_el_tope_por_hora(app, redis_vivo, quien, monkeypatch):
+    """Antes la búsqueda por categoría (la que más páginas abre) se saltaba
+    el cupo: ni contaba ni frenaba."""
+    from flask_jwt_extended import create_access_token, get_csrf_token
+    encolados = []
+    monkeypatch.setattr("app.tasks.buscar_categoria_paso.delay", lambda *a, **k: encolados.append(a))
+    redis_vivo.set(busquedas._K_HORA.format(quien), busquedas.LIMITE_POR_HORA, ex=600)
+    with app.app_context():
+        tok = create_access_token(identity=str(quien), additional_claims={"nivel": 100})
+    c = app.test_client()
+    c.set_cookie("access_token_cookie", tok, domain="localhost")
+    c.environ_base["HTTP_X_CSRF_TOKEN"] = get_csrf_token(tok)
+    try:
+        r = c.post("/api/catalogo/candidatos/buscar-categoria/bomba")
+        assert r.status_code == 429, r.get_json()
+        cuerpo = r.get_json()
+        assert cuerpo["motivo"] == "tope"
+        assert 0 < cuerpo["reintentar_en"] <= 600
+        assert "hora" in cuerpo["error"]
+        assert encolados == [], "con el tope lleno no se encola nada"
+    finally:
+        redis_vivo.delete(busquedas._K_HORA.format(quien))
 
 
 def test_sin_redis_se_deja_pasar(monkeypatch, clave, quien):
@@ -161,7 +209,7 @@ def test_repetir_la_que_ya_termino_da_su_resultado_y_cuando(investigador, sin_en
     assert segunda.status_code == 429
     cuerpo = segunda.get_json()
     assert cuerpo["motivo"] == "repetida"
-    assert cuerpo["reintentar_en"] == pytest.approx(120, abs=5)
+    assert cuerpo["reintentar_en"] == pytest.approx(60, abs=5)
     assert cuerpo["busqueda"]["id"] == primera.get_json()["busqueda"]["id"]
     assert cuerpo["busqueda"]["estado"] == "terminada"
     assert cuerpo["busqueda"]["nuevos"] == 2

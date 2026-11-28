@@ -424,6 +424,13 @@ suscribir('BUSQUEDA_TIENDAS_LISTA', (ev) => {
   else avisoOk(nuevos ? `${t.titulo.replace(/^Buscando /, 'En ')}: ${nuevos} ${nuevos === 1 ? 'candidato nuevo' : 'candidatos nuevos'} por revisar.` : resumenDe(t) !== 'sin novedades' ? `${t.titulo}: ${resumenDe(t)}.` : `${t.titulo}: nada nuevo que revisar.`)
 })
 
+/** Quedan pocas búsquedas esta hora (el servidor cuenta, ver catalogo/busquedas.py): se avisa ANTES del tope. */
+const POCAS_BUSQUEDAS = 5
+export function textoCupo(n) {
+  if (typeof n !== 'number' || n > POCAS_BUSQUEDAS) return null
+  return n === 0 ? 'Fue tu última búsqueda de esta hora; podrás seguir en un rato.' : `Te ${n === 1 ? 'queda 1 búsqueda' : `quedan ${n} búsquedas`} en esta hora.`
+}
+const avisarCupo = (r) => { const t = textoCupo(r?.cupo_restante); if (t) avisoAdvertencia(t) }
 /** Pide al bot que busque candidatos nuevos de una categoría ('bomba', 'panel_solar'…). */
 export async function buscarCategoria(tipo) {
   const clave = `categoria:${tipo}`
@@ -433,6 +440,7 @@ export async function buscarCategoria(tipo) {
   try {
     const r = await apiFetch(`/api/catalogo/candidatos/buscar-categoria/${tipo}`, { method: 'POST' })
     aplicarFila(r?.busqueda)
+    avisarCupo(r)
   } catch (err) {
     clearTimeout(vigias.get(clave))
     if (err?.data?.busqueda?.estado === 'pausada') { aplicarFila(err.data.busqueda); return }
@@ -461,6 +469,7 @@ async function lanzarBusqueda(clave, nombre, ruta) {
   try {
     const r = await apiFetch(ruta, { method: 'POST' })
     aplicarFila(r?.busqueda)
+    avisarCupo(r)
   } catch (err) {
     clearTimeout(vigias.get(clave))
     if (engancharse(clave, err, antes)) return

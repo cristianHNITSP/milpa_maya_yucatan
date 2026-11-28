@@ -12,6 +12,15 @@ import pytest
 from flask_jwt_extended import create_access_token, get_csrf_token
 
 
+@pytest.fixture(autouse=True)
+def sin_cupo(monkeypatch):
+    """El tope por hora se prueba en `test_cupo_busquedas.py`; aquí vive en el
+    Redis de desarrollo y sobrevive entre corridas (mismo motivo que en
+    `test_busqueda_encolada.py`)."""
+    monkeypatch.setattr("app.catalogo.busquedas.espera_para_buscar", lambda clave, usuario_id, **k: None)
+    monkeypatch.setattr("app.catalogo.busquedas.anotar_busqueda", lambda clave, usuario_id, **k: None)
+
+
 @pytest.fixture
 def investigador(app):
     with app.app_context():
