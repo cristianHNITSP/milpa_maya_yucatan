@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 
-from app import cache
+from app import cache, limiter
+from app.auth.llaves import acceso_raster, identidad_limite, limite_raster
 
 from app import db
 from app.parcelas.models import Parcela, ParcelaCelda, ParcelaCultivo
@@ -3058,17 +3059,17 @@ def layer_pozos():
 # ---------------------------------------------------------------------------
 # Raster calculadora (grilla IDW sobre Yucatán)
 #
-# ABIERTOS AL PÚBLICO A PROPÓSITO, TEMPORALMENTE: sin @jwt_required() en las 6
-# rutas de esta sección. Son solo lectura (nada de identidad de usuario ni
-# datos de una parcela concreta se filtra por aquí, a diferencia de
-# /layers/* y /analisis/*, que si siguen exigiendo token). El plan es
-# restringirlos más adelante (API key propia o un rate-limit dedicado, no el
-# genérico de config.RATELIMIT_DEFAULT que ya aplica de todas formas) — por
-# ahora se dejan sin @jwt_required() para poder consumirlos ya desde el mapa.
+# CON SESIÓN O LLAVE DE API: la app los pide con la sesión de quien la usa
+# (también el invitado); desde fuera hace falta una llave (Mi perfil,
+# Seguridad, Acceso a datos; ver auth/llaves.py). `acceso_raster` va ANTES de
+# la caché, o ésta respondería sin revisar. El límite es por llave o por
+# usuario (holgado), no el global por IP.
 # ---------------------------------------------------------------------------
 
 @gis_bp.get("/raster/irradiacion")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
 @check_maintenance
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_irrad():
     """
@@ -3110,7 +3111,9 @@ def raster_irrad():
 
 
 @gis_bp.get("/raster/evaporacion")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
 @check_maintenance
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_evap():
     """
@@ -3292,6 +3295,8 @@ def analisis_stats_municipio():
 
 
 @gis_bp.get("/raster/aptitud")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_aptitud_view():
     """
@@ -3422,6 +3427,8 @@ def analisis_correlacion_clima():
 
 
 @gis_bp.get("/raster/nivel_freatico")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_freatico():
     """
@@ -3478,6 +3485,8 @@ def suelo_mapa():
 
 
 @gis_bp.get("/raster/<any(arcilla,arena,ph,pendiente):capa>")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_suelo_view(capa):
     """
@@ -3503,7 +3512,9 @@ def raster_suelo_view(capa):
 
 
 @gis_bp.get("/raster/precipitacion")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
 @check_maintenance
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_precip():
     """
@@ -3544,7 +3555,9 @@ def raster_precip():
 
 
 @gis_bp.get("/raster/et0")
+@limiter.limit(limite_raster, key_func=identidad_limite, override_defaults=True)
 @check_maintenance
+@acceso_raster
 @cache.cached(timeout=3600, query_string=True)
 def raster_et0_view():
     """

@@ -1989,3 +1989,7 @@ def _invitado_de_la_peticion():
     # vencido) todavía puede venir la cookie de resumen: es la MISMA fila,
     # y perderla aquí sería perder el trazo justo al crear la cuenta.
     return _usuario_de_cookie_resume()
+
+
+# Llaves de API: se registran sobre este mismo blueprint (import al final: usan `auth_bp` de aquí).
+from app.auth import routes_llaves  # noqa: E402,F401
