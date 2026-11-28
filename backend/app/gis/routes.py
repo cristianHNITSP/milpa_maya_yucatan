@@ -1425,6 +1425,8 @@ def _equipo_de_patch(parcela, fila, data, forma=None, excluir_id=None, numero=No
         rumbo = None if rumbo in (None, "") else float(rumbo)
     except (TypeError, ValueError, IndexError):
         return None  # el validador de cada campo da su 400 después
+    if rumbo is not None and not 0 <= rumbo < 360:
+        return None  # rumbo fuera de rango: también es del validador (400), no del sitio (409)
     cambio = (forma is not None or _cambio_equipo(guardado, punto)
               or _cambio_equipo(None if rumbo_guardado is None else (rumbo_guardado,),
                                 None if rumbo is None else (rumbo,)))
