@@ -32,8 +32,10 @@ jobs:
         # Cadena de suministro: el lock (con hashes) debe coincidir con requirements.txt.
         python scripts/verificar_lock.py backend/requirements.txt backend/requirements.lock.txt
         pip install --require-hashes --no-deps -r backend/requirements.lock.txt
-        # Herramientas de prueba/SAST: sin hashes (no entran a la imagen).
-        pip install -r backend/requirements-dev.txt
+        # Herramientas de prueba/SAST: sin hashes (no entran a la imagen), pero sin mover
+        # ninguna versión ya fijada por el lock (las líneas == del lock van como restricción).
+        grep -oE '^[A-Za-z0-9._-]+==[^ ;\\]+' backend/requirements.lock.txt > /tmp/restricciones.txt
+        pip install -r backend/requirements-dev.txt -c /tmp/restricciones.txt
 
     - name: 🛡️ Security Scan (Bandit)
       run: |
