@@ -101,7 +101,10 @@ def identidad_limite() -> str:
     from flask_limiter.util import get_remote_address
     llave = _llave_de_la_peticion()
     if llave:
-        return "llave:" + _hash(llave)[:16]
+        # Una llave inventada no abre un contador propio: cuenta como anónimo por IP.
+        if _llave_activa(llave) is not None:
+            return "llave:" + _hash(llave)[:16]
+        return "ip:" + get_remote_address()
     try:
         verify_jwt_in_request(optional=True)
         uid = get_jwt_identity()

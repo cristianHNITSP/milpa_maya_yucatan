@@ -120,3 +120,10 @@ def test_el_limite_es_por_llave_no_por_ip(app, cuenta):
     llave = c.post("/api/auth/llaves", json={"nombre": "limite"}).get_json()["llave"]
     r = app.test_client().get(RASTER, headers={"X-API-Key": llave})
     assert r.headers["X-RateLimit-Limit"] == "1000"
+
+
+def test_una_llave_inventada_cuenta_como_anonimo_por_ip(app):
+    # Sin esto, cada llave inventada abría su propio contador de 1000/h y se saltaba el de 60/h por IP.
+    r = app.test_client().get(RASTER, headers={"X-API-Key": "simdes_inventada_" + uuid4().hex})
+    assert r.status_code == 401
+    assert r.headers["X-RateLimit-Limit"] == "60"
