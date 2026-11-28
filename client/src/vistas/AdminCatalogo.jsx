@@ -13,7 +13,8 @@ import { cn } from '@/lib/utils'
 import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
-import { RECURSOS, RECURSO_DE_TIPO, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusqueda, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
+import { CalendarioHallazgos } from '@/simdes/CalendarioHallazgos'
+import { RECURSOS, RECURSO_DE_TIPO, candidatosPorHora, productosPorHora, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusqueda, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO, MATERIALES_TUBERIA } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
 import { useArrastreDeLado } from '@/simdes/SeccionesDeslizables'
@@ -103,6 +104,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
   const [errores, setErrores] = useState({})
   const [ocupado, setOcupado] = useState(null)
   const [marcados, setMarcados] = useState(() => new Set())
+  const [fechas, setFechas] = useState({ desde: '', hasta: '' }); const [porFecha, setPorFecha] = useState(null)
   const campos = hoja?.modo === 'nuevo' ? def.camposAlta ?? def.campos : def.campos
   // La sección queda montada y oculta (Administracion, <Activity>): al reaparecer React corre otra vez los efectos.
   // La selección se borra solo si de verdad cambió la vista, no al reaparecer.
@@ -112,7 +114,9 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
   const traerEliminados = useCallback(() => listar(recurso, { eliminados: true }).then(setEliminados, (err) => { setEliminados([]); avisoError(err, 'No se pudo abrir Eliminados.') }), [recurso])
   useEffect(() => { if (vista === 'eliminados') traerEliminados() }, [vista, traerEliminados])
 
-  const base = vista === 'eliminados' ? eliminados : filas
+  useEffect(() => { if (!fechas.desde) { setPorFecha(null); return } listar(recurso, fechas).then(setPorFecha, () => setPorFecha([])) }, [recurso, fechas, filas])
+  const cargarCalendario = useCallback((o) => productosPorHora(recurso, o), [recurso])
+  const base = vista === 'eliminados' ? eliminados : porFecha ?? filas
   const todas = (base ?? []).filter((x) => !q || buscarEn(x).toLowerCase().includes(q.toLowerCase()))
   const paginas = Math.max(1, Math.ceil(todas.length / porPagina))
   const lista = todas.slice((pagina - 1) * porPagina, pagina * porPagina)
@@ -212,6 +216,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
         {arriba}
         {vista === 'activos' && <Button size="sm" onClick={() => abrir('nuevo')}><PlusIcon />{def.nuevoTitulo}</Button>}
       </div>
+      {vista === 'activos' && RECURSOS[recurso].base === '/api/catalogo' && <CalendarioHallazgos className="border-b px-3 py-2" claveMemoria={`catalogo-${recurso}`} valor={fechas} cargar={cargarCalendario} onCambio={(f) => { setFechas(f); setPagina(1) }} />}
 
       {base == null ? <EsqueletoTabla filas={6} /> : lista.length === 0 ? (
         <div className="grid place-items-center px-4 py-8">
@@ -436,7 +441,7 @@ const nombreCand = (c) => { const m = c.modelo || c.titulo_pagina || `Candidato 
 
 export function Candidatos({ movil }) {
   const { listas } = useListas(EQUIPO)
-  const [filtro, setFiltro] = useState({ tipo: '', origen: '', completo: false })
+  const [filtro, setFiltro] = useState({ tipo: '', origen: '', completo: false, desde: '', hasta: '' })
   const [pagina, setPagina] = useState(1)
   const [datos, setDatos] = useState(null)
   const [error, setError] = useState(null)
@@ -449,7 +454,8 @@ export function Candidatos({ movil }) {
   const [juntando, setJuntando] = useState(null)
   const [ocultos, setOcultos] = useState(null) // { clave, total, porFiltro } solo si la página sale vacía con filtros
 
-  const traer = useCallback(() => listarCandidatos({ tipo: filtro.tipo || null, origen: filtro.origen, completo: filtro.completo, pagina }).then((d) => { setDatos(d); setError(null) }, setError), [filtro, pagina])
+  const cargarCalendarioCand = useCallback((o) => candidatosPorHora({ ...o, tipo: filtro.tipo || null }), [filtro.tipo])
+  const traer = useCallback(() => listarCandidatos({ tipo: filtro.tipo || null, origen: filtro.origen, completo: filtro.completo, desde: filtro.desde, hasta: filtro.hasta, pagina }).then((d) => { setDatos(d); setError(null) }, setError), [filtro, pagina])
   // Al reaparecer (<Activity>) se vuelve a pedir en silencio (la lista sigue a la vista), pero la selección solo se borra si cambió la consulta.
   const traerPrevio = useRef(traer)
   useEffect(() => { traer(); if (traerPrevio.current !== traer) { traerPrevio.current = traer; setMarcados(new Set()) } }, [traer])
@@ -470,17 +476,17 @@ export function Candidatos({ movil }) {
   // Página vacía CON filtros: cuántos pendientes se esconden y cuál filtro los esconde. El servidor solo cuenta
   // lo que pasa los filtros, así que se le pregunta de nuevo sin cada filtro (peticiones de 1 fila, solo aquí).
   const vacia = Boolean(datos) && cola.length === 0
-  const claveFiltro = `${filtro.tipo}|${filtro.origen}|${filtro.completo}`
+  const claveFiltro = `${filtro.tipo}|${filtro.origen}|${filtro.completo}|${filtro.desde}|${filtro.hasta}`
   useEffect(() => {
     const activos = [filtro.tipo && 'tipo', filtro.origen && 'origen', filtro.completo && 'completo'].filter(Boolean)
     if (!vacia || !activos.length) return undefined
     let vivo = true
-    const sin = (quitar) => listarCandidatos({ tipo: quitar.includes('tipo') ? null : filtro.tipo || null, origen: quitar.includes('origen') ? '' : filtro.origen, completo: !quitar.includes('completo') && filtro.completo, pagina: 1, porPagina: 1 }).then((d) => d.meta?.total ?? 0)
+    const sin = (quitar) => listarCandidatos({ tipo: quitar.includes('tipo') ? null : filtro.tipo || null, origen: quitar.includes('origen') ? '' : filtro.origen, completo: !quitar.includes('completo') && filtro.completo, desde: filtro.desde, hasta: filtro.hasta, pagina: 1, porPagina: 1 }).then((d) => d.meta?.total ?? 0)
     Promise.all([sin(activos), ...activos.map((k) => sin([k]))]).then(([total, ...uno]) => { if (vivo) setOcultos({ clave: claveFiltro, total, porFiltro: Object.fromEntries(activos.map((k, i) => [k, uno[i]])) }) }, () => {})
     return () => { vivo = false }
   }, [vacia, filtro, claveFiltro])
   const sinVer = vacia && ocultos?.clave === claveFiltro ? ocultos : null // el conteo de OTROS filtros ya no vale
-  const quitarFiltro = (k) => { setFiltro((f) => ({ ...f, ...(k === 'todos' ? { tipo: '', origen: '', completo: false } : { [k]: k === 'tipo' || k === 'origen' ? '' : false }) })); setPagina(1) }
+  const quitarFiltro = (k) => { setFiltro((f) => ({ ...f, ...(k === 'todos' ? { tipo: '', origen: '', completo: false, desde: '', hasta: '' } : { [k]: k === 'tipo' || k === 'origen' ? '' : false }) })); setPagina(1) }
   // En el teléfono NO se elige nadie solo: la ficha se abre en una hoja al tocar, y
   // abrirla sola al entrar taparía la lista. En pantalla ancha sí, que ahí conviven.
   const sel = cola.find((c) => c.id === selId) ?? (movil ? null : cola[0])
@@ -598,6 +604,7 @@ export function Candidatos({ movil }) {
           </div>
         </div>
       </motion.section>
+      <CalendarioHallazgos className="@4xl:col-span-12" claveMemoria="candidatos" valor={filtro} refresco={filtro.tipo} cargar={cargarCalendarioCand} onCambio={(f) => { setFiltro((x) => ({ ...x, ...f })); setPagina(1) }} />
 
       {!datos ? <div className="@4xl:col-span-12">{error ? <Fallo error={error} reintentar={traer} que="los candidatos" /> : <Carga texto="Trayendo candidatos" />}</div> : (
         <>

@@ -16,7 +16,8 @@ calculos/routes.py):
                                         esté soft-eliminado
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 
 import sqlalchemy as sa
@@ -70,7 +71,42 @@ def _query_lista(Modelo):
         query = query.filter(Modelo.deleted_at.isnot(None))
     else:
         query = query.filter(Modelo.deleted_at.is_(None))
+    return _entre_fechas(query, Modelo.created_at)
+
+
+def _entre_fechas(query, columna):
+    """`?desde=` (inclusivo) y `?hasta=` (exclusivo), ISO 8601. Un valor mal
+    formado se ignora: es un filtro de cortesía, no un dato crítico."""
+    for nombre, op in (("desde", "__ge__"), ("hasta", "__lt__")):
+        texto = request.args.get(nombre)
+        corte = _fecha_iso_o_none(texto) if texto else None
+        if corte is not None:
+            query = query.filter(getattr(columna, op)(corte))
     return query
+
+
+ZONA_CALENDARIO = ZoneInfo("America/Merida")
+
+
+def _celdas_por_hora(query, columna):
+    """Conteo por (día, hora) LOCALES de Mérida de `columna`, de los últimos
+    `?dias=` (1..90, por omisión 30) días locales incluido hoy. Solo las
+    celdas con n > 0, agrupadas en SQL. Ignora desde/hasta de la query: la
+    ventana la fija `dias`."""
+    dias = min(max(request.args.get("dias", 30, type=int) or 30, 1), 90)
+    hoy = datetime.now(ZONA_CALENDARIO).replace(hour=0, minute=0, second=0, microsecond=0)
+    desde = hoy - timedelta(days=dias - 1)
+    hasta = hoy + timedelta(days=1)
+    local = sa.func.timezone("America/Merida", columna)
+    dia = sa.cast(local, sa.Date)
+    hora = sa.extract("hour", local)
+    filas = (query.order_by(None)
+             .filter(columna >= desde, columna < hasta)
+             .with_entities(dia, hora, sa.func.count())
+             .group_by(dia, hora).order_by(dia, hora).all())
+    celdas = [{"dia": d.isoformat(), "hora": int(h), "n": n} for d, h, n in filas]
+    return jsonify({"desde": desde.isoformat(), "hasta": hasta.isoformat(),
+                    "celdas": celdas, "total": sum(c["n"] for c in celdas)}), 200
 
 
 def _serializar(tipo_producto: str, filas: list) -> list[dict]:
@@ -1521,6 +1557,32 @@ def _fecha_iso_o_none(texto: str) -> datetime | None:
     return None
 
 
+@catalogo_bp.get("/candidatos/por-hora")
+@jwt_required()
+@investigador_required
+def candidatos_por_hora():
+    """Calendario de hallazgos: cuántos candidatos por día y hora (Mérida)."""
+    query = ProductoCandidato.query
+    estado = request.args.get("estado", "pendiente")
+    if estado in ("pendiente", "aprobado", "descartado"):
+        query = query.filter_by(estado=estado)
+    tipo_producto = request.args.get("tipo_producto")
+    if tipo_producto in _ESQUEMAS_POR_TIPO:
+        query = query.filter_by(tipo_producto=tipo_producto)
+    return _celdas_por_hora(query, ProductoCandidato.encontrado_en)
+
+
+@catalogo_bp.get("/<recurso>/por-hora")
+@jwt_required()
+@investigador_required
+def productos_por_hora(recurso: str):
+    """Calendario de altas del catálogo: productos por día y hora (Mérida)."""
+    if recurso not in _RECURSOS:
+        return jsonify({"error": "Recurso desconocido"}), 404
+    Modelo = _RECURSOS[recurso][1]
+    return _celdas_por_hora(Modelo.query.filter(Modelo.deleted_at.is_(None)), Modelo.created_at)
+
+
 @catalogo_bp.get("/candidatos")
 @jwt_required()
 @investigador_required
@@ -1564,11 +1626,7 @@ def listar_candidatos():
     # `buscar_categoria_paso`), así que no depende del reloj del teléfono.
     # Un valor mal formado se ignora en vez de contestar 400: es un filtro
     # de cortesía, no un dato del que dependa nada.
-    desde = request.args.get("desde")
-    if desde:
-        corte = _fecha_iso_o_none(desde)
-        if corte is not None:
-            query = query.filter(ProductoCandidato.encontrado_en >= corte)
+    query = _entre_fechas(query, ProductoCandidato.encontrado_en)
     query = query.order_by(ProductoCandidato.encontrado_en.desc())
     filas, meta = paginar(query)
     # ── Cuántos están LISTOS para aprobar, con los filtros puestos ──────
