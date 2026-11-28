@@ -59,7 +59,7 @@ def test_cookie_de_resumen_del_invitado_secure_y_httponly(app, monkeypatch):
 def test_la_red_de_seguridad_arregla_una_cookie_a_medias(app, monkeypatch):
     from flask import make_response
     monkeypatch.setitem(app.config, "JWT_COOKIE_SECURE", True)
-    gancho = next(f for f in app.after_request_funcs[None] if f.__name__ == "handle_cookies_security")
+    gancho = next(f for f in app.after_request_funcs[None] if getattr(f, "__name__", "") == "handle_cookies_security")
     with app.test_request_context("/"):
         r = make_response("x")
         r.set_cookie("otra", "1")
