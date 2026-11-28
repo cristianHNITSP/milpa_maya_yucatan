@@ -128,3 +128,37 @@ def test_los_pdf_de_un_producto_aprobado_se_ven_en_catalogo(app, tmp_path, monke
         with app.app_context():
             CandidatoDocumento.query.filter_by(candidato_id=cid).delete()
             db.session.delete(db.session.get(ProductoCandidato, cid)); db.session.commit()
+
+
+def test_una_pagina_que_revienta_no_tumba_la_verificacion(app, monkeypatch):
+    """En prod, una página con un atributo que BeautifulSoup+lxml no sabe leer tumbaba la corrida entera."""
+    from app import db
+    from app.catalogo.models import CandidatoEvento, ProductoCandidato
+    import app.tasks as tasks
+
+    with app.app_context():
+        malo = ProductoCandidato(tipo_producto="bomba", url=f"https://rara.mx/producto/{uuid.uuid4().hex}")
+        bueno = ProductoCandidato(tipo_producto="bomba", url=f"https://buena.mx/producto/{uuid.uuid4().hex}")
+        db.session.add_all([malo, bueno]); db.session.commit()
+        ids = [malo.id, bueno.id]
+
+    def obtener(url):
+        return ("<html revienta>", None) if "rara.mx" in url else ((PRODUCTO % "800") + BOTON, None)
+
+    def puntaje(html, url=""):
+        if "revienta" in html:
+            raise ValueError("not enough values to unpack (expected 2, got 1)")
+        return 4
+    monkeypatch.setattr("app.scraping.cliente.obtener_html", obtener)
+    monkeypatch.setattr("app.scraping.extractor.puntaje_pagina_producto", puntaje)
+    try:
+        r = tasks.verificar_candidatos_pendientes(ids=ids)
+        assert r["revisados"] == 2 and r["precios"] == 1
+        with app.app_context():
+            assert float(db.session.get(ProductoCandidato, ids[1]).precio_mxn) == 800.0
+            assert db.session.get(ProductoCandidato, ids[0]).enlace_verificado_en is not None
+    finally:
+        with app.app_context():
+            CandidatoEvento.query.filter(CandidatoEvento.candidato_id.in_(ids)).delete()
+            ProductoCandidato.query.filter(ProductoCandidato.id.in_(ids)).delete()
+            db.session.commit()

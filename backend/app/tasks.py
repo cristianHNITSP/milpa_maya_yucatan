@@ -1390,7 +1390,16 @@ def verificar_candidatos_pendientes(ids: list[int] | None = None):
             activo_antes = candidato.enlace_activo
             tenia_descuento_antes = candidato.descuento_pct is not None
 
-            resultado = _verificar_url(candidato.url)
+            try:
+                resultado = _verificar_url(candidato.url)
+            except Exception:  # noqa: BLE001
+                # Una página rara (en prod, un atributo que BeautifulSoup+lxml no sabe leer) tumbaba la
+                # corrida ENTERA y la verificación semanal nunca pasaba de ahí. Se anota y se sigue.
+                logger.warning("No se pudo verificar el candidato #%s: %s", candidato.id, candidato.url, exc_info=True)
+                db.session.rollback()
+                candidato.enlace_verificado_en = datetime.now(timezone.utc)
+                db.session.commit()
+                continue
             candidato.enlace_verificado_en = datetime.now(timezone.utc)
             candidato.enlace_activo = resultado["activo"]
 
@@ -1465,7 +1474,11 @@ def verificar_candidatos_pendientes(ids: list[int] | None = None):
             for fuente in fuentes:
                 if fuente.get("activo") is False:
                     continue
-                resultado_fuente = _verificar_url(fuente.get("url") or "")
+                try:
+                    resultado_fuente = _verificar_url(fuente.get("url") or "")
+                except Exception:  # noqa: BLE001 — misma razón que arriba
+                    logger.warning("No se pudo verificar una fuente de #%s", candidato.id, exc_info=True)
+                    continue
                 fuente["verificado_en"] = datetime.now(timezone.utc).isoformat()
                 if resultado_fuente["activo"]:
                     fuente.pop("enlace_muerto_en", None)
