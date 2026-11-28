@@ -12,7 +12,7 @@ import { useAuth } from '@/lib/sesion'
 import { navegar } from '@/lib/ruta'
 import { Hojita } from './Hojita'
 import { suscribir } from '@/lib/hub'
-import { avisoError, avisoOk } from '@/lib/avisos'
+import { avisoAdvertencia, avisoError, avisoOk } from '@/lib/avisos'
 import { descargarReporte } from '@/lib/miResumen'
 import { marcarListo } from '@/lib/documentosListos'
 import { parcelaDeProyecto } from '@/lib/misParcelas'
@@ -26,6 +26,14 @@ const PESTANAS = [
   { value: 'documentos', label: 'Documentos', filtro: (n) => n.tipo === 'documento' },
   { value: 'pasos', label: 'Para empezar', filtro: (n) => n.tipo === 'paso' },
 ]
+
+const REGLA_ALERTA = {
+  bajas_permanentes_en_cascada: 'Varias bajas permanentes seguidas de un mismo usuario',
+  bajas_de_cuentas: 'Varias bajas de cuentas seguidas de un mismo usuario',
+  bloqueos_repetidos_por_ip: 'Muchos bloqueos de acceso desde una misma dirección',
+  sesion_robada: 'Se detectó una sesión que parece robada',
+  fallos_de_acceso_a_una_cuenta: 'Muchos intentos fallidos de entrar a una cuenta',
+}
 
 const QUE_BUSCA = { bomba: 'bombas', panel_solar: 'paneles', controlador: 'controladores', tuberia: 'accesorios' }
 const ease = [0.23, 1, 0.32, 1]
@@ -144,6 +152,17 @@ export default function Avisos({ verMas }) {
     const nombre = parcelaDeProyecto(ev.proyecto_id)?.nombre
     avisoOk('Tu documento está listo.', { accion: { label: 'Descargar', onClick: () => descargarReporte(ev.reporte_id, nombre ? `Propuesta ${nombre}` : 'propuesta').catch((err) => avisoError(err, 'No se pudo descargar.')) } })
   }), [])
+
+  // Alertas automáticas de la bitácora: solo para el panel.
+  useEffect(() => {
+    if (!puedeAdministrar) return undefined
+    return suscribir('ALERTA_SEGURIDAD', (ev) => {
+      avisoAdvertencia(`${REGLA_ALERTA[ev?.regla] ?? 'Actividad inusual en la bitácora'}.`, {
+        descripcion: ev?.conteo ? `${ev.conteo} registros en ${Math.round((ev.ventana_s ?? 0) / 60)} minutos.` : undefined,
+        accion: { label: 'Ver auditoría', onClick: () => navegar('/admin?pestana=auditoria') },
+      })
+    })
+  }, [puedeAdministrar])
 
   const abrirAviso = (n) => {
     setAbierto(false)

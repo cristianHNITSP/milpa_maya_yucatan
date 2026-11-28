@@ -54,6 +54,8 @@ def log_accion(
         ip_origen=ip,
     )
     db.session.add(entrada)
+    from app.common.alertas import evaluar
+    evaluar(accion, usuario_id, registro_id, ip)
 
 
 def registrar_bloqueo(response):

@@ -113,6 +113,12 @@ def _cerrar_por_robo(jwt_payload: dict, sid: int, hace_s: float | None) -> None:
                 ip_origen=ip,
                 created_at=datetime.now(timezone.utc),
             ))
+            from app.common.alertas import evaluar
+            evaluar("SESION_ROBADA", usuario_id, sid, ip)
+            try:
+                db.session.commit()  # por si la alerta quedó en la sesión
+            except Exception:  # noqa: BLE001
+                db.session.rollback()
 
     if has_request_context():
         # En la PETICIÓN, no en `g`: `g` es del contexto de aplicación y,
