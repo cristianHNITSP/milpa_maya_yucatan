@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { animate, motion, useMotionValue, useTransform } from 'motion/react'
+import { animate, motion, motionValue, useMotionValue, useTransform } from 'motion/react'
 import { XIcon } from 'lucide-react'
 import { useEscalaTexto } from '@/simdes/escala'
 
@@ -11,6 +11,12 @@ import { useEscalaTexto } from '@/simdes/escala'
  *
  *   abierto / setAbierto    titulo    panel: lo de adentro    children: el mapa y lo que flota en él
  */
+/**
+ * Lo abierto del cajón (0 a 1) y su ancho, para que el Dock del teléfono (App.jsx) se mueva CON el mapa desplazado.
+ * Antes el Dock se quedaba quieto encima del panel de capas y leyendas (reportado).
+ */
+export const cajonMapa = { p: motionValue(0), ancho: 320 }
+
 export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, children }) {
   const letra = useEscalaTexto()
   const ancho = typeof window === 'undefined' ? 320 : Math.min(window.innerWidth * (letra > 1.15 ? 0.92 : 0.86), 400 * letra)
@@ -28,6 +34,11 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
   const panelOp = useTransform(p, [0, 0.35, 1], [0, 0.6, 1])
   const resorte = { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 }
   useEffect(() => { animate(p, abierto ? 1 : 0, resorte) }, [abierto]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    cajonMapa.ancho = ancho
+    const quitar = p.on('change', (v) => cajonMapa.p.set(v))
+    return () => { quitar(); cajonMapa.p.set(0) }
+  }, [p, ancho])
   const soltar = (_, i) => {
     const abre = i.velocity.x > 350 || (i.velocity.x > -350 && p.get() > 0.45)
     setAbierto(abre)
@@ -36,7 +47,7 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
   const cerrar = () => setAbierto(false)
   return (
     <div className="relative h-full overflow-hidden bg-sidebar">
-      <motion.aside aria-label={titulo} style={{ x: panelX, opacity: panelOp, width: ancho }} className="absolute inset-y-0 left-0 isolate flex flex-col pb-[calc(var(--alto-dock,92px)+4px)]" inert={!abierto}>
+      <motion.aside aria-label={titulo} style={{ x: panelX, opacity: panelOp, width: ancho }} className="absolute inset-y-0 left-0 isolate flex flex-col pb-[max(12px,env(safe-area-inset-bottom))]" inert={!abierto}>
         <div className="flex items-center gap-2 px-3 pt-3 pb-2">
           <div className="min-w-0 flex-1">{cabecera}</div>
           <button type="button" onClick={cerrar} aria-label="Cerrar el panel" className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent"><XIcon className="size-4" /></button>

@@ -294,7 +294,8 @@ export function NotificationCentre({
             <Tabs onValueChange={(v) => setTab(v)} value={tab}>
               <BarraPestanas contar={counts} elegida={tab} elegir={setTab} pestanas={pestanasVisibles} />
             </Tabs>
-            <div className="relative h-[min(420px,60vh)] overflow-y-auto overscroll-contain" role="tabpanel">
+            {/* Sin indicador propio: en el iPhone se veían dos barras de desplazamiento a la derecha (reportado). */}
+            <div className="relative h-[min(420px,60vh)] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tabpanel">
               {/* SIMDES: lo de arriba depende de la pestaña (función): antes salía en TODAS y, largo, empujaba los
                   avisos filtrados fuera de la vista: cambiar de pestaña parecía no hacer nada (reportado). */}
               {arribaVisible}

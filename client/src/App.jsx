@@ -24,6 +24,7 @@ import { leerRuta, navegar, rutaLegal } from '@/lib/ruta'
 import { useSeccionVista } from '@/lib/seccionVista'
 import { Carga } from '@/simdes/Carga'
 import { mapaEnTransicion, useMapaEnTransicion } from '@/mapa/transicion'
+import { cajonMapa } from '@/mapa/CajonMapa'
 import { cambiarTema } from '@/simdes/tema'
 import { PALETAS, esOscuro, obtenerPreferencias, usePreferencias } from '@/lib/preferencias'
 import { resortes } from '@/lib/resortes'
@@ -418,6 +419,17 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
   // El alto REAL del Dock (con la zona segura del iPhone) para lo que flota encima, como el mapa.
   const dock = useRef(null)
   const dockOculto = useDockQueSeAparta(lienzo, vista)
+  // Con el cajón del mapa abierto, el Dock va CON el mapa (que se encoge a 0.9 desde la orilla izquierda y se corre a la
+  // derecha): la misma transformación, aplicada a su centro. Antes se quedaba quieto encima del panel de capas (reportado).
+  const dockS = useTransform(cajonMapa.p, (v) => 1 - 0.1 * v)
+  const dockX = useTransform(cajonMapa.p, (v) => {
+    const r = dock.current?.getBoundingClientRect()
+    return v * cajonMapa.ancho - 0.1 * v * (r ? r.left + r.width / 2 : window.innerWidth / 2)
+  })
+  const dockY = useTransform(cajonMapa.p, (v) => {
+    const r = dock.current?.getBoundingClientRect()
+    return 0.1 * v * (window.innerHeight / 2 - (r ? r.top + r.height / 2 : window.innerHeight - 50))
+  })
   useEffect(() => {
     const el = dock.current
     if (!el) return undefined
@@ -468,7 +480,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
       </div>
       <motion.div ref={dock} animate={{ y: dockOculto ? '135%' : '0%' }} transition={resortes.asienta}
         className="pointer-events-none absolute inset-x-0 bottom-0 z-(--z-barra) flex justify-center pb-[max(14px,env(safe-area-inset-bottom))]">
-        <div className="pointer-events-auto"><MagnifyDock apps={apps} size={46} magnification={60} onOpen={(a) => (a.id === 'nueva' ? onNueva() : ir(a.id))} /></div>
+        <motion.div style={{ x: dockX, y: dockY, scale: dockS }} className="pointer-events-auto"><MagnifyDock apps={apps} size={46} magnification={60} onOpen={(a) => (a.id === 'nueva' ? onNueva() : ir(a.id))} /></motion.div>
       </motion.div>
     </div>
   )
