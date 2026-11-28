@@ -21,6 +21,7 @@ import { ROLES, useAuth, useCuenta } from '@/lib/sesion'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { Fila, Seccion, SubPantalla } from './perfil/movil'
+import { LlavesApi } from '@/simdes/LlavesApi'
 
 const PESTANAS = [{ value: 'datos', label: 'Tus datos', icon: UserRoundIcon }, { value: 'contacto', label: 'Contacto', icon: AtSignIcon }, { value: 'seguridad', label: 'Seguridad', icon: ShieldCheckIcon }]
 // En el teléfono las sesiones van en su propia sección: junto a la contraseña la pantalla se hacía larguísima.
@@ -290,10 +291,12 @@ function PerfilCuenta() {
             {vista === 'seguridad' && (telefono ? (
               <Seccion i={4} titulo="Seguridad" nota="Si alguien más la conoce, cámbiala: se cierran tus demás sesiones." onEditar={() => abrirEditor('clave')} etiquetaEditar="Cambiar tu contraseña">
                 <Fila etiqueta="Contraseña" valor="••••••••" onEditar={() => abrirEditor('clave')} />
+                <Fila etiqueta="Acceso a datos" valor="Llaves para usar los mapas fuera de la app" onEditar={() => abrirEditor('llaves')} />
               </Seccion>
             ) : (
               <div className="grid gap-3 @xl:gap-4 @4xl:grid-cols-12">
                 <Seguridad onTotal={setTotalSesiones} conClave />
+                <LlavesApi className="@4xl:col-span-12" />
                 <Ayuda texto="Si perdiste tu teléfono, cierra aquí su sesión: tendrá que volver a entrar con tu contraseña." />
               </div>
             ))}
@@ -344,6 +347,9 @@ function PerfilCuenta() {
             )}
             {errorGuardar && <p role="alert" className="text-destructive-foreground text-sm">{errorGuardar}</p>}
           </SubPantalla>
+        )}
+        {telefono && editor === 'llaves' && (
+          <SubPantalla key="llaves" titulo="Acceso a datos" onCerrar={cerrarEditor} onGuardar={async () => true} etiquetaGuardar="Listo"><LlavesApi /></SubPantalla>
         )}
         {telefono && editor === 'clave' && <EdicionClave key="clave" onCerrar={cerrarEditor} onCambio={() => setTotalSesiones(null)} />}
       </AnimatePresence>
