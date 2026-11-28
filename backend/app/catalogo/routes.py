@@ -1844,6 +1844,40 @@ def ficha_de_candidato(candidato_id: int):
     return _enviar_pdf(ruta, f"ficha-candidato-{candidato_id}.pdf")
 
 
+@catalogo_bp.get("/<recurso>/<int:producto_id>/documentos")
+@jwt_required()
+@investigador_required
+def documentos_de_producto(recurso: str, producto_id: int):
+    """Los PDF (ficha, manual, curva...) que trajo el candidato con que se aprobó este
+    producto (`_ligar_documentos` los liga al aprobar). Solo los ya guardados: lo demás
+    no se puede abrir en el visor. Pedido: un botón en Catálogo para ver sus PDF."""
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    if producto is None:
+        return jsonify({"error": "Producto no encontrado"}), 404
+    docs = (CandidatoDocumento.query
+            .filter_by(producto_tipo=tipo, producto_id=producto_id)
+            .filter(CandidatoDocumento.ruta.isnot(None))
+            .order_by(CandidatoDocumento.id).all())
+    vistos, salida = set(), []
+    for d in docs:
+        if d.ruta in vistos:  # el mismo PDF de dos tiendas se guarda una vez
+            continue
+        vistos.add(d.ruta)
+        salida.append({**d.to_dict(), "ruta": f"/api/catalogo/{recurso}/{producto_id}/documentos/{d.id}"})
+    return jsonify({"documentos": salida}), 200
+
+
+@catalogo_bp.get("/<recurso>/<int:producto_id>/documentos/<int:doc_id>")
+@jwt_required()
+@investigador_required
+def documento_de_producto(recurso: str, producto_id: int, doc_id: int):
+    tipo, producto = _resolver_producto(recurso, producto_id)
+    doc = db.session.get(CandidatoDocumento, doc_id)
+    if producto is None or doc is None or (doc.producto_tipo, doc.producto_id) != (tipo, producto_id):
+        return jsonify({"error": "Este documento no está guardado."}), 404
+    return _enviar_pdf(doc.ruta, f"{doc.tipo}-{recurso}-{producto_id}-{doc.id}.pdf")
+
+
 # ── Formas aprendidas y diccionario ──────────────────────────────────────
 #
 # Lo que el bot aprendió de las correcciones de las personas (ver
@@ -2066,14 +2100,17 @@ def eliminar_fuente_candidato_permanente(candidato_id: int, fuente_id: str):
 def descartar_candidato(candidato_id: int):
     data = request.get_json(silent=True) or {}
     try:
-        candidato = _descartar_candidato_fila(candidato_id, data.get("nota"))
+        soltadas = set()
+        candidato = _descartar_candidato_fila(candidato_id, data.get("nota"), soltadas)
     except ErrorFila as e:
         return jsonify({"error": str(e)}), e.status
     db.session.commit()
+    from app.catalogo.fichas import borrar_huerfanas
+    borrar_huerfanas(soltadas)
     return jsonify({"candidato": candidato.to_dict()}), 200
 
 
-def _descartar_candidato_fila(candidato_id: int, nota: str | None) -> ProductoCandidato:
+def _descartar_candidato_fila(candidato_id: int, nota: str | None, soltadas: set | None = None) -> ProductoCandidato:
     """La regla de negocio de un descarte, sin el `commit` — compartida
     entre el descarte de uno solo y el masivo (ver `common/masivo.py`),
     para que las dos rutas exijan exactamente lo mismo (pendiente, no otra
@@ -2085,6 +2122,11 @@ def _descartar_candidato_fila(candidato_id: int, nota: str | None) -> ProductoCa
         raise ErrorFila(f"Este candidato ya está '{candidato.estado}'", status=409)
 
     candidato.estado = "descartado"
+    # Sus PDF se van con él (los archivos se borran tras el commit, ver fichas.py).
+    from app.catalogo.fichas import soltar_documentos
+    rutas = soltar_documentos(candidato)
+    if soltadas is not None:
+        soltadas |= rutas
     candidato.nota_revision = (nota or "").strip()[:300] or None
     candidato.revisado_por = int(get_jwt_identity())
     candidato.revisado_en = datetime.now(timezone.utc)
@@ -2104,7 +2146,10 @@ def descartar_varios_candidatos():
     if ids is None:
         return jsonify({"error": "Se esperaba 'ids': [int, ...]"}), 400
     nota = (request.get_json(silent=True) or {}).get("nota")
-    resultado = ejecutar_masivo(ids, lambda i: _descartar_candidato_fila(i, nota))
+    soltadas = set()
+    resultado = ejecutar_masivo(ids, lambda i: _descartar_candidato_fila(i, nota, soltadas))
+    from app.catalogo.fichas import borrar_huerfanas
+    borrar_huerfanas(soltadas)
     return jsonify(resultado), 200
 
 

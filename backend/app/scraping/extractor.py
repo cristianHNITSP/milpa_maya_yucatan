@@ -53,6 +53,40 @@ MARCAS_LISTADO = ("/collections/", "/catalogo/", "/categoria/",
                    "/category/", "/marcas", "/c/", "/tienda/categoria")
 
 
+_RE_ARTICULO_URL = re.compile(r"/(blog|noticias|news|articulos?|guia|guias|conocimiento)/|/20\d{2}/[01]\d/")
+FUENTES = ("tienda", "fabricante", "articulo", "ficha_pdf", "listado")
+
+
+def clasificar_fuente(url: str, html: str | None = None, precio: float | None = None) -> str | None:
+    """Qué es la página de un candidato: 'tienda', 'fabricante', 'articulo', 'ficha_pdf' o 'listado'.
+
+    Pedido: no descartar blogs ni fichas de fabricante (pueden servir), pero que se vea si
+    se puede comprar ahí. Sin HTML (solo la URL) se dice lo que la URL alcanza a decir, o None.
+      ficha_pdf  la URL es un PDF.
+      articulo   blog, noticia o guía (por la URL o por su JSON-LD Article/BlogPosting).
+      tienda     publica precio (> 0) o tiene botón de compra.
+      listado    página de categoría: no tiene forma de ficha.
+      fabricante ficha de un producto sin precio ni botón de compra (se cotiza).
+    """
+    u = (url or "").lower().split("?")[0]
+    if u.endswith(".pdf"):
+        return "ficha_pdf"
+    if _RE_ARTICULO_URL.search(u):
+        return "articulo"
+    if not html:
+        return "tienda" if precio else (None if url_es_ficha(url) else "listado")
+    soup = BeautifulSoup(html, "lxml")
+    producto = es_pagina_producto(html)
+    if not producto and any(_es_tipo(o, t) for o in _jsonld_objetos(soup)
+                            for t in ("Article", "BlogPosting", "NewsArticle")):
+        return "articulo"
+    if precio or _tiene_boton_compra(soup):
+        return "tienda"
+    if not producto and not url_es_ficha(url):
+        return "listado"
+    return "fabricante"
+
+
 def url_es_ficha(url: str) -> bool:
     """¿La URL tiene forma de la ficha de UN producto, o de un listado?
 

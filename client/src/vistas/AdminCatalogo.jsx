@@ -34,7 +34,7 @@ import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { DripTabs } from '@/components/devl/drip-tabs'
 import { JuntarCandidatos } from '@/simdes/JuntarCandidatos'
 import { TiendasProducto } from '@/simdes/TiendasProducto'
-import { PorRevisarProducto, VersionesProducto } from '@/simdes/FichaProductoExtra'
+import { DocumentosProducto, PorRevisarProducto, VersionesProducto } from '@/simdes/FichaProductoExtra'
 import { VisorPdf } from '@/simdes/VisorPdf'
 import { ReglasBot } from '@/simdes/ReglasBot'
 import { CurvaKc, TarjetasKc, kcPromedio } from './CurvaKc'
@@ -294,6 +294,11 @@ const entraBarriendo = { initial: { opacity: 0, x: 40 }, animate: { opacity: 1, 
  * guarda de una vez, con confirmación; el candidato sigue pendiente hasta aprobarlo.
  */
 const ORIGENES = { peninsula: 'Península', fuera: 'Fuera de la Península', extranjero: 'Extranjero' }
+// Qué es la página de donde salió el candidato (backend: extractor.clasificar_fuente). Pedido: no descartar
+// blogs ni fichas de fabricante, pero que se vea si se puede comprar ahí.
+const FUENTE = { tienda: ['Tienda', 'success'], fabricante: ['No es tienda: fabricante', 'muted'], articulo: ['No es tienda: artículo', 'muted'], ficha_pdf: ['No es tienda: ficha PDF', 'muted'], listado: ['No es tienda: listado', 'muted'] }
+const esTienda = (c) => !c.tipo_fuente || c.tipo_fuente === 'tienda'
+const ChipFuente = ({ c }) => (FUENTE[c.tipo_fuente] ? <Chip tono={FUENTE[c.tipo_fuente][1]}>{FUENTE[c.tipo_fuente][0]}</Chip> : null)
 const COLUMNAS_HOJA = [
   { key: 'modelo', label: 'Modelo o título de la página', width: 300 },
   { key: 'marca', label: 'Marca', width: 120 },
@@ -415,6 +420,7 @@ export function Catalogo({ irA }) {
           extraHoja={({ fila, valores, setValores, cerrar, errores }) => <>
             <FichaVisual recurso={recurso} campos={RECURSOS_CATALOGO[recurso].campos} valores={valores} setValores={setValores} errores={errores} />
             <DesempenoEquipo recurso={recurso} valores={valores} catalogo={filas} id={fila?.id} />
+            {fila && <DocumentosProducto key={`d${fila.id}`} recurso={recurso} producto={fila} />}
             {fila && <TiendasProducto key={fila.id} recurso={recurso} producto={fila} alCambiar={recargar} />}
             {fila && <PorRevisarProducto key={`r${fila.id}`} recurso={recurso} producto={fila} alCambiar={recargar} />}
             {fila && <VersionesProducto key={`v${fila.id}`} recurso={recurso} producto={fila} alCambiar={(o) => { recargar(); if (o?.cerrar) cerrar() }} />}
@@ -631,7 +637,8 @@ export function Candidatos({ movil }) {
                       <span className="min-w-0"><b className="line-clamp-2 font-medium text-sm leading-snug">{nombreCand(c)}</b><small className="text-muted-foreground text-xs">{NOMBRE_TIPO_CAND[c.tipo_producto] ?? c.tipo_producto}, {c.tienda}</small></span>
                       <span className={cn('text-end font-medium text-sm tabular-nums', !conPrecio(c.precio_mxn) && 'font-normal text-muted-foreground text-xs')}>{conPrecio(c.precio_mxn) ? pesos(c.precio_mxn) : 'Sin precio'}</span>
                       <span className="col-span-2 flex flex-wrap gap-1">
-                        {!conPrecio(c.precio_mxn) && <Chip tono="warning">Falta el precio</Chip>}
+                        <ChipFuente c={c} />
+                        {!conPrecio(c.precio_mxn) && esTienda(c) && <Chip tono="warning">Falta el precio</Chip>}
                         {c.en_peninsula && <Chip tono="success">Península</Chip>}
                         {c.envia_zona_rural && <Chip tono="info">Zona rural</Chip>}
                         {c.descuento_pct && <Chip tono="warning">−{Math.round(c.descuento_pct)} %</Chip>}
@@ -938,6 +945,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         {[[c.en_peninsula, 'En la Península', 'Fuera de la Península', MapPinIcon], [c.envia_zona_rural, 'Envía a zona rural', 'No dice si envía a zona rural', TruckIcon], [c.enlace_activo, `El enlace responde${c.enlace_verificado_en ? ` (${fecha(c.enlace_verificado_en)})` : ''}`, c.enlace_activo === false ? 'El enlace no responde' : 'Enlace sin revisar', ExternalLinkIcon]].map(([ok, a, b, I]) => (
           <span key={a} className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs', ok ? 'border-success/30 text-success-foreground' : 'text-muted-foreground')}>{ok ? <CheckIcon className="size-3" /> : <I className="size-3" />}{ok ? a : b}</span>
         ))}
+        <ChipFuente c={c} />
         {c.pais_origen && <Chip tono={c.pais_origen === 'MX' ? 'success' : 'info'}>{origenTienda(c.pais_origen)}</Chip>}
         {c.reingresado && <Chip>Reingresado</Chip>}
         {documentos.length > 0 && <button type="button" onClick={() => setVerFicha(true)} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-primary text-xs hover:bg-accent"><FileTextIcon className="size-3" />Documentos ({documentos.length})</button>}

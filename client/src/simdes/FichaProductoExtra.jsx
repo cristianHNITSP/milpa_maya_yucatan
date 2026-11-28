@@ -1,19 +1,42 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckIcon, ExternalLinkIcon, HistoryIcon, SearchIcon, Undo2Icon } from 'lucide-react'
+import { CheckIcon, ExternalLinkIcon, FileTextIcon, HistoryIcon, SearchIcon, Undo2Icon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
 import { avisoError, avisoInfo, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
-import { RECURSOS, buscarMasTiendas, candidatosDeProducto, compararYAprobar, listarVersiones, restaurarVersion, useAlCambiarCandidatos, useBusqueda } from '@/lib/catalogo'
+import { RECURSOS, buscarMasTiendas, candidatosDeProducto, compararYAprobar, documentosDeProducto, listarVersiones, restaurarVersion, useAlCambiarCandidatos, useBusqueda } from '@/lib/catalogo'
 import { RECURSOS_CATALOGO } from '@/lib/catalogoCampos'
 import { Rele } from './BotTiendas'
+import { VisorPdf } from './VisorPdf'
 
 const mostrar = (v) => (v === true ? 'Sí' : v === false ? 'No' : v == null || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString('es-MX', { maximumFractionDigits: 3 }) : String(v))
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }) : '')
 const MOTIVO = { edicion: 'al editarla', baja: 'al mandarla a Eliminados', restauracion: 'al restaurar otra versión', aprobacion: 'al aprobar un candidato' }
 
 /* ── Versiones: cada edición de la ficha queda archivada y se puede volver a ella ── */
+/**
+ * Los PDF del producto (los que trajo su candidato al aprobarse), en el mismo visor que Candidatos, y la
+ * ficha del fabricante si solo hay enlace. Pedido: «un botón para ver sus PDF, pueden ser varios».
+ */
+export function DocumentosProducto({ recurso, producto }) {
+  const [docs, setDocs] = useState(null)
+  const [ver, setVer] = useState(false)
+  useEffect(() => { documentosDeProducto(recurso, producto.id).then(setDocs, () => setDocs([])) }, [recurso, producto.id])
+  const cerrar = useCallback(() => setVer(false), [])
+  const enlace = producto.ficha_tecnica_url
+  if (!docs || (!docs.length && !enlace)) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2.5 text-sm">
+      <FileTextIcon className="size-4 text-muted-foreground" />
+      <span className="me-auto font-medium">Documentos del producto</span>
+      {docs.length > 0 && <Button size="sm" variant="outline" onClick={() => setVer(true)}>Ver {docs.length === 1 ? 'el PDF' : `los ${docs.length} PDF`}</Button>}
+      {enlace && <a href={enlace} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary text-xs hover:underline">Ficha del fabricante<ExternalLinkIcon className="size-3" /></a>}
+      <VisorPdf abierta={ver} onCerrar={cerrar} documentos={docs} nombre={`${producto.marca ?? ''} ${producto.modelo ?? ''}`.trim()} />
+    </div>
+  )
+}
+
 export function VersionesProducto({ recurso, producto, alCambiar }) {
   const [abierto, setAbierto] = useState(false)
   const [versiones, setVersiones] = useState(null)

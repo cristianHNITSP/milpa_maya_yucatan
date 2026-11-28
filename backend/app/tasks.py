@@ -1292,7 +1292,7 @@ def verificar_precios_catalogo():
             "sin_cobertura_peninsula": sin_cobertura,
         }
 @celery_app.task(name="verificar_candidatos_pendientes")
-def verificar_candidatos_pendientes():
+def verificar_candidatos_pendientes(ids: list[int] | None = None):
     """Vuelve a comprobar los candidatos 'pendiente': ¿el link sigue vivo?
     ¿cambió el precio? ¿la tienda anuncia un descuento?
 
@@ -1324,7 +1324,7 @@ def verificar_candidatos_pendientes():
         from app.scraping.divisas import a_pesos
         from app.scraping.extractor import (
             extraer_precio_con_moneda, precio_de_lista, puntaje_pagina_producto,
-            vigencia_de_oferta,
+            vigencia_de_oferta, clasificar_fuente,
         )
 
         inicio_total = datetime.now(timezone.utc)
@@ -1334,17 +1334,20 @@ def verificar_candidatos_pendientes():
         # atienden antes, así que con el tiempo la tarea alcanza a todos en
         # vez de repetir siempre los mismos primeros de la lista.
         TOPE_POR_CORRIDA = 80
-        candidatos = (
-            ProductoCandidato.query
-            .filter_by(estado="pendiente")
-            .order_by(ProductoCandidato.enlace_verificado_en.asc().nulls_first())
-            .limit(TOPE_POR_CORRIDA)
-            .all()
-        )
+        # `ids`: solo esos (para releer a demanda o por tandas), sin el tope por corrida.
+        consulta = ProductoCandidato.query.filter_by(estado="pendiente")
+        if ids:
+            candidatos = consulta.filter(ProductoCandidato.id.in_(ids)).all()
+        else:
+            candidatos = (consulta
+                          .order_by(ProductoCandidato.enlace_verificado_en.asc().nulls_first())
+                          .limit(TOPE_POR_CORRIDA)
+                          .all())
 
         total_vivos = 0
         total_muertos = 0
         total_descuentos = 0
+        total_precios = 0
         nuevos_muertos: list[str] = []
 
         def _verificar_url(url: str) -> dict:
@@ -1352,20 +1355,29 @@ def verificar_candidatos_pendientes():
             `verificar_precios_catalogo`, pero devuelta como dict porque
             aquí se llama tanto para el origen del candidato como para cada
             fuente de `fuentes_adicionales`."""
+            if (url or "").lower().split("?")[0].endswith(".pdf"):
+                # Un PDF no es HTML: con el tope de HTML (15 MB) un catálogo grande salía «muerto».
+                from app.scraping.cliente import obtener_bytes
+                crudo, error = obtener_bytes(url)
+                if crudo is None:
+                    return {"activo": False, "error": error}
+                return {"activo": True, "puntaje": 0, "precio_mxn": None, "tipo_fuente": "ficha_pdf"}
             html, error = obtener_html(url)
             if not html:
                 return {"activo": False, "error": error}
             puntaje = puntaje_pagina_producto(html, url)
             bruto, moneda_pag, _metodo = extraer_precio_con_moneda(html, url)
-            precio_mxn = None
+            precio_mxn = tipo_cambio = None
             if bruto is not None and moneda_pag:
-                precio_mxn, _cambio, _fecha = a_pesos(bruto, moneda_pag)
+                precio_mxn, tipo_cambio, _fecha = a_pesos(bruto, moneda_pag)
             precio_lista_pub, metodo_lista = (None, None)
             if precio_mxn is not None:
                 precio_lista_pub, metodo_lista = precio_de_lista(html, precio_mxn)
             vigencia = vigencia_de_oferta(html) if precio_lista_pub else None
             return {
                 "activo": True, "puntaje": puntaje, "precio_mxn": precio_mxn,
+                "precio_original": bruto, "moneda": moneda_pag, "tipo_cambio": tipo_cambio,
+                "tipo_fuente": clasificar_fuente(url, html, bruto),
                 "precio_lista_pub": precio_lista_pub, "metodo_lista": metodo_lista,
                 "vigencia": vigencia,
             }
@@ -1396,6 +1408,23 @@ def verificar_candidatos_pendientes():
                     )
             else:
                 total_vivos += 1
+                if resultado.get("tipo_fuente"):
+                    candidato.tipo_fuente = resultado["tipo_fuente"]
+                # Los que ya eran un PDF antes de que su enlace contara como documento.
+                if candidato.tipo_fuente == "ficha_pdf":
+                    _registrar_documentos(candidato, _extraer_documentos(
+                        {"url": candidato.url, "titulo_pagina": candidato.titulo_pagina}))
+                # Antes solo se miraba si seguía vivo y si había descuento: un candidato que
+                # llegó sin precio se quedaba sin él aunque la página ya lo mostrara (en prod,
+                # 312 de 716 pendientes; en una muestra de 30, la mitad tenía precio legible).
+                if candidato.precio_mxn is None and resultado.get("precio_mxn"):
+                    candidato.precio_mxn = resultado["precio_mxn"]
+                    candidato.precio_original = resultado.get("precio_original")
+                    candidato.moneda = resultado.get("moneda")
+                    candidato.tipo_cambio = resultado.get("tipo_cambio")
+                    total_precios += 1
+                    registrar_evento_candidato(candidato.id, "precio_actualizado",
+                                               f"Se encontró el precio en la página: ${resultado['precio_mxn']:,.2f}.")
                 if activo_antes is False:
                     registrar_evento_candidato(candidato.id, "enlace_recuperado",
                                                 "El enlace de origen volvió a responder.")
@@ -1450,12 +1479,13 @@ def verificar_candidatos_pendientes():
                 candidato.fuentes_adicionales = fuentes
 
             db.session.commit()
+            _encolar_documentos(candidato)
 
         duracion_total_s = (datetime.now(timezone.utc) - inicio_total).total_seconds()
         logger.info(
             "verificar_candidatos_pendientes terminó en %.1fs — %s de %s vivos, "
-            "%s muertos, %s descuentos detectados",
-            duracion_total_s, total_vivos, len(candidatos), total_muertos, total_descuentos,
+            "%s muertos, %s descuentos detectados, %s precios encontrados",
+            duracion_total_s, total_vivos, len(candidatos), total_muertos, total_descuentos, total_precios,
         )
         if nuevos_muertos:
             logger.warning("Candidatos con enlace muerto: %s", "; ".join(nuevos_muertos[:20]))
@@ -1465,6 +1495,7 @@ def verificar_candidatos_pendientes():
             "vivos": total_vivos,
             "muertos": total_muertos,
             "descuentos": total_descuentos,
+            "precios": total_precios,
         }
 
 
@@ -2007,6 +2038,11 @@ def _extraer_documentos(candidato: dict) -> list[dict]:
     lista = [d for d in crudos if isinstance(d, dict)] if isinstance(crudos, (list, tuple)) else []
     if candidato.get("ficha_pdf_url"):
         lista.append({"url": candidato["ficha_pdf_url"], "tipo": "ficha"})
+    # El candidato ES un PDF (la hoja técnica de un fabricante): su propio enlace es su
+    # documento. Sin esto no había nada que abrir en el visor (reportado).
+    if str(candidato.get("url") or "").lower().split("?")[0].endswith(".pdf"):
+        lista.insert(0, {"url": candidato["url"], "tipo": "ficha",
+                         "titulo": candidato.get("titulo_pagina") or "Ficha técnica"})
     vistos, salida = set(), []
     for d in lista:
         url = d.get("url")
@@ -2277,7 +2313,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                     for campo in ("marca", "modelo", "titulo_pagina", "specs_detectadas",
                                   "tienda", "precio_mxn", "producto_relacionado_id",
                                   "en_peninsula", "envia_zona_rural", "señas_ubicacion",
-                                  "consulta_busqueda"):
+                                  "consulta_busqueda", "tipo_fuente"):
                         setattr(existente, campo, candidato.get(campo))
                     _aplicar_divisa_y_ficha(existente, candidato)
                     existente.estado = "pendiente"

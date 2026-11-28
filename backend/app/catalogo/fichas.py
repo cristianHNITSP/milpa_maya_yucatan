@@ -49,6 +49,39 @@ def directorio() -> Path:
     return Path(os.getenv("FICHAS_DIR", "/var/lib/simdes/fichas"))
 
 
+def soltar_documentos(candidato) -> set[str]:
+    """Quita los documentos de un candidato (sus filas) y devuelve los archivos que usaba.
+
+    Pedido: el PDF de un candidato se guarda mientras se revisa y, si se descarta, se va
+    con todo. Las filas se borran aquí (sin commit); los archivos, con `borrar_huerfanas`
+    DESPUÉS del commit, para no dejar una fila apuntando a un archivo borrado si algo falla.
+    """
+    rutas = {d.ruta for d in candidato.documentos if d.ruta}
+    if candidato.ficha_pdf_ruta:
+        rutas.add(candidato.ficha_pdf_ruta)
+    candidato.documentos.clear()  # delete-orphan: se borran las filas
+    candidato.ficha_pdf_ruta = None
+    return rutas
+
+
+def borrar_huerfanas(rutas) -> int:
+    """Borra del disco los archivos que ya ningún candidato usa. Los PDF se guardan una
+    sola vez por su sha256, así que el mismo archivo puede ser de otro candidato o del
+    producto al que se aprobó: esos se quedan. Devuelve cuántos borró."""
+    from app.catalogo.models import CandidatoDocumento, ProductoCandidato
+
+    borrados = 0
+    for nombre in rutas:
+        if (CandidatoDocumento.query.filter_by(ruta=nombre).first()
+                or ProductoCandidato.query.filter_by(ficha_pdf_ruta=nombre).first()):
+            continue
+        ruta = ruta_absoluta(nombre)  # solo <sha256>.pdf dentro de FICHAS_DIR
+        if ruta is not None:
+            ruta.unlink(missing_ok=True)
+            borrados += 1
+    return borrados
+
+
 def ruta_absoluta(nombre: str | None) -> Path | None:
     """El archivo de una ficha guardada, o `None` si el nombre no es de los
     que esta función escribe o apunta fuera de `FICHAS_DIR`. Es lo único que

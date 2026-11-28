@@ -168,5 +168,6 @@ def candidatos(tipo_producto: str, consulta_etiqueta: str | None = None, vistos:
                 "envia_zona_rural": False,
                 "señas_ubicacion": señas_de(piezas)[:300],
                 "consulta_busqueda": (consulta_etiqueta or f"Home Depot: {consulta}")[:200],
+                "tipo_fuente": "tienda",
             })
     return salida

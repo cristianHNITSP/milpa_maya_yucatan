@@ -64,6 +64,8 @@ export const purgarEnlace = (r, id, e) => apiFetch(enl(r, id, `/${e}/permanente`
 export const historialEnlaces = (r, id) => apiFetch(enl(r, id, '/historial')).then((d) => d.historial ?? [])
 
 /* ── Versiones de la ficha (solo el equipo): cada edición se archiva y se puede volver ── */
+/** Los PDF que trajo el candidato con que se aprobó este producto (ficha, manual, curva...). */
+export const documentosDeProducto = (r, id) => apiFetch(`/api/catalogo/${r}/${id}/documentos`).then((d) => d.documentos ?? [])
 export const listarVersiones = (r, id) => apiFetch(`/api/catalogo/${r}/${id}/versiones`).then((d) => d.versiones ?? [])
 export const restaurarVersion = (r, id, version) => apiFetch(`/api/catalogo/${r}/${id}/versiones/${version}/restaurar`, { method: 'POST' })
 

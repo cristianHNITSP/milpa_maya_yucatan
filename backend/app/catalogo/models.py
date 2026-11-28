@@ -1397,6 +1397,12 @@ class ProductoCandidato(db.Model):
     envia_zona_rural = db.Column(db.Boolean, nullable=False, default=False, server_default="false")
     señas_ubicacion = db.Column(db.String(300), nullable=True)
     consulta_busqueda = db.Column(db.String(200), nullable=True)
+    # Qué es la página de donde salió: 'tienda' (se puede comprar ahí), 'fabricante'
+    # (ficha sin precio ni botón de compra: se cotiza), 'articulo' (blog o guía),
+    # 'ficha_pdf' (hoja técnica) o 'listado' (categoría). Pedido: no descartarlos,
+    # pero que se vea si es tienda o no. NULL = sin clasificar todavía; la
+    # verificación semanal lo llena. Ver `extractor.clasificar_fuente`.
+    tipo_fuente = db.Column(db.String(12), nullable=True)
     estado = db.Column(db.String(20), nullable=False, default="pendiente", server_default="pendiente")
     revisado_por = db.Column(db.Integer, nullable=True)
     revisado_en = db.Column(db.DateTime(timezone=True), nullable=True)
@@ -1486,6 +1492,7 @@ class ProductoCandidato(db.Model):
             "envia_zona_rural": self.envia_zona_rural,
             "señas_ubicacion": self.señas_ubicacion,
             "consulta_busqueda": self.consulta_busqueda,
+            "tipo_fuente": self.tipo_fuente,
             "estado": self.estado,
             "reingresado": self.reingresado,
             "nota_revision": self.nota_revision,

@@ -1009,7 +1009,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     from app.scraping.divisas import a_pesos
     from app.scraping.extraccion_specs import _precio_es_por_metro, extraer_specs, material_de_tuberia
     from app.scraping.extractor import (
-        enlaces_de_productos, enlaces_pdf, marca_es_la_tienda, nombre_de_producto, enlaces_relacionados,
+        clasificar_fuente, enlaces_de_productos, enlaces_pdf, marca_es_la_tienda, nombre_de_producto, enlaces_relacionados,
         es_listado, extraer_precio_con_moneda, nombre_marca_desde_jsonld,
         pais_de_tienda, parece_perfil_metalico_con_precio, puntaje_pagina_producto,
     )
@@ -1315,6 +1315,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         "envia_zona_rural": envia_rural,
         "señas_ubicacion": señas,
         "consulta_busqueda": consulta_etiqueta,
+        "tipo_fuente": "ficha_pdf" if es_pdf else clasificar_fuente(url, html, precio),
     }, bitacora)
 
 
