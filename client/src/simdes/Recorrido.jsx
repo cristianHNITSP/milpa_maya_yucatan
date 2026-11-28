@@ -30,6 +30,26 @@ const pieza = (objetivo) => piezas(objetivo)[0] ?? null
 // Un botón que no se puede pulsar no lleva aro: no se le pide a nadie que lo toque.
 const deshabilitada = (el) => Boolean(el && (el.matches?.(':disabled, [aria-disabled="true"]') || el.closest?.('[inert]')))
 const caja = (r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })
+// Los contenedores con desplazamiento que recortan a la pieza (la hoja del asistente en el teléfono), del más cercano al más lejano.
+const recortadores = (el) => {
+  const out = []
+  for (let n = el?.parentElement; n && n !== document.body; n = n.parentElement) {
+    const st = getComputedStyle(n)
+    if (/(auto|scroll|hidden|clip)/.test(st.overflowY + st.overflowX)) out.push(n)
+  }
+  return out
+}
+// La parte de la pieza que de verdad se ve: recortada por esos contenedores. Antes el aro y el hueco rodeaban la pieza ENTERA
+// aunque la hoja la tuviera desplazada fuera de la vista: el foco «no se movía bien» (reportado en el teléfono).
+const cajaVisible = (el) => {
+  let r = el.getBoundingClientRect()
+  let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom
+  for (const n of recortadores(el)) {
+    const c = n.getBoundingClientRect()
+    x0 = Math.max(x0, c.left); y0 = Math.max(y0, c.top); x1 = Math.min(x1, c.right); y1 = Math.min(y1, c.bottom)
+  }
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null
+}
 
 const igual = (a, b) => a === b || (a && b && Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5)
 const escribiendo = (e) => e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]')
@@ -91,7 +111,7 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
     if (!abierta) return undefined
     let raf = 0
     const mirar = () => {
-      const el = pieza(paso?.objetivo), r = el?.getBoundingClientRect() ?? null
+      const el = pieza(paso?.objetivo), r = el ? cajaVisible(el) : null
       if (!igual(r, ultima.current)) { ultima.current = r; setCaja(r ? caja(r) : null) }
       setSinUso(deshabilitada(el))
       // Lo que está encima de la pieza (la hoja con «Continuar» sobre el mapa), recortado a ella: ahí se oscurece y se bloquea.
@@ -115,9 +135,14 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
     const mo = new MutationObserver((ms) => { if (ms.some((m) => !m.target.ownerSVGElement && !m.target.closest?.('[data-recorrido-raiz]'))) despertar() })
     mo.observe(document.body, { attributes: true, childList: true, subtree: true })
     window.addEventListener('scroll', despertar, true); window.addEventListener('resize', despertar)
+    // En el iPhone la barra de direcciones y el teclado mueven la vista sin un `resize` de la ventana.
+    window.visualViewport?.addEventListener('resize', despertar); window.visualViewport?.addEventListener('scroll', despertar)
     const pulso = setInterval(() => { const antes = ultima.current; mirar(); if (!igual(ultima.current, antes)) despertar() }, 400)
     mirar(); despertar()
-    return () => { cancelAnimationFrame(raf); mo.disconnect(); clearInterval(pulso); window.removeEventListener('scroll', despertar, true); window.removeEventListener('resize', despertar) }
+    return () => {
+      cancelAnimationFrame(raf); mo.disconnect(); clearInterval(pulso); window.removeEventListener('scroll', despertar, true); window.removeEventListener('resize', despertar)
+      window.visualViewport?.removeEventListener('resize', despertar); window.visualViewport?.removeEventListener('scroll', despertar)
+    }
   }, [abierta, paso?.objetivo, paso?.tapar, ancho, altoGlobo])
 
   // Lo que ya venía hecho al llegar (un cultivo elegido de antemano) no se brinca: se explica y
@@ -146,7 +171,13 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
     hojita.current?.saltar()
     const t = setTimeout(() => {
       const el = pieza(paso?.objetivo), r = el?.getBoundingClientRect()
-      if (r && (r.top < 0 || r.bottom > window.innerHeight)) el.scrollIntoView({ block: 'center', behavior: reducir ? 'auto' : 'smooth' })
+      if (!r) return
+      // Se trae a la vista también DENTRO de la hoja que la recorta (antes solo si se salía de la ventana). Si es más alta que
+      // lo que cabe, se alinea por arriba: ahí empieza lo que se explica («Así quedó» explicaba una medida que había quedado
+      // arriba, fuera de la vista, mientras se veía otra parte del panel).
+      const v = cajaVisible(el), cabe = Math.min(...recortadores(el).map((n) => n.clientHeight), window.innerHeight)
+      const completa = v && v.height >= Math.min(r.height, cabe) - 2
+      if (!completa) el.scrollIntoView({ block: r.height > cabe ? 'start' : 'center', behavior: reducir ? 'auto' : 'smooth' })
     }, 300)
     return () => clearTimeout(t)
   }, [abierta, s.visita]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -238,7 +269,7 @@ export function Recorrido({ pasos, activo, onTerminar, etiqueta = 'Guía', reini
             data-confirmar="" data-recorrido=""
             className="pointer-events-auto absolute max-h-[calc(100dvh-24px)] touch-pan-y overflow-y-auto overflow-x-hidden rounded-2xl border bg-popover p-3.5 text-sm shadow-xl/10 outline-none [scrollbar-width:none]">
             <div className="flex items-start gap-3">
-              <Hojita ref={hojita} tam={40} animo={s.saliendo ? 'preocupado' : paso.animo ?? (espera ? 'pensativo' : 'contento')} sombra={false} className="shrink-0" />
+              <Hojita ref={hojita} tam={movil ? 32 : 40} animo={s.saliendo ? 'preocupado' : paso.animo ?? (espera ? 'pensativo' : 'contento')} sombra={false} className="shrink-0" />
               <div className="min-w-0 flex-1" aria-live="polite">
                 <p className="pe-[4.5rem] text-muted-foreground text-xs tabular-nums">{etiqueta}, {i + 1} de {total}</p>
                 <AnimatePresence mode="wait" initial={false}>
