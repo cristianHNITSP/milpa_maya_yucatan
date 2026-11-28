@@ -130,7 +130,7 @@ def identidad_limite() -> str:
         uid = get_jwt_identity()
         if uid:
             return f"usuario:{uid}"
-    except Exception:
+    except Exception:  # nosec B110 - sin sesión válida cuenta como anónimo por IP
         pass
     return "ip:" + get_remote_address()
 
