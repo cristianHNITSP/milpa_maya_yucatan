@@ -525,10 +525,11 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     reacomodar.observe(nodo)
     // Una chincheta pedida antes de que su dibujo esté listo: un hueco transparente ya (sin el error
     // de MapLibre); cargarMarcas la reemplaza por la planta en cuanto se rasteriza.
-    map.on('styleimagemissing', (e) => {
-      if (marcaFaltante(map, e.id)) return
-      if (/^marca-(\d|grupo)$/.test(e.id) && !map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) })
-      else if (e.id.startsWith('poi-')) manejarIconoPoiFaltante(map, e.id, paletaNegocios()) // una tesela llegó antes que las insignias
+    // (MapLibre 6: el evento `styleimagemissing` ya solo avisa; las imágenes se suplen con este resolutor, v5-to-v6-migration-guide.md)
+    map.setMissingStyleImageResolver((id) => {
+      if (marcaFaltante(map, id)) return
+      if (/^marca-(\d|grupo)$/.test(id) && !map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) })
+      else if (id.startsWith('poi-')) manejarIconoPoiFaltante(map, id, paletaNegocios()) // una tesela llegó antes que las insignias
     })
     // La bruma del suelo por distancia (mapa/bruma.js): DESPUÉS del suelo y ANTES de lo de three (que se pone luego, debajo
     // de los rótulos), y otra vez si el mapa pierde el contexto (MapLibre no restaura las capas personalizadas).

@@ -19,7 +19,7 @@
 //   3. El retinte: cada capa existente cambia de color/fuente con
 //      `setPaintProperty`/`setLayoutProperty`, guardando el valor original
 //      para DESHACERLO entero al apagar el tema (no se recrea el estilo).
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { teselaElevacion } from './relieveHybrid';
 import { pixelesDeImagen } from './pixelesImagen';
 

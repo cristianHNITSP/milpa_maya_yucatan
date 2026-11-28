@@ -1,4 +1,4 @@
-import maplibregl from 'maplibre-gl'
+import * as maplibregl from 'maplibre-gl'
 
 /**
  * El tipo de suelo PINTADO como textura, como en el mapa viejo (frontend/src/utils/sueloFisico.js

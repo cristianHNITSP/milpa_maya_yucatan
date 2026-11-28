@@ -1,8 +1,10 @@
 import { suavizarMapa } from './suavizadoMapa'
-import maplibregl from 'maplibre-gl'
+import * as maplibregl from 'maplibre-gl'
 import { colorDe } from './colorDe'
 import { obtenerPreferencias } from '@/lib/preferencias'
 import 'maplibre-gl/dist/maplibre-gl.css'
+// v6 es solo ESM y con bundler el worker se declara una vez (docs: maplibre.org/maplibre-gl-js/docs/#installation, pestaña Vite)
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { Protocol } from 'pmtiles'
 import { registrarSueloTextura } from './sueloTextura'
 import { conGuardado, teselaHttp } from './guardado'
@@ -26,6 +28,7 @@ let preparado = false
 function preparar() {
   if (preparado) return
   preparado = true
+  maplibregl.setWorkerUrl(workerUrl)
   maplibregl.setWorkerCount(GAMA.workers)
   maplibregl.setMaxParallelImageRequests(GAMA.peticiones)
   // Los .pmtiles propios (calles, agua, límites…) se leen por rangos del mismo archivo: sin servidor de teselas.
@@ -33,6 +36,34 @@ function preparar() {
   maplibregl.addProtocol('pmtiles', conGuardado(new Protocol({ metadata: true }).tile))
   maplibregl.addProtocol('guardado', teselaHttp)
   registrarSueloTextura() // el tipo de suelo, pintado como rayas y puntos (sueloTextura.js)
+}
+
+/**
+ * MapLibre 6 quitó `map.transform` (v5-to-v6-migration-guide.md, «map.transform was removed»). Medio mapa (bruma, cielo, árboles, riego,
+ * cámara al ras) lee de él la cámara del cuadro: se le da aquí, una sola vez, con lo que sí existe: la cámara proyectada de
+ * ESE cuadro (interna, solo lectura) más las dos cuentas que v5 traía como métodos. Mismos nombres y unidades que v5
+ * (ángulos en grados, `fovInRadians`, `worldSize`, `modelViewProjectionMatrix`, `cameraToCenterDistance`…).
+ */
+function camaraComoTransform(map) {
+  let pc = null, tr = null
+  Object.defineProperty(map, 'transform', {
+    configurable: true,
+    get() {
+      const c = map._camera?.projectedCamera
+      if (c === pc) return tr
+      pc = c
+      tr = Object.create(c, {
+        getCameraAltitude: { value: () => Math.cos(c.pitchInRadians) * c.cameraToCenterDistance / c.pixelsPerMeter + c.elevation },
+        getCameraLngLat: { value: () => {
+          // El ojo está detrás del centro, a la distancia horizontal sen(inclinación)·(ojo al centro), contraria al rumbo.
+          const m = maplibregl.MercatorCoordinate.fromLngLat(c.center), d = Math.sin(c.pitchInRadians) * c.cameraToCenterDistance / c.pixelsPerMeter * m.meterInMercatorCoordinateUnits()
+          return new maplibregl.MercatorCoordinate(m.x - Math.sin(c.bearingInRadians) * d, m.y + Math.cos(c.bearingInRadians) * d, 0).toLngLat()
+        } },
+      })
+      return tr
+    },
+  })
+  Object.defineProperty(map, '_moving', { configurable: true, get: () => map.isMoving() }) // v5 lo tenía como campo (gobernador.js)
 }
 
 const INCLINADO = 6 // grados: a partir de aquí se enciende el relieve 3D
@@ -66,11 +97,13 @@ export function crearMapa(contenedor, estilo, { centro, zoom, rumbo = 0, inclina
     maxTileCacheSize: GAMA.cache,
     maxTileCacheZoomLevels: GAMA.niveles,
     refreshExpiredTiles: false,
+    zoomLevelsToOverscale: undefined, // v6 lo sube a 4 y cambia rótulos y queryRenderedFeatures; aquí queda como en v5
     renderWorldCopies: false,
     crossSourceCollisions: false,
     attributionControl: false, // los créditos van en la leyenda (no se encima con nada)
     canvasContextAttributes: { antialias: false, powerPreference: 'low-power' },
   })
+  camaraComoTransform(map)
   marcarNacimiento(map) // botones de trazar en espera hasta que pinte (mapa/transicion.js)
   movimientoDeCamara(map) // resolución y desenfoque de movimiento (mapa/movimiento.js)
   if (!GAMA.tactil) suavizarMapa(map) // FXAA del mapa entero en la computadora (va a densidad 1)

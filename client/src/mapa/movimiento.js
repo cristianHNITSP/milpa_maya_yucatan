@@ -61,7 +61,7 @@ function parcharTexturas(map) {
   const bind = T.prototype.bind
   T.prototype.bind = function (filter, wrap, minFilter) {
     bind.call(this, filter, wrap, minFilter)
-    if (!this.useMipmap || !this.isSizePowerOfTwo?.()) return
+    if (!this.useMipmap) return // (MapLibre 6 ya no tiene `isSizePowerOfTwo`: WebGL2 hace mipmaps de cualquier tamaño)
     // (Las texturas se reciclan entre teselas: una que se bajó y ahora es de rótulos vuelve a nítida.)
     // TEXTURE_MIN_LOD, NO TEXTURE_BASE_LEVEL: con el nivel base en 1, una textura sin ese nivel (las
     // teselas vacías de 1×1 del suelo, por ejemplo) queda INCOMPLETA y la GPU la pinta NEGRA
@@ -164,8 +164,8 @@ export function movimientoDeCamara(map) {
       const baja = calidad.baja ? px > 0.5 : px > UMBRAL_PX
       if (baja !== calidad.baja) {
         calidad.baja = baja
-        map.__anisoPitch ??= map.painter.options.anisotropicFilterPitch
-        if (GAMA.tactil) map.painter.options.anisotropicFilterPitch = baja ? 90 : map.__anisoPitch
+        map.__anisoPitch ??= map.getAnisotropicFilterPitch() // (MapLibre 6: `painter.options` ya no existe)
+        if (GAMA.tactil) map.setAnisotropicFilterPitch(baja ? 90 : map.__anisoPitch)
         if (!baja) map.triggerRepaint()
       }
       const z = map.transform.zoom
@@ -198,7 +198,7 @@ export function movimientoDeCamara(map) {
   const cuadroNitido = () => {
     clearTimeout(limpiar)
     limpiar = setTimeout(() => {
-      if (map._removed || map._moving || (map.__velocidadPx ?? 0) <= 0.05) return
+      if (map._removed || map.isMoving() || (map.__velocidadPx ?? 0) <= 0.05) return
       Rs.set(IDENT); Hprev = null; map.__velocidadPx = 0
       calidad.baja = false
       map.triggerRepaint()
