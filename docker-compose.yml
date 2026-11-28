@@ -192,6 +192,7 @@ services:
     container_name: simdes-searxng
     image: searxng/searxng:latest
     restart: unless-stopped
+    user: "977:977"
     volumes:
       - ./backend/searxng/settings.yml:/etc/searxng/settings.yml:ro
     networks:
@@ -343,9 +344,16 @@ services:
   simdes-prometheus:
     container_name: simdes-prometheus
     profiles: [ "monitoring" ]
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.0.1
     restart: unless-stopped
-    network_mode: host
+    # Red interna; puerto solo en loopback del host. El túnel SSH vive en el
+    # host: se alcanza como host.docker.internal:9090 (ver monitoring/prometheus.yml).
+    networks:
+      - internal
+    ports:
+      - "127.0.0.1:9095:9095"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
@@ -356,18 +364,20 @@ services:
 
   # ────────────────────────────────────────────────────────────────────────────
   # Grafana — Dashboards apuntando a Prometheus local (que scrapea el túnel)
-  # Acceso: http://localhost:3030  (admin / admin en primer login)
-  # network_mode: host por el mismo motivo que Prometheus.
+  # Acceso: http://localhost:3030  (usuario admin, clave GRAFANA_ADMIN_PASSWORD del .env)
   # ────────────────────────────────────────────────────────────────────────────
   simdes-grafana:
     container_name: simdes-grafana
     profiles: [ "monitoring" ]
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.4.0
     restart: unless-stopped
-    network_mode: host
+    networks:
+      - internal
+    ports:
+      - "127.0.0.1:3030:3030"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?define GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_SERVER_HTTP_PORT: "3030"
     volumes:

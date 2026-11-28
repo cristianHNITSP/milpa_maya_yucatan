@@ -9,11 +9,11 @@ scrape_configs:
     tls_config:
       insecure_skip_verify: true
     static_configs:
-      - targets: ['127.0.0.1:9090']
+      - targets: ['host.docker.internal:9090']  # túnel SSH del host (Prometheus ya no usa network_mode host)
         labels:
           source: 'ssh-tunnel'
           remote_host: '134.209.112.51'
 
   - job_name: 'prometheus'
     static_configs:
-      - targets: ['127.0.0.1:9095']
+      - targets: ['localhost:9095']
