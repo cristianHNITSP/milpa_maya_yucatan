@@ -52,7 +52,7 @@ on:
       DEPLOY_SSH_KEY:
         required: true
       DEPLOY_HOST_FINGERPRINT:
-        required: true
+        required: false  # el secreto aún no existe en GitHub: vacío = appleboy no verifica (como hoy); con valor se verifica
   workflow_dispatch:
 
 # Mínimo privilegio: este job solo entra por SSH, no toca el repo ni la API de GitHub.
