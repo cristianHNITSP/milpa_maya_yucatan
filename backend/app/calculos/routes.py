@@ -707,8 +707,8 @@ def _tope_de_proyectos(usuario_id, parcela_id, bloquear=False):
         # segunda espera aquí y, al contar, ya ve el proyecto de la primera.
         # Hay que llamarlo en la misma transacción que inserta, sin commit
         # entre medias.
-        db.session.execute(db.text("SELECT pg_advisory_xact_lock(7001, :u)"),
-                           {"u": int(usuario_id)})
+        from app.common.cupo import candado_de_usuario
+        candado_de_usuario(usuario_id)
     q = _P.query.join(Parcela, Parcela.id == _P.parcela_id).filter(
         _P.usuario_id == int(usuario_id),
         _P.deleted_at.is_(None),
@@ -3001,12 +3001,17 @@ def _restaurar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int,
     if proyecto.deleted_at is None:
         raise ErrorFila("Este proyecto no está eliminado", 400)
 
+    # Restaurar vuelve a contar para el cupo del DUEÑO (sin excepción de admin):
+    # candado, y si lo que vuelve rebasa el tope, 409 igual que al calcular.
+    from app.common.cupo import antes_de_restaurar, despues_de_restaurar
+    antes = antes_de_restaurar(proyecto.usuario_id)
     proyecto.deleted_at = None
     log_accion(
         accion="PROYECTO_RESTAURAR", tabla_afectada="calculos.proyecto_dimensionamiento",
         registro_id=proyecto.id, usuario_id=actor_id,
     )
     if not con_parcela:
+        despues_de_restaurar(proyecto.usuario_id, antes)
         return 0
     # Espejo de `_dar_de_baja_proyecto(con_parcela=…)`: si el par se fue
     # junto, vuelve junto. Y hay un motivo más fuerte aquí: un proyecto
@@ -3016,6 +3021,7 @@ def _restaurar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int,
     from app.parcelas.models import Parcela
     parcela = db.session.get(Parcela, proyecto.parcela_id)
     if parcela is None or parcela.deleted_at is None:
+        despues_de_restaurar(proyecto.usuario_id, antes)
         return 0
     if parcela.usuario_id != actor_id and actor_nivel < NIVEL_ADMIN:
         raise ErrorFila("Sin permisos para restaurar la parcela de este proyecto", 403)
@@ -3024,6 +3030,7 @@ def _restaurar_proyecto(proyecto_id: int, *, actor_id: int, actor_nivel: int,
         accion="PARCELA_RESTAURAR", tabla_afectada="parcelas.parcela",
         registro_id=parcela.id, usuario_id=actor_id,
     )
+    despues_de_restaurar(proyecto.usuario_id, antes)
     return 1
 
 
@@ -3044,7 +3051,8 @@ def restaurar_proyecto(proyecto_id: int):
         # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
         # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
         # se borraron veinte. Ver common/masivo.py::ErrorFila.
-        cuerpo = {"error": str(exc)}
+        db.session.rollback()  # lo medio restaurado no debe quedar en la sesión
+        cuerpo = {"error": str(exc), **getattr(exc, "extra", {})}
         if getattr(exc, "bloqueado_por", None):
             cuerpo["bloqueado_por"] = exc.bloqueado_por
         return jsonify(cuerpo), exc.status

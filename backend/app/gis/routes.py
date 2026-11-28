@@ -1151,10 +1151,7 @@ def crear_parcela():
     # `limite_parcelas` le dice al frontend que el remedio también es
     # borrar (la guía lo explica y se suspende).
     if es_invitado():
-        ya_tiene = Parcela.query.filter(
-            Parcela.usuario_id == identity, Parcela.deleted_at.is_(None)
-        ).count()
-        if ya_tiene >= MAX_PARCELAS_INVITADO:
+        if _invitado_sin_lugar(identity):
             return rechazo_de_invitado(
                 f"tener más de {MAX_PARCELAS_INVITADO} parcelas",
                 limite_parcelas=MAX_PARCELAS_INVITADO,
@@ -2415,6 +2412,16 @@ def eliminar_parcelas_varias():
     return jsonify({**resultado, "proyectos": sum(llevados)}), 200
 
 
+def _invitado_sin_lugar(usuario_id) -> bool:
+    """¿Ya tiene `MAX_PARCELAS_INVITADO` vivas? Toma el candado por usuario
+    (hasta el commit de ESTA transacción) para que dos altas a la vez no
+    pasen las dos el conteo; el que inserta debe hacerlo en la misma
+    transacción."""
+    from app.common.cupo import candado_de_usuario, parcelas_vivas
+    candado_de_usuario(usuario_id)
+    return parcelas_vivas(usuario_id) >= MAX_PARCELAS_INVITADO
+
+
 def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
                        con_proyecto: bool = False) -> int:
     """Aparte del endpoint por-id para que el restaurado MASIVO (ver
@@ -2447,12 +2454,17 @@ def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
     if sobre_ciudad:
         raise ErrorFila(mensaje_suelo(sobre_ciudad, "restaurarla")["error"], 409)
 
+    # Restaurar vuelve a contar para el cupo del DUEÑO (proyectos del piloto y
+    # parcelas del invitado), sin excepción de admin: candado y, si rebasa, 409.
+    from app.common.cupo import antes_de_restaurar, despues_de_restaurar
+    antes = antes_de_restaurar(parcela.usuario_id)
     parcela.deleted_at = None
     log_accion(
         accion="PARCELA_RESTAURAR", tabla_afectada="parcelas.parcela",
         registro_id=parcela.id, usuario_id=actor_id,
     )
     if not con_proyecto:
+        despues_de_restaurar(parcela.usuario_id, antes)
         return 0
     from app.calculos.models import ProyectoDimensionamiento
     # Solo los que están EN LA PAPELERA: uno vivo no hay que tocarlo, y
@@ -2468,6 +2480,7 @@ def _restaurar_parcela(parcela_id: int, *, actor_id: int, actor_nivel: int,
             accion="PROYECTO_RESTAURAR", tabla_afectada="calculos.proyecto_dimensionamiento",
             registro_id=pr.id, usuario_id=actor_id,
         )
+    despues_de_restaurar(parcela.usuario_id, antes)
     return len(caidos)
 
 
@@ -2487,7 +2500,8 @@ def restaurar_parcela(parcela_id: int):
         # `bloqueado_por` viaja también en el endpoint por-id: la pantalla
         # ofrece el mismo botón de "Ver" tanto si se borró una fila como si
         # se borraron veinte. Ver common/masivo.py::ErrorFila.
-        cuerpo = {"error": str(exc)}
+        db.session.rollback()  # lo medio restaurado no debe quedar en la sesión
+        cuerpo = {"error": str(exc), **getattr(exc, "extra", {})}
         if getattr(exc, "bloqueado_por", None):
             cuerpo["bloqueado_por"] = exc.bloqueado_por
         return jsonify(cuerpo), exc.status

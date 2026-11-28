@@ -42,6 +42,8 @@ def crear_llave():
     nombre = str((request.get_json(silent=True) or {}).get("nombre") or "").strip()
     if not nombre or len(nombre) > 60:
         return jsonify({"error": "Ponle un nombre de hasta 60 letras para reconocerla, por ejemplo «Mi script de clima»"}), 400
+    from app.common.cupo import candado_de_usuario
+    candado_de_usuario(u.id)  # contar y crear en la misma transacción, sin carrera
     activas = LlaveApi.query.filter_by(usuario_id=u.id, revocada_en=None).count()
     if activas >= MAX_LLAVES_ACTIVAS:
         return jsonify({"error": f"Ya tienes {MAX_LLAVES_ACTIVAS} llaves activas. Revoca una que ya no uses para crear otra."}), 409

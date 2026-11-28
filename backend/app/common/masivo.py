@@ -41,10 +41,12 @@ class ErrorFila(Exception):
     quien sabe qué registro bloquea; la pantalla solo la sigue.
     """
 
-    def __init__(self, mensaje: str, status: int = 400, bloqueado_por=None):
+    def __init__(self, mensaje: str, status: int = 400, bloqueado_por=None, extra=None):
         super().__init__(mensaje)
         self.status = status
         self.bloqueado_por = bloqueado_por
+        # Campos que el cliente necesita además del texto (p. ej. `codigo`).
+        self.extra = extra or {}
 
 
 def ids_del_cuerpo():
@@ -88,6 +90,7 @@ def ejecutar_masivo(ids: list[int], accion) -> dict:
             # llevan las que sí tienen adónde ir.
             if getattr(exc, "bloqueado_por", None):
                 fallo["bloqueado_por"] = exc.bloqueado_por
+            fallo.update(getattr(exc, "extra", {}))
             fallidos.append(fallo)
     db.session.commit()
     return {"ok": ok, "fallidos": fallidos}

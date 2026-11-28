@@ -232,3 +232,174 @@ def test_dos_peticiones_a_la_vez_con_un_solo_lugar_solo_entra_una(
     with app.app_context():
         assert ProyectoDimensionamiento.query.filter_by(
             usuario_id=usuario_limpio, deleted_at=None).count() == MAX_PROYECTOS_POR_USUARIO
+
+
+# ── Restaurar de la papelera no es una puerta trasera al tope ────────────────
+
+def _cliente_de(app, uid, nivel=0, rol=None):
+    from flask_jwt_extended import create_access_token, get_csrf_token
+    extra = {"nivel": nivel}
+    if rol:
+        extra["rol"] = rol
+    tok = create_access_token(identity=str(uid), additional_claims=extra)
+    c = app.test_client()
+    c.set_cookie("access_token_cookie", tok, domain="localhost")
+    c.environ_base["HTTP_X_CSRF_TOKEN"] = get_csrf_token(tok)
+    return c
+
+
+def _en_papelera(fila):
+    from datetime import datetime, timezone
+    fila.deleted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+
+def test_restaurar_un_proyecto_pasado_el_tope_da_409(app, proyectos, usuario_limpio):
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO + 1)
+        _en_papelera(filas[-1])
+        r = _cliente_de(app, usuario_limpio).post(f"/api/calculos/proyectos/{filas[-1].id}/restaurar")
+        assert r.status_code == 409, r.get_data(as_text=True)
+        assert r.get_json()["codigo"] == "limite_proyectos"
+        db.session.expire_all()
+        assert db.session.get(ProyectoDimensionamiento, filas[-1].id).deleted_at is not None
+
+
+def test_restaurar_un_proyecto_con_lugar_funciona(app, proyectos, usuario_limpio):
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO)
+        _en_papelera(filas[-1])
+        r = _cliente_de(app, usuario_limpio).post(f"/api/calculos/proyectos/{filas[-1].id}/restaurar")
+        assert r.status_code == 200, r.get_data(as_text=True)
+
+
+def test_un_admin_tampoco_restaura_pasado_el_tope_del_dueno(app, proyectos, usuario_limpio):
+    """No hay regla de admin para saltarse el cupo (ni al dimensionar): cuenta contra el DUEÑO."""
+    with app.app_context():
+        from app.auth.models import Usuario
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO + 1)
+        _en_papelera(filas[-1])
+        marca = uuid4().hex[:12]
+        admin = Usuario(username=f"prueba-adm-{marca}", email=f"prueba-adm-{marca}@example.invalid",
+                        password_hash="x")
+        db.session.add(admin)
+        db.session.commit()
+        try:
+            r = _cliente_de(app, admin.id, nivel=100).post(
+                f"/api/calculos/proyectos/{filas[-1].id}/restaurar")
+            assert r.status_code == 409, r.get_data(as_text=True)
+        finally:
+            db.session.rollback()
+            db.session.execute(db.text("DELETE FROM audit.auditoria WHERE usuario_id = :i"), {"i": admin.id})
+            db.session.query(Usuario).filter_by(id=admin.id).delete()
+            db.session.commit()
+
+
+def test_restaurar_varios_proyectos_solo_deja_entrar_los_que_caben(app, proyectos, usuario_limpio):
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO + 1)
+        for f in filas[-3:]:
+            _en_papelera(f)  # quedan 10 vivos: caben 2 de los 3
+        r = _cliente_de(app, usuario_limpio).post(
+            "/api/calculos/proyectos/restaurar-varios", json={"ids": [f.id for f in filas[-3:]]})
+        assert r.status_code == 200
+        assert len(r.get_json()["ok"]) == 2
+        assert len(r.get_json()["fallidos"]) == 1
+
+
+def test_restaurar_una_parcela_con_proyecto_vivo_pasado_el_tope_da_409(
+        app, proyectos, usuario_limpio):
+    from app.gis.routes import MAX_PARCELAS_INVITADO  # noqa: F401 (import de humo)
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO + 1)
+        parcela = db.session.get(Parcela, filas[-1].parcela_id)
+        from datetime import datetime, timezone
+        parcela.deleted_at = datetime.now(timezone.utc)  # el proyecto sigue vivo, pero no cuenta
+        db.session.commit()
+        r = _cliente_de(app, usuario_limpio).post(f"/api/gis/parcelas/{parcela.id}/restaurar")
+        assert r.status_code == 409, r.get_data(as_text=True)
+        assert r.get_json()["codigo"] == "limite_proyectos"
+        db.session.expire_all()
+        assert db.session.get(Parcela, parcela.id).deleted_at is not None
+
+
+def test_restaurar_parcela_con_su_proyecto_pasado_el_tope_da_409(app, proyectos, usuario_limpio):
+    with app.app_context():
+        from app.data import MAX_PROYECTOS_POR_USUARIO
+        from datetime import datetime, timezone
+        filas = proyectos(MAX_PROYECTOS_POR_USUARIO + 1)
+        parcela = db.session.get(Parcela, filas[-1].parcela_id)
+        parcela.deleted_at = datetime.now(timezone.utc)
+        filas[-1].deleted_at = datetime.now(timezone.utc)
+        db.session.commit()
+        c = _cliente_de(app, usuario_limpio)
+        # Sin su proyecto la parcela vuelve (no cuenta para el cupo).
+        r = c.post(f"/api/gis/parcelas/{parcela.id}/restaurar")
+        assert r.status_code == 200, r.get_data(as_text=True)
+        # Con su proyecto, no cabe.
+        parcela.deleted_at = datetime.now(timezone.utc)
+        db.session.commit()
+        r = c.post(f"/api/gis/parcelas/{parcela.id}/restaurar?con_proyecto=1")
+        assert r.status_code == 409, r.get_data(as_text=True)
+        assert r.get_json()["codigo"] == "limite_proyectos"
+
+
+def test_invitado_con_tres_no_restaura_una_cuarta(app, usuario_limpio, parcelas_reales):
+    from app.auth.models import Usuario
+    from app.gis.routes import MAX_PARCELAS_INVITADO
+    with app.app_context():
+        db.session.get(Usuario, usuario_limpio).es_invitado = True
+        db.session.commit()
+        vivas = parcelas_reales[:MAX_PARCELAS_INVITADO]
+        cuarta = parcelas_reales[MAX_PARCELAS_INVITADO]
+        for pid in parcelas_reales[MAX_PARCELAS_INVITADO:]:
+            _en_papelera(db.session.get(Parcela, pid))
+        for pid in vivas:
+            assert db.session.get(Parcela, pid).deleted_at is None
+        r = _cliente_de(app, usuario_limpio, rol="invitado").post(f"/api/gis/parcelas/{cuarta}/restaurar")
+        assert r.status_code == 409, r.get_data(as_text=True)
+        assert r.get_json().get("necesita_cuenta") is True
+        assert r.get_json()["limite_parcelas"] == MAX_PARCELAS_INVITADO
+        db.session.expire_all()
+        assert db.session.get(Parcela, cuarta).deleted_at is not None
+
+
+def test_dos_altas_de_invitado_a_la_vez_con_un_lugar_solo_entra_una(app, usuario_limpio, parcelas_reales):
+    import threading
+    import time
+    from app.auth.models import Usuario
+    from app.gis.routes import MAX_PARCELAS_INVITADO, _invitado_sin_lugar
+    with app.app_context():
+        db.session.get(Usuario, usuario_limpio).es_invitado = True
+        db.session.commit()
+        for pid in parcelas_reales[MAX_PARCELAS_INVITADO - 1:]:
+            _en_papelera(db.session.get(Parcela, pid))
+        libres = parcelas_reales[MAX_PARCELAS_INVITADO - 1:][:2]
+
+    resultados = {}
+
+    def peticion(pid):
+        with app.app_context():
+            try:
+                if _invitado_sin_lugar(usuario_limpio):
+                    resultados[pid] = "409"
+                    return
+                db.session.get(Parcela, pid).deleted_at = None
+                db.session.flush()
+                time.sleep(1)
+                db.session.commit()
+                resultados[pid] = "ok"
+            finally:
+                db.session.remove()
+
+    hilos = [threading.Thread(target=peticion, args=(p,)) for p in libres]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    assert sorted(resultados.values()) == ["409", "ok"], resultados
