@@ -277,7 +277,8 @@ export function DropletButton(
         />
         <span
           className={cn(
-            "relative inline-flex items-center gap-[inherit] transition-[opacity,scale] duration-[80ms] ease-out",
+            // min-w-0/max-w-full: un texto largo se recorta dentro del botón en vez de salirse por los lados.
+            "relative inline-flex min-w-0 max-w-full items-center gap-[inherit] transition-[opacity,scale] duration-[80ms] ease-out",
             animated && "group-data-pressed/droplet:scale-[0.97]",
             loading && "opacity-0",
           )}

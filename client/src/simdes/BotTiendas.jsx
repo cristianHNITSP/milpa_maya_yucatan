@@ -128,15 +128,13 @@ function Pastillas({ tipos, foco, elegir }) {
 
 /** El texto del botón cambia con el deslizamiento corto de StatusPill (sube 10 px y se funde), sin blur. */
 function EtiquetaDeslizante({ texto }) {
-  const reduce = useReducedMotion()
+  // Sin AnimatePresence: el texto cambia varias veces por segundo y las salidas se quedaban apiladas (ver
+  // `texto-entra` en index.css). La clave remonta el span y su animación CSS corre de nuevo.
   return (
-    <span className="relative inline-flex h-5 min-w-0 items-center justify-center overflow-hidden">
-      <AnimatePresence initial={false} mode="popLayout">
-        <motion.span key={texto} className="truncate whitespace-nowrap" transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
-          initial={reduce ? { opacity: 0 } : { y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={reduce ? { opacity: 0 } : { y: -10, opacity: 0 }}>
-          {texto}
-        </motion.span>
-      </AnimatePresence>
+    <span className="relative inline-flex h-5 min-w-0 max-w-full items-center justify-center overflow-hidden">
+      <span key={texto} className="min-w-0 truncate whitespace-nowrap motion-safe:[animation:texto-entra_0.3s_cubic-bezier(0.23,1,0.32,1)]">
+        {texto}
+      </span>
     </span>
   )
 }

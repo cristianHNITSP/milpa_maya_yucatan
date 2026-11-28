@@ -75,18 +75,11 @@ export function StatusPill({
         <span aria-hidden className="invisible absolute whitespace-nowrap" ref={measureRef}>
           {text}
         </span>
-        <AnimatePresence initial={false} mode="popLayout">
-          <motion.span
-            animate={{ y: 0, opacity: 1 }}
-            className="whitespace-nowrap"
-            exit={reduce ? { opacity: 0 } : { y: -10, opacity: 0 }}
-            initial={reduce ? { opacity: 0 } : { y: 10, opacity: 0 }}
-            key={text}
-            transition={{ duration: 0.3, ease: easeOut }}
-          >
-            {done ? <span className="text-foreground">{text}</span> : <ShimmerText>{text}</ShimmerText>}
-          </motion.span>
-        </AnimatePresence>
+        {/* Sin AnimatePresence: con el avance del bot el texto cambia varias veces por segundo y las salidas se
+            apilaban (ver `texto-entra` en index.css). La clave remonta el span y la animación CSS corre otra vez. */}
+        <span className="whitespace-nowrap motion-safe:[animation:texto-entra_0.3s_ease-out]" key={text}>
+          {done ? <span className="text-foreground">{text}</span> : <ShimmerText>{text}</ShimmerText>}
+        </span>
       </motion.span>
     </div>
   );
