@@ -127,3 +127,33 @@ def test_una_llave_inventada_cuenta_como_anonimo_por_ip(app):
     r = app.test_client().get(RASTER, headers={"X-API-Key": "simdes_inventada_" + uuid4().hex})
     assert r.status_code == 401
     assert r.headers["X-RateLimit-Limit"] == "60"
+
+
+def test_usos_acumula_los_reales_y_la_base_se_consulta_una_vez_por_peticion(app, cuenta):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import event
+    from app.common.maintenance import redis_client
+    c, _ = cuenta
+    j = c.post("/api/auth/llaves", json={"nombre": "Contador"}).get_json()
+    llave, lid = j["llave"], j["id"]
+    redis_client.delete(f"simdes:llave:usos:{lid}")
+    anonimo = app.test_client()
+    # 1ª petición vuelca 1; las 4 siguientes (dentro del minuto) solo suman en Redis.
+    for _ in range(5):
+        assert anonimo.get(RASTER, headers={"X-API-Key": llave}).status_code == 200
+    db.session.expire_all()
+    assert db.session.get(LlaveApi, lid).usos == 1
+    LlaveApi.query.filter_by(id=lid).update({"ultimo_uso_en": datetime.now(timezone.utc) - timedelta(minutes=2)})
+    db.session.commit()
+    # Esta petición vuelca las 4 pendientes + ella misma, y se cuentan las consultas a llave_api.
+    consultas = []
+    motor = db.engine
+    escucha = lambda conn, cur, stmt, *a: consultas.append(stmt) if "FROM auth.llave_api" in stmt or "FROM llave_api" in stmt else None  # noqa: E731
+    event.listen(motor, "before_cursor_execute", escucha)
+    try:
+        assert anonimo.get(RASTER, headers={"X-API-Key": llave}).status_code == 200
+    finally:
+        event.remove(motor, "before_cursor_execute", escucha)
+    assert len(consultas) == 1, consultas
+    db.session.expire_all()
+    assert db.session.get(LlaveApi, lid).usos == 6

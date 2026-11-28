@@ -64,8 +64,17 @@ def _llave_de_la_peticion() -> str | None:
 
 def _llave_activa(llave: str):
     """La fila si la llave vale (no revocada y con usuario activo), si no None."""
+    # Una petición la consulta 3 veces (límite, tipo de límite, acceso): la base se pregunta solo la primera.
+    cache = request.environ.setdefault("simdes.llaves_activas", {})  # por petición (g puede vivir más en pruebas)
+    h = _hash(llave)
+    if h not in cache:
+        cache[h] = _buscar_llave_activa(h)
+    return cache[h]
+
+
+def _buscar_llave_activa(h: str):
     from app.auth.models import Usuario
-    fila = LlaveApi.query.filter_by(llave_hash=_hash(llave)).first()
+    fila = LlaveApi.query.filter_by(llave_hash=h).first()
     if not fila or fila.revocada_en is not None:
         return None
     usuario = db.session.get(Usuario, fila.usuario_id)
@@ -75,12 +84,23 @@ def _llave_activa(llave: str):
 
 
 def _anotar_uso(fila: LlaveApi):
-    """Como mucho una escritura por minuto y llave: un script pidiendo en ráfaga no martilla la base."""
+    """`usos` cuenta los usos reales: cada petición suma en Redis y como mucho una vez por minuto y llave se vuelca
+    a la base (un script pidiendo en ráfaga no martilla la base). Sin Redis, suma 1 por volcado."""
+    from app.common.maintenance import redis_client
+    clave = f"simdes:llave:usos:{fila.id}"
+    try:
+        redis_client.incr(clave)
+    except Exception:  # noqa: BLE001  # nosec B110 (sin Redis se degrada a 1 por minuto)
+        pass
     ahora = datetime.now(timezone.utc)
     if fila.ultimo_uso_en and ahora - fila.ultimo_uso_en < _ACTUALIZAR_USO_CADA:
         return
+    try:
+        pendientes = int(redis_client.getset(clave, 0) or 0)  # getset: sin dormir ni perder usos entre leer y poner a 0
+    except Exception:  # noqa: BLE001  # nosec B110
+        pendientes = 0
     LlaveApi.query.filter_by(id=fila.id).update(
-        {"ultimo_uso_en": ahora, "usos": LlaveApi.usos + 1}, synchronize_session=False)
+        {"ultimo_uso_en": ahora, "usos": LlaveApi.usos + max(pendientes, 1)}, synchronize_session=False)
     db.session.commit()
 
 
@@ -129,8 +149,8 @@ def acceso_raster(fn):
             fila = _llave_activa(llave)
             if fila is None:
                 return _no_autorizado("La llave de acceso no es válida o fue revocada.")
+            g.llave_api_id = fila.id  # antes de anotar: el commit expira la fila y releerla sería otra consulta
             _anotar_uso(fila)
-            g.llave_api_id = fila.id
             return fn(*args, **kwargs)
         try:
             verify_jwt_in_request()
