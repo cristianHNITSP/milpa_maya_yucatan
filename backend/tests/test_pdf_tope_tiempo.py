@@ -40,7 +40,11 @@ def test_pdf_normal_sigue_leyendose():
     assert "Bomba solar" in pdf_mod.texto_legible_de_pdf(_pdf())
 
 
-def test_celery_tiene_tope_por_omision():
+def test_celery_sin_tope_global_y_las_tareas_con_pdf_llevan_el_suyo():
     from app.tasks import celery_app
-    assert celery_app.conf.task_soft_time_limit == 600
-    assert celery_app.conf.task_time_limit == 660
+    assert celery_app.conf.task_soft_time_limit is None and celery_app.conf.task_time_limit is None
+    for nombre in ("validar_fichas_catalogo", "guardar_ficha_candidato", "aprender_de_correccion"):
+        t = celery_app.tasks[nombre]
+        assert t.soft_time_limit and t.time_limit and t.time_limit > t.soft_time_limit, nombre
+    for nombre in ("verificar_precios_catalogo", "revisar_costos_de_proyectos"):
+        assert celery_app.tasks[nombre].soft_time_limit is None, nombre

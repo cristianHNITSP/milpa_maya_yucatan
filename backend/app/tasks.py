@@ -39,10 +39,10 @@ celery_app.conf.broker_connection_retry_on_startup = True
 # prefetch por omisión (4) un PDF quedaba reservado detrás de un trozo del
 # bot sin que `capacidad.en_cola()` lo viera en la cola.
 celery_app.conf.worker_prefetch_multiplier = 1
-# Tope por omisión para TODA tarea (las que pasan su propio soft_time_limit/
-# time_limit lo conservan): ninguna queda sin límite y cuelga un proceso.
-celery_app.conf.task_soft_time_limit = 600
-celery_app.conf.task_time_limit = 660
+# Sin tope global: tareas como verificar_precios_catalogo, revisar_costos_de_proyectos o
+# sync_climatology_nasa_power son largas por naturaleza y un corte a los 10 min las mataría.
+# El DoS de pypdf lo cubre el tope de 20 s por PDF (scraping/pdf.py); las tareas que leen PDFs
+# (bot, guardar_ficha_candidato, aprender_de_correccion, validar_fichas_catalogo) llevan el suyo.
 # El servidor corre en UTC por defecto (Docker), sin esto los `crontab(...)`
 # de más abajo se evalúan en UTC y hay que estar convirtiendo mentalmente
 # cada hora a la hora real de Yucatán — con esto, los horarios del
@@ -1652,7 +1652,7 @@ def _texto_de_pdf(crudo: bytes) -> str | None:
     return texto_legible_de_pdf(crudo)
 
 
-@celery_app.task(name="validar_fichas_catalogo")
+@celery_app.task(name="validar_fichas_catalogo", soft_time_limit=10800, time_limit=11100)  # 3 h holgadas; lee PDFs
 def validar_fichas_catalogo():
     """Comprueba que lo que dice el catálogo siga siendo cierto — no solo el
     precio, sino el producto.
