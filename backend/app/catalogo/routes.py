@@ -1537,8 +1537,19 @@ def listar_candidatos():
     # Reportado: "no me indica si se consigue en la península o no" — ya
     # se guardaba (`en_peninsula`/`envia_zona_rural`), pero no había forma
     # de filtrar por eso, solo de leerlo fila por fila.
-    if request.args.get("en_peninsula") == "1":
+    # `origen`: de dónde sale el producto. `peninsula`/`fuera` miran `en_peninsula`;
+    # `extranjero`: la tienda es de otro país o cotiza en otra moneda que MXN.
+    # `en_peninsula=1` sigue valiendo como sinónimo de `origen=peninsula`.
+    origen = request.args.get("origen") or ("peninsula" if request.args.get("en_peninsula") == "1" else None)
+    if origen == "peninsula":
         query = query.filter_by(en_peninsula=True)
+    elif origen == "fuera":
+        query = query.filter_by(en_peninsula=False)
+    elif origen == "extranjero":
+        query = query.filter(sa.or_(
+            sa.and_(ProductoCandidato.pais_origen.isnot(None), ProductoCandidato.pais_origen != "MX"),
+            sa.and_(ProductoCandidato.moneda.isnot(None), ProductoCandidato.moneda != "MXN"),
+        ))
     if request.args.get("envia_zona_rural") == "1":
         query = query.filter_by(envia_zona_rural=True)
     if request.args.get("reingresado") == "1":

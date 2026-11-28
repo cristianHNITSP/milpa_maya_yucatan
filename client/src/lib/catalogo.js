@@ -86,10 +86,10 @@ export const simularParametro = ({ clave, escenario, valor, parcelaId }) =>
   apiFetch('/api/calculos/parametros/simular', { method: 'POST', body: JSON.stringify({ clave, escenario, valor, ...(parcelaId ? { parcela_id: parcelaId } : {}) }) })
 
 /* ── Candidatos ── */
-export async function listarCandidatos({ tipo = null, peninsula = false, completo = false, pagina = 1, porPagina = 20 } = {}) {
+export async function listarCandidatos({ tipo = null, origen = '', completo = false, pagina = 1, porPagina = 20 } = {}) {
   const p = new URLSearchParams({ estado: 'pendiente', pagina: String(pagina), por_pagina: String(porPagina) })
   if (tipo) p.set('tipo_producto', tipo)
-  if (peninsula) p.set('en_peninsula', '1')
+  if (origen) p.set('origen', origen)
   if (completo) p.set('completo', '1')
   return apiFetch(`/api/catalogo/candidatos?${p}`)
 }

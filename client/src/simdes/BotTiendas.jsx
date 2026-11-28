@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { CheckIcon, ChevronDownIcon, CpuIcon, DropletsIcon, FileTextIcon, Layers2Icon, MinusIcon, PauseIcon, SearchIcon, StoreIcon, SunIcon, TriangleAlertIcon, WrenchIcon, XIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, CpuIcon, DropletsIcon, FileTextIcon, Layers2Icon, Loader2Icon, MinusIcon, PauseIcon, SearchIcon, StoreIcon, SunIcon, TriangleAlertIcon, WrenchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { DropletButton } from '@/components/devl/droplet-button'
 import { DripTabs } from '@/components/devl/drip-tabs'
@@ -180,12 +180,20 @@ function BotonBuscar({ alcance, lanzar }) {
   }, [corriendo]) // eslint-disable-line react-hooks/exhaustive-deps
   const texto = corriendo ? vivo : recienTerminada ?? (alcance === 'todo' ? 'Buscar de todo' : `Buscar ${NOMBRE_TIPO[alcance].toLowerCase()}`)
   return (
-    <DropletButton size="sm" className={TAMANO_BOTON} disabled={corriendo} onClick={lanzar}><SearchIcon /><EtiquetaDeslizante texto={texto} /></DropletButton>
+    // Hermano menor de «Nueva parcela» (App.jsx): mismo botón de gota, mismo disco con su icono, pero con UNA sola capa de sombra
+    // y un resalte más corto, para ser lo principal de su tarjeta sin opacar la acción principal de la app.
+    <span className={ENVOLTORIO_BOTON}>
+      <DropletButton className="h-10 w-full min-w-0 ps-2 pe-5 font-semibold pointer-coarse:h-11" disabled={corriendo} onClick={lanzar}>
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary-foreground/20 transition-transform duration-500 ease-(--resorte) group-hover/buscar:-rotate-12 group-hover/buscar:scale-110 motion-reduce:transition-none">
+          {corriendo ? <Loader2Icon className="size-3.5 animate-spin motion-reduce:animate-none" /> : <SearchIcon className="size-3.5" />}
+        </span>
+        <EtiquetaDeslizante texto={texto} />
+      </DropletButton>
+    </span>
   )
 }
-// Mide lo mismo que la barra de categorías (borde 1 px + relleno 0.5 rem + pestaña 2.25 rem, o 2.5 rem con el dedo)
-// y lo mismo en TODOS sus estados: alto y ancho fijos, el texto se recorta en vez de ensanchar el botón.
-const TAMANO_BOTON = 'h-[calc(3.25rem+2px)] pointer-coarse:h-[calc(3.5rem+2px)] min-w-0 @max-xl:w-full @xl:w-64'
+// Ancho fijo en todos sus estados: el texto vivo se recorta en vez de ensanchar el botón. En el teléfono, a lo ancho.
+const ENVOLTORIO_BOTON = 'group/buscar inline-flex min-w-0 rounded-full shadow-[0_1px_2px_color-mix(in_srgb,var(--primary)_30%,transparent)] transition-transform duration-300 ease-(--resorte) hover:scale-[1.02] active:scale-[0.98] has-disabled:hover:scale-100 motion-reduce:transition-none @max-xl:w-full @xl:w-56'
 
 /** El bloque que enseña la búsqueda elegida; se suscribe a ella sola. */
 function ReleDe({ clave }) {
@@ -201,6 +209,7 @@ export function BotTiendas({ inicial = 'todo', className }) {
   const conDatosTxt = useBusquedasSel(conDatosDe)
   const conDatos = useMemo(() => conDatosTxt.split(',').filter(Boolean), [conDatosTxt])
   const hayViva = useBusquedasSel(hayVivaDe)
+  const reduce = useReducedMotion()
   const claveFoco = useBusquedasSel((todas) => focoDe(todas, alcance, visto))
 
   const lanzar = async () => {
@@ -219,13 +228,20 @@ export function BotTiendas({ inicial = 'todo', className }) {
         <h2 className="font-semibold text-[15px] leading-tight">
           <button type="button" aria-expanded={!mini} onClick={() => setMini(!mini)}
             className="-mx-4 flex min-h-11 w-[calc(100%+2rem)] cursor-pointer touch-manipulation items-center justify-between gap-3 px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-            <span className="min-w-0">Buscar candidatos en tiendas</span>
+            <span className="flex min-w-0 items-center gap-3">
+              <motion.span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"
+                animate={hayViva && !reduce ? { scale: [1, 1.08, 1] } : { scale: 1 }}
+                transition={hayViva && !reduce ? { duration: 2.4, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.2 }}>
+                <StoreIcon className="size-4" />
+              </motion.span>
+              <span className="min-w-0">Buscar candidatos en tiendas</span>
+            </span>
             <ChevronDownIcon aria-hidden className={cn('size-5 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', !mini && 'rotate-180')} />
           </button>
         </h2>
         {/* Minimizado, el bot sigue: aquí queda lo que lleva y la campana de avisos lo enseña paso a paso. */}
         <AnimatePresence initial={false} mode="popLayout">
-          <motion.p key={mini ? 'mini' : 'abierto'} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="text-muted-foreground text-xs">
+          <motion.p key={mini ? 'mini' : 'abierto'} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="ps-11 text-muted-foreground text-xs">
             {!mini ? 'Lo que encuentre llega a Candidatos para revisarlo: nada entra solo al catálogo.'
               : hayViva ? 'Buscando, y lo sigues también en la campana de avisos' : 'Toca para abrir el buscador'}
           </motion.p>
@@ -289,9 +305,9 @@ export const Rele = memo(function Rele({ b }) {
           ? (b.error ?? b.nota ?? (typeof b.quedan === 'number' ? (b.quedan > 0 ? `Consulta ${b.consultaN} de ${b.consultas}, faltan ${b.quedan}` : `Las ${b.consultas} consultas, hechas`) : 'Guardado en Candidatos'))
           : b.fase === 'cola' ? 'En la fila del servidor' : tiendas.length ? `${tiendas.length} ${tiendas.length === 1 ? 'tienda revisada' : 'tiendas revisadas'}${tiendas.some((t) => t.estado === 'descartada') ? `, ${tiendas.filter((t) => t.estado === 'descartada').length} descartadas` : ''}${tiendas.some((t) => t.estado === 'aviso') ? `, ${tiendas.filter((t) => t.estado === 'aviso').length} con aviso` : ''}` : 'Ninguna tienda todavía'} />
       <div className="grid min-w-0 gap-2">
-        {/* Alto fijo (dos filas de pastillas, lo más nuevo primero y lo demás se desliza): el bloque no crece ni se encoge
+        {/* Alto fijo (tres filas de pastillas, cuatro desde @3xl, lo más nuevo primero y lo demás se desliza): el bloque no crece ni se encoge
             al empezar, al sumar tiendas ni al terminar. */}
-        <ul aria-label="Tiendas que abrió" className="flex h-14 flex-wrap content-start gap-1.5 overflow-y-auto overscroll-contain">
+        <ul aria-label="Tiendas que abrió" className="flex h-[5.25rem] flex-wrap @3xl:h-[7.125rem] content-start gap-1.5 overflow-y-auto overscroll-contain">
           {[...tiendas].reverse().map((t) => (enPausa && t.estado === 'leyendo' ? { ...t, estado: 'en_pausa' } : t)).map((t) => (
             <li key={t.dominio} className={cn('inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-xs', t.estado === 'leyendo' && !terminada ? 'border-primary/40 bg-primary/8 text-foreground' : t.estado === 'aviso' ? 'border-warning/50 bg-warning/8 text-foreground' : 'text-muted-foreground', t.estado === 'descartada' && 'border-dashed')}>
               {t.estado === 'leyendo' && !terminada ? <Gotita className="text-primary" label="Revisando la tienda" /> : t.estado === 'descartada' ? <MinusIcon className="size-3" /> : t.estado === 'aviso' ? <TriangleAlertIcon className="size-3 text-warning-foreground" /> : t.estado === 'en_pausa' ? <PauseIcon className="size-3 text-warning-foreground" /> : <CheckIcon className="size-3 text-success-foreground" />}

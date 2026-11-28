@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
-import { ArrowRightIcon, CheckIcon, CpuIcon, DropletsIcon, ExternalLinkIcon, FileTextIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, SunIcon, Undo2Icon, WrenchIcon, XIcon } from 'lucide-react'
+import { ArrowRightIcon, CheckIcon, CpuIcon, DropletsIcon, ExternalLinkIcon, FileTextIcon, InboxIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, SunIcon, Undo2Icon, WrenchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/coss/table'
 import { DropletButton } from '@/components/devl/droplet-button'
@@ -104,7 +104,10 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
   const [ocupado, setOcupado] = useState(null)
   const [marcados, setMarcados] = useState(() => new Set())
   const campos = hoja?.modo === 'nuevo' ? def.camposAlta ?? def.campos : def.campos
-  useEffect(() => setMarcados(new Set()), [vista])
+  // La sección queda montada y oculta (Administracion, <Activity>): al reaparecer React corre otra vez los efectos.
+  // La selección se borra solo si de verdad cambió la vista, no al reaparecer.
+  const vistaPrevia = useRef(vista)
+  useEffect(() => { if (vistaPrevia.current !== vista) { vistaPrevia.current = vista; setMarcados(new Set()) } }, [vista])
 
   const traerEliminados = useCallback(() => listar(recurso, { eliminados: true }).then(setEliminados, (err) => { setEliminados([]); avisoError(err, 'No se pudo abrir Eliminados.') }), [recurso])
   useEffect(() => { if (vista === 'eliminados') traerEliminados() }, [vista, traerEliminados])
@@ -285,6 +288,7 @@ const entraBarriendo = { initial: { opacity: 0, x: 40 }, animate: { opacity: 1, 
  * ordena y se deshace. Lo que se corrige aquí (marca, modelo, precio, tienda) se junta y se
  * guarda de una vez, con confirmación; el candidato sigue pendiente hasta aprobarlo.
  */
+const ORIGENES = { peninsula: 'Península', fuera: 'Fuera de la Península', extranjero: 'Extranjero' }
 const COLUMNAS_HOJA = [
   { key: 'modelo', label: 'Modelo o título de la página', width: 300 },
   { key: 'marca', label: 'Marca', width: 120 },
@@ -298,7 +302,9 @@ function HojaAsistente({ tipo, titulo, irA }) {
   const [cambios, setCambios] = useState({}) // id -> { campo: valor }
   const [guardando, setGuardando] = useState(false)
   const traer = useCallback(() => { setDatos(null); listarCandidatos({ tipo, porPagina: 20 }).then(setDatos, () => setDatos({ candidatos: [], meta: { total: 0 } })) }, [tipo])
-  useEffect(() => { traer(); setCambios({}) }, [traer])
+  // Al reaparecer (<Activity>) NO se vuelve a pedir ni se borran los cambios sin guardar: solo si cambió la consulta.
+  const traerPrevio = useRef(null)
+  useEffect(() => { if (traerPrevio.current === traer) return; traerPrevio.current = traer; traer(); setCambios({}) }, [traer])
   const filas = datos?.candidatos ?? []
   const originales = useMemo(() => Object.fromEntries(filas.map((c) => [String(c.id), aRenglon(c)])), [filas])
   if (!datos) return <EsqueletoTabla filas={8} casilla={false} />
@@ -430,7 +436,7 @@ const nombreCand = (c) => { const m = c.modelo || c.titulo_pagina || `Candidato 
 
 export function Candidatos({ movil }) {
   const { listas } = useListas(EQUIPO)
-  const [filtro, setFiltro] = useState({ tipo: '', peninsula: false, completo: false })
+  const [filtro, setFiltro] = useState({ tipo: '', origen: '', completo: false })
   const [pagina, setPagina] = useState(1)
   const [datos, setDatos] = useState(null)
   const [error, setError] = useState(null)
@@ -443,8 +449,10 @@ export function Candidatos({ movil }) {
   const [juntando, setJuntando] = useState(null)
   const [ocultos, setOcultos] = useState(null) // { clave, total, porFiltro } solo si la página sale vacía con filtros
 
-  const traer = useCallback(() => listarCandidatos({ tipo: filtro.tipo || null, peninsula: filtro.peninsula, completo: filtro.completo, pagina }).then((d) => { setDatos(d); setError(null) }, setError), [filtro, pagina])
-  useEffect(() => { traer(); setMarcados(new Set()) }, [traer])
+  const traer = useCallback(() => listarCandidatos({ tipo: filtro.tipo || null, origen: filtro.origen, completo: filtro.completo, pagina }).then((d) => { setDatos(d); setError(null) }, setError), [filtro, pagina])
+  // Al reaparecer (<Activity>) se vuelve a pedir en silencio (la lista sigue a la vista), pero la selección solo se borra si cambió la consulta.
+  const traerPrevio = useRef(traer)
+  useEffect(() => { traer(); if (traerPrevio.current !== traer) { traerPrevio.current = traer; setMarcados(new Set()) } }, [traer])
   useAlCambiarCandidatos(traer)
   const descartarMarcados = async () => {
     const cs = cola.filter((c) => marcados.has(c.id))
@@ -462,17 +470,17 @@ export function Candidatos({ movil }) {
   // Página vacía CON filtros: cuántos pendientes se esconden y cuál filtro los esconde. El servidor solo cuenta
   // lo que pasa los filtros, así que se le pregunta de nuevo sin cada filtro (peticiones de 1 fila, solo aquí).
   const vacia = Boolean(datos) && cola.length === 0
-  const claveFiltro = `${filtro.tipo}|${filtro.peninsula}|${filtro.completo}`
+  const claveFiltro = `${filtro.tipo}|${filtro.origen}|${filtro.completo}`
   useEffect(() => {
-    const activos = [filtro.tipo && 'tipo', filtro.peninsula && 'peninsula', filtro.completo && 'completo'].filter(Boolean)
+    const activos = [filtro.tipo && 'tipo', filtro.origen && 'origen', filtro.completo && 'completo'].filter(Boolean)
     if (!vacia || !activos.length) return undefined
     let vivo = true
-    const sin = (quitar) => listarCandidatos({ tipo: quitar.includes('tipo') ? null : filtro.tipo || null, peninsula: !quitar.includes('peninsula') && filtro.peninsula, completo: !quitar.includes('completo') && filtro.completo, pagina: 1, porPagina: 1 }).then((d) => d.meta?.total ?? 0)
+    const sin = (quitar) => listarCandidatos({ tipo: quitar.includes('tipo') ? null : filtro.tipo || null, origen: quitar.includes('origen') ? '' : filtro.origen, completo: !quitar.includes('completo') && filtro.completo, pagina: 1, porPagina: 1 }).then((d) => d.meta?.total ?? 0)
     Promise.all([sin(activos), ...activos.map((k) => sin([k]))]).then(([total, ...uno]) => { if (vivo) setOcultos({ clave: claveFiltro, total, porFiltro: Object.fromEntries(activos.map((k, i) => [k, uno[i]])) }) }, () => {})
     return () => { vivo = false }
   }, [vacia, filtro, claveFiltro])
   const sinVer = vacia && ocultos?.clave === claveFiltro ? ocultos : null // el conteo de OTROS filtros ya no vale
-  const quitarFiltro = (k) => { setFiltro((f) => ({ ...f, ...(k === 'todos' ? { tipo: '', peninsula: false, completo: false } : { [k]: k === 'tipo' ? '' : false }) })); setPagina(1) }
+  const quitarFiltro = (k) => { setFiltro((f) => ({ ...f, ...(k === 'todos' ? { tipo: '', origen: '', completo: false } : { [k]: k === 'tipo' || k === 'origen' ? '' : false }) })); setPagina(1) }
   // En el teléfono NO se elige nadie solo: la ficha se abre en una hoja al tocar, y
   // abrirla sola al entrar taparía la lista. En pantalla ancha sí, que ahí conviven.
   const sel = cola.find((c) => c.id === selId) ?? (movil ? null : cola[0])
@@ -551,29 +559,41 @@ export function Candidatos({ movil }) {
         {/* Como el stats-band de devl: la cifra arriba y lo que cuenta debajo, en una sola columna
             (igual en el teléfono). Color de texto normal: pendientes no es una alerta. El segundo
             número va en su propio renglón y con palabras, para que «0» no se lea como una «O». */}
-        <dl className="flex flex-col gap-1.5">
-          <dt className="order-2 font-medium text-sm">{meta?.total === 1 ? 'Candidato por revisar' : 'Candidatos por revisar'}</dt>
-          <dd className="order-1 font-semibold text-[40px] leading-none tracking-tight tabular-nums"><Odometer value={meta?.total ?? 0} locale="es-MX" /></dd>
-          <dd className="order-3 text-muted-foreground text-xs">{meta?.listos == null ? 'Los trajo el asistente de tiendas en línea'
-            : meta.listos === 0 ? 'Ninguno trae todavía todos sus datos'
-              : meta.listos === meta.total ? 'Todos traen sus datos completos'
-                : `${meta.listos} ${meta.listos === 1 ? 'trae' : 'traen'} todos sus datos`}</dd>
-        </dl>
-        {/* En el teléfono, dos renglones: los tipos se desplazan de lado, pero «Península» y
-            «Con todos sus datos» quedan SIEMPRE a la vista. Antes iban todos en una sola
-            tira con desplazamiento y había que llegar hasta el final para alcanzarlos. */}
-        {/* Dos controles distintos para dos cosas distintas: el TIPO es uno solo (las pestañas de
-            gota de devl: en angosto, solo el elegido dice su nombre y los demás su icono) y los otros
-            dos son interruptores que se suman a lo que elijas. Como pastillas iguales parecían una
-            sola tira de opciones, y el tipo se salía de la tarjeta con su flecha. */}
+        <div className="flex items-start gap-3">
+          <span aria-hidden className={cn('grid size-10 shrink-0 place-items-center rounded-xl', meta?.total ? 'bg-warning/12 text-warning-foreground' : 'bg-success/10 text-success-foreground')}><InboxIcon className="size-5" /></span>
+          <dl className="flex min-w-0 flex-col gap-1.5">
+            <dt className="order-2 font-medium text-sm">{meta?.total === 1 ? 'Candidato por revisar' : 'Candidatos por revisar'}</dt>
+            <dd className="order-1 font-semibold text-[40px] leading-none tracking-tight tabular-nums"><Odometer value={meta?.total ?? 0} locale="es-MX" /></dd>
+            <dd className="order-3 grid gap-1.5 text-muted-foreground text-xs">
+              <span>{meta?.listos == null ? 'Los trajo el asistente de tiendas en línea'
+                : meta.listos === 0 ? 'Ninguno trae todavía todos sus datos'
+                  : meta.listos === meta.total ? 'Todos traen sus datos completos'
+                    : <><b className="font-normal tabular-nums">{meta.listos}</b> de <b className="font-normal tabular-nums">{meta.total}</b> {meta.listos === 1 ? 'trae' : 'traen'} todos sus datos</>}</span>
+              {meta?.listos != null && meta.total > 0 && (
+                <span aria-hidden className="h-1.5 w-full max-w-48 overflow-hidden rounded-full bg-muted">
+                  <motion.span className="block h-full rounded-full" style={{ background: 'var(--success)' }} initial={{ width: 0 }} animate={{ width: `${Math.round((meta.listos / meta.total) * 100)}%` }} transition={{ type: 'spring', stiffness: 160, damping: 24 }} />
+                </span>
+              )}
+            </dd>
+          </dl>
+        </div>
+        {/* Tres controles para tres cosas distintas: el TIPO (las pestañas de gota de devl: en angosto,
+            solo el elegido dice su nombre y los demás su icono), el ORIGEN (Todas, Península, Fuera de la
+            Península, Extranjero; en el teléfono, «Fuera» para que quepa) y «Solo con todos sus datos»,
+            un interruptor que se suma a lo demás. Cada uno en su renglón: ninguno queda escondido al
+            final de una tira con desplazamiento. */}
         <div className="grid min-w-0 gap-3 @4xl:justify-items-end">
           <DripTabs orientation="horizontal" aria-label="Tipo de equipo" value={filtro.tipo || 'todos'}
             onValueChange={(v) => { setFiltro((f) => ({ ...f, tipo: v === 'todos' ? '' : v })); setPagina(1) }}
             // Ancho DEFINIDO: la tira es un contenedor (@container) y sin ancho propio se encogía a nada.
             className="w-full max-w-[36rem] rounded-xl shadow-none [&>[role=tablist]]:border-b-0 pointer-coarse:[&_[role=tab]]:h-10"
             items={[['todos', 'Todos'], ...Object.entries(NOMBRE_TIPO_CAND)].map(([t, l]) => ({ value: t, label: l, icon: ICONO_TIPO_CAND[t] }))} />
+          <div className="-mx-1 max-w-full overflow-x-auto px-1 [scrollbar-width:none]">
+            <LiquidSegments size="sm" aria-label="Origen" value={filtro.origen || 'todas'} className="touch-pan-x"
+              onValueChange={(v) => { setFiltro((f) => ({ ...f, origen: v === 'todas' ? '' : v })); setPagina(1) }}
+              options={[{ value: 'todas', label: 'Todas' }, { value: 'peninsula', label: 'Península' }, { value: 'fuera', label: movil ? 'Fuera' : 'Fuera de la Península' }, { value: 'extranjero', label: 'Extranjero' }]} />
+          </div>
           <div className="grid @xl:flex @xl:flex-wrap @xl:items-center @xl:gap-x-5 @xl:gap-y-2">
-            <LiquidSwitch size="sm" className="min-h-11 items-center @xl:min-h-0" checked={filtro.peninsula} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, peninsula: v })); setPagina(1) }} label="Solo de la Península" />
             <LiquidSwitch size="sm" className="min-h-11 items-center @xl:min-h-0" checked={filtro.completo} onCheckedChange={(v) => { setFiltro((f) => ({ ...f, completo: v })); setPagina(1) }} label="Solo con todos sus datos" />
           </div>
         </div>
@@ -620,12 +640,12 @@ export function Candidatos({ movil }) {
               <div className="grid gap-3 p-5">
                 <Consejo animo="feliz" titulo={sinVer?.total ? `${sinVer.total} ${sinVer.total === 1 ? 'pendiente escondido' : 'pendientes escondidos'} por los filtros` : 'Nada pendiente con esos filtros'}>
                   {sinVer?.total ? 'No es que el asistente no haya traído nada: los filtros de arriba los ocultan.'
-                    : filtro.tipo || filtro.peninsula || filtro.completo ? 'Puede que algún filtro esté ocultando candidatos. Quita alguno, o pide al asistente que busque más.' : 'Pide al asistente que busque más.'}
+                    : filtro.tipo || filtro.origen || filtro.completo ? 'Puede que algún filtro esté ocultando candidatos. Quita alguno, o pide al asistente que busque más.' : 'Pide al asistente que busque más.'}
                 </Consejo>
                 {sinVer?.total > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(sinVer.porFiltro).filter(([, n]) => n > 0).map(([k, n]) => (
-                      <Button key={k} size="sm" variant="outline" onClick={() => quitarFiltro(k)}>Quitar «{k === 'tipo' ? NOMBRE_TIPO_CAND[filtro.tipo] : k === 'peninsula' ? 'Solo de la Península' : 'Solo con todos sus datos'}» y ver {n}</Button>
+                      <Button key={k} size="sm" variant="outline" onClick={() => quitarFiltro(k)}>Quitar «{k === 'tipo' ? NOMBRE_TIPO_CAND[filtro.tipo] : k === 'origen' ? `Origen: ${ORIGENES[filtro.origen]}` : 'Solo con todos sus datos'}» y ver {n}</Button>
                     ))}
                     {!Object.values(sinVer.porFiltro).some((n) => n > 0) && <Button size="sm" variant="outline" onClick={() => quitarFiltro('todos')}>Quitar los filtros y ver {sinVer.total}</Button>}
                   </div>
@@ -1107,9 +1127,10 @@ function Agronomico({ recurso }) {
 function ImpactoCultivo({ cultivoId, nombre, r }) {
   const nombreBase = (n) => String(n ?? '').split(' /')[0].toLowerCase()
   const [datos, setDatos] = useState(null)
+  const cultivoPrevio = useRef(cultivoId)
   useEffect(() => {
     let vivo = true
-    setDatos(null)
+    if (cultivoPrevio.current !== cultivoId) { cultivoPrevio.current = cultivoId; setDatos(null) } // al reaparecer (<Activity>) no vuelve al esqueleto
     apiFetch(`/api/calculos/parametros/parcelas?cultivo_id=${cultivoId}&por_pagina=30`)
       .then((d) => { if (vivo) setDatos(d) }).catch(() => { if (vivo) setDatos({ parcelas: [], meta: { total: 0 } }) })
     return () => { vivo = false }

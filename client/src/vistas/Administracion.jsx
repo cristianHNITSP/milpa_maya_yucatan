@@ -1,7 +1,7 @@
 import { navegar } from '@/lib/ruta'
 import { perezoso } from '@/lib/perezoso'
 import { useSeccionVista } from '@/lib/seccionVista'
-import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { ArrowRightIcon } from 'lucide-react'
 import { Area, AreaChart } from '@/components/charts/area-chart'
@@ -29,7 +29,12 @@ import { CLASE_OBJETIVO, Liquido, objetivo } from '@/simdes/Liquido'
 import { EsqueletoAdmin, EsqueletoOperacion } from '@/simdes/Esqueletos'
 import { Fallo } from '@/simdes/Fallo'
 import { SeccionesDeslizables } from '@/simdes/SeccionesDeslizables'
-const Secciones = { usuarios: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Usuarios }))), catalogo: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Catalogo }))), candidatos: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Candidatos }))), agronomia: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Agronomia }))), auditoria: perezoso(() => import('./AdminSecciones').then((m) => ({ default: m.Auditoria }))) }
+// UN solo import perezoso para todas las secciones: tras la primera carga, cambiar de pestaña nunca vuelve a suspender.
+const cargarSecciones = () => import('./AdminSecciones')
+const NOMBRE_SECCION = { usuarios: 'Usuarios', catalogo: 'Catalogo', candidatos: 'Candidatos', agronomia: 'Agronomia', auditoria: 'Auditoria' }
+const Secciones = perezoso(() => cargarSecciones().then((m) => ({ default: ({ cual, ...props }) => { const C = m[NOMBRE_SECCION[cual]]; return <C {...props} /> } })))
+// Al montar, con el navegador en reposo, se baja el módulo; y también al acercarse a la barra de pestañas.
+const precargar = () => { cargarSecciones().catch(() => {}) }
 
 const PESTANAS = [
   { value: 'operacion', label: 'Operación' }, { value: 'usuarios', label: 'Usuarios' }, { value: 'catalogo', label: 'Catálogo' },
@@ -57,27 +62,28 @@ export default function Administracion({ movil }) {
     return () => removeEventListener('popstate', seguir)
   }, [])
   useSeccionVista(`admin-${tab}`)
-  // El contenido sigue a la pestaña DIFERIDA: mientras la nueva sección se resuelve (lazy), se queda la de antes en vez
-  // de pintar el esqueleto de respaldo y luego el propio de la sección (dos esqueletos seguidos, reportado).
-  const tabVista = useDeferredValue(tab)
-  const Seccion = tabVista === 'operacion' ? Operacion : Secciones[tabVista]
+  // Precarga del módulo de secciones (ver `precargar`).
+  useEffect(() => {
+    if (typeof requestIdleCallback === 'function') { const id = requestIdleCallback(precargar); return () => cancelIdleCallback(id) }
+    const id = setTimeout(precargar, 300)
+    return () => clearTimeout(id)
+  }, [])
   const pestanas = PESTANAS.map((p) => (p.value === 'candidatos' && pendientes ? { ...p, count: pendientes } : p))
   return (
     <div className="flex min-h-full flex-col">
       {/* z-20 como las pestañas del detalle: la barra es cromo de la página y nada del
           contenido (casillas, insignias) debe pintarse encima al pasar por debajo. */}
-      <div className="sticky top-0 z-20 flex items-center gap-3 overflow-x-auto border-b bg-background/95 px-4 py-2.5 [scrollbar-width:none] @3xl:px-6">
+      <div onPointerEnter={precargar} onFocus={precargar} className="sticky top-0 z-20 flex items-center gap-3 overflow-x-auto border-b bg-background/95 px-4 py-2.5 [scrollbar-width:none] @3xl:px-6">
         <LiquidSegments size="sm" aria-label="Secciones de administración" value={tab} onValueChange={setTab} options={pestanas} className="touch-pan-x shrink-0" />
         {actualizado && <span className="ms-auto hidden shrink-0 text-muted-foreground text-xs @3xl:block">Actualizado a las {hora(actualizado)}</span>}
       </div>
-      {/* Gesto: con el dedo se desliza de lado para pasar a la pestaña vecina (el mismo en toda la app) */}
-      {/* Suspense POR FUERA del deslizador: dentro, cada pestaña (key) montaba un límite nuevo y uno nuevo siempre pinta su
-          respaldo; fuera, al cambiar de pestaña se queda la anterior (tabVista diferida) y el respaldo solo sale al entrar. */}
-      <Suspense fallback={<EsqueletoAdmin tab={tabVista} movil={movil} />}>
-        <SeccionesDeslizables valor={tabVista} valores={VALORES} onCambiar={setTab} className="flex-1">
-          <Seccion movil={movil} irA={setTab} alActualizar={setActualizado} pendientes={pendientes} />
-        </SeccionesDeslizables>
-      </Suspense>
+      {/* Gesto: con el dedo se desliza de lado para pasar a la pestaña vecina (el mismo en toda la app).
+          Las 4 pestañas más recientes se quedan montadas y ocultas (SeccionesDeslizables, `conservar`): el contenido
+          cambia en el mismo render que el segmento. El Suspense de cada sección solo sale la primera vez que se baja el módulo. */}
+      <SeccionesDeslizables valor={tab} valores={VALORES} onCambiar={setTab} className="flex-1" conservar={4}
+        pintar={(v) => v === 'operacion'
+          ? <Operacion movil={movil} irA={setTab} alActualizar={setActualizado} pendientes={pendientes} />
+          : <Suspense fallback={<EsqueletoAdmin tab={v} movil={movil} />}><Secciones cual={v} movil={movil} irA={setTab} alActualizar={setActualizado} pendientes={pendientes} /></Suspense>} />
     </div>
   )
 }
