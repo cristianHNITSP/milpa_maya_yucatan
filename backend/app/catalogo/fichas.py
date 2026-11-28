@@ -85,22 +85,24 @@ def _url_publica(url: str) -> bool:
 def _comprimir(crudo: bytes) -> bytes:
     """El PDF comprimido, o `crudo` si no se pudo o no mejora."""
     from pypdf import PdfReader, PdfWriter
+    from app.scraping.pdf import tope_de_tiempo
 
-    lector = PdfReader(io.BytesIO(crudo))
-    escritor = PdfWriter(clone_from=lector)
-    for pagina in escritor.pages:
-        pagina.compress_content_streams()
-        ancho_pulgadas = float(pagina.mediabox.width) / 72 or 1
-        try:
-            imagenes = list(pagina.images)
-        except Exception:  # noqa: BLE001
-            imagenes = []
-        for imagen in imagenes:
-            _recomprimir_imagen(imagen, ancho_pulgadas)
-    escritor.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
-    salida = io.BytesIO()
-    escritor.write(salida)
-    return salida.getvalue()
+    with tope_de_tiempo():
+        lector = PdfReader(io.BytesIO(crudo))
+        escritor = PdfWriter(clone_from=lector)
+        for pagina in escritor.pages:
+            pagina.compress_content_streams()
+            ancho_pulgadas = float(pagina.mediabox.width) / 72 or 1
+            try:
+                imagenes = list(pagina.images)
+            except Exception:  # noqa: BLE001
+                imagenes = []
+            for imagen in imagenes:
+                _recomprimir_imagen(imagen, ancho_pulgadas)
+        escritor.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
+        salida = io.BytesIO()
+        escritor.write(salida)
+        return salida.getvalue()
 
 
 def _recomprimir_imagen(imagen, ancho_pulgadas: float) -> None:

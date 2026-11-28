@@ -39,6 +39,10 @@ celery_app.conf.broker_connection_retry_on_startup = True
 # prefetch por omisión (4) un PDF quedaba reservado detrás de un trozo del
 # bot sin que `capacidad.en_cola()` lo viera en la cola.
 celery_app.conf.worker_prefetch_multiplier = 1
+# Tope por omisión para TODA tarea (las que pasan su propio soft_time_limit/
+# time_limit lo conservan): ninguna queda sin límite y cuelga un proceso.
+celery_app.conf.task_soft_time_limit = 600
+celery_app.conf.task_time_limit = 660
 # El servidor corre en UTC por defecto (Docker), sin esto los `crontab(...)`
 # de más abajo se evalúan en UTC y hay que estar convirtiendo mentalmente
 # cada hora a la hora real de Yucatán — con esto, los horarios del

@@ -80,7 +80,7 @@ WTForms==3.2.2
 # leía el PDF crudo como si fuera HTML y reportaba "el modelo ya no
 # aparece en su ficha" para modelos que sí estaban ahí (falso positivo
 # detectado en pruebas). Pura Python, sin dependencias del sistema.
-pypdf==6.21.1
+pypdf==7.2.0
 
 # Búsqueda abierta en la web (descubrir_productos_candidatos, app/tasks.py)
 # — consulta DuckDuckGo sin cuenta ni API de pago. Se prefirió sobre una

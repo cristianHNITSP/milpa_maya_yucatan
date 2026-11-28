@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import io
 import logging
+import signal
+import threading
+from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
 
@@ -22,6 +25,46 @@ MIN_ALFANUMERICOS = 100
 # catálogo de 800 páginas no vale lo que cuesta extraerlo.
 MAX_PAGINAS = 40
 
+# Tope de tiempo del análisis de UN PDF, aunque la tarea de Celery tenga más:
+# un PDF hostil (pypdf CVE de bucles/recursión) no debe comerse los 540 s.
+TOPE_SEGUNDOS = 20
+
+
+class PdfLento(Exception):
+    """El análisis de un PDF pasó del tope de tiempo."""
+
+
+class _Alarma(BaseException):
+    """Lo que lanza SIGALRM: BaseException para que los `except Exception` de
+    pypdf y de quien lo use no se la traguen; `tope_de_tiempo` la vuelve PdfLento."""
+
+
+@contextmanager
+def tope_de_tiempo(segundos: float | None = None):
+    """Corta el bloque con `PdfLento` pasado el tope.
+
+    SIGALRM interrumpe también bucles de Python puro (lo que hace pypdf) sin
+    subproceso ni copiar el PDF. Solo funciona en el hilo principal: el worker
+    de Celery (prefork) y gunicorn sync lo son; en otro hilo no hace nada.
+    ponytail: un bucle dentro de una extensión C no se interrumpe; el límite
+    duro de la tarea de Celery sigue siendo la red de seguridad."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _alarma(*_):
+        raise _Alarma()
+
+    anterior = signal.signal(signal.SIGALRM, _alarma)
+    signal.setitimer(signal.ITIMER_REAL, TOPE_SEGUNDOS if segundos is None else segundos)
+    try:
+        yield
+    except _Alarma:
+        raise PdfLento("PDF sin terminar en el tiempo permitido") from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, anterior)
+
 
 def texto_legible_de_pdf(crudo: bytes) -> str | None:
     """Texto del PDF, o None si no se pudo leer o no tiene texto real
@@ -34,9 +77,10 @@ def texto_legible_de_pdf(crudo: bytes) -> str | None:
     try:
         from pypdf import PdfReader
 
-        lector = PdfReader(io.BytesIO(crudo))
-        paginas = lector.pages[:MAX_PAGINAS]
-        texto = "\n".join((pagina.extract_text() or "") for pagina in paginas)
+        with tope_de_tiempo():
+            lector = PdfReader(io.BytesIO(crudo))
+            paginas = lector.pages[:MAX_PAGINAS]
+            texto = "\n".join((pagina.extract_text() or "") for pagina in paginas)
     except SoftTimeLimitExceeded:
         raise
     except Exception as e:  # noqa: BLE001 — cifrado, corrupto, sin capa de texto
