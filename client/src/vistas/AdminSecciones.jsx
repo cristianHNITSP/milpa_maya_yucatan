@@ -97,7 +97,9 @@ export function Usuarios({ alActualizar, movil }) {
   const [parte, setParte] = useState('personas')
   const ver = (x) => !movil || parte === x
   const e = useEleccion()
-  useEffect(() => { e.salir() }, [vistaLista]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Al reaparecer (<Activity>) la elección en curso no se cierra: solo si cambió de cuentas a papelera.
+  const vistaListaPrevia = useRef(vistaLista)
+  useEffect(() => { if (vistaListaPrevia.current !== vistaLista) { vistaListaPrevia.current = vistaLista; e.salir() } }, [vistaLista]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [filtro, setFiltro] = useState({})
   const [pagina, setPaginaEstado] = useState(1)
@@ -106,7 +108,8 @@ export function Usuarios({ alActualizar, movil }) {
   const [ficha, setFicha] = useState(null) // null cerrada · 'nueva' · { usuario }
   // Lo que se cambió aquí mientras el servidor confirma (se descarta al recargar).
   const [cambios, setCambios] = useState({})
-  useEffect(() => { setCambios({}) }, [datos])
+  const datosPrevios = useRef(datos)
+  useEffect(() => { if (datosPrevios.current !== datos) { datosPrevios.current = datos; setCambios({}) } }, [datos]) // al reaparecer (<Activity>) no se descartan los cambios en espera
 
   const todos = useMemo(() => (datos?.usuarios ?? []).map(persona).map((p) => (p.id in cambios ? { ...p, activo: cambios[p.id] } : p)), [datos, cambios])
 

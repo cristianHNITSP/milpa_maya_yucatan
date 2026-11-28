@@ -28,8 +28,10 @@ export const RECURSOS = {
 export const RECURSO_DE_TIPO = { bomba: 'bombas', panel_solar: 'paneles', controlador: 'controladores', tuberia: 'tuberias' }
 const ruta = (r, id = '', resto = '') => `${RECURSOS[r].base}/${r}${id !== '' ? `/${id}` : ''}${resto}`
 
-export async function listar(recurso, { eliminados = false } = {}) {
+export async function listar(recurso, { eliminados = false, desde = null, hasta = null } = {}) {
   const p = new URLSearchParams()
+  if (desde) p.set('desde', desde)
+  if (hasta) p.set('hasta', hasta)
   if (eliminados) p.set('eliminados', '1')
   if (RECURSOS[recurso].activo) p.set('todos', '1')
   // Los parámetros PLANOS: una fila por parámetro y escenario, cada una con su id.
@@ -86,13 +88,20 @@ export const simularParametro = ({ clave, escenario, valor, parcelaId }) =>
   apiFetch('/api/calculos/parametros/simular', { method: 'POST', body: JSON.stringify({ clave, escenario, valor, ...(parcelaId ? { parcela_id: parcelaId } : {}) }) })
 
 /* ── Candidatos ── */
-export async function listarCandidatos({ tipo = null, peninsula = false, completo = false, pagina = 1, porPagina = 20 } = {}) {
+export async function listarCandidatos({ tipo = null, origen = '', completo = false, desde = null, hasta = null, pagina = 1, porPagina = 20 } = {}) {
   const p = new URLSearchParams({ estado: 'pendiente', pagina: String(pagina), por_pagina: String(porPagina) })
+  if (desde) p.set('desde', desde)
+  if (hasta) p.set('hasta', hasta)
   if (tipo) p.set('tipo_producto', tipo)
-  if (peninsula) p.set('en_peninsula', '1')
+  if (origen) p.set('origen', origen)
   if (completo) p.set('completo', '1')
   return apiFetch(`/api/catalogo/candidatos?${p}`)
 }
+/** Calendario por día y hora (Mérida): `{ desde, hasta, celdas: [{ dia, hora, n }], total }`. */
+export const candidatosPorHora = ({ dias = 14, tipo = null } = {}) =>
+  apiFetch(`/api/catalogo/candidatos/por-hora?${new URLSearchParams({ dias: String(dias), ...(tipo ? { tipo_producto: tipo } : {}) })}`)
+export const productosPorHora = (recurso, { dias = 14 } = {}) =>
+  apiFetch(`/api/catalogo/${recurso}/por-hora?dias=${dias}`)
 /** Corregir a mano un candidato pendiente (marca, modelo, precio_mxn, tienda), sin aprobarlo. */
 export const editarCandidato = (id, cambios) => apiFetch(`/api/catalogo/candidatos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) })
 export const descartarCandidato = (id, nota = '') => apiFetch(`/api/catalogo/candidatos/${id}/descartar`, { method: 'POST', body: JSON.stringify({ nota }) }).then(yRevisado([id]))

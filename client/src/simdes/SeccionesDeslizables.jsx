@@ -1,5 +1,5 @@
-import { useCallback, useRef } from 'react'
-import { AnimatePresence, motion, useDragControls } from 'motion/react'
+import { Activity, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion, useAnimationControls, useDragControls } from 'motion/react'
 import { cn } from '@/lib/utils'
 import { arbitrarEje } from '@/simdes/gestoLateral'
 
@@ -55,7 +55,8 @@ export function useArrastreDeLado(controles, puede, lado = 0) {
   return { ref, onPointerDown }
 }
 
-export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLayout', className, children }) {
+/** Lo que comparten las dos formas de SeccionesDeslizables: la dirección de la entrada, el gesto del dedo y el soltar. */
+function useGestoSecciones({ valor, valores, onCambiar }) {
   const controles = useDragControls()
   // La dirección de la entrada: hacia donde quedó la sección nueva respecto a la anterior.
   const previo = useRef(valor)
@@ -87,16 +88,55 @@ export function SeccionesDeslizables({ valor, valores, onCambiar, modo = 'popLay
     const sig = valores[k - lado]
     if (sig !== undefined) onCambiar(sig)
   }
+  return { dir, k, gesto: { ...gesto, controles }, soltar }
+}
+
+export function SeccionesDeslizables({ conservar, ...props }) {
+  return conservar ? <SeccionesVivas conservar={conservar} {...props} /> : <SeccionesClasicas {...props} />
+}
+
+function SeccionesClasicas({ valor, valores, onCambiar, modo = 'popLayout', className, children }) {
+  const { dir, k, gesto, soltar } = useGestoSecciones({ valor, valores, onCambiar })
   return (
     <AnimatePresence mode={modo} initial={false} custom={dir.current}>
       <motion.div key={valor} ref={gesto.ref} data-secciones custom={dir.current} className={cn("[touch-action:pan-y_pinch-zoom]", className)}
         variants={{ entra: (d) => ({ opacity: 0, x: d * 40 }), quieta: { opacity: 1, x: 0 }, sale: (d) => ({ opacity: 0, x: d * -40 }) }}
         initial="entra" animate="quieta" exit="sale" transition={RESORTE_SECCION}
-        drag="x" dragListener={false} dragControls={controles} dragConstraints={{ left: 0, right: 0 }}
+        drag="x" dragListener={false} dragControls={gesto.controles} dragConstraints={{ left: 0, right: 0 }}
         dragElastic={{ left: k < valores.length - 1 ? 0.18 : 0.05, right: k > 0 ? 0.18 : 0.05 }} dragTransition={{ bounceStiffness: 380, bounceDamping: 38 }}
         onPointerDown={gesto.onPointerDown} onDragEnd={soltar}>
         {children}
       </motion.div>
     </AnimatePresence>
+  )
+}
+
+/**
+ * Modo `conservar={n}` + `pintar(valor)`: las `n` secciones visitadas más recientes se quedan montadas y
+ * OCULTAS (<Activity mode="hidden">, como App.jsx): al volver, la sección sigue como se dejó y cambiar es
+ * solo mostrar otra, sin suspender ni volver a pintar. La que sale del tope se desmonta. La caja es UNA
+ * sola (la del gesto) y la entrada de la que se muestra la anima ella; las ocultas no animan salida.
+ */
+function SeccionesVivas({ valor, valores, onCambiar, conservar, pintar, className }) {
+  const { dir, k, gesto, soltar } = useGestoSecciones({ valor, valores, onCambiar })
+  const [recientes, setRecientes] = useState([valor])
+  if (recientes[0] !== valor) setRecientes([valor, ...recientes.filter((v) => v !== valor)].slice(0, conservar))
+  const anim = useAnimationControls()
+  const primera = useRef(true)
+  useLayoutEffect(() => {
+    if (primera.current) { primera.current = false; return }
+    anim.set({ opacity: 0, x: dir.current * 40 })
+    anim.start({ opacity: 1, x: 0, transition: RESORTE_SECCION })
+  }, [valor]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <motion.div ref={gesto.ref} data-secciones className={cn("[touch-action:pan-y_pinch-zoom]", className)}
+      initial={false} animate={anim}
+      drag="x" dragListener={false} dragControls={gesto.controles} dragConstraints={{ left: 0, right: 0 }}
+      dragElastic={{ left: k < valores.length - 1 ? 0.18 : 0.05, right: k > 0 ? 0.18 : 0.05 }} dragTransition={{ bounceStiffness: 380, bounceDamping: 38 }}
+      onPointerDown={gesto.onPointerDown} onDragEnd={soltar}>
+      {valores.filter((v) => recientes.includes(v)).map((v) => (
+        <Activity key={v} mode={v === valor ? 'visible' : 'hidden'}>{pintar(v)}</Activity>
+      ))}
+    </motion.div>
   )
 }
