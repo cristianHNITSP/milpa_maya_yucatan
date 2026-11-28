@@ -6,16 +6,22 @@ on:
   pull_request:
     branches: [ main ]
 
+# Mínimo privilegio: nada de este CI escribe en el repo.
+permissions:
+  contents: read
+
 jobs:
   test-and-security:
     runs-on: ubuntu-latest
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
     - name: Set up Python
-      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
       with:
         python-version: '3.12'
         cache: 'pip'
@@ -29,7 +35,6 @@ jobs:
     - name: 🛡️ Security Scan (Bandit)
       run: |
         bandit -r backend/app -c backend/bandit.yml
-      # Si quieres que no bloquee el build pero avise, añade: || true
 
     - name: 🔍 Dependency Audit
       run: |
@@ -59,10 +64,12 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
     - name: Set up Node
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: '24.22.1'   # misma versión FIJADA que client/Dockerfile
         cache: 'npm'
@@ -91,7 +98,7 @@ jobs:
   # que necesita falló; el `if` de abajo es SOLO para no desplegar en
   # `development` ni en un pull_request, que también disparan este CI).
   #
-  # `uses: ./...` con `secrets: inherit` es lo que hace que deploy.yml sea
+  # `uses: ./...` con secretos pasados UNO POR UNO (no `inherit`) es lo que hace que deploy.yml sea
   # un job MÁS de este mismo workflow — no un workflow aparte enganchado
   # por `workflow_run` (ver el comentario en deploy.yml sobre por qué eso
   # se dejó: no reacciona a la corrida donde se agrega el trigger).
@@ -99,4 +106,21 @@ jobs:
     needs: [test-and-security, client-security]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     uses: ./.github/workflows/deploy.yml
-    secrets: inherit
+    secrets:
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+      CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+      DOMINIO: ${{ secrets.DOMINIO }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+      MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+      ML_CLIENT_ID: ${{ secrets.ML_CLIENT_ID }}
+      ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
+      ENABLE_ADMIN_PANEL: ${{ secrets.ENABLE_ADMIN_PANEL }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_HOST_FINGERPRINT: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}

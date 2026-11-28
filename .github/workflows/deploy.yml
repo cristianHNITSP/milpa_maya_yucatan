@@ -18,7 +18,46 @@ name: Deploy a producción
 # tras rotar un secreto en GitHub).
 on:
   workflow_call:
+    secrets:
+      SECRET_KEY:
+        required: true
+      JWT_SECRET_KEY:
+        required: true
+      DATABASE_URL:
+        required: true
+      POSTGRES_USER:
+        required: true
+      POSTGRES_PASSWORD:
+        required: true
+      POSTGRES_DB:
+        required: true
+      CORS_ORIGINS:
+        required: true
+      DOMINIO:
+        required: true
+      MAIL_USERNAME:
+        required: false
+      MAIL_PASSWORD:
+        required: false
+      ML_CLIENT_ID:
+        required: false
+      ML_CLIENT_SECRET:
+        required: false
+      ENABLE_ADMIN_PANEL:
+        required: false
+      DEPLOY_HOST:
+        required: true
+      DEPLOY_USER:
+        required: true
+      DEPLOY_SSH_KEY:
+        required: true
+      DEPLOY_HOST_FINGERPRINT:
+        required: true
   workflow_dispatch:
+
+# Mínimo privilegio: este job solo entra por SSH, no toca el repo ni la API de GitHub.
+permissions:
+  contents: read
 
 # Nunca dos despliegues a la vez sobre el mismo servidor: el segundo
 # esperaría al primero en vez de pisarlo (`cancel-in-progress: false`) — un
@@ -37,7 +76,14 @@ jobs:
       # orden; el código lo trae el servidor por su cuenta.
       - name: Desplegar por SSH
         uses: appleboy/ssh-action@7eaf76671a0d7eec5d98ee897acda4f968735a17 # v1.2.0
+        env:
+          # El commit EXACTO que pasó el CI (en workflow_dispatch, el del ref
+          # despachado). Por env y no interpolado en el script.
+          DEPLOY_SHA: ${{ github.sha }}
         with:
+          envs: DEPLOY_SHA
+          # Huella SHA256 de la llave ed25519 del servidor (secret, la crea el usuario).
+          fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -76,6 +122,11 @@ jobs:
             # ~/.ssh/config (IdentityFile github_deploy_key) para el
             # usuario `deploy`.
             git fetch origin
-            git reset --hard origin/main
+            # Se despliega el commit que pasó el CI, no lo que haya en
+            # origin/main ahora; y solo si ese commit pertenece a main.
+            [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "DEPLOY_SHA inválido"; exit 1; }
+            git merge-base --is-ancestor "$DEPLOY_SHA" origin/main \
+              || { echo "ABORTA: $DEPLOY_SHA no pertenece a origin/main"; exit 1; }
+            git reset --hard "$DEPLOY_SHA"
 
             ./scripts/deploy.sh
