@@ -8,11 +8,12 @@
  * Controlado desde fuera: `valor` = { desde, hasta } (ISO 8601, `hasta` exclusivo; '' = sin filtro) y
  * `onCambio` recibe lo mismo. Las horas son las de Mérida (UTC-6, sin horario de verano), igual que el
  * servidor agrupa, así que el filtro no depende de la zona del teléfono. */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { CalendarDaysIcon, CalendarRangeIcon, ChevronDownIcon, XIcon } from 'lucide-react'
 import { CohortGrid } from '@/components/devl/cohort-grid'
 import { RangeCalendar } from '@/components/devl/range-calendar'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
+import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
 import { cn } from '@/lib/utils'
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
@@ -37,6 +38,11 @@ export function lecturaDeValor({ desde, hasta } = {}) {
   return { tipo: 'rango', etiqueta: `${nombreDia(dia)} a ${nombreDia(ultimo)}` }
 }
 
+// Angosto = un mes en el calendario de rango (dos no caben). Se sigue al girar el teléfono.
+const ANGOSTO = '(max-width: 40rem)'
+const suscribirAngosto = (cb) => { const m = matchMedia(ANGOSTO); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb) }
+const useAngosto = () => useSyncExternalStore(suscribirAngosto, () => matchMedia(ANGOSTO).matches, () => false)
+
 function leerMemoria(clave) {
   try { return JSON.parse(localStorage.getItem(clave)) ?? {} } catch { return {} }
 }
@@ -46,8 +52,9 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
   const [abierto, setAbierto] = useState(() => Boolean(leerMemoria(llave).abierto))
   const [dias, setDias] = useState(() => [7, 14, 30].includes(leerMemoria(llave).dias) ? leerMemoria(llave).dias : 7)
   const [datos, setDatos] = useState(null)
-  // El calendario de dos meses solo cuando se pide: abierto siempre ocupaba más que la rejilla.
+  // El calendario de rango, FLOTANTE (popover) y solo cuando se pide: debajo empujaba la lista.
   const [rango, setRango] = useState(false)
+  const angosto = useAngosto()
   const [fallo, setFallo] = useState(false)
 
   useEffect(() => { try { localStorage.setItem(llave, JSON.stringify({ abierto, dias })) } catch { /* sin almacenamiento: no pasa nada */ } }, [llave, abierto, dias])
@@ -119,11 +126,26 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
                   action={(
                     <div className="flex shrink-0 items-center gap-1.5">
                       <LiquidSegments size="sm" aria-label="Cuántos días mostrar" value={String(dias)} onValueChange={(v) => setDias(Number(v))} options={OPCIONES_DIAS} />
-                      <button type="button" aria-expanded={rango} onClick={() => setRango((r) => !r)}
-                        className={cn('inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring @xl:min-h-8', rango && 'bg-accent')}>
-                        <CalendarRangeIcon className="size-4 text-muted-foreground" />
-                        Rango
-                      </button>
+                      <Popover open={rango} onOpenChange={setRango}>
+                        <PopoverTrigger className={cn('inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring @xl:min-h-8', rango && 'bg-accent')}>
+                          <CalendarRangeIcon className="size-4 text-muted-foreground" />
+                          Rango
+                        </PopoverTrigger>
+                        <PopoverPopup side="bottom" align="end" sideOffset={6}
+                          className="max-w-[calc(100vw-1rem)] [&_[data-slot=popover-viewport]]:p-0" aria-label="Elegir un rango de fechas">
+                          <RangeCalendar
+                            className="max-w-none border-0 shadow-none"
+                            months={angosto ? 1 : 2}
+                            showCompare={false}
+                            counts={porDia}
+                            unit={unidad}
+                            today={hoy ? new Date(`${hoy}T12:00:00`) : undefined}
+                            defaultValue={lectura ? { from: new Date(`${valor.desde.slice(0, 10)}T12:00:00`), to: new Date(`${lectura.tipo === 'rango' ? sumaDias(valor.hasta.slice(0, 10), -1) : lectura.dia}T12:00:00`) } : undefined}
+                            onApply={(r) => { setRango(false); elegir(iso(`${r.from.getFullYear()}-${pad(r.from.getMonth() + 1)}-${pad(r.from.getDate())}`), iso(sumaDias(`${r.to.getFullYear()}-${pad(r.to.getMonth() + 1)}-${pad(r.to.getDate())}`, 1))) }}
+                            onCancel={() => setRango(false)}
+                          />
+                        </PopoverPopup>
+                      </Popover>
                     </div>
                   )}
                   cohorts={filas}
@@ -137,18 +159,6 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
                   onCell={(r, c) => elegir(iso(filas[r].dia, c), c === 23 ? iso(sumaDias(filas[r].dia, 1)) : iso(filas[r].dia, c + 1))}
                   onRow={(r) => elegir(iso(filas[r].dia), iso(sumaDias(filas[r].dia, 1)))}
                 />
-                {rango && (
-                  <RangeCalendar
-                    className="max-w-none border-0 border-t pt-2 shadow-none"
-                    showCompare={false}
-                    counts={porDia}
-                    unit={unidad}
-                    today={hoy ? new Date(`${hoy}T12:00:00`) : undefined}
-                    defaultValue={lectura ? { from: new Date(`${valor.desde.slice(0, 10)}T12:00:00`), to: new Date(`${lectura.tipo === 'rango' ? sumaDias(valor.hasta.slice(0, 10), -1) : lectura.dia}T12:00:00`) } : undefined}
-                    onApply={(r) => { setRango(false); elegir(iso(`${r.from.getFullYear()}-${pad(r.from.getMonth() + 1)}-${pad(r.from.getDate())}`), iso(sumaDias(`${r.to.getFullYear()}-${pad(r.to.getMonth() + 1)}-${pad(r.to.getDate())}`, 1))) }}
-                    onCancel={() => setRango(false)}
-                  />
-                )}
               </>
             )}
         </div>

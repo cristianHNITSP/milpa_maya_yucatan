@@ -51,13 +51,14 @@ export function RangeCalendar({
   onApply,
   onCancel,
   today: todayProp,
+  months = 2,    // 1 en angosto: dos meses no caben en un teléfono
   className
 }) {
   const today = useMemo(() => startOfDay(todayProp ?? new Date()), [todayProp]);
   const initial = defaultValue ?? presets[2]?.range(today) ?? { from: addDays(today, -6), to: today };
   const [range, setRange] = useState(initial);
   const [hover, setHover] = useState();
-  const [month, setMonth] = useState(() => addMonths(initial.to, -1));
+  const [month, setMonth] = useState(() => addMonths(initial.to, months > 1 ? -1 : 0));
   const [compare, setCompare] = useState(defaultCompare);
   const [applied, setApplied] = useState(false);
   const reduce = useReducedMotion();
@@ -176,7 +177,7 @@ export function RangeCalendar({
               compareEnd: "[&:not([data-selected]):not([data-outside])>button]:rounded-e-lg!",
             }}
             month={month}
-            numberOfMonths={2}
+            numberOfMonths={months}
             onDayMouseEnter={(day) => setHover(day)}
             onDayMouseLeave={() => setHover(undefined)}
             onDayFocus={(day) => setHover(day)}
