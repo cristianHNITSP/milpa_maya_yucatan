@@ -10,7 +10,9 @@ import os
 
 # Configuración de Redis
 REDIS_URL = os.getenv("CELERY_BROKER_URL", "redis://simdes-redis:6379/0")
-redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+# Timeouts cortos: log_accion -> alertas y los frenos llaman a este cliente dentro de una petición; si Redis se
+# congela no deben colgarla. Solo se usan GET/SET/INCR/EXPIRE/DEL (nada bloqueante como BLPOP).
+redis_client = redis.from_url(REDIS_URL, decode_responses=True, socket_timeout=0.5, socket_connect_timeout=0.5)
 
 MAINTENANCE_KEY = "simdes:status:maintenance"
 # Quien abre el mantenimiento puede dejar su propio texto (scripts/deploy.sh lo pone con
