@@ -97,18 +97,19 @@ function ShimmerText({
 }) {
   const reduce = useMountedReducedMotion();
   return (
-    <motion.span
-      animate={reduce ? undefined : { backgroundPosition: ["100% 0%", "-100% 0%"] }}
-      className="bg-clip-text text-transparent"
+    // Brillo en CSS (keyframes `brillo-texto` de index.css) y no con motion, por lo mismo que el giro de
+    // StatusSpinner: el de motion se quedaba quieto con la página ocupada.
+    <span
+      className={reduce ? "bg-clip-text text-transparent" : "bg-clip-text text-transparent [animation:brillo-texto_1.6s_linear_infinite]"}
       style={{
         backgroundImage:
           "linear-gradient(90deg, var(--color-muted-foreground) 35%, var(--color-foreground) 50%, var(--color-muted-foreground) 65%)",
         backgroundSize: "200% 100%",
+        backgroundPosition: "100% 0%",
       }}
-      transition={{ duration: 1.6, ease: "linear", repeat: Number.POSITIVE_INFINITY }}
     >
       {children}
-    </motion.span>
+    </span>
   );
 }
 
@@ -149,18 +150,17 @@ export function StatusSpinner({
             </svg>
           </motion.span>
         ) : (
+          // El giro es CSS (animate-spin) y no de motion: el de motion corre en el hilo principal y se
+          // congelaba cuando la página estaba ocupada pintando el avance del bot (reportado). motion
+          // solo lleva la entrada y la salida.
           <motion.svg
-            animate={reduce ? { opacity: 1 } : { opacity: 1, rotate: 360 }}
-            className="absolute inset-0"
+            animate={{ opacity: 1 }}
+            className={reduce ? "absolute inset-0" : "absolute inset-0 animate-spin [animation-duration:0.8s]"}
             exit={{ opacity: 0, scale: 0.7, transition: { duration: 0.15 } }}
             fill="none"
             initial={{ opacity: 0 }}
             key="spin"
-            transition={
-              reduce
-                ? { duration: 0.2 }
-                : { rotate: { duration: 0.8, ease: "linear", repeat: Number.POSITIVE_INFINITY }, opacity: { duration: 0.2 } }
-            }
+            transition={{ duration: 0.2 }}
             viewBox="0 0 20 20"
           >
             <circle className="stroke-border" cx="10" cy="10" r="8" strokeWidth="2.25" />

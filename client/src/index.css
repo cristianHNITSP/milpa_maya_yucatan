@@ -493,6 +493,8 @@ html.sin-gpu [aria-hidden="true"]:is(.blur-xl, .blur-2xl, .blur-3xl) { display: 
 
 /* El hilo de líquido de los avisos (components/devl/toast-deck.jsx): se vacía de derecha a izquierda. */
 @keyframes aviso-drena { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+/* El brillo que recorre el texto de StatusPill (components/devl/status-pill.jsx). */
+@keyframes brillo-texto { from { background-position: 100% 0%; } to { background-position: -100% 0%; } }
 
 /* ═══════════ Las otras dos paletas (Preferencias → Paleta) ═══════════
    Selva es la base de arriba. Estas la sustituyen con los colores de la app
