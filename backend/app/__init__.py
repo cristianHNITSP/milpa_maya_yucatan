@@ -233,6 +233,9 @@ def create_app(env: str | None = None) -> Flask:
     def exempt_options():
         from flask import request
         return request.method == "OPTIONS"
+    from app.common.audit import registrar_bloqueo
+    app.after_request(registrar_bloqueo)  # 429 de /api/auth/* y 423 a la auditoría
+
     @app.after_request
     def handle_cookies_security(response):
         """

@@ -54,3 +54,24 @@ def log_accion(
         ip_origen=ip,
     )
     db.session.add(entrada)
+
+
+def registrar_bloqueo(response):
+    """Anota en la auditoría los 429 de /api/auth/* y los 423 (cuenta
+    bloqueada), a lo sumo UNO por IP, ruta y código cada minuto (clave en
+    Redis con expiración) para que un ataque no inunde la tabla. Si Redis no
+    responde no se anota: sin él no hay forma de no inundar.
+    Se engancha en `after_request`; nunca rompe la respuesta."""
+    codigo = response.status_code
+    if codigo not in (423, 429) or (codigo == 429 and not request.path.startswith("/api/auth/")):
+        return response
+    try:
+        from app.common.maintenance import redis_client
+        ip = request.remote_addr or "?"
+        if not redis_client.set(f"simdes:bloqueo:{codigo}:{ip}:{request.path}", "1", nx=True, ex=60):
+            return response
+        log_accion(f"BLOQUEO_{codigo}", request.path[:100], datos_despues={"metodo": request.method})
+        db.session.commit()
+    except Exception:  # noqa: BLE001 — la bitácora no puede tumbar la respuesta
+        db.session.rollback()
+    return response
