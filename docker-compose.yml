@@ -346,18 +346,14 @@ services:
     profiles: [ "monitoring" ]
     image: prom/prometheus:v3.0.1
     restart: unless-stopped
-    # Red interna; puerto solo en loopback del host. El túnel SSH vive en el
-    # host: se alcanza como host.docker.internal:9090 (ver monitoring/prometheus.yml).
-    networks:
-      - internal
-    ports:
-      - "127.0.0.1:9095:9095"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # network_mode host: UFW bloquea bridge->host y el contenedor no alcanzaba
+    # el túnel SSH (escucha en loopback del host). Para no exponerlo a la red,
+    # Prometheus escucha SOLO en 127.0.0.1.
+    network_mode: host
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--web.listen-address=:9095"
+      - "--web.listen-address=127.0.0.1:9095"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -371,14 +367,20 @@ services:
     profiles: [ "monitoring" ]
     image: grafana/grafana:11.4.0
     restart: unless-stopped
-    networks:
-      - internal
-    ports:
-      - "127.0.0.1:3030:3030"
+    # network_mode host para alcanzar a Prometheus en loopback sin pelear con
+    # UFW; ligado a 127.0.0.1 para que no quede expuesto a la red (S-09).
+    network_mode: host
+    # Sin clave Grafana no arranca (no se usa :? en compose: interpola todo el
+    # archivo aunque el perfil esté apagado y rompería deploy.sh).
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "Falta GRAFANA_ADMIN_PASSWORD"; exit 1; }; exec /run.sh'
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?define GRAFANA_ADMIN_PASSWORD}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
       GF_SERVER_HTTP_PORT: "3030"
     volumes:
       - grafana_data:/var/lib/grafana
