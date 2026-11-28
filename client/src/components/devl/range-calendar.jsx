@@ -46,7 +46,7 @@ export function RangeCalendar({
   disableFuture = true,
   defaultCompare = false,
   showCompare = true,
-  counts,        // { "2026-11-28": 7 }: productos por día, un número chico en cada día
+  counts,        // { "2026-11-28": 7 }: productos por día, un punto bajo cada día que tiene
   unit = "productos",
   onApply,
   onCancel,
@@ -67,9 +67,10 @@ export function RangeCalendar({
       DayButton: ({ day, modifiers, children, ...props }) => {
         const n = counts?.[isoDia(day.date)];
         return (
-          <button {...props} title={n ? `${n} ${unit}` : undefined}>
+          // Un punto bajo el número (el conteo en title y aria-label): un número de 8 px no se leía y se encimaba con el día.
+          <button {...props} title={n ? `${n} ${unit}` : undefined} aria-label={n ? `${props["aria-label"] ?? ""}: ${n} ${unit}` : props["aria-label"]}>
             {children}
-            {n ? <span aria-hidden className="pointer-events-none absolute right-0.5 bottom-0 text-[8px] leading-none tabular-nums opacity-70">{n}</span> : null}
+            {n ? <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-1 mx-auto size-1 rounded-full bg-(--chart-1) in-data-selected:bg-current" /> : null}
           </button>
         );
       },

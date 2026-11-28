@@ -114,7 +114,7 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
                   count
                   className="max-w-none border-0 p-0 shadow-none"
                   title="Productos por día y hora"
-                  caption={`${unidades(datos.total, unidad)} en los últimos ${DIAS_DE_VENTANA} días, hora de Mérida`}
+                  caption={`${unidades(filas.reduce((t, f) => t + (porDia[f.dia] ?? 0), 0), unidad)} en los últimos ${dias} días, hora de Mérida`}
                   cohorts={filas}
                   color="var(--chart-1)"
                   unit={unidad}
