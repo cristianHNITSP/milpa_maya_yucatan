@@ -65,9 +65,10 @@ export function DropletRing({ abierto, opciones, centro, onElegir, onCentro, cen
             <motion.span animate={calma || !abierto || !vaiven ? { y: 0 } : { y: [0, -3, 0, 2, 0] }}
               transition={calma || !abierto || !vaiven ? { duration: 0.2 } : { delay: 0.8 + i * 0.2, duration: 4 + (i % 3) * 0.7, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
               className={cn('grid size-full place-items-center rounded-[inherit] font-semibold text-xs shadow-md shadow-black/20 transition-[background-color,transform] duration-150 active:scale-90',
-                o.color ? (o.activa ? 'ring-[3px] ring-white outline-2 outline-black/25' : 'ring-1 ring-black/15')
+                o.color ? (o.activa ? 'ring-[3px] ring-primary outline-2 outline-white' : 'ring-1 ring-black/15')
                   : o.activa ? 'bg-primary text-primary-foreground ring-2 ring-primary-foreground/70' : 'ring-1 ring-black/10')}
-              // `color`: la ficha va de ese color (p. ej. el de cada zona de riego); la activa lleva un aro blanco.
+              // `color`: la ficha va de ese color (p. ej. el de cada zona de riego); la activa lleva el aro del color
+              // principal con un filo blanco. Era un aro blanco: en las fichas blancas (clima) no se veía (reportado).
               style={o.color ? { background: o.color, color: 'white' } : o.activa ? undefined : { background: CLARO, color: TINTA }}>
               {o.etiqueta}
             </motion.span>

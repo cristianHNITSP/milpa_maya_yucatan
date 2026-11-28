@@ -8,7 +8,7 @@ import { BotonMapa } from '@/mapa/Brujula'
 import { DIMENSIONES, mesDe } from '@/mapa/clima'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
 import { FAMILIAS, alternarDato, alternarFamilia, conicoDe, estadoFamilia, numeroDeDato, teselaEn } from '@/mapa/familias'
-import { MesDeLosDatos } from '@/mapa/PanelCapas'
+import { MesDeLosDatos, useLluviaMensual } from '@/mapa/PanelCapas'
 import { BASES, useVista } from '@/mapa/vista'
 import { DIBUJOS } from '@/simdes/dibujosLente'
 
@@ -73,6 +73,35 @@ export function LenteMapa({ mapa, abierto, onClick, variants, className }) {
 }
 
 // El nombre de cada gota va en una pastilla debajo; al pasar el cursor o con el foco se resalta.
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+/**
+ * El año de lluvia alrededor de la ficha: 12 gajos (enero arriba, en el sentido del reloj), cada uno lleno según los mm
+ * de ese mes frente al más lluvioso; se llenan al abrir la rueda. El mes de los datos va en el color principal.
+ * Pedido: «que lluvia o cielo salga un eclipse de meses con su porcentaje animado de lluvia».
+ */
+function AnilloLluvia({ mm, mes, calma }) {
+  if (!mm?.length) return null
+  const max = Math.max(...mm, 1), R = 33, C = 38
+  const arco = (i) => {
+    const a0 = ((i * 30 + 4) * Math.PI) / 180, a1 = (((i + 1) * 30 - 4) * Math.PI) / 180
+    const p = (a) => `${(C + R * Math.sin(a)).toFixed(2)} ${(C - R * Math.cos(a)).toFixed(2)}`
+    return `M ${p(a0)} A ${R} ${R} 0 0 1 ${p(a1)}`
+  }
+  return (
+    <svg aria-hidden viewBox="0 0 76 76" className="pointer-events-none absolute -inset-4 size-[calc(100%+2rem)] overflow-visible">
+      {mm.map((v, i) => (
+        <g key={i}>
+          <path d={arco(i)} fill="none" strokeWidth="5" strokeLinecap="round" className="stroke-white/90" />
+          <motion.path d={arco(i)} fill="none" strokeWidth="5" strokeLinecap="round" stroke={i + 1 === mes ? 'var(--primary)' : 'var(--agua)'}
+            initial={{ pathLength: calma ? v / max : 0 }} animate={{ pathLength: Math.max(v / max, 0.04) }}
+            transition={calma ? { duration: 0 } : { type: 'spring', stiffness: 90, damping: 18, delay: 0.15 + i * 0.03 }} />
+        </g>
+      ))}
+    </svg>
+  )
+}
+const lluviaDelMes = (lluvia, mes) => (lluvia?.mm?.[mes - 1] != null ? `. Lluvia de ${MESES_CORTOS[mes - 1]}: ${Math.round(lluvia.mm[mes - 1])} mm` : '')
+
 function Pastilla({ children, activa }) {
   return (
     <span className={cn('pointer-events-none absolute top-full left-1/2 mt-1.5 w-max max-w-[5.5rem] -translate-x-1/2 rounded-full border bg-card px-2 py-1 text-center font-medium text-[0.6875rem] text-foreground leading-tight shadow-sm',
@@ -164,6 +193,8 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   const calma = useReducedMotion()
   const tamUno = movil ? 330 : 380
   const [{ capa, datos, grupos, mes }, fijarVista] = useVista()
+  const lluvia = useLluviaMensual()
+  const mesVisto = mesDe({ mes })
   const tesela = useTesela(mapa, capa, abierto)
   const [montado, setMontado] = useState(false)
   const [listo, setListo] = useState(false)
@@ -234,13 +265,14 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
       const k = numeroDeDato(datos, d.id)
       return {
         clave: d.id, angulo: (i * 360) / nClima, activa: k > 0, color: GOTA_FICHA, _dato: d.id,
-        titulo: `${d.label}${k === 1 ? '. Este se pinta en el mapa' : k > 1 ? '. Se lee en la tarjeta del punto' : ''}`,
+        titulo: `${d.label}${k === 1 ? '. Este se pinta en el mapa' : k > 1 ? '. Se lee en la tarjeta del punto' : ''}${d.id === 'precipitacion' ? lluviaDelMes(lluvia, mesVisto) : ''}`,
         etiqueta: (
           <>
             <span aria-hidden className="absolute inset-0 overflow-hidden rounded-[inherit]" style={{ background: 'color-mix(in srgb, white 90%, var(--tierra))' }}>
               <span className="absolute inset-[5px] rounded-full ring-1 ring-black/20" style={{ background: conicoDe(d.stops) }} />
               <span className="absolute inset-[16px] rounded-full bg-white/90 ring-1 ring-black/15" />
             </span>
+            {d.id === 'precipitacion' && <AnilloLluvia mm={lluvia?.mm} mes={mesVisto} calma={calma} />}
             {k > 0 && <Insignia n={k} principal={k === 1} />}
             <Pastilla activa={k > 0}>{d.corto}</Pastilla>
           </>
@@ -248,8 +280,8 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
       }
     }),
     {
-      clave: 'cielo', angulo: (DIMENSIONES.length * 360) / nClima, activa: grupos.includes('cielo'), color: GOTA_FICHA, _grupo: 'cielo', titulo: 'Cielo con nubes y lluvia, se ve al inclinar el mapa',
-      etiqueta: (<><span aria-hidden className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit]" style={{ background: 'color-mix(in srgb, white 90%, var(--tierra))', color: 'var(--agua)' }}><CloudRainIcon className="size-6" strokeWidth={2} /></span><Pastilla activa={grupos.includes('cielo')}>Cielo</Pastilla></>),
+      clave: 'cielo', angulo: (DIMENSIONES.length * 360) / nClima, activa: grupos.includes('cielo'), color: GOTA_FICHA, _grupo: 'cielo', titulo: `Cielo con nubes y lluvia, se ve al inclinar el mapa${lluviaDelMes(lluvia, mesVisto)}`,
+      etiqueta: (<><span aria-hidden className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit]" style={{ background: 'color-mix(in srgb, white 90%, var(--tierra))', color: 'var(--agua)' }}><CloudRainIcon className="size-6" strokeWidth={2} /></span><AnilloLluvia mm={lluvia?.mm} mes={mesVisto} calma={calma} /><Pastilla activa={grupos.includes('cielo')}>Cielo</Pastilla></>),
     },
   ]
 

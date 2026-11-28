@@ -38,6 +38,13 @@ const ALTO_ESQUELETO = [0.38, 0.32, 0.3, 0.36, 0.5, 0.7, 0.62, 0.66, 0.74, 0.6, 
  * Sin saltos (pedido): el alto de las barras está reservado desde el principio, mientras llegan se ve un esqueleto
  * que barre y cada barra CRECE a su alto; sin datos el hueco se pliega suave; la línea de abajo es siempre de un renglón.
  */
+/** La lluvia media de cada mes del municipio (`{ donde, mm: [12] }` o null), la misma que «Mes de los datos». */
+export function useLluviaMensual() {
+  const [lluvia, setLluvia] = useState(lluviaLista)
+  useEffect(() => { let vivo = true; pedirLluvia().then((l) => vivo && setLluvia(l)); return () => { vivo = false } }, [])
+  return lluvia
+}
+
 export function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
   const [lluvia, setLluvia] = useState(lluviaLista)
   const idResalte = useId() // el panel vive a la vez en el mapa y en el asistente: cada uno su resalte
