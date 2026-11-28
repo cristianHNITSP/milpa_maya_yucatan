@@ -59,14 +59,16 @@ export function CohortGrid({
   cellTitle,          // (r, c, n) => texto del tooltip en modo conteo
   selected = null,    // { r, c } (c = null: fila entera) marcada como elegida
   onCell,             // (r, c) al tocar una celda
-  onRow               // (r) al tocar la etiqueta de la fila
+  onRow,              // (r) al tocar la etiqueta de la fila
+  dense = false,      // denso: celdas de 24 px que llenan el ancho, sin número (va en el tooltip), horas cada 3
+  action = null,      // en modo conteo: lo que va a la derecha del título (en vez del conmutador %/usuarios)
 }) {
   const reduce = useReducedMotion();
   const wrapRef = useRef(null);
   const scrollRef = useRef(null);
   const [mode, setMode] = useState(count ? "count" : defaultMode);
   const cw = count ? CELL_W_N : CELL_W;
-  const ch = count ? CELL_H_N : CELL_H;
+  const ch = dense ? 24 : count ? CELL_H_N : CELL_H;
   const [active, setActive] = useState(null);
   const [tip, setTip] = useState({ x: 0, y: 0 });
   const [announce, setAnnounce] = useState("");
@@ -189,12 +191,12 @@ export function CohortGrid({
       aria-label={title}
       className={cn("w-full max-w-[540px] rounded-2xl [--lift:0%] dark:[--lift:14%] border bg-card p-5 text-card-foreground shadow-xs/5", className)}
     >
-      <header className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
+      <header className={cn("flex items-start justify-between gap-3", dense && "flex-wrap gap-y-2")}>
+        <div className={cn("flex min-w-0 flex-col gap-0.5", dense && "min-w-[14rem] flex-1")}>
           <h3 className="font-medium text-sm">{title}</h3>
           <p className="text-pretty text-muted-foreground text-xs">{caption}</p>
         </div>
-        {count ? null : <Tabs onValueChange={(v) => setMode(v)} value={mode}>
+        {count ? action : <Tabs onValueChange={(v) => setMode(v)} value={mode}>
           <TabsList aria-label="Mostrar celdas como">
             <TabsTab className="px-2 text-muted-foreground text-xs sm:text-xs" value="percent">
               %
@@ -206,7 +208,7 @@ export function CohortGrid({
         </Tabs>}
       </header>
 
-      <div className="relative mt-4" ref={wrapRef}>
+      <div className={cn("relative", dense ? "mt-2" : "mt-4")} ref={wrapRef}>
         <div
           aria-label={`${title}. Usa las flechas para moverte entre celdas.`}
           className="overflow-x-auto overscroll-x-contain rounded-lg outline-none ring-offset-2 ring-offset-card [scrollbar-width:none] focus-visible:ring-2 focus-visible:ring-ring"
@@ -225,8 +227,8 @@ export function CohortGrid({
           tabIndex={0}
         >
           <div
-            className="grid w-max gap-[3px] text-xs tabular-nums"
-            style={{ gridTemplateColumns: `${LABEL_W}px ${count ? "" : `${SIZE_W}px `}repeat(${periods}, ${cw}px)` }}
+            className={cn("grid gap-[3px] text-xs tabular-nums", dense ? "w-full min-w-[36rem]" : "w-max")}
+            style={{ gridTemplateColumns: dense ? `${LABEL_W}px repeat(${periods}, minmax(0, 1fr))` : `${LABEL_W}px ${count ? "" : `${SIZE_W}px `}repeat(${periods}, ${cw}px)` }}
           >
             <div className="sticky left-0 z-[1] bg-card text-muted-foreground">{headLabel}</div>
             {count ? null : <div className="pe-2 text-right text-muted-foreground">{sizeLabel}</div>}
@@ -235,7 +237,7 @@ export function CohortGrid({
                 className={cn("text-center text-muted-foreground", active?.c === c && "text-foreground")}
                 key={c}
               >
-                {columnLabel(c)}
+                {dense && c % 3 !== 0 && active?.c !== c ? null : columnLabel(c)}
               </div>
             ))}
 
@@ -299,7 +301,7 @@ export function CohortGrid({
                               key={label(r, c)}
                               transition={{ duration: 0.15 }}
                             >
-                              {label(r, c)}
+                              {dense ? null : label(r, c)}
                             </motion.span>
                           </AnimatePresence>
                         </motion.div>

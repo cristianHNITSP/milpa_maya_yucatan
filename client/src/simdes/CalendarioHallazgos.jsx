@@ -9,7 +9,7 @@
  * `onCambio` recibe lo mismo. Las horas son las de Mérida (UTC-6, sin horario de verano), igual que el
  * servidor agrupa, así que el filtro no depende de la zona del teléfono. */
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDaysIcon, ChevronDownIcon, XIcon } from 'lucide-react'
+import { CalendarDaysIcon, CalendarRangeIcon, ChevronDownIcon, XIcon } from 'lucide-react'
 import { CohortGrid } from '@/components/devl/cohort-grid'
 import { RangeCalendar } from '@/components/devl/range-calendar'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const DIAS_DE_VENTANA = 60 // lo que se pide una vez; el selector 7/14/30 solo recorta
-const OPCIONES_DIAS = [7, 14, 30].map((d) => ({ value: String(d), label: `${d} días` }))
+const OPCIONES_DIAS = [7, 14, 30].map((d) => ({ value: String(d), label: `${d} d` }))
 const pad = (n) => String(n).padStart(2, '0')
 
 export const sumaDias = (dia, n) => { const [y, m, d] = dia.split('-').map(Number); const f = new Date(Date.UTC(y, m - 1, d + n)); return `${f.getUTCFullYear()}-${pad(f.getUTCMonth() + 1)}-${pad(f.getUTCDate())}` }
@@ -44,8 +44,10 @@ function leerMemoria(clave) {
 export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, refresco = '', unidad = 'productos', className }) {
   const llave = `simdes.calendario.${claveMemoria}`
   const [abierto, setAbierto] = useState(() => Boolean(leerMemoria(llave).abierto))
-  const [dias, setDias] = useState(() => [7, 14, 30].includes(leerMemoria(llave).dias) ? leerMemoria(llave).dias : 14)
+  const [dias, setDias] = useState(() => [7, 14, 30].includes(leerMemoria(llave).dias) ? leerMemoria(llave).dias : 7)
   const [datos, setDatos] = useState(null)
+  // El calendario de dos meses solo cuando se pide: abierto siempre ocupaba más que la rejilla.
+  const [rango, setRango] = useState(false)
   const [fallo, setFallo] = useState(false)
 
   useEffect(() => { try { localStorage.setItem(llave, JSON.stringify({ abierto, dias })) } catch { /* sin almacenamiento: no pasa nada */ } }, [llave, abierto, dias])
@@ -102,19 +104,28 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
       </div>
 
       {abierto && (
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl border bg-card p-3">
+        // Compacto: una fila de título y controles, la rejilla densa (24 px por fila, el número en el tooltip)
+        // y el rango libre plegado detrás de «Rango». Antes, 14 filas de 40 px más el calendario de dos meses.
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border bg-card p-3">
           {fallo ? <p className="text-muted-foreground text-sm">No se pudo traer el calendario. Cierra y vuelve a abrir «Por fecha».</p>
             : !datos ? <p className="text-muted-foreground text-sm">Trayendo el calendario</p> : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-muted-foreground text-sm">Toca una hora para ver solo esa, o el día para ver el día entero.</p>
-                  <LiquidSegments size="sm" aria-label="Cuántos días mostrar" value={String(dias)} onValueChange={(v) => setDias(Number(v))} options={OPCIONES_DIAS} />
-                </div>
                 <CohortGrid
                   count
-                  className="max-w-none border-0 p-0 shadow-none"
+                  dense
+                  className="max-w-none rounded-none border-0 bg-transparent p-0 shadow-none"
                   title="Productos por día y hora"
-                  caption={`${unidades(filas.reduce((t, f) => t + (porDia[f.dia] ?? 0), 0), unidad)} en los últimos ${dias} días, hora de Mérida`}
+                  caption={`${unidades(filas.reduce((t, f) => t + (porDia[f.dia] ?? 0), 0), unidad)} en ${dias} días, hora de Mérida. Toca una hora o un día.`}
+                  action={(
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <LiquidSegments size="sm" aria-label="Cuántos días mostrar" value={String(dias)} onValueChange={(v) => setDias(Number(v))} options={OPCIONES_DIAS} />
+                      <button type="button" aria-expanded={rango} onClick={() => setRango((r) => !r)}
+                        className={cn('inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring @xl:min-h-8', rango && 'bg-accent')}>
+                        <CalendarRangeIcon className="size-4 text-muted-foreground" />
+                        Rango
+                      </button>
+                    </div>
+                  )}
                   cohorts={filas}
                   color="var(--chart-1)"
                   unit={unidad}
@@ -126,16 +137,18 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
                   onCell={(r, c) => elegir(iso(filas[r].dia, c), c === 23 ? iso(sumaDias(filas[r].dia, 1)) : iso(filas[r].dia, c + 1))}
                   onRow={(r) => elegir(iso(filas[r].dia), iso(sumaDias(filas[r].dia, 1)))}
                 />
-                <RangeCalendar
-                  className="max-w-none border-0 shadow-none"
-                  showCompare={false}
-                  counts={porDia}
-                  unit={unidad}
-                  today={hoy ? new Date(`${hoy}T12:00:00`) : undefined}
-                  defaultValue={lectura ? { from: new Date(`${valor.desde.slice(0, 10)}T12:00:00`), to: new Date(`${lectura.tipo === 'rango' ? sumaDias(valor.hasta.slice(0, 10), -1) : lectura.dia}T12:00:00`) } : undefined}
-                  onApply={(r) => elegir(iso(`${r.from.getFullYear()}-${pad(r.from.getMonth() + 1)}-${pad(r.from.getDate())}`), iso(sumaDias(`${r.to.getFullYear()}-${pad(r.to.getMonth() + 1)}-${pad(r.to.getDate())}`, 1)))}
-                  onCancel={() => setAbierto(false)}
-                />
+                {rango && (
+                  <RangeCalendar
+                    className="max-w-none border-0 border-t pt-2 shadow-none"
+                    showCompare={false}
+                    counts={porDia}
+                    unit={unidad}
+                    today={hoy ? new Date(`${hoy}T12:00:00`) : undefined}
+                    defaultValue={lectura ? { from: new Date(`${valor.desde.slice(0, 10)}T12:00:00`), to: new Date(`${lectura.tipo === 'rango' ? sumaDias(valor.hasta.slice(0, 10), -1) : lectura.dia}T12:00:00`) } : undefined}
+                    onApply={(r) => { setRango(false); elegir(iso(`${r.from.getFullYear()}-${pad(r.from.getMonth() + 1)}-${pad(r.from.getDate())}`), iso(sumaDias(`${r.to.getFullYear()}-${pad(r.to.getMonth() + 1)}-${pad(r.to.getDate())}`, 1))) }}
+                    onCancel={() => setRango(false)}
+                  />
+                )}
               </>
             )}
         </div>
