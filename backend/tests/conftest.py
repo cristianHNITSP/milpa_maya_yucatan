@@ -19,6 +19,18 @@ def app():
         yield app
 
 @pytest.fixture(autouse=True)
+def _sin_home_depot(monkeypatch):
+    """Ninguna prueba sale a la API de Home Depot (buscar_candidatos la consulta en su primera
+    vuelta): su `_json` contesta «no respondió». tests/test_homedepot.py lo vuelve a parchear
+    con respuestas de mentira."""
+    try:
+        from app.scraping import homedepot
+    except ImportError:  # las unitarias de CI corren con lo mínimo
+        return
+    monkeypatch.setattr(homedepot, "_json", lambda url: None)
+
+
+@pytest.fixture(autouse=True)
 def _limitador_limpio(request):
     """Cada prueba arranca con el limitador en cero. Las pruebas comparten el Redis de desarrollo (y la IP
     127.0.0.1): la suite entera, 600+ pruebas, se acababa el tope por hora y las últimas fallaban con 429

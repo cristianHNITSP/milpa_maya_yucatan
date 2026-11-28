@@ -812,6 +812,28 @@ def buscar_candidatos(tipo_producto: str, bitacora: "Bitacora | None" = None,
     if relacionados is None:
         relacionados = []
 
+    # Home Depot va por su API (homedepot.py), no por los buscadores: su página arma la
+    # lista en el navegador y el bot no la veía. Una vez por vuelta (la primera consulta),
+    # con el precio de Mérida y las existencias en las tiendas de la península. Si su API
+    # falla, la búsqueda web sigue igual.
+    if solo_indice in (None, 0) and not sin_tiempo():
+        if bitacora is not None:
+            bitacora.paso(5, "Consultando Home Depot: precio de Mérida y existencias en la península")
+        try:
+            from app.scraping import homedepot
+            directos = homedepot.candidatos(tipo_producto, vistos=vistos)
+        except Exception:  # noqa: BLE001 — una tienda caída no tumba la búsqueda
+            logger.warning("Home Depot falló; se sigue con la web", exc_info=True)
+            directos = []
+        for candidato in directos:
+            if cuantos >= tope_candidatos:
+                break
+            candidato = _a_la_medida(candidato, bitacora)
+            if candidato is None:
+                continue
+            cuantos += 1
+            yield candidato
+
     for i, consulta in enumerate(consultas):
         if cuantos >= tope_candidatos:
             break
