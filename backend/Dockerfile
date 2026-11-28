@@ -19,8 +19,12 @@ ENV GDAL_VERSION=3.6.2 \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Instalación verificada de extremo a extremo: el lock lleva TODO el árbol
+# (directas y transitivas) con sha256. requirements.txt sigue siendo la fuente
+# legible; el lock se regenera con:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements.lock.txt requirements.txt
+COPY requirements.txt requirements.lock.txt ./
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock.txt
 
 # ── Principio de menor privilegio (OWASP / NIST CSF PR.AC-6) ─────────────────
 # El proceso de la aplicación nunca corre como root dentro del contenedor.
