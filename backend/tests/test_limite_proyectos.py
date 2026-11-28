@@ -189,3 +189,46 @@ def test_parcela_en_papelera_no_ocupa_sitio(app, proyectos, usuario_limpio, parc
         parcela.deleted_at = datetime.now(timezone.utc)
         db.session.commit()
         assert _tope_de_proyectos(usuario_limpio, None) is None
+
+
+def test_dos_peticiones_a_la_vez_con_un_solo_lugar_solo_entra_una(
+        app, proyectos, usuario_limpio, parcelas_reales):
+    """S-11: sin candado, dos peticiones contaban 11 a la vez y las dos
+    insertaban (13 proyectos). Cada hilo usa su propia sesión/transacción y
+    se queda con la transacción abierta un rato tras insertar, como la
+    petición real que sigue calculando antes del commit."""
+    import threading
+    import time
+    from app.data import MAX_PROYECTOS_POR_USUARIO
+    with app.app_context():
+        proyectos(MAX_PROYECTOS_POR_USUARIO - 1)
+        libres = parcelas_reales[MAX_PROYECTOS_POR_USUARIO - 1:][:2]
+        assert len(libres) == 2
+
+    resultados = {}
+
+    def peticion(parcela_id):
+        with app.app_context():
+            try:
+                if _tope_de_proyectos(usuario_limpio, parcela_id, bloquear=True) is not None:
+                    resultados[parcela_id] = "409"
+                    return
+                db.session.add(ProyectoDimensionamiento(
+                    parcela_id=parcela_id, usuario_id=usuario_limpio,
+                    nombre_proyecto="carrera", metodo_demanda="prueba"))
+                db.session.flush()
+                time.sleep(1)  # el resto del trabajo antes del commit
+                db.session.commit()
+                resultados[parcela_id] = "ok"
+            finally:
+                db.session.remove()
+
+    hilos = [threading.Thread(target=peticion, args=(p,)) for p in libres]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    assert sorted(resultados.values()) == ["409", "ok"], resultados
+    with app.app_context():
+        assert ProyectoDimensionamiento.query.filter_by(
+            usuario_id=usuario_limpio, deleted_at=None).count() == MAX_PROYECTOS_POR_USUARIO

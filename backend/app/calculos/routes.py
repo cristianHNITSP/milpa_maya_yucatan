@@ -687,7 +687,7 @@ def dimensionar_zonas(parcela, escenario=None) -> dict:
     return {"zonas": zonas_salida, "agregado": agregado}
 
 
-def _tope_de_proyectos(usuario_id, parcela_id):
+def _tope_de_proyectos(usuario_id, parcela_id, bloquear=False):
     """`None` si cabe; si no, la respuesta 409 lista para devolver.
 
     Cuenta solo proyectos cuya PARCELA sigue viva. Reportado: "si las
@@ -701,6 +701,14 @@ def _tope_de_proyectos(usuario_id, parcela_id):
     """
     from app.data import MAX_PROYECTOS_POR_USUARIO
     from app.calculos.models import ProyectoDimensionamiento as _P
+    if bloquear:
+        # Candado por usuario hasta el commit/rollback de ESTA transacción:
+        # dos peticiones simultáneas contaban 11 y las dos insertaban. La
+        # segunda espera aquí y, al contar, ya ve el proyecto de la primera.
+        # Hay que llamarlo en la misma transacción que inserta, sin commit
+        # entre medias.
+        db.session.execute(db.text("SELECT pg_advisory_xact_lock(7001, :u)"),
+                           {"u": int(usuario_id)})
     q = _P.query.join(Parcela, Parcela.id == _P.parcela_id).filter(
         _P.usuario_id == int(usuario_id),
         _P.deleted_at.is_(None),
@@ -1810,6 +1818,11 @@ def guardar_proyecto():
         ).first()
         es_nuevo = proyecto is None
         if es_nuevo:
+            # Antes del primer cálculo se miró el tope sin candado (solo
+            # para no trabajar en balde); este es el que sostiene el límite.
+            tope = _tope_de_proyectos(identity, parcela_id, bloquear=True)
+            if tope is not None:
+                return tope
             proyecto = ProyectoDimensionamiento(parcela_id=parcela_id, usuario_id=identity)
             db.session.add(proyecto)
         else:
