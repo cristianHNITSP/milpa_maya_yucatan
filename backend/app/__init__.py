@@ -239,6 +239,20 @@ def create_app(env: str | None = None) -> Flask:
         Asegura que las cookies de JWT cumplan con CHIPS (Partitioned) en producción.
         Esto previene que Chrome las rechace en contextos cross-site (como GitHub Pages).
         """
+        # Red de seguridad: en producción (JWT_COOKIE_SECURE) NINGUNA cookie
+        # sale sin Secure, ni sin HttpOnly salvo las de CSRF de doble envío,
+        # que el JS del cliente tiene que leer.
+        if app.config.get("JWT_COOKIE_SECURE"):
+            cookies = response.headers.getlist("Set-Cookie")
+            if cookies:
+                response.headers.remove("Set-Cookie")
+                for c in cookies:
+                    bajo = c.lower()
+                    if "; secure" not in bajo:
+                        c += "; Secure"
+                    if "; httponly" not in bajo and not c.startswith("csrf_"):
+                        c += "; HttpOnly"
+                    response.headers.add("Set-Cookie", c)
         if app.config.get("JWT_COOKIE_SAMESITE") == "None" and app.config.get("JWT_COOKIE_PARTITIONED"):
             # Recorremos los headers de Set-Cookie y añadimos Partitioned si falta
             cookies = response.headers.getlist("Set-Cookie")

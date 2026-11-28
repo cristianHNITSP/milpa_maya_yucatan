@@ -145,6 +145,8 @@ class ProductionConfig(BaseConfig):
     JWT_COOKIE_SECURE = True
     JWT_COOKIE_SAMESITE = "None"
     JWT_COOKIE_PARTITIONED = True   # OWASP: CHIPS (Cookies Having Independent Partitioned State)
+    SESSION_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
     # Swagger desactivado salvo opt-in explícito
     ENABLE_SWAGGER = os.getenv("ENABLE_SWAGGER", "false").lower() == "true"
     # Panel admin (/admin) desactivado salvo opt-in explícito — si se
