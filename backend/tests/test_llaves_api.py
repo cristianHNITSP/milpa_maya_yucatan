@@ -85,7 +85,7 @@ def test_el_secreto_no_aparece_en_la_lista(cuenta):
     c, _ = cuenta
     llave = c.post("/api/auth/llaves", json={"nombre": "x"}).get_json()["llave"]
     texto = c.get("/api/auth/llaves").get_data(as_text=True)
-    assert llave not in texto and llave.split("_")[2] not in texto
+    assert llave not in texto and llave.split("_", 2)[2] not in texto
 
 
 def test_invitado_no_puede_crear_llaves(app):
