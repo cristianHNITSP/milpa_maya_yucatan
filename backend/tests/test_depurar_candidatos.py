@@ -98,3 +98,19 @@ def test_controlador_exige_potencia_max_w_real():
     assert d.reales_faltan(c) == ["potencia_max_w"]
     assert d.clasificar_fila(c, False, [])["clase"] == "incompleto"
     assert d.clasificar_fila({**c, "specs_detectadas": {"tipo": "mppt", "potencia_max_w": 1000}}, False, [])["clase"] == "completo"
+
+
+def test_modelo_corto_para_titulos_largos():
+    assert d.modelo_corto("Bomba corta") == "Bomba corta"
+    largo = "Bomba sumergible solar SP1500DC de acero inoxidable con controlador para pozo profundo 1HP"
+    assert d.modelo_corto(largo) == "SP1500DC 1HP"
+    assert len(d.modelo_corto("palabra " * 20)) <= 60
+
+
+def test_misma_ficha_si_y_no():
+    ficha = "Ficha tecnica Evans 1HME025 bomba presurizadora 1/4 HP, 0.18 kW"
+    si = d.misma_ficha("Evans", "1HME025", "https://x.mx/a.pdf", ficha)
+    assert si["coincide"] and "1hme025" in si["tokens_hallados"]
+    no = d.misma_ficha("Evans", "1HME025", "https://x.mx/b.pdf", "Ficha Evans modelo 2HME050 de 2 HP")
+    assert not no["coincide"] and "1hme025" not in no["tokens_hallados"]
+    assert not d.misma_ficha("Evans", "1HME025", "https://x.mx/c.pdf", None)["coincide"]

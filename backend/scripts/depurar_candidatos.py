@@ -6,6 +6,7 @@ cada uno ya tiene, llena lo que le falta y separa los completos de los rotos.
     docker exec simdes-api python scripts/depurar_candidatos.py aprobar --ids 1,2 [--aplicar]
     docker exec simdes-api python scripts/depurar_candidatos.py descartar --ids 1,2 --motivo "..." [--aplicar]
     docker exec simdes-api python scripts/depurar_candidatos.py lote --clase aprobable|completo --max N [--aplicar]
+    docker exec simdes-api python scripts/depurar_candidatos.py fichas [--max N] [--pausa S] [--aplicar]
     docker exec simdes-api python scripts/depurar_candidatos.py descartar_clase --clase roto|incompleto --motivo "..." [--aplicar]
 
 Sin `--aplicar` no se escribe nada en la base (ni documentos en disco).
@@ -24,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 JSONL = Path("/tmp/depurar_refrescar.jsonl")
+JSONL_FICHAS = Path("/tmp/depurar_fichas.jsonl")
 CSV = Path("/tmp/depurar_reporte.csv")
 
 # (min, max) físico por tipo y campo; fuera de rango = sospechoso.
@@ -479,23 +481,131 @@ def cmd_aprobar(args, app):
     _aprobar_ids(_ids(args), args.aplicar, app)
 
 
-def _orden_de_lote(ids):
+def _clave_de_orden(i):
     """Primero los que ya tienen documentos guardados, luego tienda en península/México."""
     from app import db
     from app.catalogo.models import ProductoCandidato
 
-    def clave(i):
-        f = db.session.get(ProductoCandidato, i)
-        con_docs = any(d.ruta for d in f.documentos)
-        mx = f.pais_origen == "MX" or (f.tienda or "").endswith(".mx") or f.url.split("/")[2].endswith(".mx")
-        return (not con_docs, not f.en_peninsula, not mx, i)
-    return sorted(ids, key=clave)
+    f = db.session.get(ProductoCandidato, i)
+    con_docs = any(d.ruta for d in f.documentos)
+    mx = f.pais_origen == "MX" or (f.tienda or "").endswith(".mx") or f.url.split("/")[2].endswith(".mx")
+    return (not con_docs, not f.en_peninsula, not mx, i)
+
+
+def _orden_de_lote(ids):
+    return sorted(ids, key=_clave_de_orden)
 
 
 def cmd_lote(args, app):
     ids = _orden_de_lote(_ids_de_clase(args.clase))[:args.max]
     print(f"lote {args.clase}: {ids}")
     _aprobar_ids(ids, args.aplicar, app, f"lote_{args.clase}")
+
+
+def modelo_corto(modelo: str | None) -> str | None:
+    """Con un título largo (> 60), los códigos con letras y cifras («SP1500DC»); sin códigos, el título cortado por palabras."""
+    m = (modelo or "").strip()
+    if len(m) <= 60:
+        return m or None
+    codigos = list(dict.fromkeys(re.findall(r"\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+", m)))[:4]
+    return " ".join(codigos) or m[:60].rsplit(" ", 1)[0]
+
+
+def _texto_de_ficha(url: str) -> str | None:
+    from app.scraping.busqueda_abierta import _texto_visible
+    from app.scraping.cliente import obtener_bytes, obtener_html
+    from app.scraping.pdf import texto_legible_de_pdf
+    if url.lower().split("?")[0].endswith(".pdf"):
+        crudo, _e = obtener_bytes(url)
+        return texto_legible_de_pdf(crudo) if crudo is not None else None
+    html, _e = obtener_html(url)
+    return _texto_visible(html) if html else None
+
+
+def misma_ficha(marca, modelo, url: str, texto: str | None) -> dict:
+    """¿La ficha hallada es de ESTE producto? Mismo criterio que el bot para «otro_producto»."""
+    from app.scraping.busqueda_abierta import _tokens_de_modelo, coincide_producto
+    from app.scraping.tiendas import _normalizar
+
+    objetivo = _tokens_de_modelo(modelo or "")
+    hallados = sorted(objetivo & _tokens_de_modelo(texto or ""))
+    marca_en_ficha = bool(marca) and _normalizar(marca) in _normalizar(f"{url} {texto or ''}")
+    ok = bool(texto) and coincide_producto(marca, modelo, f"{url}\n{texto}", texto)
+    return {"coincide": ok, "tokens_modelo": sorted(objetivo), "tokens_hallados": hallados,
+            "marca_en_ficha": marca_en_ficha}
+
+
+def cmd_fichas(args, app):
+    """Busca la ficha técnica de los `incompleto` con precio y 1-2 reales faltantes (1 búsqueda cada uno)."""
+    from app import db
+    from app.catalogo.models import ProductoCandidato
+    from app.scraping import motores
+    from app.scraping.busqueda_abierta import buscar_ficha_tecnica
+
+    catalogos = _catalogos()
+    cand = []
+    for i in _ids_de_clase("incompleto"):
+        c = db.session.get(ProductoCandidato, i).to_dict()
+        r = clasificar_fila(c, False, catalogos[c["tipo_producto"]])
+        if "precio_mxn" not in r["reales_faltan"] and 1 <= len(r["reales_faltan"]) <= 2 \
+                and not (c.get("specs_detectadas") or {}).get("kit"):
+            cand.append((len(r["reales_faltan"]),) + _clave_de_orden(i))
+    ids = [t[-1] for t in sorted(cand)][:args.max]
+    if args.ids:  # a mano, sin pasar por la selección
+        ids = _ids(args)
+    print(f"fichas: {ids}; {'APLICANDO' if args.aplicar else 'sin escribir'}; pausa {args.pausa}s")
+    if args.aplicar:
+        _respaldar(ids, "fichas")
+    seguidos = 0
+    with JSONL_FICHAS.open("a") as salida:
+        for n, i in enumerate(ids, 1):
+            f = db.session.get(ProductoCandidato, i)
+            c = f.to_dict()
+            modelo = modelo_corto(modelo_de(c))
+            consulta = f"{f.marca or ''} {modelo} ficha técnica pdf".strip()
+            while True:
+                res = buscar_ficha_tecnica(f.marca, modelo, f.tipo_producto)
+                if res or not motores.bloqueados():
+                    seguidos = 0
+                    break
+                seguidos += 1
+                if seguidos >= 3:
+                    print(f"DETENIDO: 3 bloqueos seguidos ({motores.bloqueados()}); reanuda más tarde con otra corrida")
+                    return
+                print(f"bloqueo de {motores.bloqueados()}: espero 10 min ({seguidos}/3)")
+                time.sleep(600)
+            fila = {"id": i, "consulta": consulta, "url": res and res["url"], "specs_nuevas": {}, "docs_guardados": 0}
+            try:
+                if res:
+                    texto = _texto_de_ficha(res["url"])
+                    fila["comprobacion"] = misma_ficha(f.marca, modelo, res["url"], texto)
+                    if not fila["comprobacion"]["coincide"]:
+                        fila["descartada"] = "otra_ficha"
+                        fila["url_descartada"], fila["url"] = res["url"], None
+                        res = None
+                if res:
+                    antes = dict(f.specs_detectadas or {})
+                    nuevas = res["specs"]
+                    if args.aplicar:
+                        guardados, de_ficha = _guardar_docs(f, [{"url": res["url"], "tipo": "ficha", "titulo": f.titulo_pagina}])
+                        fila["docs_guardados"] = guardados
+                        nuevas = {**de_ficha, **nuevas}
+                    despues = fusionar(antes, nuevas)
+                    fila["specs_nuevas"] = {k: v for k, v in despues.items() if k not in antes}
+                    if args.aplicar and despues != antes:
+                        f.specs_detectadas = despues
+                    c["specs_detectadas"] = despues
+                fila["reales_faltan"] = reales_faltan(c)
+                if args.aplicar:
+                    db.session.commit()
+            except Exception as e:  # noqa: BLE001
+                db.session.rollback()
+                fila["error"] = f"{type(e).__name__}: {e}"
+            salida.write(json.dumps(_jsonable(fila), ensure_ascii=False) + "\n")
+            salida.flush()
+            print(f"{n}/{len(ids)} #{i} {fila['url']} nuevas={list(fila['specs_nuevas'])} faltan={fila.get('reales_faltan')}")
+            if n < len(ids):
+                time.sleep(args.pausa)
 
 
 def cmd_descartar_clase(args, app):
@@ -535,6 +645,11 @@ def main():
     p.add_argument("--clase", required=True, choices=["aprobable", "completo"])
     p.add_argument("--max", type=int, required=True)
     p.add_argument("--aplicar", action="store_true")
+    p = sub.add_parser("fichas")
+    p.add_argument("--ids")
+    p.add_argument("--max", type=int, default=20)
+    p.add_argument("--pausa", type=float, default=20)
+    p.add_argument("--aplicar", action="store_true")
     p = sub.add_parser("descartar_clase")
     p.add_argument("--clase", required=True, choices=["roto", "incompleto"])
     p.add_argument("--motivo", required=True)
@@ -549,7 +664,7 @@ def main():
         elif args.cmd == "reporte":
             cmd_reporte(args)
         else:
-            {"aprobar": cmd_aprobar, "descartar": cmd_descartar, "lote": cmd_lote,
+            {"aprobar": cmd_aprobar, "descartar": cmd_descartar, "lote": cmd_lote, "fichas": cmd_fichas,
              "descartar_clase": cmd_descartar_clase}[args.cmd](args, app)
 
 
