@@ -135,9 +135,15 @@ def _tienda_de(tipo: str, pid: int):
 _LISTADO = re.compile(r"/(marcas?|brands?|categor[ií]as?|category|collections|search|buscar)(/|\?|$)|[?&]s=|/tienda/\?", re.I)
 
 
-def es_listado(url: str) -> bool:
-    """URL de marca, categoría, búsqueda o colección: sirve de proveedor, no de fuente de datos."""
-    return bool(_LISTADO.search(url)) and "/products/" not in url
+def es_listado(url: str, marca: str | None = None) -> bool:
+    """URL de marca, categoría, búsqueda o colección: sirve de proveedor, no de fuente de datos.
+    También la que TERMINA en el nombre de la marca («/paneles-solares/jinko-solar»): es la página
+    de la marca, no del producto (de ahí salió un Tiger Neo como «PERC»)."""
+    if bool(_LISTADO.search(url)) and "/products/" not in url:
+        return True
+    ultimo = re.sub(r"[^a-z0-9]+", "-", url.split("?")[0].rstrip("/").rsplit("/", 1)[-1].lower()).strip("-")
+    m = re.sub(r"[^a-z0-9]+", "-", (marca or "").lower()).strip("-")
+    return bool(m) and (ultimo == m or ultimo.startswith(m + "-") and len(ultimo) <= len(m) + 8)
 
 
 _CODIGO = re.compile(r"\b[A-Za-z]{1,8}-?\d{1,}[A-Za-z0-9-]*\b")
@@ -243,7 +249,7 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) ->
 
     if _pendientes(tipo, p, nuevos):
         for f in _fuentes_locales(tipo, p):
-            if es_listado(f["url"]):
+            if es_listado(f["url"], p.get("marca")):
                 log["fuentes"].append({"url": f["url"], "resultado": "listado"})
                 continue
             texto, estado = f["leer"]()
@@ -252,7 +258,7 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) ->
                 break
     if _pendientes(tipo, p, nuevos) and not sin_busqueda:
         res = _buscar(p, tipo, pausa)
-        if res and es_listado(res["url"]):
+        if res and es_listado(res["url"], p.get("marca")):
             log["fuentes"].append({"url": res["url"], "resultado": "listado"})
         elif res:
             texto, estado = _bajar_texto(res["url"], True, p.get("modelo"))

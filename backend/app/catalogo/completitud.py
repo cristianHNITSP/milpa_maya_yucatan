@@ -90,6 +90,8 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
         hp, q, h = _n(p.get("potencia_hp")), _n(p.get("caudal_max_m3h")), _n(p.get("carga_max_m"))
         if campo in ("potencia_hp", "caudal_max_m3h", "carga_max_m") and hp and q and h:
             return _en(hp * 0.746 / (q * h / 367), 0.08, 3)
+        if campo == "diametro_descarga_pulg":  # una descarga de más de 8" es una medida del equipo, no la salida
+            return _en(v, 0.25, 8)
         if campo in ("fv_min_kwp", "fv_max_kwp"):
             if hp and not _en(v / (hp * 0.746), 0.6, 4):
                 return False

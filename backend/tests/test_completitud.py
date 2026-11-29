@@ -267,3 +267,18 @@ def test_la_mediana_de_vecinos_manda_sobre_la_regla_del_motor():
     b = {"id": 9, "tipo_bomba": "superficie", "potencia_hp": 2, "estimados": {}}
     e = cc.planear_estimados("bomba", b, vec + [b])
     assert e["fv_min_kwp"]["valor"] == 3
+
+
+@pytest.mark.parametrize("url,marca,esperado", [
+    ("https://proveedorsolar.com/paneles-solares/jinko-solar", "Jinko", True),  # la página de la marca
+    ("https://proveedorsolar.com/paneles-solares/jinko", "Jinko", True),
+    ("https://autosolar.es/panel-solar-24-voltios/panel-solar-605w-jinko", "Jinko", False),
+    ("https://agrocoyote.com.mx/producto/HYWP500G/bomba-sumergible-hyundai", "HYUNDAI", False),
+])
+def test_la_pagina_de_la_marca_es_listado(url, marca, esperado):
+    assert cc.es_listado(url, marca) is esperado
+
+
+def test_descarga_de_bomba_de_mas_de_8_pulgadas_es_incoherente():
+    assert not c.coherente("bomba", "diametro_descarga_pulg", 10.24, {})
+    assert c.coherente("bomba", "diametro_descarga_pulg", 2.0, {})
