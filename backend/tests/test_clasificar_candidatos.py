@@ -56,3 +56,13 @@ def test_precios_manuales_y_controles_de_presion():
     assert clasificar("Cuánto cuesta un sistema de bombeo solar: precios 2026", "bomba")["motivo"] == "articulo_o_listado"
     assert clasificar("Manual de Instalacion Bombas Solares CONNERA", "controlador")["motivo"] == "articulo_o_listado"
     assert clasificar("PM START Presscontrol gestor de presión básico para bombas", "controlador")["accion"] == "nada"
+
+
+def test_kit_con_precios_decimal_queda_serializable():
+    import json
+    from decimal import Decimal
+    from app.scraping.clasificar import como_kit
+    c = {"precio_mxn": Decimal("10739.00"), "precio_original": Decimal("500.00"), "moneda": "EUR", "specs_detectadas": {}}
+    como_kit(c)
+    json.dumps(c["specs_detectadas"])  # antes: TypeError por Decimal
+    assert c["specs_detectadas"]["precio_kit_original"] == 500.0 and c["precio_mxn"] is None

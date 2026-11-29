@@ -67,14 +67,19 @@ def clasificar(nombre: str | None, tipo: str | None) -> dict:
     return nada
 
 
+def _num_json(v):
+    return float(v) if v is not None else None
+
+
 def como_kit(candidato: dict) -> None:
     """R3 sobre el dict de un candidato: sin precio, el de referencia a specs."""
     specs = dict(candidato.get("specs_detectadas") or {})
     specs["kit"] = True
     if candidato.get("precio_mxn") is not None or candidato.get("precio_original") is not None:
-        specs["precio_kit_referencia_mxn"] = candidato.get("precio_mxn")
+        # float(): de la base llegan como Decimal y el JSON de specs no los acepta (falló al aplicar en prod).
+        specs["precio_kit_referencia_mxn"] = _num_json(candidato.get("precio_mxn"))
         if candidato.get("precio_original") is not None:
-            specs["precio_kit_original"] = candidato["precio_original"]
+            specs["precio_kit_original"] = _num_json(candidato["precio_original"])
             specs["precio_kit_moneda"] = candidato.get("moneda")
     candidato.update(specs_detectadas=specs, precio_mxn=None, precio_original=None,
                      moneda=None, tipo_cambio=None)
