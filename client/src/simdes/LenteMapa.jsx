@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Building2Icon, CaseSensitiveIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LandPlotIcon, LayersIcon, SolarPanelIcon, SquareDashedIcon, StoreIcon, TreesIcon, WavesIcon } from 'lucide-react'
+import { Building2Icon, CaseSensitiveIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LandPlotIcon, LayersIcon, MountainIcon, MountainSnowIcon, SolarPanelIcon, SquareDashedIcon, StoreIcon, TreesIcon, WavesIcon } from 'lucide-react'
 import { DropletRing } from '@/components/devl/droplet-ring'
 import { cn } from '@/lib/utils'
 import { resortes } from '@/lib/resortes'
 import { BotonMapa } from '@/mapa/Brujula'
 import { DIMENSIONES, mesDe } from '@/mapa/clima'
 import { GRUPOS, grupoEnBase } from '@/mapa/estilo'
+import { avisoInfo } from '@/lib/avisos'
 import { FAMILIAS, alternarDato, alternarFamilia, conicoDe, estadoFamilia, numeroDeDato, teselaEn } from '@/mapa/familias'
 import { MesDeLosDatos, useLluviaMensual } from '@/mapa/PanelCapas'
 import { BASES, useVista } from '@/mapa/vista'
@@ -29,8 +30,8 @@ const GOTA_FICHA = 'white' // el color de la ficha: el dibujo la cubre; sirve pa
 const RC = 108 // radio del arco donde van las capas
 const RS = 134 // radio de la circunferencia secundaria
 const PASO = 70 // separación entre capas sobre el arco
-const ICONOS = { parcelas: LandPlotIcon, mecates: Grid3x3Icon, riego: DropletsIcon, equipo: SolarPanelIcon, vegetacion: TreesIcon, suelo: LayersIcon, agua: WavesIcon, edificios: Building2Icon, rotulos: CaseSensitiveIcon, negocios: StoreIcon, limites: SquareDashedIcon, cielo: CloudRainIcon }
-const CORTO = { parcelas: 'Parcelas', mecates: 'Mecates', riego: 'Riego', equipo: 'Equipo', vegetacion: 'Vegetación', suelo: 'Suelo', agua: 'Agua', edificios: 'Edificios', rotulos: 'Nombres', negocios: 'Negocios', limites: 'Municipios' }
+const ICONOS = { parcelas: LandPlotIcon, mecates: Grid3x3Icon, riego: DropletsIcon, equipo: SolarPanelIcon, vegetacion: TreesIcon, suelo: LayersIcon, agua: WavesIcon, relieve: MountainIcon, relieve3d: MountainSnowIcon, edificios: Building2Icon, rotulos: CaseSensitiveIcon, negocios: StoreIcon, limites: SquareDashedIcon, cielo: CloudRainIcon }
+const CORTO = { parcelas: 'Parcelas', mecates: 'Mecates', riego: 'Riego', equipo: 'Equipo', vegetacion: 'Vegetación', suelo: 'Suelo', agua: 'Agua', relieve: 'Relieve', relieve3d: 'Relieve 3D', edificios: 'Edificios', rotulos: 'Nombres', negocios: 'Negocios', limites: 'Municipios' }
 const sinPresion = 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
 
 /** La foto del centro del mapa (la tesela de Esri que lo contiene), para la lente y el disco del anillo. */
@@ -170,7 +171,8 @@ function SemiRueda({ fam, capa, grupos, tam, geo, ang, calma, alternar }) {
         const puede = grupoEnBase(gr, capa), visto = puede && grupos.includes(gid)
         return (
           <button key={gid} data-semi type="button" aria-pressed={visto} aria-disabled={!puede || undefined} aria-label={puede ? gr.label : `${gr.label}: ${gr.nota ?? 'no en esta base'}`} title={puede ? gr.label : `${gr.label}: ${gr.nota ?? 'no en esta base'}`}
-            onClick={() => { if (puede) alternar(gid) }}
+            // Deshabilitado: al tocarlo dice por qué (en el teléfono el `title` no se ve).
+            onClick={() => { if (puede) alternar(gid); else avisoInfo(`${gr.label}: ${gr.nota ?? 'no en esta base'}.`) }}
             style={{ transform: `translate(${g.chips[j].x}px, ${g.chips[j].y}px)` }}
             className={cn('group pointer-events-auto absolute top-1/2 left-1/2 -mt-5 -ml-5 grid size-10 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring', !puede && 'cursor-not-allowed')}>
             <span className={cn('grid size-full place-items-center rounded-[inherit] shadow-md shadow-black/20 transition-[background-color,color,transform] duration-150 active:scale-90',
@@ -239,13 +241,18 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   const gotaFamilia = (f, i) => {
     const e = estados[f.id], Dibujo = DIBUJOS[f.id]
     const sinBase = e.total === 0 && f.id !== 'clima'
+    // Cuántas capas de esta familia están prendidas (en «Clima y suelo» cuentan también los datos del clima).
+    const prendidas = f.id === 'clima' ? datos.length + e.prendidos : e.prendidos
     return {
       clave: f.id, angulo: ANG_FAMILIAS[i], activa: e.activa, color: GOTA_FICHA, _fam: f,
-      titulo: `${f.nombre}${sinBase ? ' (no se ve sobre esta base)' : e.parcial ? `, ${e.prendidos} de ${e.total} prendidas` : ''}.`,
+      titulo: `${f.nombre}${sinBase ? ' (no se ve sobre esta base)' : e.parcial ? `, ${e.prendidos} de ${e.total} prendidas` : ''}${prendidas > 0 ? `. ${prendidas} ${prendidas === 1 ? 'capa prendida' : 'capas prendidas'}` : ''}.`,
       etiqueta: (
         <>
           <span className={cn('absolute inset-0 overflow-hidden rounded-[inherit]', sinBase && 'opacity-45')}><Dibujo /></span>
-          <Pastilla activa={e.activa}>{f.nombre}{e.parcial && <span className="ms-1 font-normal text-muted-foreground tabular-nums">{e.prendidos} de {e.total}</span>}</Pastilla>
+          {prendidas > 0 && (
+            <span aria-hidden className="absolute -top-1.5 -right-1.5 z-10 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 font-semibold text-[0.6875rem] text-primary-foreground tabular-nums leading-none shadow-sm ring-2 ring-card">{prendidas}</span>
+          )}
+          <Pastilla activa={e.activa}>{f.nombre}</Pastilla>
         </>
       ),
     }

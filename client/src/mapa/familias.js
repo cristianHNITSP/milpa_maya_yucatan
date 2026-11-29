@@ -4,7 +4,7 @@
 
 export const FAMILIAS = [
   { id: 'parcela', nombre: 'Mi parcela', grupos: ['parcelas', 'mecates', 'riego', 'equipo'] },
-  { id: 'terreno', nombre: 'El terreno', grupos: ['vegetacion', 'suelo', 'agua', 'edificios'] },
+  { id: 'terreno', nombre: 'El terreno', grupos: ['vegetacion', 'suelo', 'agua', 'relieve', 'relieve3d', 'edificios'] },
   { id: 'pueblos', nombre: 'Pueblos y negocios', grupos: ['rotulos', 'negocios', 'limites'] },
   // Sus «capas» son los datos del estado (DIMENSIONES) y el cielo: se eligen una por una en su propio nivel.
   { id: 'clima', nombre: 'Clima y suelo', grupos: ['cielo'] },

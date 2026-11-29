@@ -1,4 +1,4 @@
-import { Building2Icon, CaseSensitiveIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LandPlotIcon, LayersIcon, SolarPanelIcon, SquareDashedIcon, StoreIcon, TreesIcon, WavesIcon } from 'lucide-react'
+import { Building2Icon, CaseSensitiveIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, LandPlotIcon, LayersIcon, MountainIcon, MountainSnowIcon, SolarPanelIcon, SquareDashedIcon, StoreIcon, TreesIcon, WavesIcon } from 'lucide-react'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
 import { GRUPOS, grupoEnBase } from './estilo'
@@ -12,6 +12,8 @@ const INFO = {
   vegetacion: [TreesIcon, 'Vegetación', 'Altura de las copas; de cerca, árboles en 3D', 'var(--success)'],
   suelo: [LayersIcon, 'Tipo de suelo', 'Rayas: arcilla; puntos: arena', 'var(--tierra)'],
   agua: [WavesIcon, 'Cenotes, lagunas y humedales', 'El agua sobre el relieve', 'var(--agua)'],
+  relieve: [MountainIcon, 'Relieve', 'La sombra de lomas y hondonadas', 'var(--tierra)'],
+  relieve3d: [MountainSnowIcon, 'Relieve en 3D', 'Al inclinar el mapa; pesa en teléfonos', 'var(--tierra)'],
   edificios: [Building2Icon, 'Edificios en 3D', 'Con su altura, al acercarte a la ciudad', 'var(--foreground)'],
   rotulos: [CaseSensitiveIcon, 'Nombres de lugares', 'Pueblos, colonias y calles', 'var(--foreground)'],
   negocios: [StoreIcon, 'Negocios y tiendas', 'Con la insignia de su giro', 'var(--warning)'],
@@ -20,7 +22,7 @@ const INFO = {
 }
 const SECCIONES = [
   ['Tu parcela', ['parcelas', 'mecates', 'riego', 'equipo'], 'Los mecates, el riego y el equipo aparecen al acercarte a una parcela.'],
-  ['El terreno', ['vegetacion', 'suelo', 'agua', 'edificios']],
+  ['El terreno', ['vegetacion', 'suelo', 'agua', 'relieve', 'relieve3d', 'edificios']],
   ['Nombres y límites', ['rotulos', 'negocios', 'limites']],
   ['Clima', ['cielo']],
 ]

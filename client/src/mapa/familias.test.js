@@ -7,7 +7,7 @@ import { FAMILIAS, alternarDato, alternarFamilia, angulosEnAnillo, conicoDe, est
 const GRUPOS = [
   { id: 'parcelas' }, { id: 'mecates' }, { id: 'riego' }, { id: 'equipo' },
   { id: 'vegetacion', soloEn: ['ciudad', 'relieve'] }, { id: 'suelo', soloEn: ['ciudad', 'relieve'] },
-  { id: 'agua', soloEn: ['relieve'] }, { id: 'edificios', soloEn: ['ciudad'] },
+  { id: 'agua', soloEn: ['relieve'] }, { id: 'relieve', noEn: ['relieve'] }, { id: 'relieve3d' }, { id: 'edificios', soloEn: ['ciudad'] },
   { id: 'rotulos' }, { id: 'negocios' }, { id: 'limites', noEn: ['satelite'] }, { id: 'cielo' },
 ]
 const enBase = (g, base) => (!g.soloEn || g.soloEn.includes(base)) && !g.noEn?.includes(base)
@@ -25,15 +25,15 @@ describe('FAMILIAS', () => {
 })
 
 describe('estadoFamilia', () => {
-  it('con todo prendido en Satélite, «El terreno» solo cuenta lo que esa base deja ver', () => {
+  it('con todo prendido en Satélite, «El terreno» solo cuenta lo que esa base deja ver (el relieve sí)', () => {
     const e = estadoFamilia(fam('terreno'), { capa: 'satelite', grupos: TODOS, datos: [] }, ctx)
-    expect(e.aplicables).toEqual([])
+    expect(e.aplicables).toEqual(['relieve', 'relieve3d'])
     expect(e.otraBase).toBe(4)
-    expect(e.activa).toBe(false)
+    expect(e.activa).toBe(true)
   })
   it('en Calles aplica vegetación, suelo y edificios; el agua queda para Relieve', () => {
     const e = estadoFamilia(fam('terreno'), { capa: 'ciudad', grupos: TODOS, datos: [] }, ctx)
-    expect(e.aplicables).toEqual(['vegetacion', 'suelo', 'edificios'])
+    expect(e.aplicables).toEqual(['vegetacion', 'suelo', 'relieve', 'relieve3d', 'edificios'])
     expect(e.otraBase).toBe(1)
     expect(e.activa).toBe(true)
   })
@@ -60,9 +60,9 @@ describe('alternarFamilia', () => {
     expect(g).toContain('rotulos')
     expect(g).toContain('vegetacion')
   })
-  it('lo que esta base no deja ver ni se prende ni se apaga', () => {
+  it('lo que esta base no deja ver ni se prende ni se apaga (en Satélite solo el relieve)', () => {
     const g = alternarFamilia(fam('terreno'), { capa: 'satelite', grupos: ['parcelas'], datos: [] }, ctx)
-    expect(g).toEqual(['parcelas'])
+    expect(g).toEqual(['parcelas', 'relieve', 'relieve3d'])
   })
   it('sin repetidos', () => {
     const g = alternarFamilia(fam('pueblos'), { capa: 'ciudad', grupos: ['rotulos'], datos: [] }, ctx)

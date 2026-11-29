@@ -157,10 +157,27 @@ export const GRUPOS = [
   { id: 'limites', label: 'Municipios', capas: ['municipios-halo', 'municipios-limite', 'municipios-nombres'], noEn: ['satelite'], nota: 'no sobre la foto' },
   // Sobre la foto no hay estructuras en 3D (la foto ya trae los techos): solo en «Calles».
   { id: 'edificios', label: 'Edificios en 3D', capas: ['edificios-3d', 'edificios-lejos'], soloEn: ['ciudad'], nota: 'solo en Calles' },
+  // La sombra de lomas y hondonadas (2D) sobre cualquier base. En «Relieve» ya va siempre. Nace apagada:
+  // pide las teselas de relieve también sobre la foto, y en el equipo viejo eso se nota. El 3D sigue solo en «Relieve».
+  { id: 'relieve', label: 'Relieve (sombra de lomas y hondonadas)', capas: ['sombras'], noEn: ['relieve'], nota: 'en Relieve ya va', apagado: true },
+  // El relieve en 3D al inclinar, en las tres bases. No es capa del estilo: lo pone motor.js (`permitirRelieve`).
+  // NUNCA se prende solo (pedido del usuario): solo con el interruptor, en cualquier aparato y base. En un iPhone X
+  // costaba ~26 de los 30 ms de cada cuadro; en Satélite y Calles el gobernador lo quita si el aparato no llega.
+  // En gama baja (GAMA.relieve falso: sin tarjeta de video, táctil, o gráfica integrada o desconocida) queda apagado y
+  // sin poder prenderse, diciendo por qué (pedido del usuario).
+  { id: 'relieve3d', label: 'Relieve en 3D (al inclinar el mapa)', capas: [], apagado: true, soloSi: GAMA.relieve, nota: GAMA.relieve ? undefined : motivoSinRelieve() },
 ]
-export const GRUPOS_POR_DEFECTO = GRUPOS.map((g) => g.id)
+/** Por qué este aparato no puede con el relieve 3D, con lo que se midió. */
+function motivoSinRelieve() {
+  if (GAMA.sinGpu) return 'tu equipo dibuja el mapa sin tarjeta de video; con relieve 3D se quedaría casi congelado'
+  if (GAMA.tactil) return 'en teléfonos y tabletas se come casi todo el tiempo de cada cuadro (medido en un iPhone X): el mapa se trabaría y calentaría el aparato'
+  return 'la tarjeta de video de este equipo no alcanza: con relieve 3D el mapa bajaba a 2 a 11 cuadros por segundo (medido en una gráfica integrada)'
+}
+export const GRUPOS_POR_DEFECTO = GRUPOS.filter((g) => !g.apagado).map((g) => g.id)
+/** Todos los grupos que existen (los apagados por defecto también se recuerdan). */
+export const GRUPOS_IDS = GRUPOS.map((g) => g.id)
 /** ¿Se puede ver este grupo sobre esta base? (si no, su interruptor queda deshabilitado con `nota`) */
-export const grupoEnBase = (g, base) => (!g.soloEn || g.soloEn.includes(base)) && !g.noEn?.includes(base)
+export const grupoEnBase = (g, base) => g.soloSi !== false && (!g.soloEn || g.soloEn.includes(base)) && !g.noEn?.includes(base)
 // De cerca: la rejilla y el riego solo cuando una parcela ya se ve como parcela.
 const CERCA = 15
 // Metros → píxeles a cualquier zoom (Yucatán, ~21° N; teselas de 512): el radio mojado de un aspersor.
@@ -168,6 +185,7 @@ const enMetros = (prop) => ['interpolate', ['exponential', 2], ['zoom'], 10, ['*
 
 /** ¿Esta capa se ve con esta base y estos grupos? (la misma regla al armar el estilo y en ponerVista) */
 function visibleEn(id, base, grupos) {
+  if (id === 'sombras') return base === 'relieve' || grupos.includes('relieve') // de la base Relieve, o encima de otra
   if (TODAS.includes(id)) return CAPAS_BASE[base].includes(id) && (!ROTULOS.includes(id) || grupos.includes('rotulos'))
   const g = GRUPOS.find((x) => x.id !== 'rotulos' && x.capas.includes(id))
   return g ? grupos.includes(g.id) && grupoEnBase(g, base) : null
@@ -263,7 +281,7 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       { id: 'mundo-tierra', type: 'fill', source: 'mundo-tierra', layout: { visibility: ve('mundo-tierra') }, paint: { 'fill-color': c.tierra, 'fill-antialias': false } },
       { id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: ve('satelite') }, paint: sinFundido },
       { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: ve('topo') }, paint: sinFundido },
-      { id: 'sombras', type: 'hillshade', source: 'dem', layout: { visibility: ve('sombras') }, paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': 'rgba(60, 45, 30, 0.55)' } },
+      { id: 'sombras', type: 'hillshade', source: 'dem', layout: { visibility: visibleEn('sombras', base, grupos) ? 'visible' : 'none' }, paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': 'rgba(60, 45, 30, 0.55)' } },
       // ── Base «Calles» (propia) ──
       // Humedales como en el mapa viejo: manglar y ciénaga (ESA WorldCover), y los de OSM (manglar,
       // ciénaga, marisma), cada uno con su color.

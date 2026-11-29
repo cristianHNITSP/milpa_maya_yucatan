@@ -54,7 +54,9 @@ export function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
     pedirLluvia().then((l) => { if (!vivo) return; setLluvia(l); if (!l) t = setTimeout(() => pedirLluvia().then((l2) => vivo && l2 && setLluvia(l2)), 4000) })
     return () => { vivo = false; clearTimeout(t) }
   }, [])
-  const cargando = lluvia === undefined, conBarras = lluvia !== null
+  // Sin municipio (lluvia null) las barras siguen ahí, vacías: solo el contorno, con la forma típica del año.
+  // Antes cambiaba a casillas con borde y se veía apretado; ahora es el mismo selector con o sin datos.
+  const cargando = lluvia === undefined, sinDatos = lluvia === null, conBarras = true
   const tope = lluvia ? Math.max(...lluvia.mm, 1) : 1
   const elegir = (m) => fijarVista({ mes: m === hoy ? null : m })
   // Flechas del teclado entre meses (es un grupo de radio: una sola parada de tabulador).
@@ -92,8 +94,10 @@ export function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
                 {activo && <motion.span layoutId={`mes-${idResalte}`} aria-hidden="true" className="absolute inset-0 rounded-lg bg-primary/12 ring-1 ring-primary/35" transition={resortes.vivo} />}
                 {/* El hueco: reservado mientras carga, se pliega suave si no hay datos. */}
                 <span aria-hidden="true" className="relative flex w-full items-end justify-center overflow-hidden transition-[height] duration-300 ease-out" style={{ height: conBarras ? '2.5rem' : 0 }}>
-                  <span className={cn('w-[58%] rounded-t-[3px] transition-[height,background-color] duration-500 ease-out', activo ? 'bg-[var(--agua)]' : 'bg-[var(--agua)]/30 group-hover:bg-[var(--agua)]/55 dark:bg-[var(--agua)]/50 dark:group-hover:bg-[var(--agua)]/70')}
-                    style={{ height: mm != null ? `${Math.max(8, (mm / tope) * 100)}%` : 0 }} />
+                  <span className={cn('w-[58%] rounded-t-[3px] transition-[height,background-color] duration-500 ease-out',
+                    sinDatos ? cn('border border-b-0 border-dashed bg-transparent', activo ? 'border-[var(--agua)]' : 'border-[var(--agua)]/45 group-hover:border-[var(--agua)]/80')
+                      : activo ? 'bg-[var(--agua)]' : 'bg-[var(--agua)]/30 group-hover:bg-[var(--agua)]/55 dark:bg-[var(--agua)]/50 dark:group-hover:bg-[var(--agua)]/70')}
+                    style={{ height: mm != null ? `${Math.max(8, (mm / tope) * 100)}%` : sinDatos ? `${ALTO_ESQUELETO[i] * 100}%` : 0 }} />
                 </span>
                 {/* Tres letras si la columna las aguanta; si no (panel angosto o letra grande), la inicial: el mes elegido se lee completo abajo. */}
                 <span className={cn('relative text-[0.6875rem] leading-none', activo ? 'font-semibold text-primary' : 'text-muted-foreground group-hover:text-foreground')}>
@@ -110,7 +114,7 @@ export function MesDeLosDatos({ mes, mesActivo, hoy, fijarVista }) {
       <div className="flex min-h-[2.5em] min-w-0 items-start gap-1 text-[0.6875rem] text-muted-foreground leading-[1.25]" aria-live="polite">
         <span className="line-clamp-2" title={lluvia?.donde ? `Lluvia media en ${lluvia.donde}` : undefined}>
           {NOMBRES_MES[mesActivo - 1]}{mmActivo != null ? `: ${Math.round(mmActivo)} mm de lluvia media${lluvia.donde ? ` en ${lluvia.donde}` : ''}` : ''}{mesActivo === hoy ? ' (este mes)' : ''}
-          {!cargando && !conBarras && '. La lluvia de cada mes aparece cuando tu perfil tiene municipio.'}
+          {sinDatos && '. La lluvia de cada mes aparece cuando tu perfil tiene municipio.'}
         </span>
         {cargando && <SkeletonSweep className="mt-0.5 shrink-0"><SkeletonSweepBlock className="h-2.5 w-16" /></SkeletonSweep>}
       </div>

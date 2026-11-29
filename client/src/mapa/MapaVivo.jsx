@@ -508,7 +508,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     if (cam) encuadradas.current = true // nace donde estabas: no se salta a encuadrar todas las parcelas
     const map = crearMapa(caja.current, estiloBase(base, grupos), cam ? { centro: cam.center, zoom: cam.zoom, rumbo: cam.bearing ?? 0, inclinacion: Math.min(cam.pitch ?? 0, 72) } : undefined)
     map.on('moveend', () => guardarCamara(map))
-    map.__conRelieve = base === 'relieve' || GAMA.relieve // (revisarRiego3d lo quita con una parcela en 3D)
+    map.__conRelieve = GAMA.relieve && grupos.includes('relieve3d') // nunca solo (revisarRiego3d lo quita con una parcela en 3D)
     mapa.current = map
     seguirCercania(map) // lo lejano, bajo la bruma, no se rotula
     // DIAGNÓSTICO del «corte» del suelo al moverse (ver detectorCorte.js). APAGADO: el corte se corrigió
@@ -924,7 +924,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
     const mismas = clave === riegoDe.current
     riegoDe.current = clave
     riegoIds.current = ids
-    permitirRelieve(map, props.current.base, ids.length === 0)
+    permitirRelieve(map, props.current.base, ids.length === 0, props.current.grupos)
     aplastarParcela3d()
     if (mismas) return // solo cambió la principal (la del claro de árboles)
     const fuera = ['!', ['in', ['get', 'parcela'], ['literal', ids]]]
@@ -1297,7 +1297,7 @@ export const MapaVivo = forwardRef(function MapaVivo({ base = 'satelite', grupos
   const gruposClave = grupos.join(',')
   useEffect(() => {
     cuandoListo((map) => {
-      ponerVista(map, base, grupos); volumen.current?.(); permitirRelieve(map, base, riegoIds.current.length === 0)
+      ponerVista(map, base, grupos); volumen.current?.(); permitirRelieve(map, base, riegoIds.current.length === 0, grupos)
       // ponerVista repone colores y brillos: el tema industrial se vuelve a poner encima.
       if (props.current.industrial) industrialMod.current?.then((t) => { t.quitarTemaIndustrial(map); t.aplicarTemaIndustrial(map) })
     })

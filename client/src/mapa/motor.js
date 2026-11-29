@@ -203,11 +203,16 @@ function cieloDelTema() {
   }
 }
 
-/** El relieve 3D al inclinar, sí o no (la base Relieve lo pide). */
-export function permitirRelieve(map, base, sin3d = true) {
+/** El relieve 3D al inclinar, sí o no: lo decide el interruptor «Relieve en 3D» (grupo `relieve3d`), en las tres bases. */
+export function permitirRelieve(map, base, sin3d = true, grupos = null) {
   // `sin3d`: con riego y cultivos 3D de una parcela a la vista el relieve se quita (esas capas se pintan a nivel del
-  // mar y el relieve las hundiría); la base Relieve lo lleva siempre, como antes.
-  map.__conRelieve = base === 'relieve' || (GAMA.relieve && sin3d)
+  // mar y el relieve las hundiría); en la base Relieve no, como antes. Sin `grupos` (llamadas viejas): lo de antes.
+  const quiere = GAMA.relieve && Boolean(grupos?.includes('relieve3d')) // nunca solo; en gama baja, nunca
+  map.__conRelieve = quiere && (base === 'relieve' || sin3d)
+  // Con el 3D la inclinación máxima baja de 72 a 60: medido (render por software, cámara fija en la Sierrita de
+  // Ticul), 60 dibuja 8 teselas de terreno en vez de 11 (14-15 en vez de 19-20 a la vista). 50 no baja más, y las
+  // teselas de 512 no bajaron nada (descartado). Lo que se pierde es horizonte bajo la bruma.
+  if (map.getMaxPitch() !== (map.__conRelieve ? 60 : 72)) map.setMaxPitch(map.__conRelieve ? 60 : 72)
   map.__relieveOpcional = base !== 'relieve' // en Satélite y Calles el gobernador puede quitarlo si el aparato no llega
   map.__revisarRelieve?.()
 }

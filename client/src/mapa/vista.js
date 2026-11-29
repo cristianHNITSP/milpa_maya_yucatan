@@ -3,7 +3,7 @@
 // para que pasar de uno a otro no cambie de lugar ni de aspecto.
 import { useSyncExternalStore } from 'react'
 import { DIMENSIONES, mesDe } from './clima'
-import { GRUPOS_POR_DEFECTO } from './estilo'
+import { GRUPOS_IDS, GRUPOS_POR_DEFECTO } from './estilo'
 
 // «Qué ver» se recuerda en este aparato.
 // Lo que la persona dejó elegido en el mapa (base, dato del clima y «Qué ver»), para que al volver
@@ -19,7 +19,7 @@ export function leerVista() {
     // De antes: «Clima y suelo» era una base con UN dato; hoy los datos van sobre cualquier base.
     const datos = Array.isArray(v.datos) ? v.datos.filter((id) => DIMENSIONES.some((d) => d.id === id)) : v.capa === 'clima' && v.dim ? [v.dim] : []
     const mes = Number.isInteger(v.mes) && v.mes >= 1 && v.mes <= 12 ? v.mes : null // null = el de hoy
-    return { capa: BASES.some((b) => b.value === v.capa) ? v.capa : 'satelite', mes, datos, grupos: [...lista.filter((g) => GRUPOS_POR_DEFECTO.includes(g)), ...nuevos] }
+    return { capa: BASES.some((b) => b.value === v.capa) ? v.capa : 'satelite', mes, datos, grupos: [...lista.filter((g) => GRUPOS_IDS.includes(g)), ...nuevos] }
   } catch { return { capa: 'satelite', mes: null, datos: [], grupos: GRUPOS_POR_DEFECTO } }
 }
 export const guardarVista = (v) => { try { localStorage.setItem(VISTA, JSON.stringify({ ...v, vistos: GRUPOS_POR_DEFECTO })) } catch { /* sin almacenamiento: solo esta visita */ } }
