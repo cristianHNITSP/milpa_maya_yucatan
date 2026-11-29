@@ -1,0 +1,130 @@
+=====PAGINA 0
+                    SERIE FIX
+                     FIX05E, FIX10E, FIX15E y FIX15E/3230
+                    BOMBAS DE SUPERFICIE (TIPO JET)
+
+
+
+
+FICHA TÉCNICA                                              (Sólo modelos monofásicos)
+=====PAGINA 1
+SERIE FIX
+FIX05E, FIX10E, FIX15E y FIX15E/3230
+ESPECIFICACIONES
+
+  Bomba de superficie tipo JET, ideal para aplicaciones donde
+  se requiere que el agua no tenga contacto con materiales
+  sujetos a oxidación.
+
+APLICACIONES
+
+  •    Sistemas hidroneumáticos.
+
+  •    Riego por aspersión.
+
+  •    Llenado de depósitos, tinacos, etc.
+
+CARACTERÍSTICAS DE
+CONSTRUCCIÓN
+
+  •     Cuerpo de la bomba en acero inoxidable AISI 304.             CARACTERÍSTICAS DE
+
+  •     Impulsor y difusor en tecnopolímero Noryl®( PPO).            OPERACIÓN
+
+  •     Eje de la bomba en acero inoxidable AISI 416.                 Rango de temperatura del líquido a bombear: 4°C a 35°C.
+
+  •     Sello mecánico cerámica/carbón.                               Autoaspirante: 9 mca (a nivel del mar).
+
+  •     Estator en aluminio.
+                                                                     DESCRIPCIÓN DEL CÓDIGO
+MOTOR                                                                          FIX 10E
+
+  •      Motor cerrado enfriado por aire.                                     Serie
+
+  •      Asíncrono, dos polos.                                                FIX
+                                                                            Potencia nominal del motor en
+  •      Protección IP 44.                                                 HP x 10 ( Ejemplo 10 = 1 HP x 10)
+
+  •      Aislamiento clase F.
+
+  •      Servicio continuo.
+
+  •      1.5 m. de cable tomacorriente con clavija (modelos
+      monofásicos).
+
+  •      0.4 m de cable tomacorriente (modelo trifásico).
+
+  •      Interruptor encendido/apagado integrado.
+
+  •      Protección térmica incorporada (excepto modelo
+      trifásico).
+=====PAGINA 2
+      CURVAS DE OPERACIÓN
+
+                                     0                                                  5                                                       10                                                  15GALONES POR MINUT                                     O (U.S.A.)
+
+
+                      70         50                                                                                                                                                          3450 RPM
+                                                                                       FIX15E (1.5 HP)                                                                                       60 Hz                   150
+
+                      60                                                                                                                                                                   5 m
+                                 40                                                                                                                                                                  5 lpm
+
+                      50                                                               FIX10E (1 HP)
+                                 30                                                   FIX05E (1/2 HP)                                                                                                                 100
+                      40
+
+
+                      30         20
+
+                      20                                                                                                                                                                                              50
+
+                                 10
+                      10
+
+
+                        0        0                                                                                                                                                                                    0
+                                    0            5            10          15          20          25           30          35           40          45           50          55          60          65          70
+                                                                                                           LITROS POR MINUTO
+                                    0                                       0.25                                       0.5                                      0.75                                     1LITROS POR SEGUNDO
+
+TABLA DE ESPECIFICACIONES
+                                                                                                                                                                                            CARGA EN METROS (psi)
+                                                                                                        SUCCIÓN X                                                                   10                20              30               40
+     CÓDIGO              HP              kW           FASES X VOLTS             AMP.                    DESCARGA                  DMS*           PRESIÓN AL CIERRE (m/psi)       (14.2)            (28.4)           (42.6)          (56.8)
+                                                                                                        (pulgadas)
+                                                                                                                                                                                                     GASTO (lpm)
+  FIX05E                    1/2             0.37                                       7.1                                                               40 / 56                  42               35               19
+  FIX10E                      1               0.75                                       9                                                                       44 / 62                  47               43               27               81 X 1271” x 1”              1.25”
+  FIX15E                    1.5              1.1                                       10                                                                      54 / 76                  64               59               51              33
+  FIX15E/3230                                               3 x 230              3.5
+
+ *DMS= Diámetro mínimo sugerido para tubería de succión.
+
+DIMENSIONES Y PESOS
+
+               CÓDIGO                                A                              B                               C                                D                               E                              PESOS (kg)
+
+  FIX05E                                                                            345                                                         157                                                            8.8
+  FIX10E                                               195                                                        201                                                          1”                             10.3
+  FIX15E                                                                                                                                                                                                                           11.5375                                                              162
+  FIX15E/3230
+  Dimensiones en mm.
+
+
+
+
+
+
+                                                   Rotación
+=====PAGINA 3
+                                 AÑOS DE GARANTÍ A
+                                    2
+
+
+
+
+
+FIX
+=====PAGINA 4
+

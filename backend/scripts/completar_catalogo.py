@@ -14,6 +14,7 @@ JSON y se escribe por la API real (PATCH), así pasa por validación y auditorí
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -26,8 +27,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import depurar_candidatos as dep  # noqa: E402  (RANGOS, misma_ficha, modelo_corto, _cliente, estado_de_error)
 
-CSV = Path("/tmp/completar_reporte.csv")
-JSONL = Path("/tmp/completar_catalogo.jsonl")
+
+
+def _ruta(nombre: str) -> Path:
+    """Bitácora, CSV y respaldos van a COMPLETAR_DIR (por omisión /tmp)."""
+    return Path(os.environ.get("COMPLETAR_DIR", "/tmp")) / nombre
+
+
 RECURSO = {"bomba": "bombas", "panel_solar": "paneles", "controlador": "controladores", "tuberia": "tuberias"}
 
 
@@ -70,6 +76,7 @@ def cmd_reporte(args):
         print(f"\n{clave}: {totales[clave]} activos")
         for campo, n in sorted(cuenta.get(clave, {}).items(), key=lambda t: -t[1]):
             print(f"  {campo:28s} vacío en {n:4d}")
+    CSV = _ruta("completar_reporte.csv")
     with CSV.open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["id", "tipo", "material", "marca", "modelo", "faltantes"])
@@ -78,6 +85,26 @@ def cmd_reporte(args):
 
 
 # ───────────────────────── fuentes ─────────────────────────
+
+def _layout(crudo: bytes) -> str | None:
+    """Texto del PDF con su disposición de columnas (para leer tablas); None si esa función aún no existe."""
+    try:
+        from app.scraping.pdf import texto_layout_de_pdf
+        return texto_layout_de_pdf(crudo)
+    except ImportError:
+        return None
+
+
+def _fila_de_tabla(layout: str | None, modelo: str | None, tipo: str) -> str | None:
+    """Texto sintético de la fila del modelo en una tabla de la ficha; None si no hay o la función aún no existe."""
+    if not layout or not modelo:
+        return None
+    try:
+        from app.scraping.tablas import fila_del_modelo
+    except ImportError:
+        return None
+    return fila_del_modelo(layout, modelo, tipo)
+
 
 def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None, str]:
     """(texto, estado) con estado ok|roto|sin_datos|bloqueada|pesado|temporal. Página de tienda
@@ -91,7 +118,7 @@ def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None,
         if crudo is None:
             return None, dep.estado_de_error(error) if error else "roto"
         texto = texto_legible_de_pdf(crudo)
-        return texto, "ok" if texto else "sin_datos"
+        return texto, ("ok" if texto else "sin_datos"), _layout(crudo)
     html, error = obtener_html(url)
     if not html:
         return None, dep.estado_de_error(error) if error else "roto"
@@ -113,8 +140,9 @@ def _fuentes_locales(tipo: str, p: dict) -> list[dict]:
     for d in CandidatoDocumento.query.filter_by(producto_tipo=tipo, producto_id=p["id"]).filter(CandidatoDocumento.ruta.isnot(None)):
         def leer(ruta=d.ruta):
             f = ruta_absoluta(ruta)
-            t = texto_legible_de_pdf(f.read_bytes()) if f else None
-            return t, "ok" if t else ("roto" if not f else "sin_datos")
+            crudo = f.read_bytes() if f else None
+            t = texto_legible_de_pdf(crudo) if crudo else None
+            return t, "ok" if t else ("roto" if not f else "sin_datos"), (_layout(crudo) if crudo else None)
         sal.append({"url": d.url, "leer": leer})
     if tipo in RECURSO and tipo != "tuberia":  # el CHECK de enlace_producto no admite tubería
         enl = EnlaceProducto.query.filter_by(tipo_producto=tipo, producto_id=p["id"], activo=True).filter(EnlaceProducto.url.isnot(None)).all()
@@ -196,25 +224,38 @@ def _pendientes(tipo, p, nuevos):
     return [c for c in faltantes(tipo, actual)] + [c for c in est if c not in nuevos]
 
 
-def _buscar(p, tipo, pausa):
-    """Una búsqueda de ficha; si los buscadores están bloqueados espera como `cmd_fichas`. None = nada o detenido."""
+_BASURA = re.compile(r"reddit\.com|facebook\.com|youtube\.com|youtu\.be|pinterest\.|manualslib\.com/brand/|"
+                     r"amazon\.[a-z.]+/s\?|listado\.mercadolibre", re.I)
+
+
+def _consultas(p: dict) -> list[str]:
+    marca, modelo = p.get("marca") or "", dep.modelo_corto(p.get("modelo")) or ""
+    return [q.strip() for q in (f"{marca} {modelo} ficha técnica pdf", f"{modelo} datasheet pdf",
+                                f"{marca} {modelo} especificaciones")]
+
+
+def _consultar(consulta: str) -> list[str]:
+    """URLs de una consulta (PDF primero, sin basura). Si los buscadores están bloqueados espera como
+    `cmd_fichas`. [] = nada o detenido."""
     from app.scraping import motores
-    from app.scraping.busqueda_abierta import buscar_ficha_tecnica
-    modelo = dep.modelo_corto(p.get("modelo"))
+    from app.scraping.tiendas import EXCLUIDAS
     seguidos = 0
     while True:
-        res = buscar_ficha_tecnica(p.get("marca"), modelo, tipo)
+        res = motores.buscar_multi_motor(consulta, max_resultados_por_motor=6)
         if res or not motores.bloqueados():
-            return res
+            break
         seguidos += 1
         if seguidos >= 3:
             print(f"DETENIDO: 3 bloqueos seguidos ({motores.bloqueados()})")
-            return None
+            return []
         print(f"bloqueo de {motores.bloqueados()}: espero 10 min ({seguidos}/3)")
         time.sleep(600)
+    urls = [r["href"] for r in res if r.get("href") and not _BASURA.search(r["href"])
+            and not any(x in r["href"] for x in EXCLUIDAS)]
+    return sorted(dict.fromkeys(urls), key=lambda u: not u.lower().split("?")[0].endswith(".pdf"))
 
 
-def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) -> dict:
+def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0, intentos: int = 3) -> dict:
     """Qué cambiaría en el producto `p` (dict de columnas). No escribe nada."""
     from app.catalogo.completitud import derivados
     from app.scraping.extraccion_specs import extraer_specs
@@ -222,11 +263,13 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) ->
     log = {"id": p["id"], "tipo": tipo, "material": p.get("material"), "fuentes": [], "nuevos": {}}
     nuevos: dict[str, tuple] = {}  # campo -> (valor, url)
 
-    def usar(url, texto, rechazados):
+    def usar(url, texto, rechazados, layout=None):
         serie = ventana_de_serie(texto, p.get("modelo"))
-        if serie is None:
+        fila = _fila_de_tabla(layout, p.get("modelo"), tipo)
+        if serie is None and not fila:
             return "serie_sin_modelo"
-        specs = extraer_specs(serie, tipo) or {}
+        # la fila de la tabla es del modelo exacto: manda sobre el texto completo
+        specs = {**(extraer_specs(serie, tipo) if serie else {}), **(extraer_specs(fila, tipo) if fila else {})}
         if tipo == "tuberia" and specs.get("material") not in (None, p.get("material")):
             return "otro_material"
         pend = set(_pendientes(tipo, p, nuevos))
@@ -242,9 +285,9 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) ->
                 hubo = True
         return "ok" if hubo else "sin_datos"
 
-    def probar(url, texto, estado):
+    def probar(url, texto, estado, layout=None):
         rech = []
-        r = usar(url, texto, rech) if estado == "ok" and texto else estado
+        r = usar(url, texto, rech, layout) if estado == "ok" and texto else estado
         log["fuentes"].append({"url": url, "resultado": r, **({"rechazados": rech} if rech else {})})
 
     if _pendientes(tipo, p, nuevos):
@@ -252,20 +295,35 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) ->
             if es_listado(f["url"], p.get("marca")):
                 log["fuentes"].append({"url": f["url"], "resultado": "listado"})
                 continue
-            texto, estado = f["leer"]()
-            probar(f["url"], texto, estado)
+            texto, estado, *layout = f["leer"]()
+            probar(f["url"], texto, estado, *layout)
             if not _pendientes(tipo, p, nuevos):
                 break
-    if _pendientes(tipo, p, nuevos) and not sin_busqueda:
-        res = _buscar(p, tipo, pausa)
-        if res and es_listado(res["url"], p.get("marca")):
-            log["fuentes"].append({"url": res["url"], "resultado": "listado"})
-        elif res:
-            texto, estado = _bajar_texto(res["url"], True, p.get("modelo"))
-            if estado == "ok" and not dep.misma_ficha(p.get("marca"), dep.modelo_corto(p.get("modelo")), res["url"], texto)["coincide"]:
-                log["fuentes"].append({"url": res["url"], "resultado": "otra_ficha"})
-            else:
-                probar(res["url"], texto, estado)
+    if not sin_busqueda:
+        probadas = {x["url"] for x in log["fuentes"]}
+        for n, consulta in enumerate(_consultas(p)[:intentos]):
+            if not _pendientes(tipo, p, nuevos):
+                break
+            if n:
+                time.sleep(pausa)
+            probadas_ahora = 0
+            for url in _consultar(consulta):
+                if probadas_ahora >= 3:
+                    break
+                if url in probadas:
+                    continue
+                probadas.add(url)
+                probadas_ahora += 1
+                if es_listado(url, p.get("marca")):
+                    log["fuentes"].append({"url": url, "resultado": "listado"})
+                    continue
+                texto, estado, *layout = _bajar_texto(url, True, p.get("modelo"))
+                if estado == "ok" and not dep.misma_ficha(p.get("marca"), dep.modelo_corto(p.get("modelo")), url, texto)["coincide"]:
+                    log["fuentes"].append({"url": url, "resultado": "otra_ficha"})
+                    continue
+                probar(url, texto, estado, *layout)
+                if not _pendientes(tipo, p, nuevos):
+                    break
     cambios = {k: v for k, (v, _u) in nuevos.items()}
     deriv = derivados(tipo, {**p, **cambios})
     cambios.update(deriv)
@@ -305,13 +363,13 @@ def cmd_completar(args, app):
     prods = [(t, p) for t, p in prods if _pendientes(t, p, {}) or dep._vacio(p.get("proveedor"))]
     if args.max:
         prods = prods[:args.max]
-    print(f"{len(prods)} productos; {'APLICANDO' if args.aplicar else 'en seco'}; bitácora {JSONL}")
+    print(f"{len(prods)} productos; {'APLICANDO' if args.aplicar else 'en seco'}; bitácora {_ruta('completar_catalogo.jsonl')}")
     cli = dep._cliente(app) if args.aplicar else None
-    respaldo, ruta = [], Path(f"/tmp/completar_respaldo_{datetime.now():%Y%m%d_%H%M%S}.json")
-    with JSONL.open("a") as sal:
+    respaldo, ruta = [], _ruta(f"completar_respaldo_{datetime.now():%Y%m%d_%H%M%S}.json")
+    with _ruta("completar_catalogo.jsonl").open("a") as sal:
         for n, (tipo, p) in enumerate(prods, 1):
             try:
-                log = planear(tipo, p, args.sin_busqueda, args.pausa)
+                log = planear(tipo, p, args.sin_busqueda, args.pausa, args.intentos)
                 if args.aplicar and log["cambios"]:
                     respaldo.append({"tipo": tipo, **dep._jsonable(p)})
                     ruta.write_text(json.dumps(respaldo, ensure_ascii=False))
@@ -352,7 +410,7 @@ def cmd_estimar(args, app):
     tipos = [args.tipo] if args.tipo else list(_modelos())
     ids = [int(x) for x in args.ids.split(",")] if args.ids else None
     cli = dep._cliente(app) if args.aplicar else None
-    respaldo, ruta = [], Path(f"/tmp/completar_respaldo_estimar_{datetime.now():%Y%m%d_%H%M%S}.json")
+    respaldo, ruta = [], _ruta(f"completar_respaldo_estimar_{datetime.now():%Y%m%d_%H%M%S}.json")
     for tipo in tipos:
         catalogo = [_a_dict(o) for o in _activos(tipo)]
         for p in [q for q in catalogo if ids is None or q["id"] in ids]:
@@ -380,6 +438,7 @@ def main():
     p.add_argument("--ids")
     p.add_argument("--max", type=int)
     p.add_argument("--pausa", type=float, default=20)
+    p.add_argument("--intentos", type=int, default=3, help="consultas por producto (máx. 3)")
     p.add_argument("--sin-busqueda", action="store_true")
     p.add_argument("--aplicar", action="store_true")
     p = sub.add_parser("estimar")

@@ -54,13 +54,24 @@ def _p(**kw):
 
 @pytest.fixture
 def fuentes(monkeypatch):
-    """Una fuente local con texto fijo y extraer_specs devuelve lo que diga `d['specs']`."""
-    d = {"specs": {}, "locales": [], "busqueda": None, "texto_busqueda": "Acme X100 ficha"}
-    from app.scraping import busqueda_abierta, extraccion_specs
+    """Fuente local con texto fijo; extraer_specs devuelve d['specs'] (o d['specs_por_texto'][texto]);
+    la búsqueda devuelve d['consultas'][n] (lista de URLs) en la n-ésima llamada."""
+    d = {"specs": {}, "specs_por_texto": {}, "locales": [], "consultas": [], "llamadas": [],
+         "texto_busqueda": "Acme X100 ficha", "textos": {}, "layouts": {}, "filas": {}}
+    from app.scraping import extraccion_specs, motores
     monkeypatch.setattr(cc, "_fuentes_locales", lambda t, p: [{"url": u, "leer": lambda: ("texto", "ok")} for u in d["locales"]])
-    monkeypatch.setattr(extraccion_specs, "extraer_specs", lambda texto, tipo, *a: dict(d["specs"]))
-    monkeypatch.setattr(busqueda_abierta, "buscar_ficha_tecnica", lambda *a: d["busqueda"])
-    monkeypatch.setattr(cc, "_bajar_texto", lambda u, f, m: (d["texto_busqueda"], "ok"))
+    monkeypatch.setattr(extraccion_specs, "extraer_specs",
+                        lambda texto, tipo, *a: dict(d["specs_por_texto"].get(texto, d["specs"])))
+
+    def multi(consulta, max_resultados_por_motor=8):
+        d["llamadas"].append(consulta)
+        i = len(d["llamadas"]) - 1
+        return [{"href": u} for u in (d["consultas"][i] if i < len(d["consultas"]) else [])]
+    monkeypatch.setattr(motores, "buscar_multi_motor", multi)
+    monkeypatch.setattr(motores, "bloqueados", lambda: [])
+    monkeypatch.setattr(cc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cc, "_bajar_texto", lambda u, f, m: (d["textos"].get(u, d["texto_busqueda"]), "ok", d["layouts"].get(u)))
+    monkeypatch.setattr(cc, "_fila_de_tabla", lambda lay, m, t: d["filas"].get(lay))
     monkeypatch.setattr(cc, "_tienda_de", lambda t, i: None)
     return d
 
@@ -89,7 +100,7 @@ def test_ignora_fuente_de_otro_material(fuentes):
 
 
 def test_busqueda_rechaza_otra_ficha(fuentes):
-    fuentes["busqueda"] = {"url": "https://otra/ficha", "specs": {}}
+    fuentes["consultas"] = [["https://otra/ficha"]]
     fuentes["texto_busqueda"] = "Zeta Q500 bomba sumergible"
     fuentes["specs"] = {"alcance_m": 10}
     r = cc.planear("tuberia", _p())
@@ -97,7 +108,7 @@ def test_busqueda_rechaza_otra_ficha(fuentes):
 
 
 def test_busqueda_acepta_misma_ficha(fuentes):
-    fuentes["busqueda"] = {"url": "https://acme/x100.pdf", "specs": {}}
+    fuentes["consultas"] = [["https://acme/x100.pdf"]]
     fuentes["texto_busqueda"] = "Acme X100 aspersor"
     fuentes["specs"] = {"alcance_m": 10}
     r = cc.planear("tuberia", _p())
@@ -105,9 +116,9 @@ def test_busqueda_acepta_misma_ficha(fuentes):
 
 
 def test_sin_busqueda_no_busca(fuentes):
-    fuentes["busqueda"] = {"url": "https://acme/x100.pdf", "specs": {}}
+    fuentes["consultas"] = [["https://acme/x100.pdf"]]
     fuentes["specs"] = {"alcance_m": 10}
-    assert cc.planear("tuberia", _p(), sin_busqueda=True)["cambios"] == {}
+    assert cc.planear("tuberia", _p(), sin_busqueda=True)["cambios"] == {} and fuentes["llamadas"] == []
 
 
 def test_derivado_area_en_panel(fuentes):
@@ -282,3 +293,54 @@ def test_la_pagina_de_la_marca_es_listado(url, marca, esperado):
 def test_descarga_de_bomba_de_mas_de_8_pulgadas_es_incoherente():
     assert not c.coherente("bomba", "diametro_descarga_pulg", 10.24, {})
     assert c.coherente("bomba", "diametro_descarga_pulg", 2.0, {})
+
+
+# ───────────── búsqueda con varias consultas ─────────────
+
+def test_varias_consultas_en_orden(fuentes):
+    r = cc.planear("tuberia", _p(), intentos=3)
+    assert fuentes["llamadas"] == ["Acme Acme X100 ficha técnica pdf", "Acme X100 datasheet pdf", "Acme Acme X100 especificaciones"]
+    assert r["faltantes_final"]  # nada encontrado: sigue pendiente
+    assert len(cc.planear("tuberia", _p(), intentos=2) and fuentes["llamadas"]) == 5
+
+
+def test_salta_basura_y_urls_ya_probadas(fuentes):
+    fuentes["consultas"] = [["https://www.reddit.com/r/x", "https://youtube.com/watch?v=1", "https://acme/a.pdf"],
+                            ["https://acme/a.pdf", "https://acme/b"]]
+    fuentes["texto_busqueda"] = "Acme X100"
+    r = cc.planear("tuberia", _p(), intentos=2)
+    urls = [x["url"] for x in r["fuentes"]]
+    assert urls == ["https://acme/a.pdf", "https://acme/b"]
+
+
+def test_pdf_primero_y_maximo_3_por_consulta(fuentes):
+    fuentes["consultas"] = [["https://a/1", "https://a/2", "https://a/3", "https://a/4.pdf", "https://a/5"]]
+    fuentes["texto_busqueda"] = "Acme X100"
+    r = cc.planear("tuberia", _p(), intentos=1)
+    assert [x["url"] for x in r["fuentes"]] == ["https://a/4.pdf", "https://a/1", "https://a/2"]
+
+
+def test_para_en_cuanto_no_queda_pendiente(fuentes):
+    fuentes["consultas"] = [["https://acme/a.pdf"], ["https://acme/b.pdf"]]
+    fuentes["texto_busqueda"] = "Acme X100"
+    fuentes["specs"] = {"caudal_lph": 300, "alcance_m": 10, "presion_operacion_m": 20}
+    r = cc.planear("tuberia", _p(), intentos=3)
+    assert len(fuentes["llamadas"]) == 1 and r["faltantes_final"] == []
+
+
+def test_la_fila_de_tabla_manda_sobre_el_texto_completo(fuentes):
+    fuentes["consultas"] = [["https://acme/serie.pdf"]]
+    fuentes["texto_busqueda"] = "Acme X100 texto completo"
+    fuentes["layouts"]["https://acme/serie.pdf"] = "LAYOUT"
+    fuentes["filas"]["LAYOUT"] = "FILA X100"
+    fuentes["specs_por_texto"] = {"Acme X100 texto completo": {"alcance_m": 99, "caudal_lph": 300},
+                                  "FILA X100": {"alcance_m": 12}}
+    r = cc.planear("tuberia", _p(), intentos=1)
+    assert r["cambios"]["alcance_m"] == 12 and r["cambios"]["caudal_lph"] == 300
+
+
+def test_rutas_salen_de_completar_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("COMPLETAR_DIR", str(tmp_path))
+    assert cc._ruta("a.jsonl") == tmp_path / "a.jsonl"
+    monkeypatch.delenv("COMPLETAR_DIR")
+    assert str(cc._ruta("a.jsonl")) == "/tmp/a.jsonl"

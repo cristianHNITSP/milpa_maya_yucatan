@@ -1,0 +1,189 @@
+=====PAGINA 0
+                                                                                                    Versión N.º: Global-ES-20240305A
+
+
+
+
+                                                          LR
+585 W MBB                                                Serie
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        Mayor salida de potencia
+
+
+
+        Menor LCOE
+        (coste normalizado de la energía)
+
+
+        Menos sombreado y menor pérdida
+        resistiva
+
+
+        Mejor tolerancia de carga mecánica
+
+
+
+
+
+     Garantía de producto de 12 años
+
+
+     Garantía de salida de energía lineal durante 25 años
+
+
+Módulo de media célula
+JAM72S30 LR
+560-585
+
+
+Certificaciones
+
+•  IEC 61215, IEC 61730, UL 61215, UL 61730
+•  ISO 9001: 2015 Sistemas de gestión de calidad
+
+•  ISO 14001: 2015 Sistemas de gestión medioambiental
+•  ISO 45001: 2018 Sistemas de gestión de salud y seguridad laboral
+•  IEC 62941: 2019 Módulos fotovoltaicos (FV) terrestres. Sistema de
+   calidad para la fabricación de módulos fotovoltaicos
+=====PAGINA 1
+                                                                                                                                                                   www.jasolar.com
+                                                                                                                      Especificaciones sujetas a cambios y pruebas técnicos.
+                                                                                                                      JA Solar se reserva el derecho a la interpretación final.
+      585 W MBB                                                                                                                                   560-585                              LR
+                                                                                                                                                                JAM72S30               Serie
+
+
+
+
+
+
+                  1134±2                                    1086                    30±1                            Células                           Mono-11BB
+
+                                         9
+                                                                                                                    Peso                              28 kg
+                                                                                                                    Dimensiones                       2333±2 mm x 1134±2 mm x 30±1 mm
+
+                                  R4,5    7                                                                         Tamaño de sección                        2
+                                                                                                                    transversal del cable             4 mm     (IEC), 12 AWG(UL)
+                                                                                     Unidades: mm
+                                                                                         10:1                       N.º de células                    144 (6x24)
+                                    R3,5       Ø4,2
+
+                                         20:1                                                                       Caja de conexiones                IP68, 3 diodos
+                                  Orificios de conexión
+                                  a tierra 6 puntos
+                                   Orificios de montaje                                   17                        Conector                          QC 4.10-351/MC4-EVO2A
+                                   8 puntos para                                       Marco corto
+                                   NexTracker
+                                                                                                                    Longitud del cable                Vertical: 300 mm(+)/400 mm(-);
+                                   Orificios de montaje                                                             (incluido conector)               Horizontal: 1400 mm(+)/1400 mm(-)
+                                   8 puntos
+
+                                   Orificios de drenaje                                    33
+                                   8 puntos                                            Marco largo                  Vidrio                            3,2 mm
+
+Nota: El color del marco y el largo del cable pueden modificarse según requerimientos del cliente.                  Configuración de embalaje         36 unidades/palé, 720 unidades/
+                                                                                                                                                      contenedor de 40 pies
+       PARÁMETROS ELÉCTRICOS EN CPE                                                                                                            GARANTÍA SUPERIOR
+
+  TIPO                                     JAM72S30       JAM72S30      JAM72S30       JAM72S30       JAM72S30      JAM72S30            Tasa de degradación anual del 0,55 % durante
+                                             -560/LR       -565/LR        -570/LR        -575/LR       -580/LR        -585/LR           25 años
+
+                                                                                                                                        100 %
+  Potencia máx. nominal (Pmax) [W]             560            565            570           575            580           585
+                                                                                                                                        98 %
+  Tensión de circuito abierto (Voc) [V]       49,59          49,77          49,95         50,13          50,31         50,49            97,5 %
+
+  Tensión de potencia máx. (Vmp) [V]           41,49         41,68          41,87         42,05          42,24         42,42                                   +0,95 %
+  Corriente de cortocircuito (Isc) [A]         14,25         14,31          14,37         14,44          14,50          14,56                                               +1,2 %               +1,7 %
+
+                                                                                                                                                                                        +1,45 %
+  Corriente de potencia máx. (Imp) [A]         13,50         13,56          13,62          13,67         13,73          13,79           84,8 %
+  Eficiencia del módulo [%]                    21,2           21,4           21,5          21,7           21,9          22,1            83,1 %
+
+  Tolerancia de potencia                                                         0~+5 W
+
+  Coeficiente de Temperatura de Isc (α_Isc)                                   +0,045 % / °C
+                                                                                                                                        1        5           10          15           20           25
+  Coeficiente de temperatura de Voc (β_Voc)                                   -0,275 % / °C
+  Coeficiente de temperatura de Pmax (γ_Pmp)                                  -0,350 % / °C                                               Nueva garantía de energía lineal
+                                                                                                                                          Garantía de energía lineal de los módulos
+  CPE                                 Irradiancia 100 W/m2, temperatura de la célula 25 °C, AM 1.5G                                       estándar
+
+Nota: Los datos eléctricos de este catálogo no se refieren a un único módulo y no forman parte de la oferta. Solo sirven
+para la comparación de los diferentes modelos de módulo.
+      PARÁMETROS ELÉCTRICOS EN NOCT                                                                                                           CONDICIONES OPERATIVAS
+
+    TIPO                                                                                                                                 Tensión máxima del sistema          1000 V/1500 V CC
+                                           JAM72S30       JAM72S30       JAM72S30      JAM72S30       JAM72S30      JAM72S30
+                                             -560/LR        -565/LR       -570/LR        -575/LR       -580/LR        -585/LR            Temperatura de operación            -40 °C~+85 °C
+   Potencia máx. nominal (Pmax) [W]             424           428            431            435           439            443             Valor nominal de fusible            25 A
+                                                                                                                                         de serie máximo
+   Tensión de circuito abierto (Voc) [V]       46,92         47,09          47,27         47,44          47,61          47,78            Carga estática máx., frontal*       5400 Pa (112 lb/ft2)
+
+   Tensión de potencia máx. (Vmp) [V]          39,26         39,44          39,62         39,79          39,97          40,14            Carga estática máx., posterior*     2400 Pa (50 lb/ft2)
+
+   Corriente de cortocircuito (Isc) [A]        11,40          11,45         11,50          11,55          11,60         11,65            NOCT                                45±2 °C
+
+   Corriente de potencia máx. (Imp) [A]        10,80         10,85          10,89          10,94         10,99          11,03            Clase de seguridad                  Clase II
+
+   NOCT        Irradiancia 800 W/m², temperatura ambiente 20 °C, velocidad del viento 1 m/s, AM 1.5G                                     Comportamiento ignífugo             UL tipo 1
+
+*Para instalaciones NexTracker, consulte la carga estática máxima tomando como referencia la carta de aprobación de
+compatibilidad entre JA Solar y NexTracker.
+      CARACTERÍSTICAS
+
+Curva corriente-tensión  JAM72S30-575/LR                             Curva potencia-tensión  JAM72S30-575/LR                              Curva corriente-tensión  JAM72S30-575/LR
+
+                                                                            600                                                                 14
+      14   1000 W/m2                                                         550         1000 W/m2                                                           10 °C
+      12                                                                    500          800 W/m2                                                12          25 °C
+                                                                            450          600 W/m2                                                            40 °C
+      10   800 W/m2                                                         400                   2                                             10
+                                                                                         400 W/m                                                             55 °C
+                                                                             350         200 W/m2                                                8           70 °C
+       8   600 W/m2                                                         300
+       6                                                                     250                                                                 6
+           400 W/m2                                                         200                                                                  4
+       4                                                                     150
+
+                    2                                                        100                                                                 2
+       2   200 W/m                                                            50
+       0                                                                       0                                                                 0 0      10      20      30      40      50
+         0      10     20      30      40      50                                0       10   20     30     40      50     60
+                       Tensión (V)                                                           Tensión (V)                                                         Tensión (V)

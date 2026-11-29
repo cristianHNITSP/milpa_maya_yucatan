@@ -91,3 +91,24 @@ def texto_legible_de_pdf(crudo: bytes) -> str | None:
                     sum(c.isalnum() for c in texto))
         return None
     return texto
+
+
+def texto_layout_de_pdf(crudo: bytes) -> str | None:
+    """Texto del PDF CON la posición horizontal de cada texto (`extraction_mode="layout"`): las tablas conservan sus
+    columnas, que es lo que lee `tablas.fila_del_modelo`. Mismo tope de tiempo y de páginas que `texto_legible_de_pdf`;
+    None si no se pudo leer o no tiene texto real."""
+    try:
+        from pypdf import PdfReader
+
+        with tope_de_tiempo():
+            lector = PdfReader(io.BytesIO(crudo))
+            paginas = lector.pages[:MAX_PAGINAS]
+            texto = "\n".join((pagina.extract_text(extraction_mode="layout") or "") for pagina in paginas)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as e:  # noqa: BLE001 — cifrado, corrupto, sin capa de texto
+        logger.info("No se pudo extraer el texto con layout del PDF: %s", e)
+        return None
+    if sum(c.isalnum() for c in texto) < MIN_ALFANUMERICOS:
+        return None
+    return texto

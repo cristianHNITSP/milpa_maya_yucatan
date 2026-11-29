@@ -20,7 +20,7 @@ from functools import lru_cache
 
 # ── Texto limpio ─────────────────────────────────────────────────────────
 
-_A_MANO = str.maketrans({"″": '"', "′": "'", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe"})
+_A_MANO = str.maketrans({"″": '"', "”": '"', "“": '"', "′": "'", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe"})
 
 
 def limpiar(texto: str) -> str:
