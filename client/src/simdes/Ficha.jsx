@@ -10,7 +10,9 @@ import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { cn } from '@/lib/utils'
 import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
-import { esRequerido, motorDe, sugerirInterior, unidadDe } from '@/lib/catalogoCampos'
+import { aLaVista, ejemploDe, esRequerido, estimadosVigentes, motorDe, sigueEstimado, sugerirInterior, unidadDe, vaciasDelCalculo } from '@/lib/catalogoCampos'
+import { RECURSOS, estimar } from '@/lib/catalogo'
+import { confirmar } from '@/lib/confirmar'
 import { convertir, diccionario, limpiarUnidad, unidadConGrafia, unidadesDe } from '@/lib/diccionario'
 
 /**
@@ -189,6 +191,7 @@ export function valoresDe(campos, fila = {}) {
     const x = fila?.[c.clave]
     v[c.clave] = c.tipo === 'toggle' ? Boolean(x ?? (c.clave === 'activo')) : c.tipo === 'tabla' ? (Array.isArray(x) ? x : []) : aTexto(x)
   }
+  v.estimados = fila?.estimados ?? {} // los datos que el asistente estimó (no es un campo del formulario)
   return v
 }
 
@@ -221,6 +224,103 @@ export function erroresDe(campos, valores) {
     else if (c.tipo === 'numero' && !vacio(v) && c.min != null && (Number(String(v).replace(',', '.')) < c.min || Number(String(v).replace(',', '.')) > (c.max ?? Infinity))) e[c.clave] = `Va de ${c.min} a ${c.max}`
   }
   return e
+}
+
+/**
+ * Antes de guardar: si lo único que falta son datos que la base exige, se le pide al asistente su estimado.
+ * Si TODOS los faltantes tienen uno, el técnico lo confirma (es su decisión) y sale con los valores llenos y
+ * `estimados`; si alguno no tiene base para estimarse, se bloquea y se dice cuál. Los errores de formato
+ * bloquean siempre. `extra`: más renglones para el mismo aviso (tiendas que se suman, etc.).
+ * Devuelve { errores, aviso } (bloqueado), { cancelado } o { valores, estimados, confirmado }.
+ */
+export async function conEstimados({ tipo, campos, valores, boton = 'Guardar con estimados', extra = [] }) {
+  const e = erroresDe(campos, valores)
+  const claves = Object.keys(e)
+  const vigentes = estimadosVigentes(valores)
+  const faltan = claves.filter((k) => e[k].startsWith('Hace falta'))
+  if (!faltan.length || faltan.length < claves.length || !tipo) return { errores: e, estimados: vigentes, valores }
+  let est = {}
+  try { est = (await estimar(tipo, datosDe(campos, valores)))?.estimados ?? {} } catch { est = {} }
+  const nombre = (k) => campos.find((c) => c.clave === k)?.label.replace(/ \(.*\)$/, '') ?? k
+  const sin = faltan.filter((k) => vacio(est[k]?.valor))
+  if (sin.length) {
+    // Lo que nunca se estima (clave, marca, modelo: no los lee el cálculo) se escribe; lo demás no tuvo base.
+    const escribir = sin.filter((k) => !campos.find((c) => c.clave === k)?.motor), sinBase = sin.filter((k) => !escribir.includes(k))
+    const aviso = [escribir.length && `Escribe ${escribir.map(nombre).join(', ')}`, sinBase.length && `el asistente no tiene con qué estimar ${sinBase.map(nombre).join(', ')}`].filter(Boolean).join('; ')
+    return { errores: Object.fromEntries(sin.map((k) => [k, escribir.includes(k) ? 'Hace falta' : 'Hace falta, y el asistente no tiene con qué estimarlo'])), aviso: `${aviso.charAt(0).toUpperCase()}${aviso.slice(1)}.` }
+  }
+  const n = faltan.length
+  const ok = await confirmar({
+    titulo: `Hay ${n} ${n === 1 ? 'dato que estimará' : 'datos que estimará'} el asistente`,
+    descripcion: 'Es tu decisión después de revisarlo. Quedarán marcados como «por investigar» hasta que se confirmen, y el bot seguirá buscándolos.',
+    confirmar: boton, riesgo: 'medio',
+    cambios: [...faltan.map((k) => ({ etiqueta: nombre(k), despues: `≈ ${est[k].valor} (${est[k].metodo})` })), ...extra],
+  })
+  if (!ok) return { cancelado: true }
+  return {
+    errores: {}, confirmado: true,
+    valores: { ...valores, ...Object.fromEntries(faltan.map((k) => [k, String(est[k].valor)])) },
+    estimados: { ...vigentes, ...Object.fromEntries(faltan.map((k) => [k, est[k]])) },
+  }
+}
+
+const SIN_SUGERENCIAS = {}
+/** Lo que el asistente estimaría para las casillas vacías del cálculo; consulta con antirrebote y descarta respuestas viejas. */
+export function useEstimados(tipo, campos, valores) {
+  const [sug, setSug] = useState(SIN_SUGERENCIAS)
+  const clave = tipo && vaciasDelCalculo(campos, valores).length ? JSON.stringify(datosDe(campos, valores)) : ''
+  useEffect(() => {
+    let vivo = true
+    if (!clave) { setSug(SIN_SUGERENCIAS); return undefined }
+    const t = setTimeout(() => {
+      estimar(tipo, JSON.parse(clave)).then((r) => vivo && setSug(r?.estimados ?? SIN_SUGERENCIAS), () => vivo && setSug(SIN_SUGERENCIAS))
+    }, 400)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [tipo, clave])
+  return sug
+}
+
+const CtxEstimados = createContext(null)
+/** Reparte la sugerencia en vivo a los campos de adentro (el formulario y el dibujo). `recurso`: 'bombas', 'paneles'… */
+export function ProveedorEstimados({ recurso, campos, valores, setValores, children }) {
+  const sug = useEstimados(RECURSOS[recurso]?.tipo, campos, valores)
+  const ctx = useMemo(() => ({ sug, usar: (k, e) => setValores((s) => ({ ...s, [k]: String(e.valor), estimados: { ...s.estimados, [k]: e } })) }), [sug, setValores])
+  return <CtxEstimados.Provider value={ctx}>{children}</CtxEstimados.Provider>
+}
+
+/** «estimado» sobre un dato que llenó el asistente; el método sale en un globo (y en `title`, para el puntero). */
+export function MarcaEstimado({ clave, valores }) {
+  if (!sigueEstimado(valores, clave)) return null
+  const e = valores.estimados[clave]
+  return (
+    <Popover>
+      <PopoverTrigger type="button" title={e.metodo} aria-label={`estimado: ${e.metodo}`} onClick={(ev) => ev.preventDefault()}
+        className="shrink-0 whitespace-nowrap rounded-full bg-warning/12 px-1.5 py-0.5 font-normal text-[11px] text-warning-foreground leading-none">estimado</PopoverTrigger>
+      <PopoverPopup tooltipStyle className="max-w-72 px-3 py-2">
+        <p className="grid gap-1 text-xs"><span>Estimado: {e.metodo}.</span><span className="text-muted-foreground">Queda por investigar hasta que se confirme.</span></p>
+      </PopoverPopup>
+    </Popover>
+  )
+}
+
+/** «≈ valor  Usar» junto a una casilla vacía que el cálculo usa. `compacta`: sin la explicación, para el dibujo. */
+export function SugerenciaEstimada({ c, valores, compacta }) {
+  const ctx = useContext(CtxEstimados)
+  const e = ctx?.sug[c.clave]
+  if (!e || !vacio(valores[c.clave]) || vacio(e.valor)) return null
+  const u = unidadDe(c, valores)
+  return (
+    <span className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg bg-primary/5 text-xs', compacta ? 'px-1.5 py-0.5 text-[10.5px]' : 'px-2.5 py-1.5')}>
+      <span className="min-w-0 text-muted-foreground tabular-nums" title={e.metodo}>≈ {e.valor}{u ? ` ${u}` : ''}</span>
+      <Popover>
+        <PopoverTrigger type="button" title={e.metodo} aria-label={`De dónde sale el estimado: ${e.metodo}`} onClick={(ev) => ev.preventDefault()}
+          className="shrink-0 rounded-full px-1 text-primary underline decoration-dotted underline-offset-2">{compacta ? '?' : 'de dónde sale'}</PopoverTrigger>
+        <PopoverPopup tooltipStyle className="max-w-72 px-3 py-2"><p className="text-xs">{e.metodo}</p></PopoverPopup>
+      </Popover>
+      <button type="button" onClick={(ev) => { ev.preventDefault(); ctx.usar(c.clave, e) }}
+        className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary transition-colors hover:bg-primary/15">Usar</button>
+    </span>
+  )
 }
 
 const control = 'h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-xs/5 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/24 aria-invalid:border-destructive/40'
@@ -263,6 +363,13 @@ function CampoNumero({ c, valores, id, value, onChange, invalido, bloqueado, dic
   const destino = unidades.length ? unidadConGrafia(unidades, c.base ?? limpiarUnidad(c.unidad)) : null
   const [eleg, setEleg] = useState(null) // la unidad en que se escribe (null = la del motor)
   const [crudo, setCrudo] = useState('')
+  // Si el valor cambia desde fuera («Usar» un estimado, una sugerencia), se vuelve a la unidad del cálculo:
+  // si no, la casilla seguiría enseñando lo que se escribió en la otra unidad.
+  const emitido = useRef(value)
+  useEffect(() => {
+    if (value !== emitido.current) { emitido.current = value; setEleg(null); setCrudo('') }
+  }, [value])
+  const emitir = (v) => { emitido.current = v; onChange(v) }
   const desde = eleg != null ? unidades[eleg] : null
   const ok = desde && destino && desde !== destino
   const num = Number(String(crudo).replace(',', '.'))
@@ -273,10 +380,10 @@ function CampoNumero({ c, valores, id, value, onChange, invalido, bloqueado, dic
       <span className="flex items-center gap-2">
         <Input id={id} value={ok ? crudo : value} inputMode="decimal" className="tabular-nums" aria-invalid={invalido || undefined} disabled={bloqueado}
           onChange={(e) => {
-            if (!ok) return onChange(e.target.value)
+            if (!ok) return emitir(e.target.value)
             setCrudo(e.target.value)
             const n = Number(e.target.value.replace(',', '.'))
-            onChange(e.target.value === '' ? '' : String(convertir(n, desde, destino) ?? ''))
+            emitir(e.target.value === '' ? '' : String(convertir(n, desde, destino) ?? ''))
           }} />
         {unidades.length > 1 ? (
           <select aria-label={`Unidad de ${c.label}`} value={eleg ?? unidades.indexOf(destino)} disabled={bloqueado}
@@ -332,12 +439,13 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
             <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 font-medium text-[13px]">
               <span className="min-w-0">{c.label}{esRequerido(c, valores) && <span className="text-destructive-foreground" aria-hidden>*</span>}</span>
               <MarcaMotor c={c} valores={valores} />
+              <MarcaEstimado clave={c.clave} valores={valores} />
               {nuevo && <span className="shrink-0 whitespace-nowrap rounded-full bg-primary/10 px-1.5 py-0.5 font-normal text-[11px] text-primary leading-none">de la tienda</span>}
             </span>
             {c.tipo === 'derivado' ? (
               <span className="flex h-9 items-center rounded-lg border border-dashed px-3 font-mono text-muted-foreground text-xs">{valores[c.clave] || slug(valores[c.derivarDe]) || 'se genera del nombre'}</span>
             ) : c.tipo === 'textarea' ? (
-              <Textarea id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} rows={3} aria-invalid={Boolean(err) || undefined} disabled={bloqueado} />
+              <Textarea id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} rows={3} placeholder={ejemploDe(c) ?? undefined} aria-invalid={Boolean(err) || undefined} disabled={bloqueado} />
             ) : c.tipo === 'select' ? (
               <select id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} aria-invalid={Boolean(err) || undefined} disabled={bloqueado} className={control}>
                 <option value="">{c.placeholder ?? 'Elige una opción'}</option>
@@ -350,7 +458,7 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
             ) : c.tipo === 'numero' && (c.unidad || c.magnitud) ? (
               <CampoNumero c={c} valores={valores} id={id} value={valores[c.clave]} onChange={set(c.clave)} invalido={Boolean(err)} bloqueado={bloqueado} dic={dic} />
             ) : (
-              <Input id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} type={c.tipo === 'fecha' ? 'date' : undefined}
+              <Input id={id} value={valores[c.clave]} onChange={(e) => set(c.clave)(e.target.value)} placeholder={ejemploDe(c) ?? undefined} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} type={c.tipo === 'fecha' ? 'date' : undefined}
                 aria-invalid={Boolean(err) || undefined} disabled={bloqueado} className={cn(c.tipo === 'numero' && 'tabular-nums')} />
             )}
             {enlaces.length > 0 && (
@@ -363,6 +471,7 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
                 ))}
               </span>
             )}
+            <SugerenciaEstimada c={c} valores={valores} />
             {c.clave === 'diametro_interior_mm' && <SugerenciaInterior dic={dic} valores={valores} onAceptar={set(c.clave)} bloqueado={bloqueado} />}
             {err ? <small className="text-destructive-foreground text-xs">{err}</small> : c.ayuda && <small className="text-muted-foreground text-xs leading-snug">{c.ayuda}</small>}
           </label>
@@ -377,9 +486,10 @@ export function Formulario({ campos, valores, onCambio, errores = {}, soloLectur
  * (se abre solo si ahí hay algo que corregir). Lo esencial: lo requerido y `ademas`.
  */
 export function FormularioPlegado({ campos: todos, ademas = [], fuera = [], valores, onCambio, errores = {}, resaltar = [] }) {
-  // `fuera`: los datos que ya se editan en otra parte (sobre el dibujo del equipo).
-  const campos = todos.filter((c) => !fuera.includes(c.clave))
-  const esenciales = campos.filter((c) => c.requerido || ademas.includes(c.clave))
+  // `fuera`: los datos que ya se editan en otra parte (sobre el dibujo del equipo); puede depender de los valores.
+  const yaFuera = typeof fuera === 'function' ? fuera(valores) : fuera
+  const campos = todos.filter((c) => !yaFuera.includes(c.clave))
+  const esenciales = campos.filter((c) => aLaVista(c, valores) || ademas.includes(c.clave))
   const resto = campos.filter((c) => !esenciales.includes(c))
   const conError = resto.some((c) => errores[c.clave])
   return (
@@ -388,7 +498,7 @@ export function FormularioPlegado({ campos: todos, ademas = [], fuera = [], valo
       {resto.length > 0 && (
         <details open={conError || undefined} className="group rounded-xl border">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-medium text-sm [&::-webkit-details-marker]:hidden">
-            Todos los datos<span className="font-normal text-muted-foreground text-xs">{resto.length} más{conError ? ', uno por corregir' : ''} <span className="inline-block transition-transform group-open:rotate-180">⌄</span></span>
+            Datos adicionales<span className="font-normal text-muted-foreground text-xs">{resto.length} que el cálculo no usa{conError ? ', uno por corregir' : ''} <span className="inline-block transition-transform group-open:rotate-180">⌄</span></span>
           </summary>
           <div className="border-t p-3"><Formulario campos={resto} valores={valores} onCambio={onCambio} errores={errores} resaltar={resaltar} /></div>
         </details>

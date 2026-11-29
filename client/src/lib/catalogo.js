@@ -108,8 +108,12 @@ export const productosPorHora = (recurso, { dias = 14 } = {}) =>
 export const editarCandidato = (id, cambios) => apiFetch(`/api/catalogo/candidatos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) })
 export const descartarCandidato = (id, nota = '') => apiFetch(`/api/catalogo/candidatos/${id}/descartar`, { method: 'POST', body: JSON.stringify({ nota }) }).then(yRevisado([id]))
 /** `nuevo`: `datos` son los campos de alta (prellenados del candidato). `actualizar_ficha`: solo `campos` elegidos sobre `productoId`. */
-export const aprobarCandidato = (id, { modo, datos, campos, productoId }) =>
-  apiFetch(`/api/catalogo/candidatos/${id}/aprobar`, { method: 'POST', body: JSON.stringify({ modo, datos, campos, producto_id: productoId }) }).then(yRevisado([id]))
+export const aprobarCandidato = (id, { modo, datos, campos, productoId, estimados }) =>
+  apiFetch(`/api/catalogo/candidatos/${id}/aprobar`, { method: 'POST', body: JSON.stringify({ modo, datos, campos, producto_id: productoId, ...(estimados ? { estimados } : {}) }) }).then(yRevisado([id]))
+
+/** Lo que el asistente estimaría para las casillas vacías: { campo: { valor, metodo, n } }. No escribe nada. */
+export const estimar = (tipoProducto, datos) =>
+  apiFetch('/api/catalogo/estimar', { method: 'POST', body: JSON.stringify({ tipo_producto: tipoProducto, datos }) })
 
 /* ── El bot: búsquedas en tiendas ─────────────────────────────────────────
  * El estado vive en el MÓDULO, no en la pantalla (busquedasEnCurso.js): si la

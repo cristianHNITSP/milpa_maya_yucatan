@@ -55,6 +55,28 @@ def test_el_pdf_lista_el_equipo_guardado():
     assert "https://x.example/b" in texto, "y su tienda, en las referencias"
 
 
+def test_el_pdf_y_los_avisos_muestran_el_mensaje_de_datos_estimados():
+    from app.reportes import generador
+
+    msg = "Bomba ACME X1: el valor de carga máxima (mediana de 4 bombas) es estimado por el asistente."
+    resultado = {
+        "hidraulica": {"cdt_calculada_m": 30, "caudal_diseno_m3h": 1.5, "tipo_riego": "goteo"},
+        "ingenieria": {"potencia_fv_kwp": 0.5, "potencia_hidraulica_w": 300},
+        "agronomia": {"desglose_mensual": [], "mes_critico": {"mes": 4}, "metodos_riego": ["goteo"]},
+        "propuesta": {"avisos": [{"codigo": "datos_estimados", "mensaje": msg,
+                                  "producto": {"tipo": "bomba", "id": 1}, "campos": ["carga_max_m"]}],
+                      "cumplen": {"bombas": [{"marca": "ACME", "modelo": "X1", "tipo_bomba": "sumergible",
+                                              "precio_mxn": 1000}]},
+                      "requisitos": {"caudal_min_m3h": 1.5, "carga_min_m": 30},
+                      "costo_estimado": {"total_mxn": 1000, "categorias": []}},
+    }
+    assert msg in generador._avisos_de(resultado, {"numero": 1})
+    zonas = [{"numero": 1, "area_ha": 0.1, "resultados": {"neutro": resultado}}]
+    texto = " ".join(" ".join((p.extract_text() or "").split()) for p in PdfReader(io.BytesIO(
+        generador.construir_pdf(_Proyecto(), zonas))).pages)
+    assert "Bomba ACME X1" in texto and "es estimado por el asistente" in texto
+
+
 # ── Qué escenario guardado se lee ────────────────────────────────────────
 #
 # El segundo defecto de la misma tanda, y el que quedaba en pie después de

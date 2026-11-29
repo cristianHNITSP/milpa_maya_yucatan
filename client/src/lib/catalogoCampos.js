@@ -77,6 +77,54 @@ export function esRequerido(c, valores = {}) {
     return Boolean(m?.exigir && valores[m.segun ?? 'material'] && m.indispensableEn?.includes(valores[m.segun ?? 'material']))
 }
 
+/** A la vista: lo que hace falta para guardar y lo que el cálculo lee en este caso (material o tipo de bomba).
+ *  Lo demás va a «Datos adicionales». Antes un aspersor escondía alcance y presión (los exige el cálculo, no la
+ *  base de datos) y al aprobar decía que faltaban sin que se vieran. */
+export const aLaVista = (c, valores = {}) => Boolean(c && (esRequerido(c, valores) || motorDe(c, valores)?.usa))
+
+const sinValor = (v) => v == null || v === ''
+
+/** Las casillas vacías que la base exige para guardar (las que `erroresDe` marca «Hace falta»). */
+export const faltantes = (campos, valores = {}) =>
+    campos.filter((c) => c.tipo !== 'toggle' && esRequerido(c, valores) && sinValor(valores[c.clave])).map((c) => c.clave)
+
+/** Las casillas vacías que se pueden estimar: las que se exigen o el cálculo lee (sin listas ni derivados). */
+export const vaciasDelCalculo = (campos, valores = {}) =>
+    campos.filter((c) => ['numero', 'texto'].includes(c.tipo) && (esRequerido(c, valores) || motorDe(c, valores)?.usa) && sinValor(valores[c.clave])).map((c) => c.clave)
+
+/** ¿El campo sigue siendo el valor que estimó el asistente? Si el técnico escribió otra cosa, deja de serlo. */
+export function sigueEstimado(valores, clave) {
+    const e = valores?.estimados?.[clave]
+    const v = valores?.[clave]
+    if (!e || sinValor(v)) return false
+    const a = String(v).trim().replace(',', '.'), b = String(e.valor).trim()
+    return a === b || (a !== '' && b !== '' && Number(a) === Number(b))
+}
+
+/** Los estimados que siguen vigentes, tal cual se mandan al guardar. */
+export const estimadosVigentes = (valores = {}) =>
+    Object.fromEntries(Object.keys(valores.estimados ?? {}).filter((k) => sigueEstimado(valores, k)).map((k) => [k, valores.estimados[k]]))
+
+// Cómo se llena cada campo, como ejemplo dentro de la casilla vacía. Uno por clave: las claves que se repiten
+// entre equipos (marca, precio, ficha) significan lo mismo. Formato que el backend entiende.
+const EJEMPLOS = {
+    clave: 'ej. ALTAMIRA | KOR2', marca: 'ej. Grundfos', modelo: 'ej. SQFlex 11 SQF-2', precio_mxn: 'ej. 12500',
+    alimentacion: 'ej. 230 VAC o 48 VDC', tipo_motor: 'ej. AC, CD sin escobillas', profundidad_max_m: 'ej. 60',
+    fv_min_kwp: 'ej. 0.8', fv_max_kwp: 'ej. 2.4', caudal_max_m3h: 'ej. 3.5', carga_max_m: 'ej. 80', potencia_hp: 'ej. 1.5',
+    diametro_descarga_pulg: 'ej. 1 1/4', controlador_recomendado: 'ej. CU 200', protecciones: 'ej. marcha en seco, sobrevoltaje',
+    ficha_tecnica_url: 'https://… .pdf', specs_fuente: 'ej. ficha del fabricante, pág. 3', garantia_anios: 'ej. 2',
+    potencia_w: 'ej. 550', voltaje_mpp_v: 'ej. 41.9', corriente_mpp_a: 'ej. 13.1', voltaje_oc_v: 'ej. 49.8', corriente_sc_a: 'ej. 13.9',
+    tipo_celda: 'ej. monocristalina PERC', eficiencia_pct: 'ej. 21.3', area_m2: 'ej. 2.58', num_celdas: 'ej. 144', largo_mm: 'ej. 2278', ancho_mm: 'ej. 1134',
+    espesor_mm: 'ej. 35', peso_kg: 'ej. 28', coef_temp_pmax_pct: 'ej. -0.34',
+    voltaje_entrada_v: 'ej. 200-400', voltaje_salida_v: 'ej. 230 VAC', potencia_max_w: 'ej. 2200', corriente_max_a: 'ej. 12.5',
+    proteccion_ip: 'ej. IP65', fases: '1 o 3',
+    diametro_interior_mm: 'ej. 28', diametro_nominal_pulg: 'ej. 1', clase_presion: 'ej. RD-26, PN-10', presion_max_kg_cm2: 'ej. 10',
+    longitud_tramo_m: 'ej. 6 o 100', rugosidad_mm: 'ej. 0.0015', caudal_lph: 'ej. 1200', alcance_m: 'ej. 12',
+    presion_operacion_m: 'ej. 25', traslape: 'ej. 0.5', observaciones: 'Lo que convenga saber de este equipo',
+}
+/** El ejemplo que va dentro de la casilla vacía, o null. */
+export const ejemploDe = (c) => c?.ejemplo ?? EJEMPLOS[c?.clave] ?? null
+
 /** La unidad canónica que se enseña junto al campo (cambia con el material en el precio y poco más). */
 export const unidadDe = (c, valores = {}) => c.unidadSegun?.[valores[c.motor?.segun ?? 'material']] ?? c.unidad ?? null
 
@@ -234,12 +282,13 @@ export const CAMPOS_CONTROLADOR = [
 // RECURSOS_CATALOGO.tuberias), para que agregar un material no signifique
 // acordarse de tocar dos arreglos que deberían decir lo mismo.
 export const MATERIALES_TUBERIA = [
-    { valor: 'pvc', label: 'PVC hidráulico' },
-    { valor: 'pead', label: 'Polietileno de alta densidad' },
-    { valor: 'poliducto', label: 'Poliducto' },
+    // Rótulos con la PIEZA por delante: «Polietileno de alta densidad» a secas no decía que ahí va un tubo PE 100.
+    { valor: 'pvc', label: 'Tubo de PVC hidráulico' },
+    { valor: 'pead', label: 'Tubo de polietileno de alta densidad (PEAD, PE 100, PE 80)' },
+    { valor: 'poliducto', label: 'Poliducto (polietileno de baja densidad, PE 32, PE 40)' },
     { valor: 'manguera', label: 'Manguera' },
-    { valor: 'cinta_goteo', label: 'Cinta de goteo' },
-    { valor: 'aspersor', label: 'Aspersor' },
+    { valor: 'cinta_goteo', label: 'Cinta o manguera de goteo' },
+    { valor: 'aspersor', label: 'Aspersor o cañón de riego' },
     { valor: 'estructura', label: 'Estructura de montaje' },
 ];
 
@@ -282,7 +331,7 @@ export const CAMPOS_TUBERIA = [
     { clave: 'marca', label: 'Marca', tipo: 'texto' },
     { clave: 'modelo', label: 'Modelo o descripción', tipo: 'texto', requerido: true },
     {
-        clave: 'material', label: 'Material', tipo: 'select', requerido: true,
+        clave: 'material', label: 'Tipo de pieza', tipo: 'select', requerido: true,
         placeholder: 'Elige el material',
         opciones: MATERIALES_TUBERIA,
         motor: lee('Dice qué tipo de pieza es, y con eso qué datos cuentan.', { indispensable: true }),

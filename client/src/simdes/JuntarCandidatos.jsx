@@ -6,9 +6,9 @@ import { cn } from '@/lib/utils'
 import { avisoError, avisoOk } from '@/lib/avisos'
 import { confirmar } from '@/lib/confirmar'
 import { RECURSO_DE_TIPO, aprobarCandidato, compararYAprobar, descartarCandidato } from '@/lib/catalogo'
-import { RECURSOS_CATALOGO } from '@/lib/catalogoCampos'
-import { Hoja, FormularioPlegado, datosDe, erroresDe, valoresDe } from './Ficha'
-import { CAMPOS_VISUALES, FichaVisual } from './FichaVisual'
+import { RECURSOS_CATALOGO, estimadosVigentes } from '@/lib/catalogoCampos'
+import { Hoja, FormularioPlegado, ProveedorEstimados, conEstimados, datosDe, valoresDe } from './Ficha'
+import { FichaVisual, camposVisuales } from './FichaVisual'
 
 const mostrar = (v) => (v === true ? 'Sí' : v === false ? 'No' : v == null || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString('es-MX', { maximumFractionDigits: 3 }) : String(v))
 const valorDe = (c, k) => (k === 'precio_mxn' ? (c.precio_mxn > 0 ? c.precio_mxn : null) :k === 'marca' ? c.marca : k === 'modelo' ? c.modelo || c.titulo_pagina : c.specs_detectadas?.[k])
@@ -49,12 +49,19 @@ export function JuntarCandidatos({ abierta, candidatos, catalogo, onCerrar, alTe
   const terminar = async () => {
     const aSumar = candidatos.filter((c) => sumar[c.id]), aDescartar = candidatos.filter((c) => !sumar[c.id])
     if (!relacionado && !aSumar.length) { avisoError('Para dar de alta el producto, al menos una página tiene que sumarse como tienda.'); return }
-    const e = relacionado ? {} : erroresDe(campos, valores)
-    setErrores(e)
-    if (Object.keys(e).length) { avisoError(`Falta ${Object.keys(e).length === 1 ? 'un dato' : `${Object.keys(e).length} datos`} del producto.`); return }
-    const datos = datosDe(campos, valores, relacionado ?? null)
     const nombre = `${valores.marca ?? ''} ${valores.modelo ?? ''}`.trim()
-    const ok = await confirmar({
+    const extra = [...aSumar.map((c) => ({ etiqueta: 'Tienda', despues: c.tienda })), ...aDescartar.map((c) => ({ etiqueta: 'Descartado', antes: c.tienda }))]
+    let r = { errores: {}, valores, estimados: estimadosVigentes(valores) }
+    if (!relacionado) {
+      setOcupado(true)
+      r = await conEstimados({ tipo, campos, valores, boton: 'Agregar con estimados', extra: [{ etiqueta: 'Nuevo', despues: nombre }, ...extra] }).finally(() => setOcupado(false))
+      if (r.cancelado) return
+    }
+    setErrores(r.errores)
+    const nErr = Object.keys(r.errores).length
+    if (nErr) { avisoError(r.aviso ?? `Falta ${nErr === 1 ? 'un dato' : `${nErr} datos`} del producto.`); return }
+    const datos = datosDe(campos, r.valores, relacionado ?? null)
+    const ok = r.confirmado ? true : await confirmar({
       titulo: relacionado ? `¿Actualizar ${RECURSOS_CATALOGO[recurso].tituloItem(relacionado)} con ${candidatos.length} páginas?` : `¿Dar de alta «${nombre}» con ${candidatos.length} páginas?`,
       descripcion: `${aSumar.length} ${aSumar.length === 1 ? 'tienda se suma' : 'tiendas se suman'}${aDescartar.length ? ` y ${aDescartar.length} ${aDescartar.length === 1 ? 'se descarta' : 'se descartan'}` : ''}. ${relacionado ? 'La ficha cambia con los datos que elegiste.' : 'Queda en el catálogo y el cálculo ya puede proponerlo.'}`,
       confirmar: relacionado ? 'Actualizar' : 'Dar de alta', riesgo: relacionado ? 'medio' : 'bajo',
@@ -71,8 +78,8 @@ export function JuntarCandidatos({ abierta, candidatos, catalogo, onCerrar, alTe
         await compararYAprobar(tipo, relacionado.id, { campos: datos, aprobar: aSumar.map((c) => c.id), descartar: aDescartar.map((c) => c.id) })
       } else {
         const [primero, ...resto] = aSumar
-        const r = await aprobarCandidato(primero.id, { modo: 'nuevo', datos })
-        const productoId = r?.producto?.id
+        const alta = await aprobarCandidato(primero.id, { modo: 'nuevo', datos, estimados: r.estimados })
+        const productoId = alta?.producto?.id
         if (!productoId) throw new Error('El producto se dio de alta, pero el servidor no dijo cuál es: las otras páginas siguen en Candidatos.')
         const malos = []
         for (const c of resto) { try { await aprobarCandidato(c.id, { modo: 'actualizar_ficha', productoId, campos: {} }) } catch (err) { malos.push(err) } }
@@ -140,8 +147,10 @@ export function JuntarCandidatos({ abierta, candidatos, catalogo, onCerrar, alTe
           <h3 className="font-medium text-sm">El producto que sale</h3>
           <p className="text-muted-foreground text-xs">Con lo que elegiste arriba. Puedes cambiar cualquier dato aquí mismo.</p>
         </div>
-        <FichaVisual recurso={recurso} campos={campos} valores={valores} setValores={setValores} errores={errores} />
-        <FormularioPlegado campos={campos} ademas={['activo']} fuera={CAMPOS_VISUALES[recurso]} valores={valores} onCambio={setValores} errores={errores} />
+        <ProveedorEstimados recurso={recurso} campos={campos} valores={valores} setValores={setValores}>
+          <FichaVisual recurso={recurso} campos={campos} valores={valores} setValores={setValores} errores={errores} />
+          <FormularioPlegado campos={campos} ademas={['activo']} fuera={camposVisuales(recurso, campos, valores)} valores={valores} onCambio={setValores} errores={errores} />
+        </ProveedorEstimados>
       </div>
     </Hoja>
   )

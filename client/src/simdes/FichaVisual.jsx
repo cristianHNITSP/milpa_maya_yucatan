@@ -2,22 +2,31 @@ import { useId } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Brillo, Sombra, useMateriales } from './materiales'
 import { cn } from '@/lib/utils'
-import { MarcaMotor } from './Ficha'
-import { esRequerido, unidadDe } from '@/lib/catalogoCampos'
+import { MarcaEstimado, MarcaMotor, SugerenciaEstimada } from './Ficha'
+import { aLaVista, ejemploDe, esRequerido, unidadDe } from '@/lib/catalogoCampos'
 
 /**
  * El equipo dibujado, con sus datos escritos SOBRE el dibujo: la bomba en su pozo (cuánto
  * baja, cuánto sube, cuánta agua saca, con cuántos paneles), el panel con sus celdas, el
  * controlador con su entrada y su salida, el tramo de tubo con su diámetro y su presión.
- * Cada dato es un campo en línea; lo demás sigue en «Todos los datos».
+ * Cada dato es un campo en línea. Solo sale lo que `aLaVista` deja (lo que se exige o el cálculo
+ * lee en ESTE material o tipo); lo demás va a «Datos adicionales».
  * `CAMPOS_VISUALES[recurso]` dice qué datos viven aquí (el formulario no los repite).
  */
 export const CAMPOS_VISUALES = {
   bombas: ['clave', 'marca', 'modelo', 'tipo_bomba', 'alimentacion', 'tipo_motor', 'potencia_hp', 'profundidad_max_m', 'carga_max_m', 'caudal_max_m3h', 'fv_min_kwp', 'fv_max_kwp', 'precio_mxn'],
   paneles: ['marca', 'modelo', 'potencia_w', 'tipo_celda', 'eficiencia_pct', 'num_celdas', 'largo_mm', 'ancho_mm', 'voltaje_mpp_v', 'precio_mxn'],
   controladores: ['marca', 'modelo', 'tipo', 'voltaje_entrada_v', 'voltaje_salida_v', 'potencia_max_w', 'corriente_max_a', 'fases', 'precio_mxn'],
-  tuberias: ['marca', 'modelo', 'material', 'diametro_interior_mm', 'diametro_nominal_pulg', 'presion_max_kg_cm2', 'longitud_tramo_m', 'precio_mxn'],
+  tuberias: ['marca', 'modelo', 'material', 'diametro_interior_mm', 'diametro_nominal_pulg', 'presion_max_kg_cm2', 'longitud_tramo_m',
+    'caudal_lph', 'alcance_m', 'presion_operacion_m', 'traslape', 'precio_mxn'],
 }
+
+// La placa (quién lo hace, cómo se llama, cuánto cuesta) siempre va en el dibujo.
+const PLACA = ['clave', 'marca', 'modelo', 'precio_mxn']
+
+/** Lo que de verdad sale en el dibujo con estos valores; el formulario no lo repite (`fuera`). */
+export const camposVisuales = (recurso, campos, valores) =>
+  (CAMPOS_VISUALES[recurso] ?? []).filter((k) => PLACA.includes(k) || aLaVista(campos.find((x) => x.clave === k), valores))
 
 /** Un dato sobre el dibujo: su nombre chico y el valor como campo en línea. */
 // `crece`: el dato toma el ancho que pide su texto; si es largo, se queda con el renglón entero.
@@ -39,19 +48,23 @@ export function Dato({ c, valores, set, errores, sufijo, ancho = '7ch', etiqueta
             {c.opciones.map((o) => <option key={o.valor} value={o.valor}>{o.label}</option>)}
           </select>
         ) : (
-          <input id={id} value={v} onChange={(e) => set(c.clave, e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} placeholder="—" aria-invalid={Boolean(err) || undefined}
-            style={{ width: crece ? '100%' : ancho }} className="min-w-0 bg-transparent font-medium text-sm tabular-nums outline-none placeholder:text-muted-foreground/60 focus:underline focus:decoration-primary focus:underline-offset-4" />
+          <input id={id} value={v} onChange={(e) => set(c.clave, e.target.value)} inputMode={c.tipo === 'numero' ? 'decimal' : undefined} placeholder={ejemploDe(c) ?? '—'} aria-invalid={Boolean(err) || undefined}
+            // Vacía, se ensancha para que el ejemplo se lea entero; con valor vuelve a su ancho.
+            style={{ width: crece ? '100%' : v === '' ? `max(${ancho}, ${(ejemploDe(c) ?? '—').length + 1}ch)` : ancho }} className="min-w-0 bg-transparent font-medium text-sm tabular-nums outline-none placeholder:text-muted-foreground/60 focus:underline focus:decoration-primary focus:underline-offset-4" />
         )}
         {(sufijo ?? unidadDe(c, valores)) && <span className="text-muted-foreground text-xs">{unidadDe(c, valores) ?? sufijo}</span>}
       </span>
       <MarcaMotor c={c} valores={valores} />
+      <MarcaEstimado clave={c.clave} valores={valores} />
+      <SugerenciaEstimada c={c} valores={valores} compacta />
       {err && <span className="text-[10.5px] text-destructive-foreground">{err}</span>}
     </label>
   )
 }
 
 export function FichaVisual({ recurso, campos, valores, setValores, errores }) {
-  const c = (k) => campos.find((x) => x.clave === k)
+  const visibles = camposVisuales(recurso, campos, valores)
+  const c = (k) => (visibles.includes(k) ? campos.find((x) => x.clave === k) : null)
   const set = (k, v) => setValores((s) => ({ ...s, [k]: v }))
   const p = { valores, set, errores }
   const sup = valores.tipo_bomba === 'superficie'
@@ -107,11 +120,11 @@ export function FichaVisual({ recurso, campos, valores, setValores, errores }) {
       {recurso === 'controladores' && (
         <div className="grid items-center gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
           {/* Entra la energía de los paneles; sale hacia la bomba */}
-          <div className="grid gap-1 justify-self-start"><span className="text-muted-foreground text-xs">Entra de los paneles</span><Dato c={c('voltaje_entrada_v')} {...p} ancho="9ch" /></div>
+          <div className="grid gap-1 justify-self-start">{c('voltaje_entrada_v') && <><span className="text-muted-foreground text-xs">Entra de los paneles</span><Dato c={c('voltaje_entrada_v')} {...p} ancho="9ch" /></>}</div>
           <div className="relative mx-auto aspect-[160/116] w-44">
             <EscenaControlador />
           </div>
-          <div className="grid gap-1 justify-self-end"><span className="text-muted-foreground text-xs">Sale a la bomba</span><Dato c={c('voltaje_salida_v')} {...p} ancho="9ch" /></div>
+          <div className="grid gap-1 justify-self-end">{c('voltaje_salida_v') && <><span className="text-muted-foreground text-xs">Sale a la bomba</span><Dato c={c('voltaje_salida_v')} {...p} ancho="9ch" /></>}</div>
           <div className="flex flex-wrap justify-center gap-2 sm:col-span-3">
             <Dato c={c('tipo')} {...p} /><Dato c={c('potencia_max_w')} {...p} sufijo="W" ancho="6ch" /><Dato c={c('corriente_max_a')} {...p} sufijo="A" ancho="4ch" /><Dato c={c('fases')} {...p} ancho="11ch" />
           </div>
@@ -120,9 +133,9 @@ export function FichaVisual({ recurso, campos, valores, setValores, errores }) {
 
       {recurso === 'tuberias' && (
         <div className="grid items-center gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
-          {/* El tubo en corte: el diámetro de adentro es el que cuenta para la fricción */}
+          {/* El tubo en corte (el diámetro de adentro es el que cuenta para la fricción), o el aspersor regando */}
           <div className="relative mx-auto aspect-[100/106] w-32">
-            <EscenaTubo />
+            {valores.material === 'aspersor' ? <EscenaAspersor /> : <EscenaTubo />}
           </div>
           <div className="flex flex-wrap content-center gap-2">
             <Dato c={c('material')} {...p} />
@@ -130,6 +143,10 @@ export function FichaVisual({ recurso, campos, valores, setValores, errores }) {
             <Dato c={c('diametro_nominal_pulg')} {...p} sufijo="pulg" ancho="4ch" />
             <Dato c={c('presion_max_kg_cm2')} {...p} sufijo="kg/cm²" ancho="4ch" />
             <Dato c={c('longitud_tramo_m')} {...p} sufijo="m el tramo" ancho="4ch" />
+            <Dato c={c('caudal_lph')} {...p} ancho="5ch" etiqueta="Caudal por aspersor" />
+            <Dato c={c('alcance_m')} {...p} ancho="4ch" etiqueta="Alcance del chorro" />
+            <Dato c={c('presion_operacion_m')} {...p} ancho="4ch" etiqueta="Presión de operación" />
+            <Dato c={c('traslape')} {...p} ancho="4ch" etiqueta="Traslape" />
           </div>
         </div>
       )}
@@ -237,6 +254,23 @@ function EscenaControlador() {
       <rect x="44" y="24" width="72" height="28" rx="5" fill={m.url('panel')} />
       <path d="M50 44 L60 36 L68 40 L80 31 L92 38 L108 30" fill="none" stroke="white" strokeOpacity="0.8" strokeWidth="1.4" />
       {[60, 80, 100].map((x, k) => <circle key={x} cx={x} cy="78" r="6" fill={k ? m.url('metal') : m.url('cuerpo')} />)}
+    </svg>
+  )
+}
+
+/** El aspersor: el elevador, la cabeza y el chorro en arco hasta donde alcanza. */
+function EscenaAspersor() {
+  const m = useMateriales()
+  const reduce = useReducedMotion()
+  return (
+    <svg viewBox="0 0 100 106" className="absolute inset-0 size-full" aria-hidden>
+      <m.Defs />
+      <Sombra m={m} cx={50} cy={100} rx={40} ry={4} />
+      <rect x="47" y="52" width="6" height="46" rx="1.5" fill={m.url('tubo')} />
+      <rect x="42" y="44" width="16" height="10" rx="3" fill={m.url('metal')} />
+      <motion.path d="M50 46 Q72 8 96 60 M50 46 Q28 8 4 60" fill="none" stroke="var(--agua)" strokeWidth="2" strokeLinecap="round" strokeDasharray="3 4"
+        animate={reduce ? undefined : { strokeDashoffset: [0, -14] }} transition={{ duration: 0.9, repeat: Infinity, ease: 'linear' }} />
+      <path d="M4 92 H96" stroke="var(--primary)" strokeWidth="1.2" /><path d="M8 88 l-4 4 l4 4 M92 88 l4 4 l-4 4" fill="none" stroke="var(--primary)" />
     </svg>
   )
 }

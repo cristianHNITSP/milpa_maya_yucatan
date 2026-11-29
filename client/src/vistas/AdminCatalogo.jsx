@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform } from 'motion/react'
-import { ArrowRightIcon, CheckIcon, CpuIcon, DropletsIcon, ExternalLinkIcon, FileTextIcon, InboxIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, SunIcon, Undo2Icon, WrenchIcon, XIcon } from 'lucide-react'
+import { AnimatePresence, animate, motion, useDragControls, useInView, useMotionValue, useTransform } from 'motion/react'
+import { ArrowDownIcon, ArrowRightIcon, CheckIcon, CpuIcon, DropletsIcon, ExternalLinkIcon, FileTextIcon, InboxIcon, Layers2Icon, MapPinIcon, PhoneIcon, PlusIcon, SearchIcon, SparklesIcon, StoreIcon, Trash2Icon, TruckIcon, SunIcon, Undo2Icon, WrenchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/coss/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/coss/table'
 import { DropletButton } from '@/components/devl/droplet-button'
@@ -15,7 +15,7 @@ import { confirmar } from '@/lib/confirmar'
 import { recargarConteos } from '@/lib/conteos'
 import { CalendarioHallazgos } from '@/simdes/CalendarioHallazgos'
 import { RECURSOS, RECURSO_DE_TIPO, candidatosPorHora, productosPorHora, buscarMasTiendasCandidato, quitarFuenteCandidato, restaurarFuenteCandidato, useBusqueda, editarCandidato, eliminarVarios, purgarVarios, restaurarVarios, descartarVariosCandidatos, actualizar, aprobarCandidato, crear, descartarCandidato, eliminar, listar, listarCandidatos, purgar, restaurar, useAlCambiarCandidatos } from '@/lib/catalogo'
-import { RECURSOS_CATALOGO, MATERIALES_TUBERIA } from '@/lib/catalogoCampos'
+import { RECURSOS_CATALOGO, MATERIALES_TUBERIA, estimadosVigentes } from '@/lib/catalogoCampos'
 import { ETIQUETA_ESCENARIO, EXPLICACION_ESCENARIO } from '@/lib/escenarios'
 import { useArrastreDeLado } from '@/simdes/SeccionesDeslizables'
 import { Paginador, ent } from '@/simdes/Tarjeta'
@@ -24,9 +24,9 @@ import { EsqueletoAgronomia, EsqueletoCatalogo, EsqueletoTabla } from '@/simdes/
 import { TextoRecortado } from '@/simdes/TextoRecortado'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
-import { Hoja, PieDeHoja, Formulario, FormularioPlegado, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
+import { Hoja, PieDeHoja, Formulario, FormularioPlegado, ProveedorEstimados, conEstimados, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
 import { DesempenoEquipo } from '@/simdes/DesempenoEquipo'
-import { CAMPOS_VISUALES, Dato, FichaVisual } from '@/simdes/FichaVisual'
+import { Dato, FichaVisual, camposVisuales } from '@/simdes/FichaVisual'
 import { MetodoVisual } from '@/simdes/MetodoVisual'
 import { BotTiendas, Rele, queHace } from '@/simdes/BotTiendas'
 import { StatusPill } from '@/components/devl/status-pill'
@@ -125,19 +125,30 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
   const cerrar = () => setHoja(null)
 
   const guardar = async () => {
-    const e = erroresDe(campos, valores)
-    setErrores(e)
-    if (Object.keys(e).length) { avisoError(`Falta ${Object.keys(e).length === 1 ? 'un dato' : `${Object.keys(e).length} datos`} por llenar.`); return }
     const editar = hoja.modo === 'editar'
-    const datos = datosDe(campos, valores, editar ? hoja.fila : null)
+    const tipo = RECURSOS[recurso]?.tipo
+    // Solo los productos del equipo se estiman; cultivos, métodos y parámetros guardan como siempre.
+    let r = { errores: erroresDe(campos, valores), valores, estimados: {} }
+    if (tipo) {
+      setOcupado('guardar')
+      r = await conEstimados({ tipo, campos, valores, boton: editar ? 'Guardar con estimados' : 'Agregar con estimados' }).finally(() => setOcupado(null))
+      if (r.cancelado) return
+    }
+    setErrores(r.errores)
+    const nErr = Object.keys(r.errores).length
+    if (nErr) { avisoError(r.aviso ?? `Falta ${nErr === 1 ? 'un dato' : `${nErr} datos`} por llenar.`); return }
+    const datos = datosDe(campos, r.valores, editar ? hoja.fila : null)
     if (editar && !Object.keys(datos).length) { avisoInfo('No cambiaste nada.'); return }
     const titulo = editar ? def.tituloItem(hoja.fila) : def.tituloItem({ ...hoja.fila, ...datos })
-    const ok = await confirmar({ titulo: editar ? `¿Guardar los cambios de ${titulo}?` : `¿Agregar ${titulo}?`, descripcion: editar ? 'El cálculo usa estos datos desde ahora; las propuestas ya guardadas no cambian.' : 'Queda en el catálogo y el cálculo ya puede proponerlo.', confirmar: editar ? 'Guardar' : 'Agregar', riesgo: editar ? 'medio' : 'bajo', cambios: cambiosDe(campos, datos, editar ? hoja.fila : null).slice(0, 8) })
-    if (!ok) return
+    if (!r.confirmado) {
+      const ok = await confirmar({ titulo: editar ? `¿Guardar los cambios de ${titulo}?` : `¿Agregar ${titulo}?`, descripcion: editar ? 'El cálculo usa estos datos desde ahora; las propuestas ya guardadas no cambian.' : 'Queda en el catálogo y el cálculo ya puede proponerlo.', confirmar: editar ? 'Guardar' : 'Agregar', riesgo: editar ? 'medio' : 'bajo', cambios: cambiosDe(campos, datos, editar ? hoja.fila : null).slice(0, 8) })
+      if (!ok) return
+    }
     setOcupado('guardar')
     try {
-      if (editar) await actualizar(recurso, hoja.fila.id, datos)
-      else await crear(recurso, datos)
+      const cuerpo = tipo ? { ...datos, estimados: r.estimados } : datos
+      if (editar) await actualizar(recurso, hoja.fila.id, cuerpo)
+      else await crear(recurso, cuerpo)
       avisoOk(editar ? `${titulo}: guardado.` : `${titulo}: agregado.`)
       cerrar(); recargar()
     } catch (err) {
@@ -269,7 +280,7 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
           <Button variant="ghost" onClick={cerrar}>Cancelar</Button>
           <Button loading={ocupado === 'guardar'} onClick={guardar}>{hoja.modo === 'nuevo' ? 'Agregar' : 'Guardar'}</Button>
         </>}>
-        {hoja && <div className="grid grid-cols-[minmax(0,1fr)] gap-5">{extraHoja?.({ fila: hoja.fila, valores, setValores, cerrar, errores })}{esenciales ? <FormularioPlegado campos={campos} ademas={esenciales} fuera={fuera} valores={valores} onCambio={setValores} errores={errores} /> : <Formulario campos={campos} valores={valores} onCambio={setValores} errores={errores} />}</div>}
+        {hoja && <ProveedorEstimados recurso={recurso} campos={campos} valores={valores} setValores={setValores}><div className="grid grid-cols-[minmax(0,1fr)] gap-5">{extraHoja?.({ fila: hoja.fila, valores, setValores, cerrar, errores })}{esenciales ? <FormularioPlegado campos={campos} ademas={esenciales} fuera={fuera} valores={valores} onCambio={setValores} errores={errores} /> : <Formulario campos={campos} valores={valores} onCambio={setValores} errores={errores} />}</div></ProveedorEstimados>}
       </Hoja>
     </>
   )
@@ -416,7 +427,7 @@ export function Catalogo({ irA }) {
         <motion.div key={`libro-${recurso}`} {...entraBarriendo}>
         <TablaRecurso key={recurso} recurso={recurso} filas={filas} recargar={recargar} columnas={columnas}
           buscarEn={(x) => `${x.marca ?? ''} ${x.modelo ?? ''} ${x.clave ?? ''} ${x.proveedor ?? ''}`}
-          esenciales={['activo']} fuera={CAMPOS_VISUALES[recurso]}
+          esenciales={['activo']} fuera={(v) => camposVisuales(recurso, RECURSOS_CATALOGO[recurso].campos, v)}
           extraHoja={({ fila, valores, setValores, cerrar, errores }) => <>
             <FichaVisual recurso={recurso} campos={RECURSOS_CATALOGO[recurso].campos} valores={valores} setValores={setValores} errores={errores} />
             <DesempenoEquipo recurso={recurso} valores={valores} catalogo={filas} id={fila?.id} />
@@ -527,12 +538,18 @@ export function Candidatos({ movil }) {
   const aprobar = async () => {
     const { c, recurso, modo, producto } = aprobando
     const campos = RECURSOS_CATALOGO[recurso].campos
-    const e = modo === 'nuevo' ? erroresDe(campos, valores) : {}
-    setErrores(e)
-    if (Object.keys(e).length) { avisoError(`Falta ${Object.keys(e).length === 1 ? 'un dato' : `${Object.keys(e).length} datos`} para darlo de alta.`); return }
-    const d = datosDe(campos, valores, modo === 'nuevo' ? null : producto)
+    let r = { errores: {}, valores, estimados: estimadosVigentes(valores) }
+    if (modo === 'nuevo') {
+      setOcupado(true)
+      r = await conEstimados({ tipo: c.tipo_producto, campos, valores, boton: 'Agregar con estimados', extra: [{ etiqueta: 'Nuevo', despues: `${nombreCand(c)}, ${pesos(c.precio_mxn)} en ${c.tienda}` }] }).finally(() => setOcupado(false))
+      if (r.cancelado) return
+    }
+    setErrores(r.errores)
+    const nErr = Object.keys(r.errores).length
+    if (nErr) { avisoError(r.aviso ?? `Falta ${nErr === 1 ? 'un dato' : `${nErr} datos`} para darlo de alta.`); return }
+    const d = datosDe(campos, r.valores, modo === 'nuevo' ? null : producto)
     const extra = (c.fuentes_adicionales ?? []).filter((f) => f.activo !== false && f.url && f.url !== c.url).length
-    const ok = await confirmar({
+    const ok = r.confirmado ? true : await confirmar({
       titulo: modo === 'nuevo' ? `¿Agregar ${nombreCand(c)} al catálogo?` : `¿Actualizar ${RECURSOS_CATALOGO[recurso].tituloItem(producto)}?`,
       descripcion: modo === 'nuevo' ? `Queda en el catálogo real con ${1 + extra} ${extra ? 'tiendas' : 'tienda'}, y el cálculo ya puede proponerlo.` : 'La ficha de un producto que ya está en uso cambia con estos datos, y la tienda se suma a sus enlaces.',
       confirmar: modo === 'nuevo' ? 'Agregar' : 'Actualizar', riesgo: modo === 'nuevo' ? 'bajo' : 'medio',
@@ -541,7 +558,7 @@ export function Candidatos({ movil }) {
     if (!ok) return
     setOcupado(true)
     try {
-      await aprobarCandidato(c.id, modo === 'nuevo' ? { modo, datos: d } : { modo, campos: d, productoId: producto.id })
+      await aprobarCandidato(c.id, modo === 'nuevo' ? { modo, datos: d, estimados: r.estimados } : { modo, campos: d, productoId: producto.id, estimados: r.estimados })
       avisoOk(extra ? `Aprobado con ${1 + extra} tiendas.` : 'Candidato aprobado.')
       setAprobando(null); quitar(c)
     } catch (err) {
@@ -704,9 +721,11 @@ export function Candidatos({ movil }) {
         {aprobando && (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
             <a href={aprobando.c.url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 rounded-xl bg-muted/50 p-3 text-sm hover:bg-muted"><StoreIcon className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{aprobando.c.titulo_pagina || aprobando.c.modelo}</span><b className="tabular-nums">{pesos(aprobando.c.precio_mxn)}</b><ExternalLinkIcon className="size-3.5 text-muted-foreground" /></a>
-            <FichaVisual recurso={aprobando.recurso} campos={RECURSOS_CATALOGO[aprobando.recurso].campos} valores={valores} setValores={setValores} errores={errores} />
-            <DesempenoEquipo recurso={aprobando.recurso} valores={valores} catalogo={listas?.[aprobando.recurso] ?? []} id={aprobando.producto?.id} />
-            <FormularioPlegado campos={RECURSOS_CATALOGO[aprobando.recurso].campos} ademas={aprobando.resaltar} fuera={CAMPOS_VISUALES[aprobando.recurso]} valores={valores} onCambio={setValores} errores={errores} resaltar={aprobando.resaltar} />
+            <ProveedorEstimados recurso={aprobando.recurso} campos={RECURSOS_CATALOGO[aprobando.recurso].campos} valores={valores} setValores={setValores}>
+              <FichaVisual recurso={aprobando.recurso} campos={RECURSOS_CATALOGO[aprobando.recurso].campos} valores={valores} setValores={setValores} errores={errores} />
+              <DesempenoEquipo recurso={aprobando.recurso} valores={valores} catalogo={listas?.[aprobando.recurso] ?? []} id={aprobando.producto?.id} />
+              <FormularioPlegado campos={RECURSOS_CATALOGO[aprobando.recurso].campos} fuera={camposVisuales(aprobando.recurso, RECURSOS_CATALOGO[aprobando.recurso].campos, valores)} valores={valores} onCambio={setValores} errores={errores} resaltar={aprobando.resaltar} />
+            </ProveedorEstimados>
           </div>
         )}
       </Hoja>
@@ -872,7 +891,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
   const campos = useMemo(() => RECURSOS_CATALOGO[recurso]?.campos ?? [], [recurso])
   const specs = c.specs_detectadas ?? {}
   // La ficha del candidato tal como la trajo la tienda; lo que el técnico cambie se compara contra esto.
-  const inicial = useMemo(() => valoresDe(campos, { marca: c.marca ?? '', modelo: c.modelo || c.titulo_pagina || '', precio_mxn: conPrecio(c.precio_mxn) ? c.precio_mxn : '', ...c.specs_detectadas }), [c, campos])
+  const inicial = useMemo(() => valoresDe(campos, { marca: c.marca ?? '', modelo: c.modelo || c.titulo_pagina || '', precio_mxn: conPrecio(c.precio_mxn) ? c.precio_mxn : '', ...c.specs_detectadas, estimados: c.estimados }), [c, campos])
   const [valores, setValores] = useState(inicial)
   const [guardando, setGuardando] = useState(false)
   const [verFicha, setVerFicha] = useState(false)
@@ -884,6 +903,9 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
   const relacionado = c.producto_relacionado_id && catalogo.find((k) => k.id === c.producto_relacionado_id)
   const detectados = Object.keys(specs)
   const [listo, setListo] = useState(!enHoja)
+  // Pie con Aprobar/Descartar: si no se ve, un botón flotante baja hasta él.
+  const pie = useRef(null)
+  const pieVisible = useInView(pie)
   useEffect(() => {
     if (listo) return undefined
     let id2
@@ -903,6 +925,8 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
     const d = datosDe(tocados, valores), cambios = {}, sp = {}
     for (const [k, v] of Object.entries(d)) (EDITABLES_CAND.includes(k) ? cambios : sp)[k] = v
     if (Object.keys(sp).length) cambios.specs_detectadas = sp
+    const est = estimadosVigentes(valores)
+    if (Object.keys(est).length || Object.keys(c.estimados ?? {}).length) cambios.estimados = est
     setGuardando(true)
     try { const r = await editarCandidato(c.id, cambios); avisoOk('Corrección guardada.'); if (r?.candidato) onCorregido?.(r.candidato) } catch (err) { avisoError(err, 'No se pudo guardar la corrección.') } finally { setGuardando(false) }
   }
@@ -915,7 +939,7 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
         // Dentro de la hoja no lleva marco propio ni repite el nombre: ya los pone la hoja.
         // Y SIN `overflow-hidden`: dentro de la hoja recortaba la ficha a la altura de la
         // caja (535 px de 1751), así que el contenido se cortaba y no había nada que rodar.
-        enHoja ? 'pb-2' : 'overflow-hidden rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5')}>
+        enHoja ? 'pb-2' : 'overflow-clip rounded-2xl border bg-card p-4 touch-pan-y @xl:p-5')}>
       {movil && <>
         <motion.span style={{ opacity: si }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-success bg-card px-2 py-0.5 font-semibold text-success-foreground text-sm">Aprobar</motion.span>
         <motion.span style={{ opacity: no }} className="absolute top-4 right-4 z-10 rounded-lg border-2 border-destructive bg-card px-2 py-0.5 font-semibold text-destructive-foreground text-sm">Descartar</motion.span>
@@ -971,9 +995,11 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
           <h3 className="font-medium text-sm">Lo que trajo, sobre el equipo</h3>
           <p className="text-muted-foreground text-xs">{detectados.length ? `La tienda dio ${detectados.length} ${detectados.length === 1 ? 'dato' : 'datos'}. ` : 'La tienda no publica datos técnicos. '}Si algo está mal o falta, corrígelo aquí mismo.</p>
         </div>
-        <FichaVisual recurso={recurso} campos={campos} valores={valores} setValores={setValores} errores={errores} />
-        <DesempenoEquipo recurso={recurso} valores={valores} catalogo={catalogo} />
-        <FormularioPlegado campos={campos.filter((f) => f.clave !== 'activo')} ademas={detectados} fuera={CAMPOS_VISUALES[recurso]} valores={valores} onCambio={setValores} resaltar={[...detectados, ...tocados.map((f) => f.clave)]} />
+        <ProveedorEstimados recurso={recurso} campos={campos} valores={valores} setValores={setValores}>
+          <FichaVisual recurso={recurso} campos={campos} valores={valores} setValores={setValores} errores={errores} />
+          <DesempenoEquipo recurso={recurso} valores={valores} catalogo={catalogo} />
+          <FormularioPlegado campos={campos.filter((f) => f.clave !== 'activo')} fuera={camposVisuales(recurso, campos, valores)} valores={valores} onCambio={setValores} resaltar={[...detectados, ...tocados.map((f) => f.clave)]} />
+        </ProveedorEstimados>
       </> : <p className="rounded-xl border border-dashed p-3 text-muted-foreground text-sm">Tipo de equipo sin ficha: «{c.tipo_producto}».</p>)}
 
       <div className="grid gap-3 @xl:grid-cols-2">
@@ -1004,13 +1030,26 @@ function FichaCandidato({ c, movil, enHoja, catalogo, onAprobar, onDescartar, on
           <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
           <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
         </PieDeHoja>
-      ) : (
-        <footer className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
+      ) : (<>
+        {/* Caja de alto 0 pegada (sticky) al borde inferior de la ventana: el botón queda a la
+            vista mientras se lee la ficha y se va al llegar al pie. -mb-4 anula el gap del grid. */}
+        <div className="pointer-events-none sticky bottom-4 z-10 -mb-4 flex h-0 items-end justify-end">
+          <AnimatePresence>
+            {!pieVisible && (
+              <motion.span initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="pointer-events-auto">
+                <Button size="sm" variant="outline" className="shadow-md" onClick={() => pie.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>
+                  <ArrowDownIcon /> Bajar a Aprobar
+                </Button>
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </div>
+        <footer ref={pie} className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
           <p className="min-w-0 flex-1 text-muted-foreground text-xs">{movil ? 'Desliza la cabecera a un lado o usa los botones.' : 'Con el teclado: ← descarta, → aprueba.'}</p>
           <DropletButton tone="neutral" onClick={onDescartar}><XIcon /> Descartar</DropletButton>
           <DropletButton tone="success" onClick={() => onAprobar(corregidos)}><CheckIcon /> Aprobar</DropletButton>
         </footer>
-      )}
+      </>)}
       <VisorPdf abierta={verFicha} onCerrar={cerrarFicha} documentos={documentos} nombre={nombreCand(c)} />
     </motion.article>
   )

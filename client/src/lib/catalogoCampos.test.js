@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAMPOS_BOMBA, CAMPOS_PANEL, CAMPOS_CONTROLADOR, CAMPOS_TUBERIA, MATERIALES_TUBERIA, motorDe, esRequerido, unidadDe } from './catalogoCampos'
+import { CAMPOS_BOMBA, CAMPOS_PANEL, CAMPOS_CONTROLADOR, CAMPOS_TUBERIA, MATERIALES_TUBERIA, aLaVista, ejemploDe, motorDe, esRequerido, unidadDe, faltantes, vaciasDelCalculo, sigueEstimado, estimadosVigentes } from './catalogoCampos'
 import { convertir, limpiarUnidad, unidadConGrafia, unidadesDe } from './diccionario'
 
 // Los de ck_tuberia_material (backend/app/catalogo/models.py) y los que escribe extraccion_specs.py.
@@ -10,7 +10,7 @@ describe('material de la tubería', () => {
   it('el select ofrece exactamente los valores del backend, cada uno con su propio nombre', () => {
     expect(MATERIALES_TUBERIA.map((m) => m.valor).sort()).toEqual([...DEL_BACKEND].sort())
     expect(new Set(MATERIALES_TUBERIA.map((m) => m.label)).size).toBe(DEL_BACKEND.length)
-    expect(MATERIALES_TUBERIA.find((m) => m.valor === 'cinta_goteo').label).toBe('Cinta de goteo')
+    expect(MATERIALES_TUBERIA.find((m) => m.valor === 'cinta_goteo').label).toBe('Cinta o manguera de goteo')
   })
   it('el campo del formulario usa esa misma lista', () => {
     expect(CAMPOS_TUBERIA.find((x) => x.clave === 'material').opciones).toBe(MATERIALES_TUBERIA)
@@ -64,4 +64,46 @@ describe('conversión de unidades', () => {
     expect(convertir(3, unidadConGrafia(us, 'm3/h'), unidadConGrafia(us, 'l/h'))).toBe(3000)
   })
   it('sin diccionario no hay unidades', () => expect(unidadesDe(null, 'caudal')).toEqual([]))
+})
+
+describe('aLaVista', () => {
+  const campo = (k) => CAMPOS_TUBERIA.find((c) => c.clave === k)
+  it('un aspersor enseña alcance y presión, y manda la presión máxima a datos adicionales', () => {
+    const v = { material: 'aspersor' }
+    expect(aLaVista(campo('alcance_m'), v)).toBe(true)
+    expect(aLaVista(campo('presion_operacion_m'), v)).toBe(true)
+    expect(aLaVista(campo('caudal_lph'), v)).toBe(true)
+    expect(aLaVista(campo('presion_max_kg_cm2'), v)).toBe(false)
+  })
+  it('un tubo de PVC no enseña los datos del aspersor', () => {
+    expect(aLaVista(campo('alcance_m'), { material: 'pvc' })).toBe(false)
+    expect(aLaVista(campo('diametro_interior_mm'), { material: 'pvc' })).toBe(true)
+  })
+})
+
+describe('ejemploDe', () => {
+  it('todo campo numérico o de texto de los equipos trae un ejemplo de cómo llenarlo', () => {
+    const sinEjemplo = [...CAMPOS_BOMBA, ...CAMPOS_PANEL, ...CAMPOS_CONTROLADOR, ...CAMPOS_TUBERIA]
+      .filter((x) => ['numero', 'texto', 'textarea'].includes(x.tipo) && !ejemploDe(x)).map((x) => x.clave)
+    expect(sinEjemplo).toEqual([])
+  })
+})
+
+describe('datos estimados', () => {
+  const est = { metodo: 'mediana de 4 bombas', n: 4 }
+  it('faltantes son los requeridos vacíos, y vaciasDelCalculo suma lo que el cálculo lee', () => {
+    const v = { clave: 'a', marca: 'M', modelo: '', alimentacion: '', tipo_motor: 'AC', tipo_bomba: 'sumergible' }
+    expect(faltantes(CAMPOS_BOMBA, v).sort()).toEqual(['alimentacion', 'modelo'])
+    const vac = vaciasDelCalculo(CAMPOS_BOMBA, v)
+    expect(vac).toContain('carga_max_m')
+    expect(vac).not.toContain('tipo_bomba')
+  })
+  it('un estimado sigue vigente solo mientras el valor no cambie', () => {
+    const v = { carga_max_m: '45,5', caudal_max_m3h: '9', estimados: { carga_max_m: { ...est, valor: 45.5 }, caudal_max_m3h: { ...est, valor: 3 } } }
+    expect(sigueEstimado(v, 'carga_max_m')).toBe(true)
+    expect(sigueEstimado(v, 'caudal_max_m3h')).toBe(false)
+    expect(sigueEstimado({ carga_max_m: '', estimados: v.estimados }, 'carga_max_m')).toBe(false)
+    expect(Object.keys(estimadosVigentes(v))).toEqual(['carga_max_m'])
+    expect(estimadosVigentes({})).toEqual({})
+  })
 })

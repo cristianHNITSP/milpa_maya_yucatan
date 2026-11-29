@@ -1,0 +1,177 @@
+"""Estima los datos que le faltan a un producto o candidato, con su método.
+
+Función pura (sin BD): la ruta le pasa el catálogo como lista de dicts (el
+`to_dict()` de cada producto). Solo propone campos VACÍOS que el motor lee o
+que la tabla exige; sin base suficiente no propone nada (nunca inventa).
+"""
+from __future__ import annotations
+
+from collections import Counter
+from statistics import median, quantiles
+
+from app.calculos.electrico import rango_voltaje_de
+from app.catalogo.campos import CAMPOS_DEL_MOTOR
+from app.scraping.dimensiones_tubo import diametro_interior_mm
+
+_CONDUCCION = {"pvc", "pead", "poliducto"}
+
+MIN_VECINOS = 3
+
+# NOT NULL en la tabla aunque el motor no los lea.
+_NOT_NULL = {
+    "bomba": ("alimentacion", "tipo_motor"),
+    "panel_solar": ("potencia_w",),
+    "controlador": ("tipo",),
+    "tuberia": ("material", "diametro_interior_mm", "longitud_tramo_m"),
+}
+_NOMBRES = {"bomba": "bombas", "panel_solar": "paneles", "controlador": "controladores", "tuberia": "tuberías"}
+
+
+def _vacio(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def _num(v):
+    try:
+        return None if _vacio(v) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _g(x: float) -> str:
+    return f"{x:g}"
+
+
+def _redondea(valores: list[float], x: float):
+    return int(round(x)) if all(float(v).is_integer() for v in valores) else round(x, 2)
+
+
+def _a_estimar(tipo: str, datos: dict) -> list[str]:
+    campos = [c for c, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
+              if d.get("usa_el_calculo") and ("aplica" not in d or datos.get("material") in d["aplica"])]
+    campos += [c for c in _NOT_NULL.get(tipo, ()) if c not in campos]
+    return [c for c in campos if _vacio(datos.get(c))]
+
+
+def _vecinos(catalogo, campo, **iguales):
+    """Productos con el campo lleno, NO estimado, y los mismos valores en `iguales`."""
+    return [p for p in catalogo
+            if all(p.get(k) == v for k, v in iguales.items())
+            and campo not in (p.get("estimados") or {}) and not _vacio(p.get(campo))]
+
+
+def _mediana(vec, campo, que, ref=None, centro=None, tol=None, unidad=""):
+    """Mediana del campo entre vecinos cuyo `ref` está a ±tol de `centro`."""
+    if ref is not None:
+        vec = [p for p in vec if (r := _num(p.get(ref))) is not None
+               and abs(r - centro) <= tol * centro + 1e-9]
+    vals = [x for p in vec if (x := _num(p.get(campo))) is not None]
+    if len(vals) < MIN_VECINOS:
+        return None
+    m = _redondea(vals, median(vals))
+    criterio = f" de {_g(min(_num(p[ref]) for p in vec))} a {_g(max(_num(p[ref]) for p in vec))}{unidad}" if ref else ""
+    return {"valor": m, "n": len(vals),
+            "metodo": f"mediana de {len(vals)} {que}{criterio} del catálogo"}
+
+
+def _por_potencia(catalogo, datos, campo, que, ref, tol, unidad, **iguales):
+    centro = _num(datos.get(ref))
+    if not centro or any(_vacio(v) for v in iguales.values()):
+        return None
+    return _mediana(_vecinos(catalogo, campo, **iguales), campo, que, ref, centro, tol, unidad)
+
+
+def _panel(campo, datos, catalogo):
+    mpp = _num(datos.get("voltaje_mpp_v"))
+    if campo == "voltaje_oc_v" and mpp:
+        return {"valor": round(mpp * 1.2, 2), "n": None, "metodo": "voltaje de máxima potencia por 1.2 (relación típica)"}
+    return _por_potencia(catalogo, datos, campo, "paneles", "potencia_w", 0.15, " W")
+
+
+def _bomba(campo, datos, catalogo):
+    if campo in ("alimentacion", "tipo_motor"):
+        return {"valor": "por confirmar", "n": None, "metodo": "sin dato en la ficha; por confirmar"}
+    tb = datos.get("tipo_bomba")
+    return _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "potencia_hp", 0.25, " HP", tipo_bomba=tb)
+
+
+def _controlador(campo, datos, catalogo):
+    # `tipo` nunca se estima: decide si el controlador pasa la prueba MPPT.
+    if campo != "voltaje_entrada_v" or _vacio(datos.get("tipo")):
+        return None
+    pot = _num(datos.get("potencia_max_w"))
+    vec, rangos = _vecinos(catalogo, "voltaje_entrada_v", tipo=datos["tipo"]), []
+    for p in vec:
+        r = rango_voltaje_de(p["voltaje_entrada_v"])
+        if r is None:
+            continue
+        if pot:
+            pp = _num(p.get("potencia_max_w"))
+            if pp is None or not 0.5 * pot <= pp <= 2 * pot:
+                continue
+        rangos.append(r)
+    if len(rangos) < MIN_VECINOS:
+        return None
+    vmin = median(r[0] for r in rangos)
+    vmax = quantiles([r[1] for r in rangos], n=4, method="inclusive")[0]
+    if vmin >= vmax:
+        return None
+    return {"valor": f"{_g(vmin)}-{_g(vmax)} VDC", "n": len(rangos),
+            "metodo": (f"mediana de los mínimos y percentil 25 de los máximos de {len(rangos)} controladores "
+                       f"{datos['tipo']} del catálogo; el tope es bajo a propósito porque un sobrevoltaje quema el equipo")}
+
+
+def _tuberia(campo, datos, catalogo):
+    mat, nominal = datos.get("material"), datos.get("diametro_nominal_pulg")
+    if _vacio(mat):
+        return None
+    if campo == "diametro_interior_mm":
+        t = diametro_interior_mm(mat, datos.get("clase_presion"), nominal)
+        if t:
+            return {"valor": t["interior_mm"], "n": None,
+                    "metodo": f"tabla del fabricante ({t['tabla']}, clase {t['clase']}, nominal {nominal})"}
+        if _num(nominal) is not None:
+            vec = [p for p in _vecinos(catalogo, campo, material=mat) if _num(p.get("diametro_nominal_pulg")) == _num(nominal)]
+            r = _mediana(vec, campo, f"tuberías {mat} de {_g(_num(nominal))} pulg")
+            if r:
+                return r
+        # En conducción el interior define la fricción: sin nominal no se adivina. En las demás piezas (aspersor,
+        # cinta, manguera, estructura) el cálculo no lo lee y solo lo pide la base de datos: basta su material.
+        if mat in _CONDUCCION:
+            return None
+        return _mediana(_vecinos(catalogo, campo, material=mat), campo,
+                        f"piezas {mat} del catálogo (en esta pieza el cálculo no lo usa; solo lo pide la base de datos)")
+    if campo == "longitud_tramo_m":
+        vals = [_num(p[campo]) for p in _vecinos(catalogo, campo, material=mat)]
+        if len(vals) < MIN_VECINOS:
+            return None
+        n_veces = Counter(vals).most_common()
+        valor = min(v for v, c in n_veces if c == n_veces[0][1])
+        return {"valor": valor, "n": len(vals), "metodo": f"el largo más frecuente entre {len(vals)} productos {mat} del catálogo"}
+    if mat == "aspersor" and campo in ("alcance_m", "presion_operacion_m", "caudal_lph"):
+        vec, q = _vecinos(catalogo, campo, material="aspersor"), _num(datos.get("caudal_lph"))
+        if q is not None and campo != "caudal_lph":
+            con_q = [p for p in vec if _num(p.get("caudal_lph")) is not None]
+            if len(con_q) >= MIN_VECINOS:
+                cerca = sorted(con_q, key=lambda p: abs(_num(p["caudal_lph"]) - q))[:MIN_VECINOS]
+                vals = [_num(p[campo]) for p in cerca]
+                return {"valor": _redondea(vals, median(vals)), "n": len(cerca),
+                        "metodo": f"mediana de los {len(cerca)} aspersores del catálogo más cercanos en caudal ({_g(q)} l/h)"}
+        return _mediana(vec, campo, "aspersores")
+    return None
+
+
+_REGLAS = {"bomba": _bomba, "panel_solar": _panel, "controlador": _controlador, "tuberia": _tuberia}
+
+
+def estimar(tipo_producto: str, datos: dict, catalogo: list[dict]) -> dict[str, dict]:
+    """`{campo: {valor, metodo, n}}` solo de los campos vacíos con base suficiente."""
+    regla = _REGLAS.get(tipo_producto)
+    if regla is None:
+        return {}
+    salida = {}
+    for campo in _a_estimar(tipo_producto, datos):
+        e = regla(campo, datos, catalogo)
+        if e:
+            salida[campo] = {"valor": e["valor"], "metodo": e["metodo"], "n": e["n"]}
+    return salida

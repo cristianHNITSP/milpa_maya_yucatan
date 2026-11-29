@@ -76,6 +76,8 @@ class Tuberia(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Datos que el asistente estimo (no vienen de ficha): {campo: {valor, metodo, n, por, en}}.
+    estimados = db.Column(JSONB, nullable=False, default=dict, server_default="{}")
     marca = db.Column(db.String(100), nullable=True)
     modelo = db.Column(db.String(200), unique=True, nullable=False)
     material = db.Column(db.String(20), nullable=False)
@@ -162,6 +164,7 @@ class Tuberia(db.Model):
     def to_dict(self, enlaces=None, velocidad_max_m_s: float = 1.5, candidatos_pendientes: int = 0) -> dict:
         base = {
             "id": self.id,
+            "estimados": self.estimados or {},
             "marca": self.marca,
             "modelo": self.modelo,
             "material": self.material,
@@ -227,6 +230,8 @@ class Controlador(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Datos que el asistente estimo (no vienen de ficha): {campo: {valor, metodo, n, por, en}}.
+    estimados = db.Column(JSONB, nullable=False, default=dict, server_default="{}")
     marca = db.Column(db.String(100), nullable=True)
     modelo = db.Column(db.String(200), unique=True, nullable=False)
     tipo = db.Column(db.String(50), nullable=False)
@@ -283,6 +288,7 @@ class Controlador(db.Model):
     def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
+            "estimados": self.estimados or {},
             "marca": self.marca,
             "modelo": self.modelo,
             "tipo": self.tipo,
@@ -332,6 +338,8 @@ class Bomba(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Datos que el asistente estimo (no vienen de ficha): {campo: {valor, metodo, n, por, en}}.
+    estimados = db.Column(JSONB, nullable=False, default=dict, server_default="{}")
     clave = db.Column(db.String(100), unique=True, nullable=False)
     marca = db.Column(db.String(100), nullable=False)
     modelo = db.Column(db.String(100), nullable=False)
@@ -412,6 +420,7 @@ class Bomba(db.Model):
     def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
+            "estimados": self.estimados or {},
             "clave": self.clave,
             "marca": self.marca,
             "modelo": self.modelo,
@@ -461,6 +470,8 @@ class PanelSolar(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Datos que el asistente estimo (no vienen de ficha): {campo: {valor, metodo, n, por, en}}.
+    estimados = db.Column(JSONB, nullable=False, default=dict, server_default="{}")
     marca = db.Column(db.String(100), nullable=False)
     modelo = db.Column(db.String(100), unique=True, nullable=False)
     potencia_w = db.Column(db.Integer, nullable=False)
@@ -512,6 +523,7 @@ class PanelSolar(db.Model):
     def to_dict(self, enlaces=None, candidatos_pendientes: int = 0) -> dict:
         return {
             "id": self.id,
+            "estimados": self.estimados or {},
             "marca": self.marca,
             "modelo": self.modelo,
             "potencia_w": self.potencia_w,
@@ -1353,6 +1365,8 @@ class ProductoCandidato(db.Model):
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    # Datos que el asistente estimo (no vienen de ficha): {campo: {valor, metodo, n, por, en}}.
+    estimados = db.Column(JSONB, nullable=False, default=dict, server_default="{}")
     tipo_producto = db.Column(db.String(20), nullable=False)
     # Texto tal cual salió de la búsqueda/página — no se fuerza a los
     # campos exactos de Bomba/PanelSolar/Controlador porque en este punto
@@ -1478,6 +1492,7 @@ class ProductoCandidato(db.Model):
     def to_dict(self) -> dict:
         return {
             "id": self.id,
+            "estimados": self.estimados or {},
             "tipo_producto": self.tipo_producto,
             "marca": self.marca,
             "modelo": self.modelo,

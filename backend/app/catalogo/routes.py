@@ -264,13 +264,16 @@ def listar_bombas():
 @investigador_required
 def crear_bomba():
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "bomba", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _bomba_create.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
     if Bomba.query.filter_by(clave=data["clave"]).first():
         return jsonify({"error": "Ya existe una bomba con esa clave"}), 409
 
-    bomba = Bomba(**data)
+    bomba = Bomba(**data, estimados=est)
     db.session.add(bomba)
     db.session.flush()
     log_accion(
@@ -290,6 +293,9 @@ def editar_bomba(bomba_id: int):
     if not bomba:
         return jsonify({"error": "Bomba no encontrada"}), 404
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "bomba", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _bomba_update.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
@@ -303,6 +309,7 @@ def editar_bomba(bomba_id: int):
     guardar_version("bomba", bomba, motivo="edicion",
                     usuario_id=int(get_jwt_identity()))
     antes = bomba.to_dict()
+    bomba.estimados = _estimados_tras(bomba.estimados, data, est)
     for campo, valor in data.items():
         setattr(bomba, campo, valor)
     log_accion(
@@ -451,13 +458,16 @@ def listar_paneles_admin():
 @investigador_required
 def crear_panel():
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "panel_solar", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _panel_create.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
     if PanelSolar.query.filter_by(modelo=data["modelo"]).first():
         return jsonify({"error": "Ya existe un panel con ese modelo"}), 409
 
-    panel = PanelSolar(**data)
+    panel = PanelSolar(**data, estimados=est)
     db.session.add(panel)
     db.session.flush()
     log_accion(
@@ -477,6 +487,9 @@ def editar_panel(panel_id: int):
     if not panel:
         return jsonify({"error": "Panel no encontrado"}), 404
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "panel_solar", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _panel_update.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
@@ -490,6 +503,7 @@ def editar_panel(panel_id: int):
     guardar_version("panel_solar", panel, motivo="edicion",
                     usuario_id=int(get_jwt_identity()))
     antes = panel.to_dict()
+    panel.estimados = _estimados_tras(panel.estimados, data, est)
     for campo, valor in data.items():
         setattr(panel, campo, valor)
     log_accion(
@@ -638,13 +652,16 @@ def listar_controladores_admin():
 @investigador_required
 def crear_controlador():
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "controlador", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _ctrl_create.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
     if Controlador.query.filter_by(modelo=data["modelo"]).first():
         return jsonify({"error": "Ya existe un controlador con ese modelo"}), 409
 
-    ctrl = Controlador(**data)
+    ctrl = Controlador(**data, estimados=est)
     db.session.add(ctrl)
     db.session.flush()
     log_accion(
@@ -664,6 +681,9 @@ def editar_controlador(controlador_id: int):
     if not ctrl:
         return jsonify({"error": "Controlador no encontrado"}), 404
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "controlador", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _ctrl_update.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
@@ -677,6 +697,7 @@ def editar_controlador(controlador_id: int):
     guardar_version("controlador", ctrl, motivo="edicion",
                     usuario_id=int(get_jwt_identity()))
     antes = ctrl.to_dict()
+    ctrl.estimados = _estimados_tras(ctrl.estimados, data, est)
     for campo, valor in data.items():
         setattr(ctrl, campo, valor)
     log_accion(
@@ -860,6 +881,9 @@ def _normalizar_curva(data: dict) -> None:
 @investigador_required
 def crear_tuberia():
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "tuberia", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _tub_create.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
@@ -867,7 +891,7 @@ def crear_tuberia():
         return jsonify({"error": "Ya existe una tubería con ese modelo"}), 409
 
     _normalizar_curva(data)
-    tub = Tuberia(**data)
+    tub = Tuberia(**data, estimados=est)
     db.session.add(tub)
     db.session.flush()
     log_accion(
@@ -887,6 +911,9 @@ def editar_tuberia(tuberia_id: int):
     if not tub:
         return jsonify({"error": "Tubería no encontrada"}), 404
     data = request.get_json(silent=True) or {}
+    est, err_est = _separar_estimados(data, "tuberia", int(get_jwt_identity()))
+    if err_est:
+        return err_est
     errors = _tub_update.validate(data)
     if errors:
         return jsonify({"error": "Datos inválidos", "detalle": errors}), 400
@@ -898,6 +925,7 @@ def editar_tuberia(tuberia_id: int):
     guardar_version("tuberia", tub, motivo="edicion",
                     usuario_id=int(get_jwt_identity()))
     antes = tub.to_dict()
+    tub.estimados = _estimados_tras(tub.estimados, data, est)
     for campo, valor in data.items():
         setattr(tub, campo, valor)
     # La misma regla del alta, sobre el resultado de la edición: un gotero
@@ -1046,6 +1074,73 @@ def purgar_tuberias_varias():
 # comprar ESTE producto". El par polimórfico (tipo_producto, producto_id)
 # lo resuelve `_RECURSOS` a partir del segmento de la URL, sin repetir tres
 # veces el mismo bloque de rutas.
+# ── Datos estimados ──────────────────────────────────────────────────────
+# `estimados` = {campo: {valor, metodo, n, por, en}}. El valor también se
+# escribe en la columna (el cálculo lee columnas); el campo queda marcado
+# hasta que alguien lo edite a mano con un dato real.
+_MODELO_DE_TIPO = {"bomba": Bomba, "panel_solar": PanelSolar, "controlador": Controlador, "tuberia": Tuberia}
+
+
+def _separar_estimados(data: dict, tipo: str, usuario_id: int):
+    """Saca `estimados` de `data` y escribe sus valores en `data` (así el esquema
+    ve cumplidos los obligatorios). Devuelve ({campo: estimado}, None) o
+    (None, respuesta_400). Solo acepta campos que existan como columna."""
+    entrante = data.pop("estimados", None)
+    if entrante is None:
+        return {}, None
+    columnas = {c.name for c in _MODELO_DE_TIPO[tipo].__table__.columns} - {"id", "estimados"}
+    if not isinstance(entrante, dict):
+        return None, (jsonify({"error": "Datos inválidos", "detalle": {"estimados": ["Debe ser un objeto."]}}), 400)
+    ahora = datetime.now(timezone.utc).isoformat()
+    est = {}
+    for campo, e in entrante.items():
+        if campo not in columnas or not isinstance(e, dict) or e.get("valor") is None:
+            return None, (jsonify({"error": "Datos inválidos",
+                                   "detalle": {"estimados": [f"Campo no estimable: {campo}"]}}), 400)
+        est[campo] = {"valor": e["valor"], "metodo": str(e.get("metodo") or "")[:300],
+                      "n": e.get("n") if isinstance(e.get("n"), int) else None,
+                      "por": usuario_id, "en": ahora}
+        data[campo] = e["valor"]
+    return est, None
+
+
+def _igual(a, b) -> bool:
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a).strip() == str(b).strip()
+
+
+def _heredar_estimados(candidato, datos: dict, est: dict) -> dict:
+    """Los estimados del candidato pasan al producto si el valor que se aprueba
+    sigue siendo el estimado (si el técnico lo cambió, ya es dato real)."""
+    heredados = {c: e for c, e in (candidato.estimados or {}).items()
+                 if c not in est and c in datos and _igual(datos[c], e.get("valor"))}
+    return {**heredados, **est}
+
+
+def _estimados_tras(previos: dict | None, data: dict, est: dict) -> dict:
+    """Los estimados que quedan: se borra el de todo campo que `data` trae sin
+    estimado (ya es dato real) y se suman los nuevos."""
+    return {**{c: e for c, e in (previos or {}).items() if c not in data or c in est}, **est}
+
+
+@catalogo_bp.post("/estimar")
+@jwt_required()
+@investigador_required
+def estimar_datos():
+    """Propone valores para lo que falta. No escribe nada."""
+    from app.catalogo.estimador import estimar
+    body = request.get_json(silent=True) or {}
+    tipo, datos = body.get("tipo_producto"), body.get("datos")
+    if tipo not in _MODELO_DE_TIPO or not isinstance(datos, dict):
+        return jsonify({"error": "Datos inválidos",
+                        "detalle": {"tipo_producto": ["bomba, panel_solar, controlador o tuberia"]}}), 400
+    Modelo = _MODELO_DE_TIPO[tipo]
+    catalogo = [p.to_dict() for p in Modelo.query.filter(Modelo.deleted_at.is_(None)).all()]
+    return jsonify({"estimados": estimar(tipo, datos, catalogo)}), 200
+
+
 _RECURSOS = {
     "bombas": ("bomba", Bomba),
     "paneles": ("panel_solar", PanelSolar),
@@ -1742,7 +1837,18 @@ def editar_candidato(candidato_id: int):
     data = request.get_json(silent=True) or {}
     antes = candidato.to_dict()
 
-    cambios = _cambios_a_aprender(antes, data)
+    # Los valores estimados viajan como specs, pero no son una corrección del
+    # técnico: el bot no aprende de ellos.
+    est, err_est = _separar_estimados(data, candidato.tipo_producto, int(get_jwt_identity()))
+    if err_est:
+        return err_est
+    specs_nuevas = data.get("specs_detectadas") if isinstance(data.get("specs_detectadas"), dict) else {}
+    data["specs_detectadas"] = {**specs_nuevas, **{c: e["valor"] for c, e in est.items()
+                                                    if c not in ("marca", "modelo", "precio_mxn")}}
+    cambios = _cambios_a_aprender(antes, {**data, "specs_detectadas": {
+        c: v for c, v in data["specs_detectadas"].items() if c not in est}})
+    candidato.estimados = _estimados_tras(candidato.estimados, data["specs_detectadas"] | {
+        c: data[c] for c in ("marca", "modelo", "precio_mxn") if c in data}, est)
     campos_editados = [c for c in ("marca", "modelo", "precio_mxn", "tienda") if c in data]
     for campo in campos_editados:
         setattr(candidato, campo, data[campo])
@@ -2626,9 +2732,17 @@ def aprobar_candidato(candidato_id: int):
     modo = data.get("modo")
     actor_id = int(get_jwt_identity())
 
+    fuente = dict(data.get("campos" if modo == "actualizar_ficha" else "datos") or {})
+    if "estimados" not in fuente and "estimados" in data:
+        fuente["estimados"] = data["estimados"]
+    est, err_est = _separar_estimados(fuente, candidato.tipo_producto, actor_id)
+    if err_est:
+        return err_est
+    est = _heredar_estimados(candidato, fuente, est)
+
     if modo == "nuevo":
         try:
-            datos = schema_alta.load(data.get("datos") or {})
+            datos = schema_alta.load(fuente)
         except ValidationError as err:
             return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
         # Solo la bomba tiene `clave`: filtrar por ella en un panel, un
@@ -2637,7 +2751,7 @@ def aprobar_candidato(candidato_id: int):
         if hasattr(Modelo, "clave") and datos.get("clave") \
                 and Modelo.query.filter_by(clave=datos["clave"]).first():
             return jsonify({"error": "Ya existe un producto con esa clave"}), 409
-        producto = Modelo(**datos)
+        producto = Modelo(**datos, estimados=est)
         db.session.add(producto)
         db.session.flush()
         log_accion(
@@ -2657,7 +2771,7 @@ def aprobar_candidato(candidato_id: int):
         if not producto or producto.deleted_at is not None:
             return jsonify({"error": "Producto no encontrado"}), 404
         try:
-            campos = schema_edicion.load(data.get("campos") or {}, partial=True)
+            campos = schema_edicion.load(fuente, partial=True)
         except ValidationError as err:
             return jsonify({"error": "Datos inválidos", "detalle": err.messages}), 400
         # Instantánea ANTES de aplicar nada — mismo motivo que editar_bomba:
@@ -2667,6 +2781,7 @@ def aprobar_candidato(candidato_id: int):
                         motivo="candidato_aprobado", usuario_id=actor_id,
                         detalle=f"Candidato #{candidato.id} ({candidato.url})")
         antes = producto.to_dict()
+        producto.estimados = _estimados_tras(producto.estimados, campos, est)
         for campo, valor in campos.items():
             setattr(producto, campo, valor)
         log_accion(

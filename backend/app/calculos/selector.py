@@ -73,6 +73,7 @@ import math
 
 from app import data as _d
 from app.calculos import estimacion
+from app.scraping.diccionario import campo_de
 from app.calculos.electrico import rango_voltaje_de, series_compatibles
 from app.data import NUM_PANELES_MAX
 from dataclasses import dataclass
@@ -667,6 +668,55 @@ def _aviso_sin_arreglo(paneles: list[dict], contexto: dict) -> dict | None:
 
 
 # ─────────────────────────────────────────────────────────────
+# Datos estimados por el asistente (contrato C5)
+# ─────────────────────────────────────────────────────────────
+
+_TIPO_DE_CATEGORIA = {"bombas": "bomba", "paneles": "panel_solar", "controladores": "controlador"}
+_NOMBRE_DE_TIPO = {"bomba": "Bomba", "panel_solar": "Panel", "controlador": "Controlador",
+                   "tuberia": "Tubería"}
+# Campos que el diccionario del bot no describe (o que describe con otro nombre).
+_ETIQUETA_CAMPO = {
+    "voltaje_entrada_v": "el rango de voltaje de entrada",
+    "fv_min_kwp": "la potencia solar mínima", "fv_max_kwp": "la potencia solar máxima",
+    "area_m2": "el área", "alimentacion": "la alimentación", "tipo_motor": "el tipo de motor",
+    "diametro_interior_mm": "el diámetro interior",
+}
+
+
+def _etiqueta_campo(tipo: str, campo: str) -> str:
+    if campo in _ETIQUETA_CAMPO:
+        return _ETIQUETA_CAMPO[campo]
+    d = campo_de(tipo, campo)
+    return ("el valor de " + d["nombre"].lower()) if d else campo.replace("_", " ")
+
+
+def _avisos_datos_estimados(cumplen: dict) -> list[dict]:
+    """Un aviso por producto que quedó en las opciones con datos estimados."""
+    avisos, vistos = [], set()
+    for categoria, productos in cumplen.items():
+        tipo = _TIPO_DE_CATEGORIA.get(categoria, "tuberia")
+        for p in productos or []:
+            est = p.get("estimados") or {}
+            if not est or (tipo, p.get("id")) in vistos:
+                continue
+            vistos.add((tipo, p.get("id")))
+            partes = [f"{_etiqueta_campo(tipo, c)} ({e.get('metodo') or 'sin método'})"
+                      for c, e in est.items()]
+            nombre = " ".join(x for x in (_NOMBRE_DE_TIPO[tipo], p.get("marca"), p.get("modelo")) if x)
+            uno = len(partes) == 1
+            # Sin concordar con el campo («la potencia… es estimada»): la frase va por «dato».
+            avisos.append({
+                "codigo": "datos_estimados",
+                "mensaje": f"{nombre}: {'un dato estimado' if uno else 'datos estimados'} por el asistente, "
+                           f"no {'publicado' if uno else 'publicados'} por la tienda: {', '.join(partes)}.",
+                "producto": {"tipo": tipo, "id": p.get("id"),
+                             "marca": p.get("marca"), "modelo": p.get("modelo")},
+                "campos": list(est),
+            })
+    return avisos
+
+
+# ─────────────────────────────────────────────────────────────
 # Motor de selección completo (Figura 3 DOC1)
 # ─────────────────────────────────────────────────────────────
 
@@ -813,6 +863,16 @@ def equipo_que_cumple(
                 continue
             rango = rango_voltaje_de(c.get("voltaje_entrada_v"))
             if rango is None:
+                # Antes se saltaba callado: el cálculo parecía revisado sin serlo.
+                avisos.append({
+                    "codigo": "mppt_sin_dato",
+                    "mensaje": (
+                        f"No se pudo comprobar que los paneles quepan en el controlador "
+                        f"{c.get('marca') or ''} {c.get('modelo') or ''}: el catálogo no "
+                        "trae su rango de voltaje de entrada."
+                    ).replace("  ", " "),
+                    "controlador_id": c.get("id"),
+                })
                 continue
             if not any(series_compatibles(voc, rango) for voc in vocs_panel):
                 avisos.append({
@@ -862,6 +922,8 @@ def equipo_que_cumple(
         # no tendría de dónde sacarla. Con guion bajo para que se lea como
         # lo que es: un acompañante del costo, no una categoría más.
         costo_estimado["_sin_bomba"] = sin_bomba
+
+    avisos.extend(_avisos_datos_estimados(cumplen))
 
     return {
         "avisos": avisos,

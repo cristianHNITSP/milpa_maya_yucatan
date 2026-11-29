@@ -11,6 +11,7 @@ from marshmallow import Schema, ValidationError, fields, validate, validates_sch
 
 
 class BombaCreateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     clave = fields.Str(required=True, validate=validate.Length(min=1, max=100))
     marca = fields.Str(required=True, validate=validate.Length(min=1, max=100))
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=100))
@@ -42,6 +43,7 @@ class BombaCreateSchema(Schema):
     diametro_descarga_pulg = fields.Float(allow_none=True)
 
 class BombaUpdateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     clave = fields.Str(validate=validate.Length(min=1, max=100))
     marca = fields.Str(validate=validate.Length(min=1, max=100))
     modelo = fields.Str(validate=validate.Length(min=1, max=100))
@@ -71,6 +73,7 @@ class BombaUpdateSchema(Schema):
     diametro_descarga_pulg = fields.Float(allow_none=True)
 
 class PanelSolarCreateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     marca = fields.Str(required=True, validate=validate.Length(min=1, max=100))
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=100))
     potencia_w = fields.Int(required=True)
@@ -99,6 +102,7 @@ class PanelSolarCreateSchema(Schema):
     coef_temp_pmax_pct = fields.Float(allow_none=True)
 
 class PanelSolarUpdateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     marca = fields.Str(validate=validate.Length(min=1, max=100))
     modelo = fields.Str(validate=validate.Length(min=1, max=100))
     potencia_w = fields.Int()
@@ -127,6 +131,7 @@ class PanelSolarUpdateSchema(Schema):
     coef_temp_pmax_pct = fields.Float(allow_none=True)
 
 class ControladorCreateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=200))
     # Mismo CheckConstraint que ya existe en la BD (catalogo/models.py).
@@ -150,6 +155,7 @@ class ControladorCreateSchema(Schema):
     fases = fields.Str(validate=validate.Length(max=20), allow_none=True)
 
 class ControladorUpdateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     marca = fields.Str(validate=validate.Length(max=100), allow_none=True)
     modelo = fields.Str(validate=validate.Length(min=1, max=200))
     tipo = fields.Str(validate=validate.OneOf(["inversor", "vfd", "mppt", "directo_dc"]))
@@ -255,6 +261,7 @@ class PuntoCurvaSchema(Schema):
 
 
 class TuberiaCreateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     modelo = fields.Str(required=True, validate=validate.Length(min=1, max=200))
     # 'estructura' faltaba en esta lista (y en las dos de abajo) aunque la
     # BD ya la acepta desde su migración — ver el comentario del mismo
@@ -309,6 +316,7 @@ class TuberiaCreateSchema(Schema):
 
 
 class TuberiaUpdateSchema(Schema):
+    estimados = fields.Dict(allow_none=True)
     modelo = fields.Str(validate=validate.Length(min=1, max=200))
     diametro_interior_mm = fields.Float(
         validate=validate.Range(min=0, min_inclusive=False))

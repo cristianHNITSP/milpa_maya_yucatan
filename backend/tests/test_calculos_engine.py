@@ -528,6 +528,62 @@ def test_el_costo_es_la_mediana_no_el_mas_barato():
     assert categoria["maximo_mxn"] == 45_630.0
 
 
+def test_controlador_sin_rango_de_entrada_avisa_que_no_se_comprobo():
+    """Antes la revisión MPPT se saltaba callada si faltaba el rango."""
+    panel = {**_panel("TRINA", 505, 3102.99, enlaces=VENDIDO), "voltaje_oc_v": 45.0}
+    bomba = {"marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True, "controlador_id": 7,
+             "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
+             "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO}
+    ctrl = {"id": 7, "marca": "Fuji", "modelo": "230V", "tipo": "mppt", "voltaje_entrada_v": None}
+    r = equipo_que_cumple(
+        bombas=[bomba], paneles=[panel], controladores=[ctrl],
+        potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
+        carga_requerida_m=42.63, caudal_requerido_m3h=1.06,
+    )
+    assert [a["controlador_id"] for a in r["avisos"] if a["codigo"] == "mppt_sin_dato"] == [7]
+
+
+def _caso_estimados(bomba_extra=None, ctrl_extra=None):
+    panel = {**_panel("TRINA", 505, 3102.99, enlaces=VENDIDO), "voltaje_oc_v": 45.0}
+    bomba = {"id": 11, "marca": "GRUNDFOS", "modelo": "40 SQF 5", "activo": True, "controlador_id": 7,
+             "fv_min_kwp": 0.50, "fv_max_kwp": 2.50, "carga_max_m": 100.0,
+             "caudal_max_m3h": 9.09, "precio_mxn": 45630.00, "enlaces": VENDIDO,
+             **(bomba_extra or {})}
+    ctrl = {"id": 7, "marca": "Fuji", "modelo": "230V", "tipo": "mppt",
+            "voltaje_entrada_v": "100-400 VDC", **(ctrl_extra or {})}
+    return equipo_que_cumple(
+        bombas=[bomba], paneles=[panel], controladores=[ctrl],
+        potencia_hidraulica_w=400.0, potencia_fv_kwp=0.545,
+        carga_requerida_m=42.63, caudal_requerido_m3h=1.06,
+    )
+
+
+def test_bomba_con_estimados_da_aviso_datos_estimados():
+    est = {"carga_max_m": {"valor": 100.0, "n": 4, "metodo": "mediana de 4 bombas parecidas del catálogo"}}
+    r = _caso_estimados(bomba_extra={"estimados": est})
+    avisos = [a for a in r["avisos"] if a["codigo"] == "datos_estimados"]
+    assert [a["producto"]["id"] for a in avisos] == [11]
+    assert avisos[0]["producto"]["tipo"] == "bomba"
+    assert avisos[0]["campos"] == ["carga_max_m"]
+    assert "mediana de 4 bombas parecidas" in avisos[0]["mensaje"]
+    assert "GRUNDFOS" in avisos[0]["mensaje"]
+    assert "—" not in avisos[0]["mensaje"] and "·" not in avisos[0]["mensaje"]
+
+
+def test_controlador_con_estimados_nombra_el_campo_en_espanol():
+    est = {"voltaje_entrada_v": {"valor": "100-400 VDC", "n": 4, "metodo": "mediana de 4 controladores parecidos"}}
+    r = _caso_estimados(ctrl_extra={"estimados": est})
+    (a,) = [a for a in r["avisos"] if a["codigo"] == "datos_estimados"]
+    assert a["producto"]["tipo"] == "controlador"
+    assert "el rango de voltaje de entrada" in a["mensaje"] and "Fuji 230V" in a["mensaje"]
+
+
+def test_producto_sin_estimados_o_sin_la_clave_no_da_aviso_ni_revienta():
+    assert not [a for a in _caso_estimados()["avisos"] if a["codigo"] == "datos_estimados"]
+    r = _caso_estimados(bomba_extra={"estimados": {}}, ctrl_extra={"estimados": None})
+    assert not [a for a in r["avisos"] if a["codigo"] == "datos_estimados"]
+
+
 def test_los_requisitos_publican_el_rango_completo():
     """El tope va con el mínimo. Sin él no se puede comprobar por qué una
     bomba que "alcanza de sobra" no aparece en la lista, y un criterio que
