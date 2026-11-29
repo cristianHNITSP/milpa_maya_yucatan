@@ -149,3 +149,10 @@ def test_marca_sin_pista_o_con_valor():
     assert "marca" not in estimar("panel_solar", {"marca": "X", "nombre": "Grundfos"}, [{"marca": "Grundfos"}])
     # "Pedro" no es marca dentro de "Pedrollo": límite de palabra
     assert estimar("bomba", {"nombre": "Pedrollo"}, [{"marca": "Pedro", "estimados": {}}])["marca"]["valor"] == "Sin marca publicada"
+
+
+def test_no_se_estima_profundidad_ni_caudal_de_bomba():
+    from app.catalogo.estimador import estimar
+    vecinos = [{"tipo_bomba": "sumergible", "potencia_hp": 2, "profundidad_max_m": 130, "caudal_max_m3h": 6} for _ in range(5)]
+    e = estimar("bomba", {"tipo_bomba": "sumergible", "potencia_hp": 2, "marca": "X", "modelo": "Y"}, vecinos)
+    assert "profundidad_max_m" not in e and "caudal_max_m3h" not in e

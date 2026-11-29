@@ -118,6 +118,11 @@ def _bomba(campo, datos, catalogo):
         return _marca(datos, catalogo)
     if campo in ("alimentacion", "tipo_motor"):
         return {"valor": "por confirmar", "n": None, "metodo": "sin dato en la ficha; por confirmar"}
+    # No se estiman: la profundidad de una sumergible es su CARGA en el cálculo (selector._carga_de), y
+    # una mediana la haría alcanzar pozos que no alcanza; el caudal por potencia cambia 10 veces entre
+    # una helicoidal o de diafragma y una centrífuga (SQFlex 1.4 m³/h contra 6 de la mediana).
+    if campo in ("profundidad_max_m", "caudal_max_m3h"):
+        return None
     tb = datos.get("tipo_bomba")
     est = datos.get("estimados") or {}
     if campo == "diametro_descarga_pulg":
@@ -258,7 +263,7 @@ _BASE = {
         "diametro_descarga_pulg": ("caudal_max_m3h", ("tipo_bomba",)),
         "potencia_hp": ("caudal_max_m3h", ("tipo_bomba",)),
         **{c: ("potencia_hp", ("tipo_bomba",)) for c in (
-            "carga_max_m", "caudal_max_m3h", "profundidad_max_m", "fv_min_kwp", "fv_max_kwp")},
+            "carga_max_m", "fv_min_kwp", "fv_max_kwp")},  # profundidad y caudal no se estiman (ver _bomba)
     },
     "controlador": {"voltaje_entrada_v": ("tipo", ("tipo",))},
     "tuberia": {"diametro_interior_mm": ("material", ("material",)), "longitud_tramo_m": ("material", ("material",)),
