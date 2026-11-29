@@ -159,3 +159,11 @@ describe('porInvestigar', () => {
     expect(porInvestigar(CAMPOS_TUBERIA, { modelo: 'x' })).toBeNull()
   })
 })
+
+describe('porInvestigar en bombas', () => {
+  it('una sumergible con carga no pide la profundidad (solo es respaldo de la carga)', () => {
+    const v = { clave: 'x', marca: 'A', modelo: 'B', alimentacion: '24 VDC', tipo_motor: 'CD', tipo_bomba: 'sumergible', carga_max_m: '80', caudal_max_m3h: '10', fv_min_kwp: '2', fv_max_kwp: '3', precio_mxn: '1' }
+    const r = porInvestigar(CAMPOS_BOMBA, v) ?? []
+    expect(r.map((x) => x.clave)).not.toContain('profundidad_max_m')
+  })
+})

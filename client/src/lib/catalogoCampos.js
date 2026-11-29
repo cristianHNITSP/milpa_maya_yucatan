@@ -98,7 +98,9 @@ export function porInvestigar(campos, valores = {}) {
     const falta = (c) => sinValor(valores[c.clave]) && c.tipo !== 'toggle'
     const m = (c) => motorDe(c, valores)
     if (campos.some((c) => falta(c) && (esRequerido(c, valores) || m(c)?.indispensable || m(c)?.pendiente))) return null
-    return campos.filter((c) => ['numero', 'texto'].includes(c.tipo) && m(c)?.usa && falta(c)).map((c) => ({ clave: c.clave, label: c.label.replace(/ \(.*\)$/, ''), para: m(c).para }))
+    // La profundidad de una sumergible solo es respaldo de su carga (selector._carga_de): con carga, no falta.
+    const respaldo = (c) => c.clave === 'profundidad_max_m' && valores.tipo_bomba === 'sumergible' && !sinValor(valores.carga_max_m)
+    return campos.filter((c) => ['numero', 'texto'].includes(c.tipo) && m(c)?.usa && falta(c) && !respaldo(c)).map((c) => ({ clave: c.clave, label: c.label.replace(/ \(.*\)$/, ''), para: m(c).para }))
 }
 
 /** Por qué el asistente no estimó un dato: texto para la ficha (`compacta`: el del dibujo). `info` = sin_estimar[campo]

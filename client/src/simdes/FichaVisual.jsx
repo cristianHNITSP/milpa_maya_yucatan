@@ -87,7 +87,7 @@ export function FichaVisual({ recurso, campos, valores, setValores, errores }) {
           <div className="pointer-events-none absolute inset-0">
             <div className="absolute top-[31%] left-[2%]"><span className="pointer-events-auto flex gap-1"><Dato c={c('fv_min_kwp')} {...p} ancho="4ch" /><Dato c={c('fv_max_kwp')} {...p} sufijo="kWp" ancho="4ch" /></span></div>
             <div className="absolute top-[3%] right-[2%]"><Dato c={c('caudal_max_m3h')} {...p} sufijo="m³/h" ancho="5ch" /></div>
-            <div className="absolute top-[62%] left-[2%]"><Dato c={c('profundidad_max_m')} {...p} sufijo="m" ancho="5ch" etiqueta={sup ? 'Succión máxima' : undefined} /></div>
+            <div className="absolute top-[62%] left-[2%]"><Dato c={c('profundidad_max_m')} {...p} sufijo="m" ancho="5ch" etiqueta={sup ? 'Succión máxima' : valores.tipo_bomba ? undefined : 'Profundidad o succión (falta el tipo de bomba)'} /></div>
             <div className="absolute top-[38%] right-[2%]"><Dato c={c('carga_max_m')} {...p} sufijo="m" ancho="5ch" /></div>
           </div>
         </div>
