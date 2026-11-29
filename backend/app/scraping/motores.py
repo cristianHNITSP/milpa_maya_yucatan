@@ -204,6 +204,10 @@ def _buscar_searxng(consulta: str, max_resultados: int) -> list[dict]:
     except ValueError:
         return []
     resultados = datos.get("results") or []
+    if not resultados and datos.get("unresponsive_engines"):
+        # SearXNG contesta 200 pero sin nada: sus motores lo bloquearon (CAPTCHA, 429, 403) y los apartó un rato.
+        _BLOQUEADOS.extend(str(e[0]) for e in datos["unresponsive_engines"] if e)
+        logger.warning("SearXNG sin resultados, motores bloqueados: %s", datos["unresponsive_engines"])
     return [
         {"href": r.get("url"), "title": r.get("title") or ""}
         for r in resultados[:max_resultados] if r.get("url")
@@ -301,6 +305,17 @@ def motores_habilitados() -> list[str]:
     return habilitados
 
 
+# Motores que en la ÚLTIMA búsqueda de este proceso no respondieron por bloqueo (rate-limit, CAPTCHA, acceso
+# negado). Con cero resultados y motores bloqueados, «no encontré nada» sería mentira: no se pudo buscar.
+# Un proceso de Celery hace una tarea a la vez, así que basta una lista por proceso.
+_BLOQUEADOS: list[str] = []
+
+
+def bloqueados() -> list[str]:
+    """Los motores que la última búsqueda encontró bloqueados (vacío si todos respondieron)."""
+    return list(_BLOQUEADOS)
+
+
 def buscar_multi_motor(consulta: str, max_resultados_por_motor: int = 8) -> list[dict]:
     """Consulta TODOS los motores habilitados y combina los resultados,
     deduplicados por URL (se conserva el primero — el orden de
@@ -313,6 +328,7 @@ def buscar_multi_motor(consulta: str, max_resultados_por_motor: int = 8) -> list
     """
     vistos: set[str] = set()
     combinados: list[dict] = []
+    _BLOQUEADOS.clear()
 
     for motor in motores_habilitados():
         adaptador = _ADAPTADORES[motor]
@@ -323,6 +339,7 @@ def buscar_multi_motor(consulta: str, max_resultados_por_motor: int = 8) -> list
         except ErrorRateLimit as exc:
             logger.warning("Motor '%s' en rate-limit: %s", motor, exc)
             _ajustar_limite(motor, exito=False)
+            _BLOQUEADOS.append(motor)
             continue
         except SoftTimeLimitExceeded:
             raise

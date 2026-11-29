@@ -3628,6 +3628,11 @@ def _terminar_busqueda(clave: str, usuario_id: int, extra: dict) -> None:
     """
     from app.common.candado import soltar
     soltar(f"busqueda-tiendas:{clave}")
+    # Sin nada encontrado PORQUE los buscadores bloquearon, la búsqueda no «terminó sin novedades»: no se pudo hacer.
+    diag = extra.get("diagnostico") or {}
+    if not extra.get("error") and not diag.get("encontrados") and (diag.get("motivos") or {}).get("buscadores_bloqueados"):
+        extra = {**extra, "error": "No se pudo buscar: los buscadores bloquearon al servidor por un rato "
+                                   "(demasiadas búsquedas seguidas). No es que no haya tiendas; intenta en una hora."}
     # El aviso queda en la base (catalogo.busqueda_tiendas): la campana lo
     # enseña después aunque se recargue, se cambie de aparato o la
     # siguiente búsqueda de la misma clave arranque.

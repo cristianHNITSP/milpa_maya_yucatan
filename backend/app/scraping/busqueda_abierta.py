@@ -59,6 +59,10 @@ class Bitacora:
             "Suele ser una marca y un modelo demasiado específicos, o el motor "
             "contestando con cupo agotado. Prueba a dejar solo el modelo, "
             "sin la marca, en la ficha del producto."),
+        "buscadores_bloqueados": (
+            "Los buscadores bloquearon al servidor por un rato: no se pudo buscar.",
+            "No es que no haya tiendas. Pasa tras muchas búsquedas seguidas desde el servidor; "
+            "vuelve a intentar en una hora."),
         "excluida": (
             "{n} resultado(s) eran de tiendas excluidas a propósito "
             "(Amazon y similares bloquean el scraping).",
@@ -1441,7 +1445,8 @@ def _buscar_y_procesar(consulta: str, vistos: set[str],
 
     if bitacora is not None:
         if not resultados:
-            bitacora.descarta("sin_resultados")
+            from app.scraping.motores import bloqueados
+            bitacora.descarta("buscadores_bloqueados" if bloqueados() else "sin_resultados")
         else:
             # La cuenta REAL de páginas a mirar, para que el porcentaje
             # salga de algo y no de un reloj.
