@@ -30,6 +30,7 @@ const GOTA_FICHA = 'white' // el color de la ficha: el dibujo la cubre; sirve pa
 const RC = 108 // radio del arco donde van las capas
 const RS = 134 // radio de la circunferencia secundaria
 const PASO = 70 // separación entre capas sobre el arco
+const MEDIO_MAX = 1.22 // rad (~70°): medio arco máximo de capas antes de agrandar la semi rueda
 const ICONOS = { parcelas: LandPlotIcon, mecates: Grid3x3Icon, riego: DropletsIcon, equipo: SolarPanelIcon, vegetacion: TreesIcon, suelo: LayersIcon, agua: WavesIcon, relieve: MountainIcon, relieve3d: MountainSnowIcon, edificios: Building2Icon, rotulos: CaseSensitiveIcon, negocios: StoreIcon, limites: SquareDashedIcon, cielo: CloudRainIcon }
 const CORTO = { parcelas: 'Parcelas', mecates: 'Mecates', riego: 'Riego', equipo: 'Equipo', vegetacion: 'Vegetación', suelo: 'Suelo', agua: 'Agua', relieve: 'Relieve', relieve3d: 'Relieve 3D', edificios: 'Edificios', rotulos: 'Nombres', negocios: 'Negocios', limites: 'Municipios' }
 const sinPresion = 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
@@ -120,10 +121,13 @@ const Insignia = ({ n, principal }) => (
 
 /** Dónde cae la semi rueda (px desde el centro de la rueda) mirando hacia `ang` (grados horarios, 0 = arriba) con `n` capas. */
 function geoSemi(tam, ang, n, k) {
-  const rm = tam * 0.37 + 26, rc = RC * k, rs = RS * k
+  // Con muchas capas (El terreno tiene 6) el arco pasaba de media vuelta y las de las puntas quedaban bajo la rueda
+  // principal. Si no caben en ±MEDIO_MAX, el semicírculo crece de radio en vez de abrir más el arco: la separación
+  // entre fichas (y sus rótulos) se mantiene. Con 4 o menos queda como estaba.
+  const rm = tam * 0.37 + 26, rc0 = RC * k, rc = Math.max(rc0, (PASO * (n - 1)) / (2 * MEDIO_MAX)), rs = RS * k + (rc - rc0)
   const a = (ang * Math.PI) / 180, u = { x: Math.sin(a), y: -Math.cos(a) }, v = { x: Math.cos(a), y: Math.sin(a) }
   const C = { x: u.x * rm, y: u.y * rm }
-  const paso = PASO / RC // el hueco entre fichas no se encoge con k: el rótulo no cabría
+  const paso = rc > rc0 ? PASO / rc : PASO / RC // el hueco entre fichas no se encoge con k: el rótulo no cabría
   const chips = Array.from({ length: n }, (_, j) => {
     const t = (j - (n - 1) / 2) * paso
     return { x: C.x + rc * (Math.cos(t) * u.x + Math.sin(t) * v.x), y: C.y + rc * (Math.cos(t) * u.y + Math.sin(t) * v.y) }
