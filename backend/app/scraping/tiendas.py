@@ -51,6 +51,38 @@ TIENDAS = {
         "base": "https://www.tiendasolar.mx",
         "sitemap": "http://www.tiendasolar.mx/sitemap.xml",
     },
+    # Verificadas en vivo con el cliente del bot (robots.txt respetado) el
+    # 2026-11-29: sitemap con fichas de producto y URL de producto distinguible.
+    "hydroenv": {  # robots -> sitemap_index.xml -> product-sitemap.xml (957 URLs /producto/)
+        "nombre": "Hydroenv",
+        "base": "https://hydroenv.com.mx",
+        "sitemap": "https://hydroenv.com.mx/sitemap_index.xml",
+    },
+    "todoparaelcampo": {  # sitemap.xml plano (322 URLs /producto/)
+        "nombre": "Todo para el Campo",
+        "base": "https://www.todoparaelcampo.com.mx",
+        "sitemap": "https://www.todoparaelcampo.com.mx/sitemap.xml",
+    },
+    "agrocoyote": {  # sitemap.xml plano (2,403 URLs /producto/ y 540 /refaccion/)
+        "nombre": "Agrocoyote",
+        "base": "https://agrocoyote.com.mx",
+        "sitemap": "https://agrocoyote.com.mx/sitemap.xml",
+    },
+    "gruporeysa": {  # sitemap_index.xml -> product-sitemap*.xml (1,000 URLs /producto/ cada uno)
+        "nombre": "Grupo Reysa",
+        "base": "https://gruporeysa.com.mx",
+        "sitemap": "https://gruporeysa.com.mx/sitemap_index.xml",
+    },
+    "intercompras": {  # sitemap.xml -> sitemap1/2.xml (~58,000 URLs /p/, mezcladas con /c/ y /marcas/)
+        "nombre": "Intercompras",
+        "base": "https://intercompras.com",
+        "sitemap": "https://intercompras.com/sitemap.xml",
+    },
+    "tiendaiusa": {  # sitemap de robots.txt: /media/sitemap.xml plano, 4 MB, fichas como /slug-NNNNNN
+        "nombre": "Tienda IUSA",
+        "base": "https://www.tiendaiusa.com",
+        "sitemap": "https://www.tiendaiusa.com/media/sitemap.xml",
+    },
 }
 
 # Tiendas EXCLUIDAS a propósito, para que nadie las vuelva a agregar sin
@@ -101,6 +133,24 @@ def indice_de_productos(clave_tienda: str, max_sub: int = 4) -> tuple[list[str],
         if xml2:
             urls.extend(_RE_LOC.findall(xml2))
     return urls, None
+
+
+_CACHE_INDICE: dict[str, tuple[float, list[str]]] = {}
+_VIDA_INDICE_S = 6 * 3600
+
+
+def indice_cacheado(clave_tienda: str) -> list[str]:
+    """`indice_de_productos` con memoria de proceso por 6 h: cada clic de
+    «Buscar en más tiendas» releería los sitemaps. Un índice vacío (error)
+    no se guarda, para reintentar en la siguiente."""
+    import time
+    hora, urls = _CACHE_INDICE.get(clave_tienda, (0.0, []))
+    if urls and time.monotonic() - hora < _VIDA_INDICE_S:
+        return urls
+    urls, _ = indice_de_productos(clave_tienda)
+    if urls:
+        _CACHE_INDICE[clave_tienda] = (time.monotonic(), urls)
+    return urls
 
 
 def candidatos(urls: list[str], marca: str, modelo: str, tope: int = 6) -> list[str]:

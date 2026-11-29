@@ -63,6 +63,9 @@ class Bitacora:
             "Los buscadores bloquearon al servidor por un rato: no se pudo buscar.",
             "No es que no haya tiendas. Pasa tras muchas búsquedas seguidas desde el servidor; "
             "vuelve a intentar en una hora."),
+        "via_tiendas_directas": (
+            "Los buscadores no respondieron; se buscó directo en {n} tiendas conocidas y Home Depot.",
+            None),
         "excluida": (
             "{n} resultado(s) eran de tiendas excluidas a propósito "
             "(Amazon y similares bloquean el scraping).",
@@ -1586,10 +1589,66 @@ def buscar_mas_tiendas(marca: str | None, modelo: str | None,
     # La bitácora puede pedir detenerse (el candidato se descartó a media
     # búsqueda): se mira antes de abrir cada página. Sin esto, la búsqueda de
     # un producto no se podía parar y seguía abriendo tiendas hasta el final.
-    return _buscar_y_procesar(
+    sin_tiempo = bitacora.pidio_pausa if bitacora is not None else None
+    encontrados = _buscar_y_procesar(
         consulta, vistos,
         max_resultados=tiendas * 2, tipo_producto=tipo_producto,
         modelo_objetivo=modelo, marca_objetivo=marca,
-        bitacora=bitacora, capacidad=capacidad,
-        sin_tiempo=bitacora.pidio_pausa if bitacora is not None else None,
-    )[:tiendas]
+        bitacora=bitacora, capacidad=capacidad, sin_tiempo=sin_tiempo,
+    )
+    from app.scraping.motores import bloqueados
+    if bloqueados() or not encontrados:
+        encontrados += _respaldo_tiendas(
+            marca, modelo, tipo_producto, vistos, bitacora, capacidad, sin_tiempo,
+            max(tiendas - len(encontrados), 1))
+    return encontrados[:tiendas]
+
+
+def _respaldo_tiendas(marca, modelo, tipo_producto, vistos, bitacora, capacidad,
+                      sin_tiempo, tope: int) -> list[dict]:
+    """Búsqueda sin buscadores web: Home Depot (su API) y el sitemap de cada
+    tienda de `TIENDAS`. Cada URL pasa por `_procesar_pagina`, igual que una
+    de buscador (incluido `coincide_producto` contra otro producto)."""
+    from app.scraping import homedepot
+    from app.scraping.tiendas import TIENDAS, candidatos, indice_cacheado
+
+    if bitacora is not None:
+        bitacora.motivos["via_tiendas_directas"] = len(TIENDAS)
+        bitacora.paso(-1, "Los buscadores no respondieron: buscando directo en tiendas conocidas")
+    urls: list[tuple[str, str]] = []
+    try:
+        for p in homedepot.buscar(f"{marca or ''} {modelo}".strip()):
+            if coincide_producto(marca, modelo, f"{p['nombre']} {p['url']}"):
+                urls.append((p["url"], p["nombre"]))
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:  # noqa: BLE001 — un respaldo que falla no tumba la búsqueda
+        logger.warning("Respaldo Home Depot falló", exc_info=True)
+    for clave in TIENDAS:
+        try:
+            urls += [(u, "") for u in candidatos(indice_cacheado(clave), marca or "", modelo)]
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning("Respaldo %s falló", clave, exc_info=True)
+
+    hallados: list[dict] = []
+    consulta = f"{marca or ''} {modelo}".strip()
+    for url, titulo in urls:
+        if url in vistos:
+            continue
+        vistos.add(url)
+        if sin_tiempo is not None and sin_tiempo():
+            if bitacora is not None and not bitacora.pausada:
+                bitacora.descarta("sin_tiempo")
+            break
+        candidato = _procesar_pagina(
+            url, titulo, consulta, tipo_producto=tipo_producto, modelo_objetivo=modelo,
+            bitacora=bitacora, capacidad=capacidad, marca_objetivo=marca)
+        if candidato:
+            hallados.append(candidato)
+            if bitacora is not None:
+                bitacora.acepta()
+            if len(hallados) >= tope:
+                break
+    return hallados
