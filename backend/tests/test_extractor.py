@@ -181,7 +181,7 @@ from pathlib import Path
 import pytest
 
 from app.scraping.extractor import (
-    a_numero, enlace_ficha_pdf, enlaces_de_productos, es_listado, extraer_precio,
+    a_numero, enlace_ficha_pdf, enlaces_pdf, enlaces_de_productos, es_listado, extraer_precio,
     extraer_precio_con_moneda, pais_de_tienda,
 )
 
@@ -304,6 +304,26 @@ def test_un_pdf_que_no_es_ficha_no_se_toma():
     assert enlace_ficha_pdf(html, "https://t.mx/producto/x") == "https://t.mx/docs/a.pdf"
 
 
+def test_boton_descargar_dentro_de_la_pestana_ficha_tecnica_es_una_ficha():
+    from app.scraping.extractor import enlaces_pdf
+    html = """<ul class="tabs" role="tablist">
+      <li id="tab-title-description" role="tab" aria-controls="tab-description"><a href="#tab-description">Descripción</a></li>
+      <li id="tab-title-wcpoa_product_tab" role="tab" aria-controls="tab-wcpoa_product_tab"><a href="#tab-wcpoa_product_tab">Ficha técnica</a></li></ul>
+    <div class="panel" id="tab-wcpoa_product_tab" role="tabpanel" aria-labelledby="tab-title-wcpoa_product_tab">
+      <h4 class="wcpoa_attachment_name">TUBERIA PE100 ALIMENTARIA CAUDAL</h4>
+      <a class="wcpoa_attachmentbtn" href="https://mundoriego.es/producto/x/?attachment_id=63191&amp;download_file=5d1c91023e1a4"> Descargar</a></div>"""
+    docs = enlaces_pdf(html, "https://mundoriego.es/producto/x/")
+    assert [(d["tipo"], d["url"]) for d in docs] == [
+        ("ficha", "https://mundoriego.es/producto/x/?attachment_id=63191&download_file=5d1c91023e1a4")]
+    assert "TUBERIA PE100" in docs[0]["titulo"]
+
+
+def test_enlace_descargar_sin_contexto_de_ficha_no_entra():
+    from app.scraping.extractor import enlaces_pdf
+    html = '<div id="p"><h4>Envíos</h4><a href="/x/?download_file=abc">Descargar</a></div>'
+    assert enlaces_pdf(html, "https://t.mx/x/") == []
+
+
 # ── ¿ESTA página nombra un producto? ─────────────────────────────────────
 from app.scraping.extractor import marca_es_la_tienda, nombre_de_producto, puntaje_pagina_producto
 
@@ -347,3 +367,9 @@ def test_la_marca_que_es_la_tienda_se_reconoce_por_og_site_name_dominio_o_vended
                 '{"price":"1","seller":{"@type":"Organization","name":"Solar Total"}}}</script>')
     assert marca_es_la_tienda("Solar Total", vendedor, "https://t.mx/x") is True
     assert marca_es_la_tienda(None, vendedor, "https://t.mx/x") is False
+
+
+def test_enlace_aqui_toma_como_titulo_el_encabezado_de_su_seccion():
+    html = ('<section><h3>Ficha técnica</h3><p>Descárgala <a href="/x/?download_file=a1">aquí</a></p></section>')
+    assert enlaces_pdf(html, "https://t.com/p") == [
+        {"url": "https://t.com/x/?download_file=a1", "tipo": "ficha", "titulo": "Ficha técnica"}]

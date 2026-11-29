@@ -205,6 +205,17 @@ def test_controlador_voltajes_de_entrada_y_salida():
     assert s["voltaje_entrada_v"].startswith("100-400") and s["voltaje_salida_v"].startswith("220")
 
 
+def test_controlador_voltaje_a_secas_es_la_salida_al_motor():
+    # Ficha real de autosolar.es (Fuji 230V): el 230 es de la bomba, no de los paneles.
+    s = extraer_specs("Potenciar una bomba de agua trifásica. Ficha técnica: Potencia de bomba: 3-4kWp "
+                      "Voltaje: 230 V", "controlador")
+    assert s["voltaje_salida_v"] == "230 VAC" and "voltaje_entrada_v" not in s and s["fases"] == "3"
+    # Un voltaje que no es de motor (48 V de baterías) no se adivina.
+    assert "voltaje_salida_v" not in extraer_specs("Voltaje: 48 V", "controlador")
+    # Si nombra las dos fases, no se escoge ninguna.
+    assert "fases" not in extraer_specs("Para bombas monofásicas y trifásicas", "controlador")
+
+
 # ── Tubería y emisores ───────────────────────────────────────────────────
 
 def test_emisor_caudal_en_l_h_desde_cualquier_unidad():

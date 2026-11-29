@@ -333,3 +333,21 @@ def test_si_la_marca_es_la_tienda_se_usa_la_marca_conocida_del_titulo(web, monke
                         lambda c, max_resultados_por_motor=8: [{"href": _URL_AGRO, "title": ""}])
     [c] = ba._buscar_y_procesar("tubo", set(), tipo_producto="tuberia")
     assert c["marca"] == "Netafim"
+
+
+def test_texto_visible_quita_el_marco_del_sitio():
+    html = ("<nav>Aspersores</nav><main><article><header><h1>Tubería PE 100</h1></header>"
+            "<p>Tubo de polietileno</p></article></main><footer>Aspersores y goteros</footer>")
+    t = ba._texto_visible(html)
+    assert "Tubería PE 100" in t and "Tubo de polietileno" in t
+    assert "Aspersores" not in t
+
+
+def test_texto_visible_sin_main_no_queda_vacio():
+    assert "Bomba" in ba._texto_visible("<header>Bomba de superficie</header>")
+
+
+def test_marco_con_menu_de_bombas_no_decide_tipo_bomba():
+    from app.scraping.extraccion_specs import extraer_specs
+    html = ("<nav>Bombas sumergibles</nav><main><h1>Bomba de superficie 1 HP</h1></main>")
+    assert extraer_specs(ba._texto_visible(html), "bomba")["tipo_bomba"] == "superficie"

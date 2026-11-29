@@ -2291,6 +2291,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
         for candidato in buscar_candidatos(tipo_producto, bitacora=bitacora,
                                            segundos_max=segundos_max, **extra_busqueda, **busqueda):
             url = candidato["url"]
+            tipo = candidato.pop("tipo_producto", tipo_producto)  # R3/R4 pueden cambiarlo
             _sanear_divisa_y_ficha(candidato)
             documentos = _extraer_documentos(candidato)
 
@@ -2302,11 +2303,11 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                 continue
 
             candidato["producto_relacionado_id"] = _producto_relacionado(
-                tipo_producto, candidato,
+                tipo, candidato,
             )
 
             existente = ProductoCandidato.query.filter_by(
-                tipo_producto=tipo_producto, url=url,
+                tipo_producto=tipo, url=url,
             ).first()
             if existente:
                 # Uno 'aprobado' no se toca nunca por aquí: ya se
@@ -2361,7 +2362,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
             # bajo conocido (así el técnico ve de entrada la mejor
             # opción, no la que llegó primero); la que pierde queda
             # archivada en `fuentes_adicionales`, no se descarta.
-            hermano = _candidato_hermano(tipo_producto, candidato)
+            hermano = _candidato_hermano(tipo, candidato)
             if hermano:
                 precio_nuevo = candidato.get("precio_mxn")
                 precio_actual = float(hermano.precio_mxn) if hermano.precio_mxn is not None else None
@@ -2412,7 +2413,7 @@ def _descubrir_candidatos_nuevos(tipos_producto: list[str], bitacora=None,
                     _encolar_documentos(hermano)
                 continue
 
-            fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **candidato)
+            fila_nueva = ProductoCandidato(tipo_producto=tipo, **candidato)
             db.session.add(fila_nueva)
             if confirmar(url):
                 nuevos += 1
@@ -2590,14 +2591,17 @@ def descubrir_productos_candidatos():
                         **_kw_si_acepta(buscar_mas_tiendas,
                                         aprendidas=formas_para(tipo_producto))):
                     url = candidato["url"]
+                    tipo = candidato.pop("tipo_producto", tipo_producto)
+                    if tipo != tipo_producto:
+                        continue  # se reclasificó: es otro equipo, no otra tienda de ESTE producto
                     if EnlaceProducto.query.filter_by(url=url).first():
                         continue
-                    if ProductoCandidato.query.filter_by(tipo_producto=tipo_producto, url=url).first():
+                    if ProductoCandidato.query.filter_by(tipo_producto=tipo, url=url).first():
                         continue
                     candidato["producto_relacionado_id"] = producto.id
                     _sanear_divisa_y_ficha(candidato)
                     documentos = _extraer_documentos(candidato)
-                    fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **candidato)
+                    fila_nueva = ProductoCandidato(tipo_producto=tipo, **candidato)
                     _registrar_documentos(fila_nueva, documentos)
                     db.session.add(fila_nueva)
                     filas_con_documentos.append(fila_nueva)
@@ -3743,6 +3747,12 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
                 url = hallazgo.get("url")
                 if not url:
                     continue
+                tipo = hallazgo.pop("tipo_producto", tipo_producto)
+                if tipo != tipo_producto:
+                    # Se reclasificó (un kit de bomba buscando tiendas de un controlador): es otro equipo,
+                    # y ligarlo a ESTE producto lo apuntaría a un id de otra tabla.
+                    bitacora.descarta("otro_producto", url)
+                    continue
                 if url in urls_conocidas:
                     # Una tienda que este producto YA tiene no es un fallo:
                     # es la señal de que la búsqueda está agotada para ese
@@ -3759,7 +3769,7 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
                 # ninguna. Se consulta como lo hace el barrido mensual
                 # (`descubrir_productos_candidatos`), que sí acierta.
                 if ProductoCandidato.query.filter_by(
-                        tipo_producto=tipo_producto, url=url).first():
+                        tipo_producto=tipo, url=url).first():
                     bitacora.descarta("ya_registrada")
                     continue
 
@@ -3772,7 +3782,7 @@ def buscar_mas_tiendas_producto_tarea(recurso: str, producto_id: int,
                 # savepoint, un choque cuesta ese candidato y no los demás.
                 try:
                     with db.session.begin_nested():
-                        fila_nueva = ProductoCandidato(tipo_producto=tipo_producto, **hallazgo)
+                        fila_nueva = ProductoCandidato(tipo_producto=tipo, **hallazgo)
                         _registrar_documentos(fila_nueva, documentos)
                         db.session.add(fila_nueva)
                     filas_nuevas.append(fila_nueva)

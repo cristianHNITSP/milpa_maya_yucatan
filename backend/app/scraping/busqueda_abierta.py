@@ -110,6 +110,12 @@ class Bitacora:
             "{n} página(s) eran de otro producto, no del que se buscaba.",
             "Es normal: los buscadores devuelven parecidos. Si ninguna coincide, "
             "prueba con el modelo exacto que imprime el fabricante."),
+        "articulo_o_listado": (
+            "{n} página(s) eran artículos, guías o resultados de búsqueda, no un producto.",
+            "Son textos que explican o comparan; el producto en sí hay que buscarlo en su ficha."),
+        "controlador_de_baterias": (
+            "{n} controlador(es) eran de carga de baterías, no de bombeo.",
+            "Se descartan a propósito: el sistema bombea directo del panel, sin baterías."),
         "muy_pesado": (
             "{n} archivo(s) pesaban más de lo que se acepta descargar.",
             "Casi siempre es un catálogo entero en PDF. Busca la ficha del "
@@ -218,6 +224,8 @@ class Bitacora:
         "bloqueada": "Descartada {de}: la tienda bloqueó la consulta",
         "otro_producto": "Descartada {de}: es otro producto",
         "muy_pesado": "Descartada {de}: pesa demasiado",
+        "articulo_o_listado": "Descartada {de}: es un artículo, no un producto",
+        "controlador_de_baterias": "Descartada {de}: es un controlador de baterías",
     }
 
     def descarta(self, motivo: str, url: str | None = None) -> None:
@@ -883,7 +891,18 @@ def _texto_visible(html: str) -> str:
     pantalla)."""
     from bs4 import BeautifulSoup
     try:
-        return BeautifulSoup(html, "lxml").get_text(separator=" ")
+        sopa = BeautifulSoup(html, "lxml")
+        completo = sopa.get_text(separator=" ")
+        # Marco del sitio (menús, barras, pie): sus palabras ("aspersores")
+        # no describen el producto. header/footer dentro de main/article sí.
+        marco = sopa.select(
+            'nav, aside, [role="navigation"], [role="complementary"], '
+            '[role="banner"], [role="contentinfo"]')
+        marco += [e for e in sopa.find_all(["header", "footer"])
+                  if not e.find_parent(["main", "article"])]
+        for e in marco:
+            e.decompose()
+        return sopa.get_text(separator=" ") if sopa.get_text(strip=True) else completo
     except SoftTimeLimitExceeded:
         raise
     except Exception:  # noqa: BLE001 — HTML raro: sin texto, no sin candidato
@@ -1006,6 +1025,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
     from app.scraping.cliente import (
         BYTES_MAX_PDF, motivo_de_error, obtener_bytes, obtener_html,
     )
+    from app.scraping.clasificar import clasificar, como_kit
     from app.scraping.divisas import a_pesos
     from app.scraping.extraccion_specs import _precio_es_por_metro, extraer_specs, material_de_tuberia
     from app.scraping.extractor import (
@@ -1296,8 +1316,36 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
                 bitacora.descarta("otro_producto", url)
             return None
 
+    # Reglas por NOMBRE (ver clasificar.py). El tipo nuevo (R3/R4) viaja en
+    # `candidato["tipo_producto"]` y quien guarda (tasks.py) lo respeta.
+    for nombre_regla in (nombre_jsonld, modelo, titulo):
+        regla = clasificar(nombre_regla, tipo_producto)
+        if regla["accion"] != "nada":
+            break
+    if regla["accion"] == "descartar":
+        logger.info("Candidato descartado (%s): %s", regla["motivo"], url)
+        if bitacora is not None:
+            bitacora.descarta(regla["motivo"], url)
+        return None
+
+    if regla["tipo"] != tipo_producto and regla["accion"] in ("kit", "reclasificar"):
+        # Otro tipo: las specs se leen de nuevo con SU vocabulario, sobre el
+        # mismo texto ya en memoria (la ficha PDF, o la página/ventana de arriba).
+        tipo_nuevo = regla["tipo"]
+        if es_pdf:
+            base = texto_ficha
+        else:
+            base = texto_pagina if (puntaje >= 2 or vino_por_via_alterna) else cerca
+        specs = extraer_specs(base, tipo_nuevo) if base else {}
+        nombre_modelo = modelo or titulo
+        if nombre_modelo:
+            specs = {**specs, **extraer_specs(nombre_modelo, tipo_nuevo)}
+        for d in documentos:
+            if d["tipo"] in ("ficha", "curva", "manual") and not es_pdf:
+                specs = {**_specs_de_ficha_pdf(d["url"], tipo_nuevo, capacidad, bitacora), **specs}
+
     precio_mxn, tipo_cambio = _a_pesos(precio)
-    return _a_la_medida({
+    candidato = _a_la_medida({
         "marca": marca,
         "modelo": modelo,
         "titulo_pagina": titulo or None,
@@ -1317,6 +1365,11 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         "consulta_busqueda": consulta_etiqueta,
         "tipo_fuente": "ficha_pdf" if es_pdf else clasificar_fuente(url, html, precio),
     }, bitacora)
+    if candidato and regla["accion"] == "kit":
+        como_kit(candidato)
+    if candidato and regla["tipo"] != tipo_producto and regla["accion"] in ("kit", "reclasificar"):
+        candidato["tipo_producto"] = regla["tipo"]
+    return candidato
 
 
 def _buscar_y_procesar(consulta: str, vistos: set[str],

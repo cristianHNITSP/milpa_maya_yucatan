@@ -104,6 +104,7 @@ def _med(t, tipo, campo, aprendidas, **kw):
 
 _TIPOS_BOMBA = CATEGORIAS[("bomba", "tipo_bomba")]["valores"]
 _TIPOS_CONTROLADOR = CATEGORIAS[("controlador", "tipo")]["valores"]
+_VOLTAJES_DE_MOTOR = {110, 115, 127, 220, 230, 380, 400, 440, 460}
 
 
 # El tipo de corriente: CD, CC y DC son directa; CA y AC, alterna («VCD» de México, «V CC» de España).
@@ -204,6 +205,20 @@ def _specs_controlador(texto: str, aprendidas=None) -> dict:
     )
     if salida:
         specs["voltaje_salida_v"] = salida
+    else:
+        # «Voltaje: 230 V» a secas (autosolar.es): en un controlador de bombeo
+        # es el voltaje del MOTOR que mueve, o sea la salida. Nunca la entrada:
+        # esa es la ventana CD de los paneles y el selector la cruza con su Voc.
+        m = re.search(r"(?:voltaje|tension|voltage)\s*(?:nominal)?\s*:?\s*(\d{3})\s*v(?:ac|ca)?(?![a-z0-9])", t)
+        if m and int(m.group(1)) in _VOLTAJES_DE_MOTOR:
+            specs["voltaje_salida_v"] = f"{m.group(1)} VAC"
+    # Fases del motor, solo si la página nombra UNA («para bombas mono y
+    # trifásicas» no dice cuál). Mismo formato que el catálogo: "1" o "3".
+    fases = {f for f, p in (("3", r"trifasic|3\s*phase|three\s*phase"),
+                             ("1", r"monofasic|single\s*phase"))
+             if re.search(p, t)}
+    if len(fases) == 1:
+        specs["fases"] = fases.pop()
     return specs
 
 

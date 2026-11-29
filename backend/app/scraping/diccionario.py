@@ -254,8 +254,10 @@ CATEGORIAS: dict[tuple[str, str], dict] = {
                                                   "manguera con gotero", "gotero integrado", "c/gotero", "con gotero",
                                                   "goteo", "drip tape", "drip line", "drip irrigation"],
                                   "pvc": ["pvc"],
-                                  "pead": ["pead", "polietileno de alta densidad", "hdpe", "high density polyethylene"],
-                                  "poliducto": ["poliducto", "poly pipe", "polytube"],
+                                  "pead": ["pead", "polietileno de alta densidad", "hdpe", "high density polyethylene",
+                                           "pe 100", "pe100", "pe 80", "pe80", "pe-100", "pe-80"],
+                                  "poliducto": ["poliducto", "poly pipe", "polytube", "pe 32", "pe32", "pe 40", "pe40",
+                                                "polietileno de baja densidad", "ldpe"],
                                   "manguera": ["manguera", "hose", "tuberia plana", "tubería plana", "manguera plana", "layflat", "lay flat", "lay-flat"]}},
     ("estructura", "forma_perfil"): {"nombre": "Forma del perfil", "descripcion": "PTR, ángulo, canal o solera.",
                                      "valores": {

@@ -1022,24 +1022,72 @@ _TIPOS_PDF = (
 )
 
 
+_DESCARGA_URL = re.compile(r"download|descarga|attachment|adjunto|getfile")
+_DESCARGA_TEXTO = re.compile(r"\b(descargar|download|bajar|ver pdf)\b")
+_SOLO_DESCARGAR = re.compile(
+    r"(descargar|download|(descargar |clic |click )?aqui|click here|here|ver|ver mas|mas informacion|pdf)[\s.:!]*", re.I)
+
+
+def _texto(el) -> str:
+    return re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip() if el else ""
+
+
+def _parece_descarga(a, href: str, texto: str) -> bool:
+    u = urlparse(href)
+    return (a.has_attr("download") or bool(_DESCARGA_URL.search(_sin_acentos(f"{u.path}?{u.query}").lower()))
+            or bool(_DESCARGA_TEXTO.search(_sin_acentos(texto).lower())))
+
+
+def _contexto_enlace(a, soup) -> tuple[str, str]:
+    """(rótulo de la pestaña que controla el panel del enlace, encabezado
+    más cercano antes del enlace dentro de sus 3 ancestros más próximos)."""
+    pestana = ""
+    for anc in a.parents:
+        ident = anc.get("id") if hasattr(anc, "get") else None
+        if not ident:
+            continue
+        ctl = soup.find(attrs={"aria-controls": ident}) or soup.find("a", href="#" + ident)
+        rot = anc.get("aria-labelledby")
+        pestana = _texto(ctl) or (_texto(soup.find(id=rot)) if rot else "")
+        if pestana:
+            break
+    h = a.find_previous(["h1", "h2", "h3", "h4", "h5", "h6", "summary", "legend"])
+    cerca = list(a.parents)[:3]
+    encabezado = _texto(h) if h is not None and any(p is c for c in cerca for p in h.parents) else ""
+    return pestana, encabezado
+
+
 def enlaces_pdf(html: str, url: str = "", n: int = 4) -> list[dict]:
     """TODOS los PDF útiles que enlaza la página, `[{url, tipo, titulo}]`:
     ficha técnica, curva, manual, certificado o catálogo según el texto del
     enlace o el nombre del archivo. Sin duplicados, las fichas primero y
     hasta `n`. Un PDF que no dice qué es (términos y condiciones, un boletín)
-    no se toma."""
+    no se toma. Un enlace que no acaba en `.pdf` pero parece descarga («Descargar»,
+    `?download_file=`) entra solo si el texto o su contexto (pestaña del panel,
+    encabezado cercano) dicen qué es."""
     soup = BeautifulSoup(html, "lxml")
     vistos, encontrados = set(), []
     for a in soup.find_all("a", href=True):
         href = urljoin(url, a["href"]).split("#")[0]
-        if not href.startswith("http") or not urlparse(href).path.lower().endswith(".pdf") or href in vistos:
+        if not href.startswith("http") or href in vistos:
             continue
+        es_pdf = urlparse(href).path.lower().endswith(".pdf")
         texto = re.sub(r"\s+", " ", a.get_text(" ", strip=True) or a.get("title") or "").strip()
+        if not es_pdf and not _parece_descarga(a, href, texto):
+            continue
         etiqueta = _sin_acentos(f"{texto} {a.get('title') or ''} {urlparse(href).path.rsplit('/', 1)[-1]}")
         tipo = next((t for t, rx in _TIPOS_PDF if rx.search(etiqueta)), None)
+        pestana = encabezado = ""
+        if not tipo or _SOLO_DESCARGAR.fullmatch(_sin_acentos(texto)):
+            pestana, encabezado = _contexto_enlace(a, soup)
+        if not tipo and not es_pdf:
+            tipo = next((t for ctx in (pestana, encabezado) for t, rx in _TIPOS_PDF
+                         if rx.search(_sin_acentos(ctx))), None)
         if tipo:
             vistos.add(href)
             nombre = urlparse(href).path.rsplit("/", 1)[-1]
+            if _SOLO_DESCARGAR.fullmatch(_sin_acentos(texto)):
+                texto = encabezado or pestana or texto
             encontrados.append({"url": href, "tipo": tipo, "titulo": (texto or nombre)[:200]})
     orden = {t: i for i, (t, _rx) in enumerate(_TIPOS_PDF)}
     encontrados.sort(key=lambda d: orden[d["tipo"]])  # estable: respeta el orden de la página

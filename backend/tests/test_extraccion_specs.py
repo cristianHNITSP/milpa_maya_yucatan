@@ -107,3 +107,11 @@ def test_tuberia_plana_es_manguera():
     from app.scraping.extraccion_specs import material_de_tuberia
     assert material_de_tuberia('Tubería plana FlexNET de NETAFIM de Ø 2" a 4", con conectores rosca hembra 1/2" (Rollo 100 M.)') == "manguera"
     assert material_de_tuberia("Manguera plana lay flat 3 pulg") == "manguera"
+
+
+def test_pe_100_y_pe_32_dan_material_por_el_nombre():
+    from app.scraping.extraccion_specs import material_de_tuberia
+    assert material_de_tuberia("Tubería PE 100 alimentario ø32mm 10atm. R:100m") == "pead"
+    assert material_de_tuberia("Tubería PE 32 agrícola ø20mm 4atm. R:100m") == "poliducto"
+    assert material_de_tuberia('Aspersor de impacto 3/4"') == "aspersor"
+    assert material_de_tuberia("Estantería 100 tipe 100") != "pead"
