@@ -302,7 +302,10 @@ def motores_habilitados() -> list[str]:
         habilitados.append("brave")
     if os.getenv("GOOGLE_CSE_API_KEY") and os.getenv("GOOGLE_CSE_CX"):
         habilitados.append("google_cse")
-    return habilitados
+    # `MOTORES_DESACTIVADOS=duckduckgo`: desde el servidor DuckDuckGo agota su tiempo en cada
+    # consulta (bloquea IP de centro de datos) y hacía que un producto tardara minutos.
+    fuera = {m.strip() for m in os.getenv("MOTORES_DESACTIVADOS", "").split(",") if m.strip()}
+    return [m for m in habilitados if m not in fuera] or habilitados
 
 
 # Motores que en la ÚLTIMA búsqueda de este proceso no respondieron por bloqueo (rate-limit, CAPTCHA, acceso

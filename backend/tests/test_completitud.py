@@ -421,3 +421,12 @@ def test_imagen_con_ocr_y_bitacora_marca_ocr(fuentes, monkeypatch):
     fuentes["specs"] = {"alcance_m": 12}
     r = cc.planear("tuberia", _p(), sin_busqueda=True)
     assert r["fuentes"][0]["ocr"] is True and r["cambios"]["alcance_m"] == 12
+
+
+def test_motores_desactivados_por_entorno(monkeypatch):
+    from app.scraping import motores
+    monkeypatch.setenv("SEARXNG_URL", "http://searxng:8080")
+    monkeypatch.setenv("MOTORES_DESACTIVADOS", "duckduckgo")
+    assert motores.motores_habilitados() == ["searxng"]
+    monkeypatch.delenv("SEARXNG_URL")
+    assert motores.motores_habilitados() == ["duckduckgo"]  # sin otro motor, no se queda sin ninguno
