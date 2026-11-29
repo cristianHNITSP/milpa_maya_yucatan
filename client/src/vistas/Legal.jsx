@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ArrowLeftIcon, ClipboardListIcon, CookieIcon, DatabaseIcon, FileWarningIcon, LockKeyholeIcon, MapIcon, RefreshCwIcon, ScaleIcon, ScrollTextIcon, ShareIcon, ShieldCheckIcon, SproutIcon, TargetIcon, TimerIcon, UserRoundIcon, UserRoundXIcon } from 'lucide-react'
+import { ArrowLeftIcon, BotIcon, ClipboardListIcon, CookieIcon, DatabaseIcon, FileWarningIcon, LockKeyholeIcon, MapIcon, RefreshCwIcon, ScaleIcon, ScrollTextIcon, ShareIcon, ShieldCheckIcon, SproutIcon, TargetIcon, TimerIcon, UserRoundIcon, UserRoundXIcon } from 'lucide-react'
 import { DripTabs } from '@/components/devl/drip-tabs'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
 import { VersusTable } from '@/components/devl/versus-table'
@@ -191,6 +191,11 @@ function Terminos() {
 
         <Apartado icono={MapIcon} color="var(--tierra)" titulo="Mapas y datos de otros">
           <P>El mapa usa información pública y de terceros (por ejemplo INEGI, OpenStreetMap y Esri). Sus créditos están en el mapa, en Créditos.</P>
+        </Apartado>
+
+        <Apartado icono={BotIcon} color="var(--chart-2)" titulo="Equipos y datos de terceros">
+          <P>Los equipos que te propone SIMDES y sus datos técnicos los elige un sistema automatizado. Un asistente busca productos en tiendas y en fichas técnicas de los fabricantes, lee sus datos y revisa con reglas físicas que cuadren entre sí; por ejemplo, que la potencia, el caudal y la carga de una bomba sean coherentes. El equipo técnico solo interviene cuando el sistema detecta algo que no cuadra o cuando alguien reporta un error.</P>
+          <P>Los precios, las existencias y las especificaciones vienen de tiendas y fabricantes, y pueden cambiar o traer errores. SIMDES no se hace responsable de esa información: antes de comprar, confírmala con el proveedor. Si de un equipo no encontramos el precio, igual puede aparecer en tu propuesta cuando cumple lo que pide el cálculo; lo verás marcado como precio por investigar. Los datos marcados como «estimado» o «por investigar» no estaban publicados y se calcularon con el criterio que se indica en cada uno. Si encuentras un dato equivocado, escríbenos a soporte@simdes.mx para corregirlo.</P>
         </Apartado>
 
         <Apartado icono={RefreshCwIcon} color="var(--oro)" titulo="Cambios">

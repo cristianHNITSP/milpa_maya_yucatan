@@ -92,6 +92,27 @@ export const faltantes = (campos, valores = {}) =>
 export const vaciasDelCalculo = (campos, valores = {}) =>
     campos.filter((c) => ['numero', 'texto'].includes(c.tipo) && (esRequerido(c, valores) || motorDe(c, valores)?.usa) && sinValor(valores[c.clave])).map((c) => c.clave)
 
+/** Los datos vacíos que el cálculo usa (y se recomienda investigar), pero SOLO si el producto ya cumple lo
+ *  indispensable en este caso; si falta algo indispensable o requerido (o aún no se sabe el caso), devuelve null. */
+export function porInvestigar(campos, valores = {}) {
+    const falta = (c) => sinValor(valores[c.clave]) && c.tipo !== 'toggle'
+    const m = (c) => motorDe(c, valores)
+    if (campos.some((c) => falta(c) && (esRequerido(c, valores) || m(c)?.indispensable || m(c)?.pendiente))) return null
+    return campos.filter((c) => ['numero', 'texto'].includes(c.tipo) && m(c)?.usa && falta(c)).map((c) => ({ clave: c.clave, label: c.label.replace(/ \(.*\)$/, ''), para: m(c).para }))
+}
+
+/** Por qué el asistente no estimó un dato: texto para la ficha (`compacta`: el del dibujo). `info` = sin_estimar[campo]
+ *  del endpoint; el precio vacío tiene su propio aviso. */
+export function motivoSinEstimar(clave, info, compacta = false) {
+    if (clave === 'precio_mxn') return compacta ? 'precio por investigar' : 'No encontramos el precio. Cumple lo demás que pide el cálculo; queda por investigar.'
+    switch (info?.motivo) {
+        case 'pocos_vecinos': return compacta ? `faltan muestras ${info.n}/${info.minimo}` : `Faltan productos parecidos para estimarlo (hay ${info.n} de ${info.minimo})`
+        case 'falta_dato_base': return compacta ? 'falta un dato base' : `Para estimarlo hace falta ${info.falta ?? 'otro dato del producto'}`
+        case 'no_se_estima': return compacta ? 'se toma de la ficha' : 'Se toma de la ficha, no se estima'
+        default: return compacta ? 'sin estimado' : 'Sin base para estimarlo'
+    }
+}
+
 /** ¿El campo sigue siendo el valor que estimó el asistente? Si el técnico escribió otra cosa, deja de serlo. */
 export function sigueEstimado(valores, clave) {
     const e = valores?.estimados?.[clave]
@@ -393,6 +414,7 @@ export const CAMPOS_TUBERIA = [
         clave: 'presion_operacion_m', label: 'Presión de operación de emisores (m.c.a.)',
         tipo: 'numero', unidad: 'm.c.a.', base: 'mca', magnitud: 'presion',
         motor: lee('Es la presión de diseño: entra en la carga total que debe vencer la bomba.', {
+            aplica: ['aspersor', 'cinta_goteo'], noAplica: 'Solo los emisores (aspersor y cinta de goteo) la usan.',
             indispensable: 'condicion', cuando: 'en aspersor y cinta de goteo', indispensableEn: ['aspersor', 'cinta_goteo'], exigir: true,
         }),
         ayuda: 'Indispensable en aspersor y cinta de goteo activos: es la presión que fija la bomba. De la ficha: '

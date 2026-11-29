@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAMPOS_BOMBA, CAMPOS_PANEL, CAMPOS_CONTROLADOR, CAMPOS_TUBERIA, MATERIALES_TUBERIA, aLaVista, ejemploDe, motorDe, esRequerido, unidadDe, faltantes, vaciasDelCalculo, sigueEstimado, estimadosVigentes } from './catalogoCampos'
+import { CAMPOS_BOMBA, CAMPOS_PANEL, CAMPOS_CONTROLADOR, CAMPOS_TUBERIA, MATERIALES_TUBERIA, aLaVista, ejemploDe, motorDe, esRequerido, unidadDe, faltantes, vaciasDelCalculo, sigueEstimado, estimadosVigentes, motivoSinEstimar, porInvestigar } from './catalogoCampos'
 import { convertir, limpiarUnidad, unidadConGrafia, unidadesDe } from './diccionario'
 
 // Los de ck_tuberia_material (backend/app/catalogo/models.py) y los que escribe extraccion_specs.py.
@@ -105,5 +105,57 @@ describe('datos estimados', () => {
     expect(sigueEstimado({ carga_max_m: '', estimados: v.estimados }, 'carga_max_m')).toBe(false)
     expect(Object.keys(estimadosVigentes(v))).toEqual(['carga_max_m'])
     expect(estimadosVigentes({})).toEqual({})
+  })
+})
+
+describe('lo que no aplica a este material va a «Datos adicionales»', () => {
+  const p = c(CAMPOS_TUBERIA, 'presion_operacion_m')
+  it('la presión de operación de emisores sale de la vista en PVC y se queda en aspersor y cinta', () => {
+    expect(motorDe(p, { material: 'pvc' }).usa).toBe(false)
+    expect(aLaVista(p, { material: 'pvc' })).toBe(false)
+    expect(aLaVista(p, { material: 'aspersor' })).toBe(true)
+    expect(aLaVista(p, { material: 'cinta_goteo' })).toBe(true)
+  })
+  it('sin material elegido todavía se queda a la vista', () => {
+    expect(aLaVista(p, {})).toBe(true)
+  })
+  it('el asterisco solo sale donde es estrictamente necesario', () => {
+    expect(esRequerido(p, { material: 'pvc' })).toBe(false)
+    expect(esRequerido(p, { material: 'aspersor' })).toBe(true)
+  })
+})
+
+describe('motivoSinEstimar', () => {
+  it('pocos vecinos dice cuántos hay y cuántos hacen falta', () => {
+    const i = { motivo: 'pocos_vecinos', n: 2, minimo: 5 }
+    expect(motivoSinEstimar('potencia_w', i)).toBe('Faltan productos parecidos para estimarlo (hay 2 de 5)')
+    expect(motivoSinEstimar('potencia_w', i, true)).toBe('faltan muestras 2/5')
+  })
+  it('falta dato base dice cuál', () => {
+    expect(motivoSinEstimar('x', { motivo: 'falta_dato_base', falta: 'la potencia' })).toBe('Para estimarlo hace falta la potencia')
+  })
+  it('no se estima: sale de la ficha', () => {
+    expect(motivoSinEstimar('x', { motivo: 'no_se_estima' })).toBe('Se toma de la ficha, no se estima')
+  })
+  it('sin motivo conocido (backend viejo) no truena', () => {
+    expect(motivoSinEstimar('x', undefined)).toBe('Sin base para estimarlo')
+  })
+  it('el precio vacío tiene su propio aviso', () => {
+    expect(motivoSinEstimar('precio_mxn', { motivo: 'no_se_estima' })).toBe('No encontramos el precio. Cumple lo demás que pide el cálculo; queda por investigar.')
+  })
+})
+
+describe('porInvestigar', () => {
+  const base = { material: 'pvc', modelo: 'Tubo', diametro_interior_mm: '50', longitud_tramo_m: '6' }
+  it('con lo indispensable completo lista lo que el cálculo usa y falta, con su para qué', () => {
+    const r = porInvestigar(CAMPOS_TUBERIA, base)
+    expect(r.map((x) => x.clave)).toEqual(['precio_mxn'])
+    expect(r[0].para).toBe('Costo de la propuesta.')
+  })
+  it('si falta algo indispensable, no avisa', () => {
+    expect(porInvestigar(CAMPOS_TUBERIA, { ...base, diametro_interior_mm: '' })).toBeNull()
+  })
+  it('sin material elegido no se sabe qué es indispensable, no avisa', () => {
+    expect(porInvestigar(CAMPOS_TUBERIA, { modelo: 'x' })).toBeNull()
   })
 })

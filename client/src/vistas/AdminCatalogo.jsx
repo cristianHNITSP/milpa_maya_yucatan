@@ -24,7 +24,7 @@ import { EsqueletoAgronomia, EsqueletoCatalogo, EsqueletoTabla } from '@/simdes/
 import { TextoRecortado } from '@/simdes/TextoRecortado'
 import { Fallo } from '@/simdes/Fallo'
 import { Consejo } from '@/simdes/Hojita'
-import { Hoja, PieDeHoja, Formulario, FormularioPlegado, ProveedorEstimados, conEstimados, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
+import { AvisoDatosFaltantes, Hoja, PieDeHoja, Formulario, FormularioPlegado, ProveedorEstimados, conEstimados, datosDe, erroresDe, valoresDe } from '@/simdes/Ficha'
 import { DesempenoEquipo } from '@/simdes/DesempenoEquipo'
 import { Dato, FichaVisual, camposVisuales } from '@/simdes/FichaVisual'
 import { MetodoVisual } from '@/simdes/MetodoVisual'
@@ -278,9 +278,9 @@ function TablaRecurso({ recurso, filas, recargar, columnas, buscarEn, porPagina 
         pie={hoja && <>
           {hoja.modo === 'editar' && <Button variant="destructive-outline" className="me-auto" onClick={() => aPapelera(hoja.fila)}><Trash2Icon />{RECURSOS[recurso].ciclo ? 'A Eliminados' : 'Borrar'}</Button>}
           <Button variant="ghost" onClick={cerrar}>Cancelar</Button>
-          <Button loading={ocupado === 'guardar'} onClick={guardar}>{hoja.modo === 'nuevo' ? 'Agregar' : 'Guardar'}</Button>
+          <Button loading={ocupado === 'guardar'} disabled={hoja.modo === 'editar' && !cambiosDe(campos, datosDe(campos, valores, hoja.fila), hoja.fila).length} onClick={guardar}>{hoja.modo === 'nuevo' ? 'Agregar' : 'Guardar'}</Button>
         </>}>
-        {hoja && <ProveedorEstimados recurso={recurso} campos={campos} valores={valores} setValores={setValores}><div className="grid grid-cols-[minmax(0,1fr)] gap-5">{extraHoja?.({ fila: hoja.fila, valores, setValores, cerrar, errores })}{esenciales ? <FormularioPlegado campos={campos} ademas={esenciales} fuera={fuera} valores={valores} onCambio={setValores} errores={errores} /> : <Formulario campos={campos} valores={valores} onCambio={setValores} errores={errores} />}</div></ProveedorEstimados>}
+        {hoja && <ProveedorEstimados recurso={recurso} campos={campos} valores={valores} setValores={setValores} tiendas={Boolean(hoja.fila?.enlaces?.length)}><div className="grid grid-cols-[minmax(0,1fr)] gap-5">{extraHoja?.({ fila: hoja.fila, valores, setValores, cerrar, errores })}{esenciales ? <FormularioPlegado campos={campos} ademas={esenciales} fuera={fuera} valores={valores} onCambio={setValores} errores={errores} /> : <Formulario campos={campos} valores={valores} onCambio={setValores} errores={errores} />}</div></ProveedorEstimados>}
       </Hoja>
     </>
   )
@@ -429,10 +429,11 @@ export function Catalogo({ irA }) {
           buscarEn={(x) => `${x.marca ?? ''} ${x.modelo ?? ''} ${x.clave ?? ''} ${x.proveedor ?? ''}`}
           esenciales={['activo']} fuera={(v) => camposVisuales(recurso, RECURSOS_CATALOGO[recurso].campos, v)}
           extraHoja={({ fila, valores, setValores, cerrar, errores }) => <>
+            <AvisoDatosFaltantes campos={RECURSOS_CATALOGO[recurso].campos} valores={valores} />
             <FichaVisual recurso={recurso} campos={RECURSOS_CATALOGO[recurso].campos} valores={valores} setValores={setValores} errores={errores} />
             <DesempenoEquipo recurso={recurso} valores={valores} catalogo={filas} id={fila?.id} />
             {fila && <DocumentosProducto key={`d${fila.id}`} recurso={recurso} producto={fila} />}
-            {fila && <TiendasProducto key={fila.id} recurso={recurso} producto={fila} alCambiar={recargar} />}
+            {fila && <div id="tiendas-revisadas"><TiendasProducto key={fila.id} recurso={recurso} producto={fila} alCambiar={recargar} /></div>}
             {fila && <PorRevisarProducto key={`r${fila.id}`} recurso={recurso} producto={fila} alCambiar={recargar} />}
             {fila && <VersionesProducto key={`v${fila.id}`} recurso={recurso} producto={fila} alCambiar={(o) => { recargar(); if (o?.cerrar) cerrar() }} />}
           </>} />

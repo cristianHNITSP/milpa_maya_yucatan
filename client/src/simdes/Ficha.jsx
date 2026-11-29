@@ -11,7 +11,7 @@ import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sw
 import { cn } from '@/lib/utils'
 import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
-import { aLaVista, ejemploDe, esRequerido, estimadosVigentes, motorDe, sigueEstimado, sugerirInterior, unidadDe, vaciasDelCalculo } from '@/lib/catalogoCampos'
+import { aLaVista, ejemploDe, esRequerido, estimadosVigentes, motivoSinEstimar, motorDe, porInvestigar, sigueEstimado, sugerirInterior, unidadDe, vaciasDelCalculo } from '@/lib/catalogoCampos'
 import { RECURSOS, estimar } from '@/lib/catalogo'
 import { confirmar } from '@/lib/confirmar'
 import { convertir, diccionario, limpiarUnidad, unidadConGrafia, unidadesDe } from '@/lib/diccionario'
@@ -265,7 +265,7 @@ export async function conEstimados({ tipo, campos, valores, boton = 'Guardar con
   }
 }
 
-const SIN_SUGERENCIAS = {}
+const SIN_SUGERENCIAS = { estimados: {}, sin_estimar: {}, deducidos: {} }
 /** Lo que el asistente estimaría para las casillas vacías del cálculo; consulta con antirrebote y descarta respuestas viejas. */
 export function useEstimados(tipo, campos, valores) {
   const [sug, setSug] = useState(SIN_SUGERENCIAS)
@@ -276,7 +276,8 @@ export function useEstimados(tipo, campos, valores) {
     let vivo = true
     if (!clave) { setSug(SIN_SUGERENCIAS); setLista(''); return undefined }
     const t = setTimeout(() => {
-      const listo = (r) => { if (vivo) { setSug(r?.estimados ?? SIN_SUGERENCIAS); setLista(clave) } }
+      // Si el servidor aún no manda `sin_estimar` ni `deducidos`, quedan vacíos.
+      const listo = (r) => { if (vivo) { setSug(r ? { estimados: r.estimados ?? {}, sin_estimar: r.sin_estimar ?? {}, deducidos: r.deducidos ?? {} } : SIN_SUGERENCIAS); setLista(clave) } }
       estimar(tipo, JSON.parse(clave)).then(listo, () => listo(null))
     }, 400)
     return () => { vivo = false; clearTimeout(t) }
@@ -286,9 +287,10 @@ export function useEstimados(tipo, campos, valores) {
 
 const CtxEstimados = createContext(null)
 /** Reparte la sugerencia en vivo a los campos de adentro (el formulario y el dibujo). `recurso`: 'bombas', 'paneles'… */
-export function ProveedorEstimados({ recurso, campos, valores, setValores, children }) {
+export function ProveedorEstimados({ recurso, campos, valores, setValores, tiendas = false, children }) {
   const { sug, cargando } = useEstimados(RECURSOS[recurso]?.tipo, campos, valores)
-  const ctx = useMemo(() => ({ sug, cargando, usar: (k, e) => setValores((s) => ({ ...s, [k]: String(e.valor), estimados: { ...s.estimados, [k]: e } })) }), [sug, cargando, setValores])
+  // Un deducido sale del nombre del producto: es dato real, no se marca como estimado.
+  const ctx = useMemo(() => ({ sug, cargando, tiendas, usar: (k, e, deducido) => setValores((s) => (deducido ? { ...s, [k]: String(e.valor) } : { ...s, [k]: String(e.valor), estimados: { ...s.estimados, [k]: e } })) }), [sug, cargando, tiendas, setValores])
   return <CtxEstimados.Provider value={ctx}>{children}</CtxEstimados.Provider>
 }
 
@@ -307,13 +309,32 @@ export function MarcaEstimado({ clave, valores }) {
   )
 }
 
+/** Una línea discreta: el producto cumple lo indispensable pero faltan datos que el cálculo usa; el detalle, en un globo. */
+export function AvisoDatosFaltantes({ campos, valores }) {
+  const faltan = porInvestigar(campos, valores)
+  if (!faltan?.length) return null
+  const n = faltan.length
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 rounded-lg bg-muted/60 px-3 py-2 text-muted-foreground text-xs">
+      <span>Cumple lo indispensable. {n === 1 ? 'Falta 1 dato que usa' : `Faltan ${n} datos que usan`} el cálculo; se recomienda {n === 1 ? 'investigarlo' : 'investigarlos'}.</span>
+      <Popover>
+        <PopoverTrigger type="button" aria-label="Ver qué datos faltan" className="shrink-0 rounded-full px-1 text-primary underline decoration-dotted underline-offset-2">ver cuáles</PopoverTrigger>
+        <PopoverPopup tooltipStyle className="max-w-80 px-3 py-2">
+          <ul className="grid gap-1 text-xs">{faltan.map((f) => <li key={f.clave}><b className="font-medium">{f.label}</b>: {f.para}</li>)}</ul>
+        </PopoverPopup>
+      </Popover>
+    </p>
+  )
+}
+
 /** «≈ valor  Usar» junto a una casilla vacía que el cálculo usa. `compacta`: sin la explicación, para el dibujo. */
 export function SugerenciaEstimada({ c, valores, compacta }) {
   const ctx = useContext(CtxEstimados)
   // Solo las casillas vacías que el cálculo pide; para ellas el renglón se reserva SIEMPRE (esqueleto, sugerencia o
   // «sin base»), así la ficha nace con su tamaño final y no salta cuando llega la respuesta (reportado).
   if (!ctx || !vacio(valores[c.clave]) || !aLaVista(c, valores) || !['numero', 'texto'].includes(c.tipo)) return null
-  const e = ctx.sug[c.clave]
+  const deducido = ctx.sug.deducidos[c.clave]
+  const e = ctx.sug.estimados[c.clave] ?? deducido
   const caja = cn('flex min-w-0 items-center gap-x-1.5 rounded-lg text-xs', compacta ? 'h-5 px-1.5 text-[10.5px]' : 'h-8 px-2.5')
   // Calculando: la silueta de «≈ valor  ?  Usar» con el barrido de los demás esqueletos (con una anterior, se queda esa).
   if (ctx.cargando && !e) {
@@ -325,17 +346,26 @@ export function SugerenciaEstimada({ c, valores, compacta }) {
       </SkeletonSweep>
     )
   }
-  if (!e || vacio(e.valor)) return <span className={cn(caja, 'text-muted-foreground/80')}>{compacta ? 'sin estimado' : 'Sin base para estimarlo'}</span>
+  if (!e || vacio(e.valor)) {
+    const verTiendas = c.clave === 'precio_mxn' && ctx.tiendas
+    return (
+      <span className={cn(caja, 'h-auto min-h-5 flex-wrap py-0.5 text-muted-foreground/80')}>
+        {compacta && 'sin estimado: '}{motivoSinEstimar(c.clave, ctx.sug.sin_estimar[c.clave], compacta)}
+        {verTiendas && <button type="button" onClick={(ev) => { ev.preventDefault(); document.getElementById('tiendas-revisadas')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}
+          className="shrink-0 rounded-full px-1 text-primary underline decoration-dotted underline-offset-2">Ver tiendas revisadas</button>}
+      </span>
+    )
+  }
   const u = unidadDe(c, valores)
   return (
     <span className={cn(caja, 'bg-primary/5')}>
-      <span className="min-w-0 text-muted-foreground tabular-nums" title={e.metodo}>≈ {e.valor}{u ? ` ${u}` : ''}</span>
+      <span className="min-w-0 text-muted-foreground tabular-nums" title={e.metodo}>{deducido && !ctx.sug.estimados[c.clave] ? '=' : '≈'} {e.valor}{u ? ` ${u}` : ''}{deducido && !ctx.sug.estimados[c.clave] ? ', dicho en el nombre' : ''}</span>
       <Popover>
         <PopoverTrigger type="button" title={e.metodo} aria-label={`De dónde sale el estimado: ${e.metodo}`} onClick={(ev) => ev.preventDefault()}
           className="shrink-0 rounded-full px-1 text-primary underline decoration-dotted underline-offset-2">{compacta ? '?' : 'de dónde sale'}</PopoverTrigger>
         <PopoverPopup tooltipStyle className="max-w-72 px-3 py-2"><p className="text-xs">{e.metodo}</p></PopoverPopup>
       </Popover>
-      <button type="button" onClick={(ev) => { ev.preventDefault(); ctx.usar(c.clave, e) }}
+      <button type="button" onClick={(ev) => { ev.preventDefault(); ctx.usar(c.clave, e, Boolean(deducido) && !ctx.sug.estimados[c.clave]) }}
         className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary transition-colors hover:bg-primary/15">Usar</button>
     </span>
   )
