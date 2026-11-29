@@ -78,6 +78,16 @@ def test_nombre_marca_desde_jsonld_con_brand_texto_plano():
     assert nombre == "Panel 550W"
 
 
+def test_nombre_marca_desde_jsonld_con_brand_en_lista():
+    # Así lo publica mundoriego.es: antes quedaba "[{'@type': 'Brand', ...}]" como marca.
+    html = """
+    <script type="application/ld+json">
+    {"@type": "Product", "name": "Tubería PE 100 ø25mm",
+     "brand": [{"@type": "Brand", "name": "CAUDAL"}]}
+    </script>"""
+    assert nombre_marca_desde_jsonld(BeautifulSoup(html, "lxml")) == ("CAUDAL", "Tubería PE 100 ø25mm")
+
+
 def test_nombre_marca_desde_jsonld_sin_product_devuelve_nada():
     html = '<script type="application/ld+json">{"@type": "WebPage"}</script>'
     assert nombre_marca_desde_jsonld(BeautifulSoup(html, "lxml")) == (None, None)

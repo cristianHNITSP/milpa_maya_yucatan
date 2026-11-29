@@ -238,16 +238,25 @@ def nombre_marca_desde_jsonld(soup: BeautifulSoup) -> tuple[str | None, str | No
                 tipos = tipo if isinstance(tipo, list) else [tipo]
                 if not any("Product" in str(t) for t in tipos):
                     continue
-                nombre = obj.get("name")
-                marca_obj = obj.get("brand")
-                if isinstance(marca_obj, dict):
-                    marca = marca_obj.get("name")
-                else:
-                    marca = marca_obj
+                nombre = _texto_jsonld(obj.get("name"))
+                marca = _texto_jsonld(obj.get("brand"))
                 if nombre or marca:
-                    return (str(marca).strip() if marca else None,
-                            str(nombre).strip() if nombre else None)
+                    return marca, nombre
     return None, None
+
+
+def _texto_jsonld(valor) -> str | None:
+    """Texto de un campo JSON-LD que puede venir como texto, `{"name": …}` o
+    LISTA de cualquiera de los dos. mundoriego.es publica
+    `"brand": [{"@type": "Brand", "name": "CAUDAL"}]` y el `str()` de esa
+    lista acababa como marca y nombre del candidato."""
+    if isinstance(valor, list):
+        return next((t for t in map(_texto_jsonld, valor) if t), None)
+    if isinstance(valor, dict):
+        return _texto_jsonld(valor.get("name"))
+    if isinstance(valor, str):
+        return valor.strip() or None
+    return None
 
 
 # "$1,234.00 MXN" / "MXN $1,234" / "US$ 1,234" — la etiqueta pegada a una
