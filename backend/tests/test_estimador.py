@@ -133,3 +133,19 @@ def test_aspersor_sin_nominal_estima_el_interior_por_su_material_y_un_pvc_no():
     r = estimar("tuberia", {"material": "aspersor"}, asp + pvc)
     assert r["diametro_interior_mm"]["valor"] == 20
     assert "diametro_interior_mm" not in estimar("tuberia", {"material": "pvc"}, asp + pvc)
+
+
+def test_marca_del_nombre_con_limite_de_palabra_y_sin_acentos():
+    cat = [{"marca": "Grundfos", "estimados": {}}, {"marca": "Pedrollo", "estimados": {}}, {"marca": "Pedro", "estimados": {}}]
+    r = estimar("bomba", {"nombre": "Bomba sumergible PEDROLLO 4SR", "potencia_hp": 1}, cat)["marca"]
+    assert r["valor"] == "Pedrollo" and r["metodo"] == "marca tomada del nombre del producto"
+    cat = [{"marca": "Solarévolt", "estimados": {}}]
+    assert estimar("panel_solar", {"modelo": "Panel SOLAREVOLT 550W"}, cat)["marca"]["valor"] == "Solarévolt"
+
+
+def test_marca_sin_pista_o_con_valor():
+    r = estimar("bomba", {"nombre": "Bomba genérica"}, [{"marca": "Grundfos", "estimados": {}}])["marca"]
+    assert r["valor"] == "Sin marca publicada" and r["metodo"] == "la tienda no publica la marca"
+    assert "marca" not in estimar("panel_solar", {"marca": "X", "nombre": "Grundfos"}, [{"marca": "Grundfos"}])
+    # "Pedro" no es marca dentro de "Pedrollo": límite de palabra
+    assert estimar("bomba", {"nombre": "Pedrollo"}, [{"marca": "Pedro", "estimados": {}}])["marca"]["valor"] == "Sin marca publicada"

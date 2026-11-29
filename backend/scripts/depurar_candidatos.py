@@ -104,8 +104,8 @@ def _datos(c: dict) -> dict:
 def reales_faltan(c: dict) -> list[str]:
     datos = _datos(c)
     f = [k for k in indispensables(c["tipo_producto"], c.get("specs_detectadas") or {}) if _vacio(datos.get(k))]
-    # sin marca y modelo (los que exige el esquema de alta) no hay alta posible
-    f += [k for k in ("marca", "modelo") if _vacio(datos.get(k)) and (k == "modelo" or c["tipo_producto"] in ("bomba", "panel_solar"))]
+    if _vacio(datos.get("modelo")):  # sin nombre no hay producto; la marca es relleno (se estima)
+        f.append("modelo")
     if c["tipo_producto"] == "controlador" and _vacio(datos.get("potencia_max_w")):
         f.append("potencia_max_w")  # sin él no se sabe qué bomba mueve; no se estima
     if _num(c.get("precio_mxn")) is None or _num(c["precio_mxn"]) <= 0:

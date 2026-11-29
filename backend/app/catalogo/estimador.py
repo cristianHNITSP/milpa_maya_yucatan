@@ -7,6 +7,7 @@ que la tabla exige; sin base suficiente no propone nada (nunca inventa).
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from statistics import median, quantiles
 
@@ -20,8 +21,8 @@ MIN_VECINOS = 3
 
 # NOT NULL en la tabla aunque el motor no los lea.
 _NOT_NULL = {
-    "bomba": ("alimentacion", "tipo_motor"),
-    "panel_solar": ("potencia_w",),
+    "bomba": ("marca", "alimentacion", "tipo_motor"),
+    "panel_solar": ("marca", "potencia_w"),
     "controlador": ("tipo",),
     "tuberia": ("material", "diametro_interior_mm", "longitud_tramo_m"),
 }
@@ -82,7 +83,23 @@ def _por_potencia(catalogo, datos, campo, que, ref, tol, unidad, **iguales):
     return _mediana(_vecinos(catalogo, campo, **iguales), campo, que, ref, centro, tol, unidad)
 
 
+def _sin_acentos(t) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", str(t or "").lower()) if not unicodedata.combining(c))
+
+
+def _marca(datos, catalogo):
+    """Una marca conocida del catálogo que aparezca en el nombre; si no, «Sin marca publicada»."""
+    texto = _sin_acentos(" ".join(str(datos.get(k) or "") for k in ("nombre", "modelo")))
+    conocidas = sorted({p["marca"].strip() for p in catalogo if not _vacio(p.get("marca"))}, key=len, reverse=True)
+    for m in conocidas:
+        if re.search(rf"(?<!\w){re.escape(_sin_acentos(m))}(?!\w)", texto):
+            return {"valor": m, "n": None, "metodo": "marca tomada del nombre del producto"}
+    return {"valor": "Sin marca publicada", "n": None, "metodo": "la tienda no publica la marca"}
+
+
 def _panel(campo, datos, catalogo):
+    if campo == "marca":
+        return _marca(datos, catalogo)
     mpp = _num(datos.get("voltaje_mpp_v"))
     if campo == "voltaje_oc_v" and mpp:
         return {"valor": round(mpp * 1.2, 2), "n": None, "metodo": "voltaje de máxima potencia por 1.2 (relación típica)"}
@@ -90,6 +107,8 @@ def _panel(campo, datos, catalogo):
 
 
 def _bomba(campo, datos, catalogo):
+    if campo == "marca":
+        return _marca(datos, catalogo)
     if campo in ("alimentacion", "tipo_motor"):
         return {"valor": "por confirmar", "n": None, "metodo": "sin dato en la ficha; por confirmar"}
     tb = datos.get("tipo_bomba")
