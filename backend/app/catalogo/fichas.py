@@ -42,7 +42,20 @@ _CALIDAD_JPEG = 80
 # Lo que debe quedar del texto para dar por buena la copia comprimida.
 _TEXTO_MINIMO = 0.95
 
-_NOMBRE = re.compile(r"[0-9a-f]{64}\.pdf")
+_NOMBRE = re.compile(r"[0-9a-f]{64}\.(?:pdf|png|jpg|webp)")
+_FIRMAS = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"))  # webp: RIFF....WEBP, abajo
+IMAGEN_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _extension_de_imagen(crudo: bytes) -> str | None:
+    for firma, ext in _FIRMAS:
+        if crudo.startswith(firma):
+            return ext
+    return ".webp" if crudo[:4] == b"RIFF" and crudo[8:12] == b"WEBP" else None
+
+
+def tipo_mime(nombre: str | None) -> str:
+    return {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}.get((nombre or "").rsplit(".", 1)[-1], "application/pdf")
 
 
 def directorio() -> Path:
@@ -162,8 +175,20 @@ def _conserva_el_texto(antes: str, despues: str | None) -> bool:
     return len(quitar(despues)) >= _TEXTO_MINIMO * len(quitar(antes))
 
 
+def _escribir(nombre: str, contenido: bytes) -> str:
+    carpeta = directorio()
+    carpeta.mkdir(parents=True, exist_ok=True)
+    temporal = carpeta / f".{nombre}.{os.getpid()}.tmp"
+    try:
+        temporal.write_bytes(contenido)
+        os.replace(temporal, carpeta / nombre)
+    finally:
+        temporal.unlink(missing_ok=True)
+    return nombre
+
+
 def guardar_ficha(url: str) -> str | None:
-    """Baja la ficha PDF de `url` y la guarda. Devuelve su nombre (relativo a
+    """Baja la ficha PDF (o la imagen de especificaciones png/jpg/webp) de `url` y la guarda. Devuelve su nombre (relativo a
     `FICHAS_DIR`) o `None` si no se pudo o no es una ficha legible."""
     from app.catalogo.capacidad import capacidad_actual
     from app.scraping.cliente import obtener_bytes
@@ -176,6 +201,12 @@ def guardar_ficha(url: str) -> str | None:
     if not crudo:
         log.info("Ficha no guardada (%s): %s", error or "vacía", url)
         return None
+    imagen = _extension_de_imagen(crudo)
+    if imagen:  # tabla de especificaciones publicada como imagen: se guarda tal cual (ya viene comprimida)
+        if len(crudo) > IMAGEN_MAX_BYTES:
+            return None
+        nombre = hashlib.sha256(crudo).hexdigest() + imagen
+        return _escribir(nombre, crudo)
     if crudo[:1024].find(b"%PDF-") < 0:
         log.info("Ficha no guardada (no es un PDF): %s", url)
         return None
@@ -185,8 +216,7 @@ def guardar_ficha(url: str) -> str | None:
         return None
 
     nombre = hashlib.sha256(crudo).hexdigest() + ".pdf"
-    carpeta = directorio()
-    if (carpeta / nombre).is_file():
+    if (directorio() / nombre).is_file():
         return nombre  # la misma ficha ya estaba guardada
 
     texto = _texto_de_pdf(crudo)
@@ -201,14 +231,7 @@ def guardar_ficha(url: str) -> str | None:
     except Exception:  # noqa: BLE001 — sin comprimir, el original sirve igual
         log.info("Ficha sin comprimir: %s", url, exc_info=True)
 
-    carpeta.mkdir(parents=True, exist_ok=True)
-    temporal = carpeta / f".{nombre}.{os.getpid()}.tmp"
-    try:
-        temporal.write_bytes(contenido)
-        os.replace(temporal, carpeta / nombre)
-    finally:
-        temporal.unlink(missing_ok=True)
-    return nombre
+    return _escribir(nombre, contenido)
 
 
 def anexar_documento_a_producto(tipo: str, producto_id: int, url: str, titulo: str | None = None,
@@ -226,7 +249,7 @@ def anexar_documento_a_producto(tipo: str, producto_id: int, url: str, titulo: s
     nombre = guardar_ficha(url)
     if nombre is None:
         return None
-    sha = nombre[:-4]
+    sha = nombre.rsplit(".", 1)[0]
     existente = propios.filter_by(sha256=sha).first()
     if existente:
         return existente

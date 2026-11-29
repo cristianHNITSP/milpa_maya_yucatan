@@ -192,6 +192,9 @@ def _fila_por_modelo(lineas: list[str], modelo_n: str, vocab: set[str]) -> str:
         for k, col in enumerate(cols):
             if not _es_conocida(col["etiqueta"], vocab) or not _es_conocida(col["centro"], vocab) or re.search(r"\d", col["centro"]):
                 continue
+            if _clave(col["centro"]) in ("a", "v", "w") and any(
+                    len(re.findall(r"\bmm\b", lineas[x].lower())) >= 2 for x in range(max(0, h - 1), min(len(lineas), h + 4))):
+                continue  # «A | mm | mm» de una tabla de dimensiones no es amperios
             valores = asignadas.get(k, [])
             if not valores and "pulg" in u.limpiar(_unidad_de(col["etiqueta"])):
                 # Una celda combinada («1” x 1”») que pypdf pone fuera de su columna, en el extremo de la fila.
@@ -293,6 +296,64 @@ def _columna_por_modelo(lineas: list[str], modelo_n: str, vocab: set[str]) -> st
     return ""
 
 
+# ── Tabla de selección de bombas (modelo en filas, caudal en columnas) ─────
+
+_NUM = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def _numeros(celdas) -> list[float] | None:
+    """Los valores de las celdas si TODAS son un número; None si alguna no lo es (una cifra mal leída no se cuela)."""
+    if not celdas or not all(_NUM.fullmatch(t) for _i, _f, t in celdas):
+        return None
+    return [float(t.replace(",", ".")) for _i, _f, t in celdas]
+
+
+def _encabezado_de_caudal(lineas: list[str], r: int) -> int | None:
+    """Cuántas columnas de caudal tiene la tabla cuya fila de modelo es `r`: la línea más cercana arriba (hasta 8)
+    con 5 o más cifras que empiezan en 0 y crecen (l/min o m³/h); el caudal 0 es lo que da la altura máxima."""
+    for x in range(r - 1, max(-1, r - 9), -1):
+        cifras = [(i, f, t) for i, f, t in _celdas(lineas[x]) if _NUM.fullmatch(t)]
+        v = _numeros(cifras)
+        if v and len(v) >= 5 and v[0] == 0 and v == sorted(v):
+            return len(v)
+    return None
+
+
+def _curva_por_modelo(lineas: list[str], modelo_n: str) -> str:
+    """«Carga máxima: 98 m» y «Potencia: 7,5 CV» de la fila del modelo en una tabla de selección de bombas: las
+    últimas N cifras de la fila son la altura en m a cada caudal (N = columnas del encabezado) y, si el encabezado
+    nombra CV/HP/kW, las cifras que van antes son la potencia en ese orden. Fila repetida, cifra ilegible o
+    alturas que no bajan al subir el caudal: vacío."""
+    hallados = []
+    for r, linea in enumerate(lineas):
+        celdas = _celdas(linea)
+        if not celdas or _normalizar_codigo(celdas[0][2]) != modelo_n:
+            continue
+        n = _encabezado_de_caudal(lineas, r)
+        if n is None:
+            continue
+        cifras = [c for c in celdas[1:] if _NUM.fullmatch(c[2])]
+        alturas = _numeros(cifras[-n:])
+        if alturas is None or len(cifras) < n or alturas != sorted(alturas, reverse=True):
+            return ""
+        hallados.append((r, cifras[:-n], alturas))
+    if len(hallados) != 1:
+        return ""
+    r, antes, alturas = hallados[0]
+    salida = [f"Carga máxima: {alturas[0]:g} m"]
+    if len(antes) == 2 and antes[0][2] != antes[1][2]:  # CV y kW (1 CV = 0,7355 kW) aunque el OCR perdió el encabezado
+        cv, kw = (float(c[2].replace(",", ".")) for c in antes)
+        if cv > 0 and abs(kw / cv - 0.7355) < 0.03:
+            return "\n".join([*salida, f"Potencia: {antes[0][2]} CV"])
+    for x in range(r - 1, max(-1, r - 12), -1):
+        unidades = [(i, t.lower()) for i, _f, t in _celdas(lineas[x]) if t.lower() in ("cv", "hp", "kw")]
+        if unidades:
+            if len(unidades) == len(antes) and unidades[0][1] in ("cv", "hp"):
+                salida.append(f"Potencia: {antes[0][2]} {unidades[0][1].upper()}")
+            break
+    return "\n".join(salida)
+
+
 def fila_del_modelo(texto_layout: str, modelo: str, tipo: str) -> str:
     """Texto sintético «Etiqueta: valor unidad» con los datos de `modelo` leídos de una tabla de la ficha
     (`texto_layout`: la salida de `texto_layout_de_pdf`), o "" si el modelo no aparece o la tabla es dudosa."""
@@ -302,4 +363,5 @@ def fila_del_modelo(texto_layout: str, modelo: str, tipo: str) -> str:
     tipo = _TIPOS.get(tipo, tipo)
     vocab = _vocabulario(tipo)
     lineas = re.sub(r"[\u00a0\u2007\u2009\u202f]", " ", texto_layout).splitlines()  # espacios duros: parte de la celda
-    return _fila_por_modelo(lineas, modelo_n, vocab) or _columna_por_modelo(lineas, modelo_n, vocab)
+    return (_fila_por_modelo(lineas, modelo_n, vocab) or _columna_por_modelo(lineas, modelo_n, vocab)
+            or _curva_por_modelo(lineas, modelo_n))

@@ -57,7 +57,7 @@ def _grupos_de_caudal() -> list[tuple]:
         "min": ("minuto", 1 / 60, ["min", "mins", "minuto", "minutos", "minute", "minutes"], "minute"),
         "s": ("segundo", 1 / 3600, ["s", "seg", "sec", "segundo", "segundos", "second", "seconds"], "second"),
     }
-    alias = {("m3", "h"): ["m3h", "m3hr"], ("l", "h"): ["lph"], ("l", "min"): ["lpm"], ("l", "s"): ["lps"],
+    alias = {("m3", "h"): ["m3h", "m3hr"], ("l", "h"): ["lph"], ("l", "min"): ["lpm", "l/m", "lt/m", "lts/m"], ("l", "s"): ["lps"],
              ("gal", "min"): ["gpm", "usgpm"], ("gal", "h"): ["gph"]}
     grupos = []
     for kv, (nv, fv, gv, pv) in volumen.items():
@@ -218,7 +218,7 @@ def convertir(valor: float, unidad: str, magnitud: str, destino: str,
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
 _NUM_FR = rf"\d+\s+\d+/\d+|\d+/\d+|{_NUM}"
 _RX_NUM = {False: re.compile(rf"(?<![\w.,/])(?:{_NUM})"), True: re.compile(rf"(?<![\w.,/])(?:{_NUM_FR})")}
-_RX_SEP = re.compile(r"\s*(?:-|–|—|~|a\b|to\b|hasta\b|ate\b)\s*")
+_RX_SEP = re.compile(r"\s*(?:-|–|—|~|÷|\.\.|a\b|to\b|hasta\b|ate\b)\s*")
 _VENTANA = 25
 _MAX_UNIDAD = 26
 
@@ -311,7 +311,7 @@ def medida(texto: str, etiqueta: str, magnitud: str, destino: str, rango: str = 
         entre = re.match(r"[^\n]{0,15}?[(\[]\s*", zona)
         if entre:
             u = _unidad_en(t, zona_ini + entre.end(), magnitud, extra)
-            cierre = re.compile(r"\s*[)\]][\s:=\-]*").match(t, u[1]) if u else None
+            cierre = re.compile(r"\s*[)\]][\s:=\-|]*").match(t, u[1]) if u else None
             n = _RX_NUM[fr].match(t, cierre.end()) if cierre else None
             if n:
                 n2 = None

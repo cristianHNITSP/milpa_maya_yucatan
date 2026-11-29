@@ -1,0 +1,326 @@
+{"tipo": "bomba", "campo": "potencia_hp", "valor": 1.5, "cita": "BOS-1-1/2SP ... Potencia 1 1/2 Hp (1100 W)", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.0, "cita": "Salida de bomba: 1\" NPT", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.25, "cita": "Salida de bomba: 1 1/4\" NPT", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 2.0, "cita": "SERIE KOR4.5 Descarga: 2” NPT", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 2.0, "cita": "La conexión de salida es \"Rp 2\" (familia SP 14, no por etapas)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.74, "cita": "Números de paneles | 2; Modelo de panel sugerido | P30V-370W (2x370 W = 0.74 kWp, producto calculado)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.74, "cita": "Números de paneles | 2; Modelo de panel sugerido | P30V-370W", "clase": "directa"}
+{"tipo": "bomba", "campo": "potencia_hp", "valor": 1.88, "cita": "SQF 1.2-3 (N) MSF 3 (N) Maximum power input P1 1400 W", "clase": "tabla"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.25, "cita": "SQF 1.2-3 1295* 74 Rp 1 1/4", "clase": "tabla"}
+{"tipo": "bomba", "campo": "tipo_bomba", "valor": "superficie", "cita": "Tipo: bomba centrífuga horizontal multietapa", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.0, "cita": "Conexión de impulsión: Rp 1", "clase": "directa"}
+{"tipo": "bomba", "campo": "profundidad_max_m", "valor": 8, "cita": "Altura de aspiración: Hasta 8 metros.", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1, "cita": "JP 4-54 0.75 1” Female 1” Male (entrada/salida de la bomba, tabla de dimensiones)", "clase": "tabla"}
+{"tipo": "bomba", "campo": "profundidad_max_m", "valor": 150, "cita": "Installation depth ... Maximum: 150 m below the static water table (15 bar).", "clase": "directa"}
+{"tipo": "bomba", "campo": "profundidad_max_m", "valor": 150, "cita": "Installation depth ... Maximum: 150 m below the static water table (15 bar).", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.25, "cita": "SQF 1.2-3 1295* 74 Rp 1 1/4 8.2 10.0 0.0242", "clase": "tabla"}
+{"tipo": "bomba", "campo": "potencia_hp", "valor": 1.88, "cita": "SQF 2.5-2 (N) MSF 3 (N) Maximum power input P1 [W] 1400 (1400/0.746=1.88 HP; es potencia de entrada máxima, no de eje)", "clase": "tabla"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1.25, "cita": "SQF 2.5-2 1247* 74 Rp 1 1/4 8.2 10.0 0.0242", "clase": "tabla"}
+{"tipo": "bomba", "campo": "profundidad_max_m", "valor": 13, "cita": "Sumergible 13 metros máximo.", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 0.5, "cita": "Lumbrera de escape Conector dentado de 12.7 mm (½ pulgada)", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 0.5, "cita": "Puerto de salida: montaje en sección de media pulgada.", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.18, "cita": "funciona directamente con un panel solar de 180W, 190W o 200W 24V ... recomienda 1 panel solar de 200W 24V", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.2, "cita": "funciona directamente con un panel solar de 180W, 190W o 200W 24V ... recomienda 1 panel solar de 200W 24V", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 0.5, "cita": "Puerto de salida: montaje en sección de media pulgada.", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.13, "cita": "funciona directamente con un panel solar de 130W 12V o superior ... recomienda 1 panel solar de 200W 12V", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.2, "cita": "funciona directamente con un panel solar de 130W 12V o superior ... recomienda 1 panel solar de 200W 12V", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 0.5, "cita": "Puerto de salida: montaje en sección de media pulgada.", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.28, "cita": "Ofrecerá el máximo rendimiento con ... Ecosolar Advanced 280W 24V 60 células", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.28, "cita": "Ofrecerá el máximo rendimiento con ... Ecosolar Advanced 280W 24V 60 células", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 0.5, "cita": "Puerto de salida: montaje en sección de media pulgada.", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.16, "cita": "recomienda 1 panel solar de 160W 12V", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.16, "cita": "recomienda 1 panel solar de 160W 12V", "clase": "directa"}
+{"tipo": "bomba", "campo": "diametro_descarga_pulg", "valor": 1, "cita": "succión y descarga de 1x1 pulgada", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 2.775, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 5; Tipo de conexión: Serie (5 x 555 W = 2.775 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 2.775, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 5; Tipo de conexión: Serie (5 x 555 W = 2.775 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 3.885, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 7; Tipo de conexión: Serie (7 x 555 W = 3.885 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 2.775, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 5; Tipo de conexión: Serie (5 x 555 W = 2.775 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 2.775, "cita": "Modelo de panel sugerido: P40V-555W-UL; Potencia de entrada: 555 W; Números de paneles: 5; Tipo de conexión: Serie (5 x 555 W = 2.775 kWp, suma mia)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 1.7, "cita": "Potencia de entrada: 1700-5100 W; Números de paneles: 16; 2 Series de 8 paneles", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 5.1, "cita": "Potencia de entrada: 1700-5100 W; Números de paneles: 16; 2 Series de 8 paneles", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 1.7, "cita": "Potencia de entrada: 1700-5100 W; Números de paneles: 16; 2 Series de 8 paneles", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 5.1, "cita": "Potencia de entrada: 1700-5100 W; Números de paneles: 16; 2 Series de 8 paneles", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 60, "cita": "Cells 6×10 pieces ... solar cells series strings (156mm×156mm)  [ficha CSUN275-60P, China Sunergy]", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1640, "cita": "Dimensions 1640×990×40mm (L×W×H)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 990, "cita": "Dimensions 1640×990×40mm (L×W×H)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 40, "cita": "Dimensions 1640×990×40mm (L×W×H)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 18.6, "cita": "Weight 18.6kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.408, "cita": "Power Temperature Coefficient -0.408%/K", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 150, "cita": "Cell Orientation 150 cells (5 × 30); Peak Power Watts-PMAX (Wp)* 480 485 490 495 500 505  [TSM-DE18M(II)]", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.36, "cita": "Temperature Coefficient of PMAX - 0.36%/℃  [TSM-DE18M(II)]", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 110, "cita": "Cell Number | 110  [Trina TSM-DE19 545W, 2384x1096x30]", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.3, "cita": "Weight (kg) | 28.3", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.34, "cita": "Temperature coefficient of Pmax (%/°C) | -0.34", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.35, "cita": "Temperature Coefficients of Pmax -0.35%/℃  (columna JKM465M-7RL3-V, Pmax 465Wp, Vmp 43.18V, Imp 10.77A; 156(2×78) celdas)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.34, "cita": "Pmax Temperature Coefficient -0.340%/°C  (ficha ET-M772BH530-550WW/WB; 144 celdas, 2274x1134x35, 28 kg)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 17.24, "cita": "CS7N 660MS Opt. Operating Current (Imp) 17.24 A (STC); Vmp 38.3 V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 45.4, "cita": "CS7N 660MS Open Circuit Voltage (Voc) 45.4 V (STC)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 18.47, "cita": "CS7N 660MS Short Circuit Current (Isc) 18.47 A (STC)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2384, "cita": "Dimensions 2384 ˣ 1305 ˣ 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1305, "cita": "Dimensions 2384 ˣ 1305 ˣ 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "Dimensions 2384 ˣ 1305 ˣ 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 34.4, "cita": "Weight 34.4 kg (75.8 lbs)  (otras fuentes dan 35.7 kg)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.34, "cita": "Temperature Coefficient (Pmax) -0.34 % / °C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 36.2, "cita": "Maximum Power Voltage - Vmpp (V) CSUN 320-72P: 36.2", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.84, "cita": "Maximum Power Current - Impp (A): 8.84", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 45.0, "cita": "Open Circuit Voltage - Voc (V): 45.0", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 9.17, "cita": "Short Circuit Current - Isc (A): 9.17", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "eficiencia_pct", "valor": 16.52, "cita": "Module Efficiency 16.52%", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 72, "cita": "Cells 6x12 polycrystalline solar cells", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1956, "cita": "Dimensions 1956 x 990 x 50 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 990, "cita": "Dimensions 1956 x 990 x 50 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 50, "cita": "Dimensions 1956 x 990 x 50 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 22.3, "cita": "Weight 22.3 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.408, "cita": "Power Temperature Coefficient -0.408%/K", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 44.17, "cita": "Maximum Power Voltage - Vmp [V] 575..595: 43.73 43.88 44.02 44.17 44.31 (columna 590 Wp)", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.36, "cita": "Maximum Power Current - Imp [A] columna 590: 13.36", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 52.9, "cita": "Open-circuit Voltage - Voc [V] columna 590: 52.90", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 14.07, "cita": "Short-circuit Current - Isc [A] columna 590: 14.07", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "No. of cells 144（72×2）", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficients of Pmax -0.29 %/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 34.2, "cita": "JKM460M-60HL4 STC Maximum Power Voltage (Vmp) 34.20V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.45, "cita": "JKM460M-60HL4 STC Maximum Power Current (Imp) 13.45A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 41.48, "cita": "JKM460M-60HL4 STC Open-circuit Voltage (Voc) 41.48V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 14.01, "cita": "JKM460M-60HL4 STC Short-circuit Current (Isc) 14.01A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "tipo_celda", "valor": "Monocristalino", "cita": "Cell Type P type Mono-crystalline", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 120, "cita": "No. of cells 120 (6×20)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1903, "cita": "Dimensions 1903×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimensions 1903×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimensions 1903×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 24.2, "cita": "Weight 24.2 kg (53.35 lbs)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.35, "cita": "Temperature coefficients of Pmax -0.35%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "144 células (6x24)/ Mono PERC 9BB/ 166 x 83 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2094, "cita": "Dimensiones (± 2.0 mm.) 2094x1038x35 mm.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1038, "cita": "Dimensiones (± 2.0 mm.) 2094x1038x35 mm.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 24.0, "cita": "Peso (± 0.5 kg) 24.0 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.352, "cita": "Coeficiente Temp. de Pmax (TK Pmax) -0.352 % /°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 18.3, "cita": "Voltaje a máxima potencia (Vm) 18.3V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.2, "cita": "Intensidad a máxima potencia (Im) 8.20A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 22.7, "cita": "Voltaje en circuito abierto (Voc) 22.7V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 8.69, "cita": "Intensidad en cortocircuito (Isc) 8.69A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 36, "cita": "Número de células 36 (4x9)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1482, "cita": "Tamaño del módulo 1482 x 676 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 676, "cita": "Tamaño del módulo 1482 x 676 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "Tamaño del módulo 1482 x 676 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 11.0, "cita": "11.0Kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.38001, "cita": "Coeficiente temperatura – Pmpp -0.38001%/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 132, "cita": "No. of cells 132 cells", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 33.0, "cita": "Weight 33.0 kg (72.8 lb)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficient of PMAX - 0.29% /°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 18.0, "cita": "Maximum Power Voltage (V) 18.00", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 5.56, "cita": "Maximum Power Current (A) 5.56", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 21.96, "cita": "Open Circuit Voltage (V) 21.96", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 5.81, "cita": "Short Circuit Current (A) 5.81", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1000, "cita": "Dimension 1000*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 670, "cita": "Dimension 1000*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 2.5, "cita": "Dimension 1000*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 1.25, "cita": "Weight 1.25KG/PCS", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.5, "cita": "Maximum Power Temperature Coefficient: -(0.5±0.05)%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.15, "cita": "Maximum power current (Imp) 8.15 A (columna 150 W)", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 8.75, "cita": "Short circuit current (Isc) 8.75 A (columna 150 W)", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.38001, "cita": "Coeficiente temperatura – Pmpp -0.38001%/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 17.0, "cita": "Maximum Power Voltage (V) 17.00", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.82, "cita": "Maximum Power Current (A) 8.82", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 20.74, "cita": "Open Circuit Voltage (V) 20.74", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 9.22, "cita": "Short Circuit Current (A) 9.22", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1325, "cita": "Dimension 1325*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 670, "cita": "Dimension 1325*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 2.5, "cita": "Dimension 1325*670*2.5MM", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 1.9, "cita": "Weight 1.9KG/PCS", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.5, "cita": "Maximum Power Temperature Coefficient: -(0.5±0.05)%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "No. of cells 144(6x24)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2333, "cita": "Dimensions 2333±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimensions 2333±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimensions 2333±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28, "cita": "Weight 28kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.35, "cita": "Temperature Coefficient of Pmax(γ_Pmp) -0.350%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 72, "cita": "POLYCRYSTALLINE, 72-CELL SERIES; Cell (quantity / material / dimensions) 72 / Polycrystallin", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 72, "cita": "72-Cell POLYCRYSTALLINE MODULE; Number of cells 72 (EGE-350W-72M)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 37.65, "cita": "ESPMC 320: Max. Power Voltage (Vmpp) at STC 37.65V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.5, "cita": "ESPMC 320: Max. Power Current (Impp) at STC 8.5A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 45.45, "cita": "ESPMC 320: Open Circuit Voltage (Voc) 45.45V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 9.1, "cita": "ESPMC 320: Short Circuit Current (Isc) 9.1A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 72, "cita": "Cells 72 pcs multi-crystalline Si-cells (156 x 156 mm)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1956, "cita": "Dimensions 1956 x 992 x 35 mm / 1956 x 992 x 40 mm / 1956 x 992 x 45 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 992, "cita": "Dimensions 1956 x 992 x 35 mm / 1956 x 992 x 40 mm / 1956 x 992 x 45 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 20.9, "cita": "Weight 20.9 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.38001, "cita": "Temperature-Pmpp -0.38001%/°K", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2382, "cita": "2382(±2)x1134(±2)x30/35mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "2382(±2)x1134(±2)x30/35mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "tipo_celda", "valor": "Monocristalino", "cita": "Cell Mono (n-type Double Glass Bifacial Modules JAM66D45 LB)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 132, "cita": "No. of cells 132(6×22)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2382, "cita": "Dimensions 2382±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimensions 2382±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimensions 2382±2mm×1134±2mm×30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 33.1, "cita": "Weight 33.1kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficient of Pmax(γ_Pmp) -0.290%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "tipo_celda", "valor": "Monocristalino", "cita": "Solar cells Mono-crystalline 166X166mm, 9 or 12 Bus bars", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1560, "cita": "Module dimensions 1560x700x35mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 700, "cita": "Module dimensions 1560x700x35mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "Module dimensions 1560x700x35mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 12, "cita": "Weight 12KGS", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.39, "cita": "Temperature Coefficient of Pmax -0.39%/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "144-Cell; Number of cells 144 (EGE-540W-144M(M10), columna 550 W)", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 34.73, "cita": "Tensión máxima potencia: 34.73V (la hoja JAM60S10-340/PR da 34.63 V)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 120, "cita": "Kількість комірок 120(6×20) JAM60S10 320-340/PR", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1689, "cita": "Dimensiones: 1689 x 996 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 996, "cita": "Dimensiones: 1689 x 996 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "Dimensiones: 1689 x 996 x 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 18.7, "cita": "Peso: 18.7kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.35, "cita": "Температурний коефіцієнт по потужності (γ_Pmp) -0.350%/℃ (columna -340/PR)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.11, "cita": "Amperios máximos de salida IMP: 13.11A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 10.87, "cita": "corriente máxima de 10.87A (41.40 V x 10.87 A = 450 W)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 37.03, "cita": "JAM60D42-535/LB: Tensión de potencia máxima (Vmp) 37,03", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 14.45, "cita": "JAM60D42-535/LB: Corriente de potencia máx. (Imp) 14,45", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2063, "cita": "Dimensiones 2063 ± 2 mm x 1134 ± 2 mm x 30 ± 1 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimensiones 2063 ± 2 mm x 1134 ± 2 mm x 30 ± 1 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimensiones 2063 ± 2 mm x 1134 ± 2 mm x 30 ± 1 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.8, "cita": "Peso 28,8 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Coeficiente de temperatura de Pmax (γ_Pmp) -0,290 % /oC", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2278, "cita": "Dimensions 2278±2mm x 1134±2mm x30±1mm (JAM72D40-600/MB)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimensions 2278±2mm x 1134±2mm x30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimensions 2278±2mm x 1134±2mm x30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 31.8, "cita": "Weight 31.8kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficient of Pmax(γ_Pmp) -0.290%/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "No. of cells 144(6x24) JAM72D40 580-605/MB", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2278, "cita": "Dimensions 2278±2mm x 1134±2mm x30±1mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 31.8, "cita": "Weight 31.8kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficient of Pmax -0.290%/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 40.7, "cita": "Max Power Voltage 40.70V (JAM66D45-630/LB; 40.70 x 15.48 = 630 W)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 15.48, "cita": "Max Power Current 15.48A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 48.9, "cita": "Open Circuit Voltage 48.90V", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 16.18, "cita": "Short Circuit Current 16.18A", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 132, "cita": "Cell Number | 132 (serie JAM66D45-605-630/LB)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2382, "cita": "Height (mm) | 2382", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Width (mm) | 1134", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Depth (mm) | 30", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 33.1, "cita": "Weight (kg) | 33.1", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature coefficient of Pmax (%/°C) | -0.29", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 49.1, "cita": "Open circuit voltage Uoc (V) | 49.10", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 16.21, "cita": "Short circuit current Isc (A) | 16.21", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 132, "cita": "Number of cells (pieces) | 132", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2382, "cita": "Dimensions: 2382 x 1134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 32.8, "cita": "Weight: 32.80 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2063, "cita": "Dimensiones 2063 ± 2 mm x 1134 ± 2 mm x 30 ± 1 mm (JAM60D42-530/LB)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "idem", "clase": "tabla"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Coeficiente de temperatura de Pmax -0,290 % /oC", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 132, "cita": "No. of cells 132 (66×2)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.2, "cita": "Weight 28.2 kg (JKM610-635N-66HL4M-(V), monofacial; la tienda solarpec da 31.8 y 28.2)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Temperature Coefficients of Pmax -0.29 %/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 37.21, "cita": "Voltage at Maximum Power (Vmp/V) LR7-60HVH-545M STC 37.21", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 14.65, "cita": "Current at Maximum Power (Imp/A) 545M STC 14.65", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 44.98, "cita": "Open Circuit Voltage (Voc/V) 545M STC 44.98", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 15.35, "cita": "Short Circuit Current (Isc/A) 545M STC 15.35", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 120, "cita": "Cell Orientation 120(6×20)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1990, "cita": "Dimension 1990×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Dimension 1990×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "Dimension 1990×1134×30mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 25.3, "cita": "Weight 25.3kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.26, "cita": "Temperature Coefficient of Pmax -0.260%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 44.16, "cita": "SRP-595-BTA-BG Front STC Maximum Power Voltage -Vmp (V) 44.16", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.49, "cita": "Maximum Power Current -Imp (A) 13.49", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 14.47, "cita": "Short Circuit Current -Isc (A) 14.47", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "Solar Cells TOPCon 182 x 94mm (144pcs)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2333, "cita": "2333 x 1134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "2333 x 1134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "2333 x 1134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 32.7, "cita": "Weight 32.7 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.29, "cita": "Pmax Temperature Coefficient -0.29 %/°C", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 42.02, "cita": "Tensión punto máxima potencia: 42,02V.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.09, "cita": "Corriente punto máxima potencia: 13,09A.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "144 half-cells (NU-JD550)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2278, "cita": "Medidas : 2278 x 1134 x 35 mm.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "Medidas : 2278 x 1134 x 35 mm.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "Medidas : 2278 x 1134 x 35 mm.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 27.5, "cita": "Peso: 27,5 kg.", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.341, "cita": "Temperature coefficient Pmax -0.341 %/°C (hoja NU-JD550; símbolo ᵐᵃˣ, texto extraído del PDF; Vmpp 42.02 y Impp 13.09 coinciden con la tienda)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 120, "cita": "120 células", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 41.8, "cita": "JAM72S30-545/MR Vmp 41,80", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 13.04, "cita": "Imp 13,04", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 49.75, "cita": "Voc 49,75", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 13.93, "cita": "Isc 13,93", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "eficiencia_pct", "valor": 21.1, "cita": "Ефективність модуля [%] 545/MR 21,1", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "tipo_celda", "valor": "Monocristalino PERC", "cita": "11ВВ PERC комірок; Тип комірки Монокристалічна", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "Кількість комірок 144 (6×24)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2279, "cita": "Розміри 2279±2 мм×1134±2 мм×35±1 мм", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "2279×1134×35", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "2279×1134×35", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.6, "cita": "Маса 28,6 кг±3%", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.35, "cita": "γ_Pmp -0.350%/℃", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 36.81, "cita": "Voltaje máximo: 36.81 Vmp", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 43.93, "cita": "Voltaje abierto: 43.93 Voc", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "tipo_celda", "valor": "Monocristalino", "cita": "Tipo de celda del panel solar: Monocristalino", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 120, "cita": "120 celulas", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2063, "cita": "2063 × 1134 × 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "2063 × 1134 × 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "2063 × 1134 × 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.8, "cita": "Peso del panel solar: 28.8 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_mpp_v", "valor": 31.4, "cita": "Vmp 31.40", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_mpp_a", "valor": 8.92, "cita": "Imp 8,92", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "voltaje_oc_v", "valor": 38.2, "cita": "Voc 38.20", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "corriente_sc_a", "valor": 9.4, "cita": "Isc 9.40", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 1640, "cita": "1640 × 992 × 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 992, "cita": "1640 × 992 × 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 35, "cita": "1640 × 992 × 35 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 18.0, "cita": "18.00 kg", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "num_celdas", "valor": 144, "cita": "Tipo de celula: ABC tipo N, 144 celulas (6 x 24)", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "largo_mm", "valor": 2382, "cita": "Dimensiones: 2.382 x 1.134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "ancho_mm", "valor": 1134, "cita": "2.382 x 1.134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "espesor_mm", "valor": 30, "cita": "2.382 x 1.134 x 30 mm", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "peso_kg", "valor": 28.2, "cita": "Peso: 28,2 kg ±3 %", "clase": "directa"}
+{"tipo": "panel_solar", "campo": "coef_temp_pmax_pct", "valor": -0.26, "cita": "Coeficiente de temperatura de Pmax: -0,26 %/°C", "clase": "directa"}
+{"tipo": "controlador", "campo": "eficiencia_pct", "valor": 88, "cita": "IP2000-21-Plus Rated output efficiency >88% (Max. output efficiency >92% (30% loads))", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP20", "cita": "Enclosure IP20", "clase": "directa"}
+{"tipo": "controlador", "campo": "eficiencia_pct", "valor": 97, "cita": "Max efficiency of the machine 97% (tabla serie 220V)", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP20", "cita": "Protection degree IP20", "clase": "directa"}
+{"tipo": "controlador", "campo": "eficiencia_pct", "valor": 97, "cita": "Max efficiency of the machine 97% (tabla serie 220V)", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP20", "cita": "Protection degree IP20", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP55", "cita": "Enclosure type: 3R (IP55)", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "225–410 VDC", "cita": "El mínimo recomendado de Vmpp para el conjunto FV ... es 225 Vmpp. Entrada máxima de voltaje de circuito abierto al controlador = 410 Voc.", "clase": "directa"}
+{"tipo": "controlador", "campo": "marca", "valor": "Franklin Electric", "cita": "Franklin Electric International, Inc.", "clase": "no_spec"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "100–400 VDC", "cita": "BPD2K2TN(AC) Recommended MPP voltage (V) 100-400; Maximum input DC voltage 450", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "230 VAC", "cita": "motores trifásicos de 230V", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Protective degree IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 18.5, "cita": "Corriente nominal de salida (a) 18,5", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "380 VAC", "cita": "bombas ... trifásicas de 380 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP20", "cita": "Grado de Protección: IP20", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "420–720 VDC", "cita": "Voltaje de alimentación CD: 420-720 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "440 VAC", "cita": "Voltaje de salida a la bomba: 440 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 17, "cita": "Máxima corriente de la bomba: 17.00 A", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "220–370 VDC", "cita": "Voltaje de alimentación CD: 220-370 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "220 VAC", "cita": "Voltaje de salida a la bomba: 220 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 36, "cita": "Máxima corriente de la bomba: 36.00 A", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "30–300 VDC / 90–240 VAC", "cita": "Rated voltage AC: 1 x 90-240 V; Rated voltage DC: 30-300 V", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "100–400 VDC", "cita": "Recommended MPPT voltage (V) 100–400 (BPD1K5/2K2/004)", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "220–750 VDC", "cita": "Recommended MPPT voltage (V) 220–750 (BPD2K2/004/5K5 TRAC(S))", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 14, "cita": "BPD5K5TRAC(S) Rated current (A) 14", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "80–400 VDC", "cita": "BPD0K7TN(AC) Recommended MPPT voltage (V) 80–400", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 2.5, "cita": "Corriente nominal de salida (a) 2,5", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "80–400 VDC", "cita": "BPD0K7TN(AC) Recommended MPPT voltage (V) 80–400", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Ingress protection rating IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "100–400 VDC", "cita": "Recommended MPPT voltage (V) 100–400 (BPD1K5/2K2/004)", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "100–400 VDC", "cita": "Recommended MPPT voltage (V) 100–400 (BPD1K5/2K2/004)", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Ingress protection rating IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 5.5, "cita": "BPD2K2TRAC(S) Rated current (A) 5.5", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Ingress protection rating IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "100–400 VDC", "cita": "Recommended MPPT voltage (V) 100–400 (BPD1K5/2K2/004)", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Ingress protection rating IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_entrada_v", "valor": "220–750 VDC", "cita": "Recommended MPPT voltage (V) 220–750 (BPD2K2/004/5K5 TRAC(S))", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 9.5, "cita": "BPD004TRAC(S) Rated current (A) 9.5", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "0–380 VAC", "cita": "Output voltage (Vac) 0–Input voltage; Input voltage 380(3PH)(-15%)~440(+10%)", "clase": "directa"}
+{"tipo": "controlador", "campo": "corriente_max_a", "valor": 14, "cita": "Rated power (W) 5500 ... Rated current (A) 14", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Protective degree IP65", "clase": "directa"}
+{"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "12 VDC", "cita": "PM5 12V ... Tensión nominal 12V", "clase": "directa"}
+{"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP55", "cita": "Grado de protección IP-55", "clase": "directa"}

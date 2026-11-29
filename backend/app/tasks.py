@@ -2141,7 +2141,7 @@ def guardar_ficha_candidato(candidato_id: int):
                 continue
             if nombre is None:
                 continue
-            doc.ruta, doc.sha256 = nombre, nombre[:-4]
+            doc.ruta, doc.sha256 = nombre, nombre.rsplit(".", 1)[0]
             try:
                 doc.bytes = (directorio() / nombre).stat().st_size
             except OSError:

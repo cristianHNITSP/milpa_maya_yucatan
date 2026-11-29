@@ -978,6 +978,25 @@ def _texto_cerca_de(texto: str, modelo: str | None) -> str | None:
     return texto[inicio:fin]
 
 
+def _specs_de_imagenes_de_pagina(html: str, url: str, tipo_producto: str | None, modelo: str | None,
+                                 documentos: list[dict]) -> dict:
+    """Specs de las tablas que la tienda publica como IMAGEN (OCR). Las imágenes que dieron datos se suman a
+    `documentos` (tipo 'otro') para que se guarden con el candidato. Nunca lanza."""
+    if not tipo_producto:
+        return {}
+    from app.scraping.imagenes_specs import specs_de_imagenes
+    try:
+        r = specs_de_imagenes(html, url, tipo_producto, modelo)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:  # noqa: BLE001
+        return {}
+    for u in r["imagenes"]:
+        if all(d["url"] != u for d in documentos):
+            documentos.append({"url": u, "tipo": "otro", "titulo": "Especificaciones (imagen)"})
+    return r["specs"]
+
+
 def _specs_de_ficha_pdf(url: str, tipo_producto: str | None, capacidad: dict,
                         bitacora: "Bitacora | None") -> dict:
     """Specs de la ficha técnica en PDF que enlaza una página de producto.
@@ -1251,6 +1270,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
             # specs: se listan, pero solo se leen fichas, curvas y manuales.
             if d["tipo"] in ("ficha", "curva", "manual"):
                 specs = {**_specs_de_ficha_pdf(d["url"], tipo_producto, capacidad, bitacora), **specs}
+        specs = {**specs, **_specs_de_imagenes_de_pagina(html, url, tipo_producto, modelo_objetivo or modelo, documentos)}
 
     pais = pais_de_tienda(url, html)
     if precio is not None and moneda is None and pais in (None, "MX"):
@@ -1347,6 +1367,8 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
         for d in documentos:
             if d["tipo"] in ("ficha", "curva", "manual") and not es_pdf:
                 specs = {**_specs_de_ficha_pdf(d["url"], tipo_nuevo, capacidad, bitacora), **specs}
+        if not es_pdf:
+            specs = {**specs, **_specs_de_imagenes_de_pagina(html, url, tipo_nuevo, modelo_objetivo or modelo, documentos)}
 
     precio_mxn, tipo_cambio = _a_pesos(precio)
     candidato = _a_la_medida({

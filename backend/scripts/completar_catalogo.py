@@ -177,7 +177,7 @@ def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None,
     texto = _texto_visible(html)
     if not ficha:
         texto = _texto_cerca_de(texto, modelo) or ""
-    return texto, "ok" if texto else "sin_datos"
+    return texto, "ok" if texto else "sin_datos", None, False, (html, url)  # la página va para leer sus imágenes
 
 
 def _bajar_enlace(url: str, ficha: bool, modelo: str | None) -> tuple:
@@ -336,13 +336,14 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0, in
     log = {"id": p["id"], "tipo": tipo, "material": p.get("material"), "fuentes": [], "nuevos": {}}
     nuevos: dict[str, tuple] = {}  # campo -> (valor, url)
 
-    def usar(url, texto, rechazados, layout=None):
+    def usar(url, texto, rechazados, layout=None, de_imagenes=None):
         serie = ventana_de_serie(texto, p.get("modelo"))
         fila = _fila_de_tabla(layout, p.get("modelo"), tipo)
-        if serie is None and not fila:
+        if serie is None and not fila and not (de_imagenes or {}).get("specs"):
             return "serie_sin_modelo"
-        # la fila de la tabla es del modelo exacto: manda sobre el texto completo
-        specs = {**(extraer_specs(serie, tipo) if serie else {}), **(extraer_specs(fila, tipo) if fila else {})}
+        # la fila de la tabla (PDF o imagen) es del modelo exacto: manda sobre el texto completo
+        specs = {**(extraer_specs(serie, tipo) if serie else {}), **(de_imagenes or {}).get("specs", {}),
+                 **(extraer_specs(fila, tipo) if fila else {})}
         if tipo == "tuberia" and specs.get("material") not in (None, p.get("material")):
             return "otro_material"
         pend = set(_pendientes(tipo, p, nuevos))
@@ -358,10 +359,17 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0, in
                 hubo = True
         return "ok" if hubo else "sin_datos"
 
-    def probar(url, texto, estado, layout=None, ocr=False):
+    def probar(url, texto, estado, layout=None, ocr=False, pagina=None):
         rech = []
-        r = usar(url, texto, rech, layout) if estado == "ok" and texto else estado
+        imgs = None
+        if pagina and estado == "ok":
+            from app.scraping.imagenes_specs import specs_de_imagenes
+            imgs = specs_de_imagenes(pagina[0], pagina[1], tipo, p.get("modelo"))
+        r = usar(url, texto, rech, layout, imgs) if estado == "ok" and (texto or imgs and imgs["specs"]) else estado
+        if imgs and imgs["imagenes"]:
+            log.setdefault("imagenes_doc", {})[url] = imgs["imagenes"]
         log["fuentes"].append({"url": url, "resultado": r, **({"ocr": True} if ocr else {}),
+                               **({"imagenes": len(imgs["imagenes"])} if imgs and imgs["imagenes"] else {}),
                                **({"rechazados": rech} if rech else {})})
 
     if _pendientes(tipo, p, nuevos):
@@ -459,6 +467,8 @@ def cmd_completar(args, app):
                     log["http"], det = aplicar_cambios(cli, tipo, p["id"], log["cambios"])
                     if log["http"] != 200:
                         log["error"] = det
+                    else:  # las fichas (PDF) e imágenes de donde salió el dato quedan anexadas al producto
+                        log["documentos"] = _anexar_fuentes(tipo, p, log["cambios"], log)
             except Exception as e:  # noqa: BLE001
                 db.session.rollback()
                 log = {"id": p["id"], "tipo": tipo, "error": f"{type(e).__name__}: {e}"}
@@ -525,6 +535,26 @@ def fuentes_pdf(cambios: dict, linea: dict) -> list[str]:
     return [u for u in dict.fromkeys(urls) if u.lower().split("?")[0].endswith(".pdf")]
 
 
+def fuentes_imagenes(cambios: dict, linea: dict) -> list[str]:
+    """Las imágenes de especificaciones leídas en las páginas de donde salió algún dato que se aplica."""
+    fuentes = {v["fuente"] for k, v in (linea.get("nuevos") or {}).items() if k in cambios and v.get("fuente")}
+    return [u for f in fuentes for u in (linea.get("imagenes_doc") or {}).get(f, [])]
+
+
+def _anexar_fuentes(tipo: str, actual: dict, cambios: dict, linea: dict) -> list[dict]:
+    """Anexa al producto los PDF e imágenes de especificaciones de donde salieron `cambios`; hace commit."""
+    from app import db
+    from app.catalogo.fichas import anexar_documento_a_producto
+    nombre = f"{actual.get('marca') or ''} {actual.get('modelo') or ''}".strip()
+    docs = []
+    for u, titulo, tipo_doc in [*((u, f"Ficha técnica {nombre}", "ficha") for u in fuentes_pdf(cambios, linea)),
+                                *((u, f"Especificaciones (imagen) {nombre}", "otro") for u in fuentes_imagenes(cambios, linea))]:
+        d = anexar_documento_a_producto(tipo, actual["id"], u, titulo, tipo_doc)
+        docs.append({"url": u, "documento_id": d.id if d else None})
+    db.session.commit()
+    return docs
+
+
 def cmd_aplicar_plan(args, app):
     from app import db
     cli = dep._cliente(app) if args.aplicar else None
@@ -552,11 +582,7 @@ def cmd_aplicar_plan(args, app):
             print("  ->", st, "" if st == 200 else det)
         docs = []
         if st == 200:  # la ficha de donde salió el dato queda anexada al producto
-            from app.catalogo.fichas import anexar_documento_a_producto
-            for u in fuentes_pdf(cambios, linea):
-                d = anexar_documento_a_producto(tipo, pid, u, f"Ficha técnica {actual.get('marca') or ''} {actual.get('modelo') or ''}".strip())
-                docs.append({"url": u, "documento_id": d.id if d else None})
-            db.session.commit()
+            docs = _anexar_fuentes(tipo, actual, cambios, linea)
             print("  documentos:", docs)
         # la cita (de los planes de investigación) no se escribe en el producto: queda en la bitácora
         citas = {k: v["cita"] for k, v in (linea.get("nuevos") or {}).items() if k in cambios and v.get("cita")}

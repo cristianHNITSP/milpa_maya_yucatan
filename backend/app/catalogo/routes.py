@@ -1916,12 +1916,12 @@ def _enviar_pdf(ruta_guardada: str | None, nombre: str):
     fiarse de ella. 404 si no hay archivo, sin decir cuál de las razones fue."""
     from flask import send_file
 
-    from app.catalogo.fichas import ruta_absoluta
+    from app.catalogo.fichas import ruta_absoluta, tipo_mime
 
     archivo = ruta_absoluta(ruta_guardada)
     if archivo is None:
         return jsonify({"error": "Este documento no está guardado."}), 404
-    respuesta = send_file(archivo, mimetype="application/pdf", as_attachment=False,
+    respuesta = send_file(archivo, mimetype=tipo_mime(archivo.name), as_attachment=False,
                           download_name=nombre, max_age=0)
     # Es un archivo de una web ajena: que el navegador no lo reinterprete.
     respuesta.headers["X-Content-Type-Options"] = "nosniff"

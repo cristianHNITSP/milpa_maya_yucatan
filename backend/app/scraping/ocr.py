@@ -137,21 +137,58 @@ def _extension(crudo: bytes) -> str | None:
     return None
 
 
-def texto_ocr_de_imagen(crudo: bytes) -> tuple[str, str] | None:
-    """Como `texto_ocr_de_pdf`, para una imagen .jpg, .png o .webp de una ficha (mismas dos pasadas)."""
+def _preparar_imagen(crudo: bytes) -> bytes:
+    """PNG en gris sin las líneas de las tablas (las rejillas confunden a tesseract: lee las filas como una sola
+    columna o pierde cifras) y al doble si la imagen es chica (una tabla de 700 px de ancho no se lee). Si algo
+    falla, la imagen original."""
+    try:
+        import io
+
+        import numpy as np
+        from PIL import Image
+        imagen = Image.open(io.BytesIO(crudo)).convert("L")
+        if imagen.width * imagen.height > 30_000_000:
+            return crudo
+        a = np.array(imagen)
+        oscuro = a < 140
+        for eje in (1, 0):  # tramos oscuros largos y rectos (horizontales, luego verticales) son líneas, no letras
+            m = oscuro if eje == 1 else oscuro.T
+            v = a if eje == 1 else a.T
+            for i in range(m.shape[0]):
+                d = np.diff(np.concatenate(([0], m[i].view(np.int8), [0])))
+                for s, e in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+                    if e - s >= 50:
+                        v[i, max(0, s - 1):e + 1] = 255
+        imagen = Image.fromarray(a)
+        if imagen.width < 1500:
+            imagen = imagen.resize((imagen.width * 2, imagen.height * 2), Image.LANCZOS)
+        salida = io.BytesIO()
+        imagen.save(salida, format="PNG")
+        return salida.getvalue()
+    except Exception as e:  # noqa: BLE001
+        logger.info("Imagen sin preparar para OCR: %s", e)
+        return crudo
+
+
+def textos_ocr_de_imagen_por_pasada(crudo: bytes) -> list[str] | None:
+    """Como `textos_ocr_por_pasada`, para una imagen .jpg, .png o .webp (preparada antes: sin rejillas y ampliada)."""
     if not crudo or len(crudo) > MAX_BYTES:
         return None
-    extension = _extension(crudo)
     tesseract = _binario("tesseract")
-    if not extension or not tesseract:
+    if not _extension(crudo) or not tesseract:
         return None
     try:
         with tempfile.TemporaryDirectory(prefix="ocr_") as d:
-            imagen = Path(d) / f"ficha{extension}"
-            imagen.write_bytes(crudo)
-            return _resultado(_por_pasada([imagen], tesseract, time.monotonic()))
+            imagen = Path(d) / "ficha.png"
+            imagen.write_bytes(_preparar_imagen(crudo))
+            return _por_pasada([imagen], tesseract, time.monotonic())
     except _Sobrepasado:
         return None
     except Exception as e:  # noqa: BLE001
         logger.info("OCR de imagen falló: %s", e)
         return None
+
+
+def texto_ocr_de_imagen(crudo: bytes) -> tuple[str, str] | None:
+    """Como `texto_ocr_de_pdf`, para una imagen .jpg, .png o .webp de una ficha (mismas dos pasadas)."""
+    return _resultado(textos_ocr_de_imagen_por_pasada(crudo))
