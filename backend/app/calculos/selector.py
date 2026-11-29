@@ -73,6 +73,7 @@ import math
 
 from app import data as _d
 from app.calculos import estimacion
+from app.catalogo.campos import CAMPOS_DEL_MOTOR
 from app.scraping.diccionario import campo_de
 from app.calculos.electrico import rango_voltaje_de, series_compatibles
 from app.data import NUM_PANELES_MAX
@@ -716,6 +717,58 @@ def _avisos_datos_estimados(cumplen: dict) -> list[dict]:
     return avisos
 
 
+def _vacio(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def _avisos_por_investigar(cumplen: dict) -> list[dict]:
+    """Como mucho UN aviso `precio_por_investigar` y UNO `datos_por_investigar` por propuesta.
+    `cumplen` ya es lo que el agricultor ve: el selector no elige un solo equipo."""
+    sin_precio, sin_datos, vistos = [], [], set()
+    for categoria, productos in cumplen.items():
+        tipo = _TIPO_DE_CATEGORIA.get(categoria, "tuberia")
+        for p in productos or []:
+            if not isinstance(p, dict) or (tipo, p.get("id")) in vistos:
+                continue
+            vistos.add((tipo, p.get("id")))
+            nombre = " ".join(x for x in (_NOMBRE_DE_TIPO[tipo], p.get("marca"), p.get("modelo")) if x)
+            ref = {"tipo": tipo, "id": p.get("id"), "marca": p.get("marca"), "modelo": p.get("modelo"),
+                   "nombre": nombre}
+            if "precio_mxn" in p and _vacio(p.get("precio_mxn")) and _vacio(p.get("precio_referencia_mxn")):
+                ref_p = {**ref, "tiendas_consultadas": sorted(
+                    {e.get("tienda") for e in p.get("enlaces") or [] if e.get("tienda")})}
+                sin_precio.append(ref_p)
+            faltan = [(c, d) for c, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
+                      if d.get("usa_el_calculo") and d.get("indispensable") is False and c != "precio_mxn"
+                      and ("aplica" not in d or p.get("material") in d["aplica"])
+                      and _vacio(p.get(c))]
+            if faltan:
+                partes = "; ".join(f"{_etiqueta_campo(tipo, c)}: {d['para'].rstrip('.')}" for c, d in faltan)
+                sin_datos.append({**ref, "campos": [c for c, _ in faltan], "texto": f"{nombre} ({partes})"})
+    avisos = []
+    if sin_precio:
+        nombres = [x["nombre"] for x in sin_precio]
+        lista = nombres[0] if len(nombres) == 1 else ", ".join(nombres[:-1]) + " y " + nombres[-1]
+        avisos.append({
+            "codigo": "precio_por_investigar",
+            "mensaje": f"Precio por investigar: {lista} no {'tiene' if len(nombres) == 1 else 'tienen'} precio "
+                       "publicado en las tiendas revisadas; "
+                       f"{'cumple' if len(nombres) == 1 else 'cumplen'} lo que pide el cálculo y se "
+                       f"{'incluye' if len(nombres) == 1 else 'incluyen'}.",
+            "productos": sin_precio,
+            "tiendas_consultadas": sorted({t for x in sin_precio for t in x["tiendas_consultadas"]}),
+        })
+    if sin_datos:
+        avisos.append({
+            "codigo": "datos_por_investigar",
+            "mensaje": "Datos por investigar: " + ", ".join(x.pop("texto") for x in sin_datos)
+                       + ". Cumplen lo indispensable; se recomienda investigarlos.",
+            "productos": sin_datos,
+            "campos": sorted({c for x in sin_datos for c in x["campos"]}),
+        })
+    return avisos
+
+
 # ─────────────────────────────────────────────────────────────
 # Motor de selección completo (Figura 3 DOC1)
 # ─────────────────────────────────────────────────────────────
@@ -924,6 +977,7 @@ def equipo_que_cumple(
         costo_estimado["_sin_bomba"] = sin_bomba
 
     avisos.extend(_avisos_datos_estimados(cumplen))
+    avisos.extend(_avisos_por_investigar(cumplen))
 
     return {
         "avisos": avisos,

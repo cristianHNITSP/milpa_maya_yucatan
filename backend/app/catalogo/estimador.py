@@ -247,3 +247,41 @@ def estimar(tipo_producto: str, datos: dict, catalogo: list[dict]) -> dict[str, 
         if e:
             salida[campo] = {"valor": e["valor"], "metodo": e["metodo"], "n": e["n"]}
     return salida
+
+
+# De qué dato depende cada estimado por vecinos: (dato base, datos que deben coincidir).
+# Un campo que no aparece aquí no tiene regla: «no_se_estima».
+_BASE = {
+    "panel_solar": {c: ("potencia_w", ()) for c in (
+        "voltaje_oc_v", "voltaje_mpp_v", "corriente_mpp_a", "corriente_sc_a", "eficiencia_pct", "largo_mm", "ancho_mm")},
+    "bomba": {
+        "diametro_descarga_pulg": ("caudal_max_m3h", ("tipo_bomba",)),
+        "potencia_hp": ("caudal_max_m3h", ("tipo_bomba",)),
+        **{c: ("potencia_hp", ("tipo_bomba",)) for c in (
+            "carga_max_m", "caudal_max_m3h", "profundidad_max_m", "fv_min_kwp", "fv_max_kwp")},
+    },
+    "controlador": {"voltaje_entrada_v": ("tipo", ("tipo",))},
+    "tuberia": {"diametro_interior_mm": ("material", ("material",)), "longitud_tramo_m": ("material", ("material",)),
+                **{c: ("material", ("material",)) for c in ("alcance_m", "presion_operacion_m", "caudal_lph")}},
+}
+
+
+def sin_estimar(tipo_producto: str, datos: dict, catalogo: list[dict], estimados: dict) -> dict[str, dict]:
+    """Por qué NO se pudo estimar cada campo vacío que `estimar` dejó sin valor:
+    `{campo: {motivo, n, minimo, falta}}`; motivo = pocos_vecinos | falta_dato_base | no_se_estima."""
+    est = datos.get("estimados") or {}
+    salida = {}
+    for campo in _a_estimar(tipo_producto, datos):
+        if campo in estimados:
+            continue
+        regla = _BASE.get(tipo_producto, {}).get(campo)
+        if regla is None:
+            salida[campo] = {"motivo": "no_se_estima", "n": 0, "minimo": MIN_VECINOS, "falta": None}
+            continue
+        base, iguales = regla
+        if _vacio(datos.get(base)) or base in est:
+            salida[campo] = {"motivo": "falta_dato_base", "n": 0, "minimo": MIN_VECINOS, "falta": base}
+            continue
+        n = len(_vecinos(catalogo, campo, **{k: datos.get(k) for k in iguales}))
+        salida[campo] = {"motivo": "pocos_vecinos", "n": n, "minimo": MIN_VECINOS, "falta": None}
+    return salida

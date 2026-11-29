@@ -1118,6 +1118,35 @@ def _no_incluye() -> list:
     return [Spacer(1, 6), KeepTogether([tabla]), Spacer(1, 8)]
 
 
+_COMO_SE_ELIGEN = (
+    "Los equipos de esta propuesta y sus datos técnicos los elige un sistema automatizado. Un asistente "
+    "busca productos en tiendas y en fichas técnicas de los fabricantes, lee sus datos y revisa con reglas "
+    "físicas que cuadren entre sí; por ejemplo, que la potencia, el caudal y la carga de una bomba sean "
+    "coherentes. El equipo técnico solo interviene cuando el sistema detecta algo que no cuadra o cuando "
+    "alguien reporta un error.",
+    "Los precios, las existencias y las especificaciones vienen de tiendas y fabricantes, y pueden cambiar "
+    "o traer errores. SIMDES no se hace responsable de esa información: antes de comprar, confírmala con el "
+    "proveedor. Los datos marcados como «estimado» o «por investigar» no estaban publicados y se calcularon "
+    "con el criterio que se indica en cada uno. Si encuentras un dato equivocado, escríbenos a "
+    "soporte@simdes.mx para corregirlo.",
+)
+
+
+def _como_se_eligen() -> list:
+    """Recuadro «Cómo se eligen los equipos», con el mismo estilo que `_no_incluye`."""
+    filas = [[_p("<b>Cómo se eligen los equipos</b>", "aviso")]]
+    filas += [[_p(escape(t), "cuerpo")] for t in _COMO_SE_ELIGEN]
+    tabla = Table(filas, colWidths=[ANCHO_UTIL])
+    tabla.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), _transparente(NARANJA, 0.08)),
+        ("BOX", (0, 0), (-1, -1), 0.8, NARANJA),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING", (0, 0), (-1, 0), 7), ("BOTTOMPADDING", (0, -1), (-1, -1), 7),
+    ]))
+    return [Spacer(1, 6), tabla, Spacer(1, 8)]
+
+
 def _tabla_costo(costo_estimado, costo_tipico, sin_bomba) -> list:
     """El precio de en medio de cada parte, el total, el total a precio
     normal y, si no se marcó el pozo, qué parte del costo depende de eso."""
@@ -1781,6 +1810,7 @@ def _cap_precios(cap, zonas, escenarios) -> list:
                 "Búsquelo antes de montar nada."))
     h.append(_p("Si encuentra un dato equivocado, repórtelo: se corrige en el catálogo y "
                 "deja de salir mal para todos.", "nota"))
+    h.extend(_como_se_eligen())
     return h
 
 

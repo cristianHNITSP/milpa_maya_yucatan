@@ -60,6 +60,28 @@ def derivados(tipo: str, producto: dict) -> dict:
     return salida
 
 
+_DEDUCIBLES = {
+    "tuberia": ("presion_max_kg_cm2", "diametro_nominal_pulg", "clase_presion"),
+    "panel_solar": ("potencia_w",),
+    "bomba": ("potencia_hp",),
+}
+
+
+def deducidos_del_nombre(tipo: str, producto: dict) -> dict:
+    """Lo que el NOMBRE del producto ya dice por norma o rotulado (RD-26, «550W», «1 HP»):
+    no es una estimación. Solo campos vacíos y coherentes con el resto del producto."""
+    from app.scraping.extraccion_specs import extraer_specs
+
+    texto = " ".join(str(producto.get(k) or "") for k in ("nombre", "marca", "modelo")).strip()
+    leidos = extraer_specs(texto, tipo) if texto else {}
+    salida = {}
+    for campo in _DEDUCIBLES.get(tipo, ()):
+        v = leidos.get(campo)
+        if v is not None and _vacio(producto.get(campo)) and coherente(tipo, campo, v, producto):
+            salida[campo] = v
+    return salida
+
+
 # ───────────── coherencia física ─────────────
 
 def _n(v):
@@ -92,7 +114,10 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
     if tipo == "bomba":
         hp, q, h = _n(p.get("potencia_hp")), _n(p.get("caudal_max_m3h")), _n(p.get("carga_max_m"))
         if campo in ("potencia_hp", "caudal_max_m3h", "carga_max_m") and hp and q and h:
-            return _en(hp * 0.746 / (q * h / 367), 0.08, 3)
+            # Tope por tipo, medido en el catálogo real: periféricas y presurizadoras chicas llegan a 8
+            # (poco eficientes); en sumergibles más de 5 es otra bomba (10 HP de una serie en una de 2 HP).
+            tope = 10 if p.get("tipo_bomba") == "superficie" else 5
+            return _en(hp * 0.746 / (q * h / 367), 0.08, tope)
         if campo == "diametro_descarga_pulg":  # una descarga de más de 8" es una medida del equipo, no la salida
             if not _en(v, 0.25, 8):
                 return False

@@ -209,3 +209,31 @@ def guardar_ficha(url: str) -> str | None:
     finally:
         temporal.unlink(missing_ok=True)
     return nombre
+
+
+def anexar_documento_a_producto(tipo: str, producto_id: int, url: str, titulo: str | None = None,
+                               tipo_doc: str = "ficha"):
+    """Baja el PDF de `url` y lo deja ligado al producto (sin candidato). Devuelve el
+    `CandidatoDocumento` nuevo, el ya existente si el producto ya tenía ese archivo (misma
+    huella) o esa url, y `None` si no se pudo guardar. Hace `flush`, no `commit`."""
+    from app import db
+    from app.catalogo.models import CandidatoDocumento
+
+    propios = CandidatoDocumento.query.filter_by(producto_tipo=tipo, producto_id=producto_id)
+    existente = propios.filter_by(url=url[:500]).first()
+    if existente:
+        return existente
+    nombre = guardar_ficha(url)
+    if nombre is None:
+        return None
+    sha = nombre[:-4]
+    existente = propios.filter_by(sha256=sha).first()
+    if existente:
+        return existente
+    ruta = ruta_absoluta(nombre)
+    doc = CandidatoDocumento(candidato_id=None, url=url[:500], tipo=tipo_doc, titulo=(titulo or None) and titulo[:300],
+                             ruta=nombre, sha256=sha, bytes=ruta.stat().st_size if ruta else None,
+                             producto_tipo=tipo, producto_id=producto_id)
+    db.session.add(doc)
+    db.session.flush()
+    return doc

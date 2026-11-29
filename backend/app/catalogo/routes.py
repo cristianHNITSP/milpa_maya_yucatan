@@ -1138,7 +1138,13 @@ def estimar_datos():
                         "detalle": {"tipo_producto": ["bomba, panel_solar, controlador o tuberia"]}}), 400
     Modelo = _MODELO_DE_TIPO[tipo]
     catalogo = [p.to_dict() for p in Modelo.query.filter(Modelo.deleted_at.is_(None)).all()]
-    return jsonify({"estimados": estimar(tipo, datos, catalogo)}), 200
+    from app.catalogo.completitud import deducidos_del_nombre
+    from app.catalogo.estimador import sin_estimar
+    estimados = estimar(tipo, datos, catalogo)
+    deducidos = {c: {"valor": v, "metodo": "dicho en el nombre del producto (norma RD/clase/PN)"}
+                 for c, v in deducidos_del_nombre(tipo, datos).items()}
+    motivos = {c: m for c, m in sin_estimar(tipo, datos, catalogo, estimados).items() if c not in deducidos}
+    return jsonify({"estimados": estimados, "sin_estimar": motivos, "deducidos": deducidos}), 200
 
 
 _RECURSOS = {

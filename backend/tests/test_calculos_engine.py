@@ -1093,6 +1093,7 @@ def test_una_parcela_demasiado_grande_dice_por_que_no_hay_arreglo():
 def test_cuando_todo_cierra_no_hay_avisos():
     """La lista vacía es la señal de que la propuesta está completa."""
     paneles = [_panel("TRINA", 505, 3102.99, enlaces=VENDIDO)]
+    paneles[0].update(largo_mm=2100, voltaje_oc_v=45.0)  # sus datos completos: sin aviso por investigar
     sel = equipo_que_cumple(
         bombas=[], paneles=paneles, controladores=[],
         potencia_hidraulica_w=300.0, potencia_fv_kwp=1.0,

@@ -437,3 +437,146 @@ def test_descarga_que_no_cuadra_con_el_caudal_es_incoherente():
     assert not c.coherente("bomba", "diametro_descarga_pulg", 5.0, {"caudal_max_m3h": 0.5})
     assert c.coherente("bomba", "diametro_descarga_pulg", 0.5, {"caudal_max_m3h": 0.5})
     assert c.coherente("bomba", "diametro_descarga_pulg", 1.5, {"caudal_max_m3h": 10})
+
+
+# ───────────── exportar / completar --desde / aplicar-plan ─────────────
+
+def test_planear_desde_json_sin_base(fuentes, monkeypatch):
+    """Sin tocar la base: las fuentes salen de `_enlaces` y la tienda también."""
+    monkeypatch.undo()  # quita los mocks de _fuentes_locales y _tienda_de: aquí deben ser los reales
+    from app.scraping import extraccion_specs
+    monkeypatch.setattr(cc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(extraccion_specs, "extraer_specs", lambda texto, tipo, *a: {"alcance_m": 12})
+    monkeypatch.setattr(cc, "_bajar_texto", lambda u, f, m: ("texto " * 30, "ok"))
+    monkeypatch.setattr(cc, "_bajar_enlace", lambda u, f, m: ("texto " * 30, "ok"))
+    p = _p(proveedor=None, proveedor_url=None, ficha_tecnica_url="https://f/ficha.pdf",
+           _enlaces=[{"url": "https://t/prod", "tienda": "Tienda", "es_ficha": False}])
+    r = cc.planear("tuberia", p, sin_busqueda=True)
+    assert [x["url"] for x in r["fuentes"]][0] == "https://f/ficha.pdf"
+    assert r["cambios"]["alcance_m"] == 12 and r["cambios"]["proveedor"] == "Tienda"
+
+
+def test_exportar_a_dict(app, tmp_path):
+    import json as _json
+    class A: pass
+    a = A(); a.salida = str(tmp_path / "f.json")
+    cc.cmd_exportar(a)
+    d = _json.loads((tmp_path / "f.json").read_text())
+    assert set(d) == {"bomba", "panel_solar", "controlador", "tuberia"}
+    todos = [p for ps in d.values() for p in ps]
+    assert all("_enlaces" in p and "estimados" in p and "id" in p for p in todos)
+
+
+def _linea(**nuevos):
+    return {"tipo": "tuberia", "id": 1, "nuevos": {k: {"valor": v, "fuente": "https://f/x"} for k, v in nuevos.items()},
+            "cambios": {**nuevos, "specs_fuente": "https://f/x", "proveedor": "T", "proveedor_url": "https://t"}}
+
+
+def test_aplicar_plan_respeta_lo_ya_lleno():
+    actual = {"material": "aspersor", "alcance_m": 15, "caudal_lph": None, "estimados": {}, "proveedor": "Otro", "proveedor_url": "u"}
+    r = cc.filtrar_plan("tuberia", actual, _linea(alcance_m=12, caudal_lph=300))
+    assert r == {"caudal_lph": 300, "specs_fuente": "https://f/x"}  # alcance ya lleno; proveedor ya lleno
+
+
+def test_aplicar_plan_reemplaza_estimado_vigente():
+    actual = {"material": "aspersor", "alcance_m": 8, "estimados": {"alcance_m": {"valor": 8}}}
+    r = cc.filtrar_plan("tuberia", actual, _linea(alcance_m=12))
+    assert r["alcance_m"] == 12 and r["proveedor"] == "T"
+
+
+def test_aplicar_plan_revisa_coherencia_contra_el_estado_actual():
+    linea = {"tipo": "bomba", "id": 1, "nuevos": {"potencia_hp": {"valor": 10, "fuente": "https://f/x"}},
+             "cambios": {"potencia_hp": 10, "specs_fuente": "https://f/x"}}
+    actual = {"caudal_max_m3h": 12, "carga_max_m": 40, "estimados": {}}  # llegó después y ahora no cuadra
+    assert cc.filtrar_plan("bomba", actual, linea) == {}
+    assert cc.filtrar_plan("bomba", {"estimados": {}}, linea) == {"potencia_hp": 10, "specs_fuente": "https://f/x"}
+
+
+def test_aplicar_plan_recalcula_el_derivado():
+    linea = {"tipo": "panel_solar", "id": 1, "nuevos": {"largo_mm": {"valor": 2000, "fuente": "u"}, "ancho_mm": {"valor": 1000, "fuente": "u"}},
+             "cambios": {"largo_mm": 2000, "ancho_mm": 1000, "area_m2": 99, "specs_fuente": "u"}}
+    r = cc.filtrar_plan("panel_solar", {"estimados": {}}, linea)
+    assert r["area_m2"] == 2.0
+
+
+def test_tope_de_potencia_por_tipo_de_bomba():
+    # Aqua Pak MAX15-H: 1.5 HP, 3 m³/h, 30 m (razón 4.6) es real; una periférica de 0.5 HP llega a 7.6.
+    assert c.coherente("bomba", "potencia_hp", 1.5, {"caudal_max_m3h": 3, "carga_max_m": 30, "tipo_bomba": "sumergible"})
+    assert c.coherente("bomba", "potencia_hp", 0.5, {"caudal_max_m3h": 1.2, "carga_max_m": 15, "tipo_bomba": "superficie"})
+    assert not c.coherente("bomba", "potencia_hp", 0.5, {"caudal_max_m3h": 1.2, "carga_max_m": 15, "tipo_bomba": "sumergible"})
+
+
+# ───────────── planes de investigación y ficha_tecnica_url ─────────────
+
+def test_plan_de_investigacion_con_cita_y_sin_cambios():
+    linea = {"tipo": "bomba", "id": 1, "marca": "K", "modelo": "K1",
+             "nuevos": {"carga_max_m": {"valor": 40, "fuente": "https://f/k1.pdf", "cita": "H max 40 m"}}, "no_encontrado": {"x": "n/d"}}
+    r = cc.filtrar_plan("bomba", {"estimados": {}}, linea)
+    assert r == {"carga_max_m": 40, "specs_fuente": "https://f/k1.pdf", "ficha_tecnica_url": "https://f/k1.pdf"}
+
+
+def test_ficha_tecnica_url_solo_si_esta_vacia_y_es_pdf():
+    linea = {"tipo": "bomba", "id": 1, "nuevos": {"carga_max_m": {"valor": 40, "fuente": "https://t/prod"}}}
+    assert "ficha_tecnica_url" not in cc.filtrar_plan("bomba", {"estimados": {}}, linea)  # no es PDF
+    linea["nuevos"]["carga_max_m"]["fuente"] = "https://f/k1.pdf"
+    assert "ficha_tecnica_url" not in cc.filtrar_plan("bomba", {"estimados": {}, "ficha_tecnica_url": "https://ya/hay.pdf"}, linea)
+
+
+# ───────────── documentos anexados directo al producto ─────────────
+
+PDF = b"%PDF-1.4 ficha de prueba completitud"
+
+
+@pytest.fixture
+def anexo(app, cliente, monkeypatch, tmp_path):
+    from app.catalogo import fichas
+    from app.catalogo.models import CandidatoDocumento, Tuberia
+    monkeypatch.setenv("FICHAS_DIR", str(tmp_path))
+    monkeypatch.setattr("app.scraping.cliente.obtener_bytes", lambda u, *a, **k: (PDF + u.encode(), None))
+    monkeypatch.setattr(fichas, "_url_publica", lambda u: True)
+    monkeypatch.setattr("app.tasks._texto_de_pdf", lambda crudo: "texto legible")
+    monkeypatch.setattr(fichas, "_comprimir", lambda crudo: crudo)
+    Tuberia.query.filter_by(modelo="prueba-anexo-1").delete()
+    db.session.commit()
+    r = cliente.post("/api/catalogo/tuberias", json={"modelo": "prueba-anexo-1", "material": "estructura",
+                                                    "diametro_interior_mm": 10, "longitud_tramo_m": 6})
+    assert r.status_code == 201, r.get_json()
+    tid = r.get_json()["tuberia"]["id"]
+    yield tid, fichas
+    db.session.rollback()
+    CandidatoDocumento.query.filter_by(producto_tipo="tuberia", producto_id=tid).delete()
+    Tuberia.query.filter_by(id=tid).delete()
+    db.session.commit()
+
+
+def test_documento_sin_candidato_queda_ligado_y_se_lista(anexo, cliente):
+    tid, fichas = anexo
+    d = fichas.anexar_documento_a_producto("tuberia", tid, "https://f/a.pdf", "Ficha")
+    db.session.commit()
+    assert d.candidato_id is None and d.producto_id == tid and len(d.sha256) == 64 and d.bytes
+    r = cliente.get(f"/api/catalogo/tuberias/{tid}/documentos")
+    assert r.status_code == 200 and [x["id"] for x in r.get_json()["documentos"]] == [d.id]
+    assert cliente.get(r.get_json()["documentos"][0]["ruta"]).status_code == 200
+
+
+def test_anexar_no_duplica_por_url_ni_por_huella(anexo, monkeypatch):
+    tid, fichas = anexo
+    a = fichas.anexar_documento_a_producto("tuberia", tid, "https://f/a.pdf")
+    assert fichas.anexar_documento_a_producto("tuberia", tid, "https://f/a.pdf").id == a.id  # misma url
+    monkeypatch.setattr("app.scraping.cliente.obtener_bytes", lambda u, *a, **k: (PDF + b"https://f/a.pdf", None))
+    assert fichas.anexar_documento_a_producto("tuberia", tid, "https://otra/b.pdf").id == a.id  # misma huella
+    db.session.commit()
+    from app.catalogo.models import CandidatoDocumento
+    assert CandidatoDocumento.query.filter_by(producto_tipo="tuberia", producto_id=tid).count() == 1
+
+
+def test_anexar_devuelve_none_si_no_es_pdf(anexo, monkeypatch):
+    tid, fichas = anexo
+    monkeypatch.setattr("app.scraping.cliente.obtener_bytes", lambda u, *a, **k: (b"<html>", None))
+    assert fichas.anexar_documento_a_producto("tuberia", tid, "https://f/x.pdf") is None
+
+
+def test_fuentes_pdf_solo_de_campos_aplicados():
+    linea = {"nuevos": {"a": {"valor": 1, "fuente": "https://f/x.pdf"}, "b": {"valor": 2, "fuente": "https://t/p"},
+                        "c": {"valor": 3, "fuente": "https://f/y.pdf"}}}
+    assert cc.fuentes_pdf({"a": 1, "b": 2}, linea) == ["https://f/x.pdf"]

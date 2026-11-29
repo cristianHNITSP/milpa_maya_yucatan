@@ -1551,6 +1551,8 @@ class CandidatoDocumento(db.Model):
     `producto_tipo`/`producto_id` se llenan al APROBAR el candidato: el
     documento queda ligado al producto del catálogo con la misma pareja
     (tipo, id) que usa `EnlaceProducto`, sin FK real por el mismo motivo.
+    Con `candidato_id` NULL el documento se anexó directo al producto
+    (`fichas.anexar_documento_a_producto`) y no depende de ningún candidato.
     """
     __tablename__ = "candidato_documento"
     __table_args__ = (
@@ -1560,13 +1562,15 @@ class CandidatoDocumento(db.Model):
         ),
         db.UniqueConstraint("candidato_id", "url", name="uq_candidato_documento_url"),
         db.Index("ix_candidato_documento_candidato_id", "candidato_id"),
+        db.Index("uq_candidato_documento_producto_sha", "producto_tipo", "producto_id", "sha256", unique=True,
+                 postgresql_where=db.text("candidato_id IS NULL")),
         {"schema": "catalogo"},
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     candidato_id = db.Column(
         db.Integer, db.ForeignKey("catalogo.producto_candidato.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,  # NULL = anexado directo a un producto (`anexar_documento_a_producto`)
     )
     url = db.Column(db.String(500), nullable=False)
     tipo = db.Column(db.String(20), nullable=False, default="otro", server_default="otro")
