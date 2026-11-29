@@ -268,23 +268,26 @@ const SIN_SUGERENCIAS = {}
 /** Lo que el asistente estimaría para las casillas vacías del cálculo; consulta con antirrebote y descarta respuestas viejas. */
 export function useEstimados(tipo, campos, valores) {
   const [sug, setSug] = useState(SIN_SUGERENCIAS)
+  // `lista` = la clave a la que corresponde `sug`: mientras no coincida con la actual, se está calculando.
+  const [lista, setLista] = useState('')
   const clave = tipo && vaciasDelCalculo(campos, valores).length ? JSON.stringify(datosDe(campos, valores)) : ''
   useEffect(() => {
     let vivo = true
-    if (!clave) { setSug(SIN_SUGERENCIAS); return undefined }
+    if (!clave) { setSug(SIN_SUGERENCIAS); setLista(''); return undefined }
     const t = setTimeout(() => {
-      estimar(tipo, JSON.parse(clave)).then((r) => vivo && setSug(r?.estimados ?? SIN_SUGERENCIAS), () => vivo && setSug(SIN_SUGERENCIAS))
+      const listo = (r) => { if (vivo) { setSug(r?.estimados ?? SIN_SUGERENCIAS); setLista(clave) } }
+      estimar(tipo, JSON.parse(clave)).then(listo, () => listo(null))
     }, 400)
     return () => { vivo = false; clearTimeout(t) }
   }, [tipo, clave])
-  return sug
+  return { sug, cargando: Boolean(clave) && lista !== clave }
 }
 
 const CtxEstimados = createContext(null)
 /** Reparte la sugerencia en vivo a los campos de adentro (el formulario y el dibujo). `recurso`: 'bombas', 'paneles'… */
 export function ProveedorEstimados({ recurso, campos, valores, setValores, children }) {
-  const sug = useEstimados(RECURSOS[recurso]?.tipo, campos, valores)
-  const ctx = useMemo(() => ({ sug, usar: (k, e) => setValores((s) => ({ ...s, [k]: String(e.valor), estimados: { ...s.estimados, [k]: e } })) }), [sug, setValores])
+  const { sug, cargando } = useEstimados(RECURSOS[recurso]?.tipo, campos, valores)
+  const ctx = useMemo(() => ({ sug, cargando, usar: (k, e) => setValores((s) => ({ ...s, [k]: String(e.valor), estimados: { ...s.estimados, [k]: e } })) }), [sug, cargando, setValores])
   return <CtxEstimados.Provider value={ctx}>{children}</CtxEstimados.Provider>
 }
 
@@ -306,11 +309,16 @@ export function MarcaEstimado({ clave, valores }) {
 /** «≈ valor  Usar» junto a una casilla vacía que el cálculo usa. `compacta`: sin la explicación, para el dibujo. */
 export function SugerenciaEstimada({ c, valores, compacta }) {
   const ctx = useContext(CtxEstimados)
-  const e = ctx?.sug[c.clave]
-  if (!e || !vacio(valores[c.clave]) || vacio(e.valor)) return null
+  // Solo las casillas vacías que el cálculo pide; para ellas el renglón se reserva SIEMPRE (esqueleto, sugerencia o
+  // «sin base»), así la ficha nace con su tamaño final y no salta cuando llega la respuesta (reportado).
+  if (!ctx || !vacio(valores[c.clave]) || !aLaVista(c, valores) || !['numero', 'texto'].includes(c.tipo)) return null
+  const e = ctx.sug[c.clave]
+  const caja = cn('flex min-w-0 items-center gap-x-1.5 rounded-lg text-xs', compacta ? 'h-5 px-1.5 text-[10.5px]' : 'h-8 px-2.5')
+  if (ctx.cargando && !e) return <span aria-hidden className={cn(caja, 'animate-pulse bg-muted/60')} /> // con una anterior, se queda esa
+  if (!e || vacio(e.valor)) return <span className={cn(caja, 'text-muted-foreground/80')}>{compacta ? 'sin estimado' : 'Sin base para estimarlo'}</span>
   const u = unidadDe(c, valores)
   return (
-    <span className={cn('flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg bg-primary/5 text-xs', compacta ? 'px-1.5 py-0.5 text-[10.5px]' : 'px-2.5 py-1.5')}>
+    <span className={cn(caja, 'bg-primary/5')}>
       <span className="min-w-0 text-muted-foreground tabular-nums" title={e.metodo}>≈ {e.valor}{u ? ` ${u}` : ''}</span>
       <Popover>
         <PopoverTrigger type="button" title={e.metodo} aria-label={`De dónde sale el estimado: ${e.metodo}`} onClick={(ev) => ev.preventDefault()}
