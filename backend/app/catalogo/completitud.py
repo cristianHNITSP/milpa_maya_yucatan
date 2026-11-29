@@ -94,7 +94,12 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
         if campo in ("potencia_hp", "caudal_max_m3h", "carga_max_m") and hp and q and h:
             return _en(hp * 0.746 / (q * h / 367), 0.08, 3)
         if campo == "diametro_descarga_pulg":  # una descarga de más de 8" es una medida del equipo, no la salida
-            return _en(v, 0.25, 8)
+            if not _en(v, 0.25, 8):
+                return False
+            if q:  # velocidad del agua en la descarga a caudal máximo: 5" en una bomba de diafragma de 0.3 m³/h es el pozo
+                area = 3.1416 * (v * 0.0254) ** 2 / 4
+                return _en(q / 3600 / area, 0.25, 7)
+            return True
         if campo in ("fv_min_kwp", "fv_max_kwp"):
             if hp and not _en(v / (hp * 0.746), 0.6, 4):
                 return False

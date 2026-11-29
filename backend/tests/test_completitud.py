@@ -430,3 +430,10 @@ def test_motores_desactivados_por_entorno(monkeypatch):
     assert motores.motores_habilitados() == ["searxng"]
     monkeypatch.delenv("SEARXNG_URL")
     assert motores.motores_habilitados() == ["duckduckgo"]  # sin otro motor, no se queda sin ninguno
+
+
+def test_descarga_que_no_cuadra_con_el_caudal_es_incoherente():
+    # SunPumps SDS-Q-128 (diafragma, ~0.5 m³/h): 5" es el pozo, no la descarga; 1/2" sí.
+    assert not c.coherente("bomba", "diametro_descarga_pulg", 5.0, {"caudal_max_m3h": 0.5})
+    assert c.coherente("bomba", "diametro_descarga_pulg", 0.5, {"caudal_max_m3h": 0.5})
+    assert c.coherente("bomba", "diametro_descarga_pulg", 1.5, {"caudal_max_m3h": 10})
