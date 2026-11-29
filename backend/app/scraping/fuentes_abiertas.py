@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -121,7 +122,7 @@ def dominios_tiendas() -> list[str]:
 # ───────────── caché en disco ─────────────
 
 def _dir_cache() -> Path:
-    d = Path(os.environ.get("COMPLETAR_DIR", "/tmp")) / "fuentes_abiertas_cache"
+    d = Path(os.environ.get("COMPLETAR_DIR") or tempfile.gettempdir()) / "fuentes_abiertas_cache"
     try:
         d.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -131,7 +132,7 @@ def _dir_cache() -> Path:
 
 def _cacheado(clave: str, ttl: int, calcular):
     """Valor JSON guardado `ttl` segundos; un resultado None no se guarda."""
-    ruta = _dir_cache() / (hashlib.sha1(clave.encode()).hexdigest() + ".json")
+    ruta = _dir_cache() / (hashlib.sha256(clave.encode()).hexdigest() + ".json")
     try:
         if ruta.exists() and time.time() - ruta.stat().st_mtime < ttl:
             return json.loads(ruta.read_text())
