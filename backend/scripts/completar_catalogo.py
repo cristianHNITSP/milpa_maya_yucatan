@@ -1,0 +1,392 @@
+"""Completa los productos ACTIVOS del catálogo con datos reales, solo en campos
+vacíos, desde fuentes del MISMO producto (ficha, documentos guardados, enlaces
+de tienda y, al final, una búsqueda cuya ficha se acepta solo si `misma_ficha`).
+
+    docker exec -e PYTHONPATH=/app simdes-api python scripts/completar_catalogo.py reporte
+    docker exec -e PYTHONPATH=/app simdes-api python scripts/completar_catalogo.py completar \
+        [--tipo T] [--ids 1,2] [--max N] [--pausa S] [--sin-busqueda] [--aplicar]
+
+    ... completar_catalogo.py estimar [--tipo T] [--ids 1,2] [--aplicar]   (estimados de lo que siga vacío)
+
+Sin `--aplicar` no se escribe nada. Con `--aplicar` se guarda antes un respaldo
+JSON y se escribe por la API real (PATCH), así pasa por validación y auditoría.
+"""
+import argparse
+import csv
+import json
+import re
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import depurar_candidatos as dep  # noqa: E402  (RANGOS, misma_ficha, modelo_corto, _cliente, estado_de_error)
+
+CSV = Path("/tmp/completar_reporte.csv")
+JSONL = Path("/tmp/completar_catalogo.jsonl")
+RECURSO = {"bomba": "bombas", "panel_solar": "paneles", "controlador": "controladores", "tuberia": "tuberias"}
+
+
+def _modelos():
+    from app.catalogo.models import Bomba, Controlador, PanelSolar, Tuberia
+    return {"bomba": Bomba, "panel_solar": PanelSolar, "controlador": Controlador, "tuberia": Tuberia}
+
+
+def _a_dict(obj) -> dict:
+    d = {}
+    for c in obj.__table__.columns:
+        v = getattr(obj, c.name)
+        d[c.name] = float(v) if hasattr(v, "as_tuple") else (v.isoformat() if isinstance(v, datetime) else v)
+    return d
+
+
+def _activos(tipo, ids=None):
+    M = _modelos()[tipo]
+    q = M.query.filter(M.activo.is_(True), M.deleted_at.is_(None))
+    if ids:
+        q = q.filter(M.id.in_(ids))
+    return q.order_by(M.id).all()
+
+
+# ───────────────────────── reporte ─────────────────────────
+
+def cmd_reporte(args):
+    from app.catalogo.completitud import faltantes
+
+    filas, cuenta, totales = [], {}, Counter()
+    for tipo in _modelos():
+        for p in map(_a_dict, _activos(tipo)):
+            clave = f"{tipo}/{p['material']}" if tipo == "tuberia" else tipo
+            totales[clave] += 1
+            falta = faltantes(tipo, p)
+            for c in falta:
+                cuenta.setdefault(clave, Counter())[c] += 1
+            filas.append([p["id"], tipo, p.get("material") or "", p.get("marca") or "", p.get("modelo") or "", " ".join(falta)])
+    for clave in sorted(totales):
+        print(f"\n{clave}: {totales[clave]} activos")
+        for campo, n in sorted(cuenta.get(clave, {}).items(), key=lambda t: -t[1]):
+            print(f"  {campo:28s} vacío en {n:4d}")
+    with CSV.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "tipo", "material", "marca", "modelo", "faltantes"])
+        w.writerows(filas)
+    print(f"\n{len(filas)} filas en {CSV}")
+
+
+# ───────────────────────── fuentes ─────────────────────────
+
+def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None, str]:
+    """(texto, estado) con estado ok|roto|sin_datos|bloqueada|pesado|temporal. Página de tienda
+    (no ficha): solo el trozo alrededor del modelo, como `_leer_pagina`."""
+    from app.scraping.busqueda_abierta import _texto_cerca_de, _texto_visible
+    from app.scraping.cliente import obtener_bytes, obtener_html
+    from app.scraping.pdf import texto_legible_de_pdf
+
+    if url.lower().split("?")[0].endswith(".pdf"):
+        crudo, error = obtener_bytes(url)
+        if crudo is None:
+            return None, dep.estado_de_error(error) if error else "roto"
+        texto = texto_legible_de_pdf(crudo)
+        return texto, "ok" if texto else "sin_datos"
+    html, error = obtener_html(url)
+    if not html:
+        return None, dep.estado_de_error(error) if error else "roto"
+    texto = _texto_visible(html)
+    if not ficha:
+        texto = _texto_cerca_de(texto, modelo) or ""
+    return texto, "ok" if texto else "sin_datos"
+
+
+def _fuentes_locales(tipo: str, p: dict) -> list[dict]:
+    """Fuentes ya conocidas del producto, en orden: ficha_tecnica_url, documentos guardados, enlaces."""
+    from app.catalogo.fichas import ruta_absoluta
+    from app.catalogo.models import CandidatoDocumento, EnlaceProducto
+    from app.scraping.pdf import texto_legible_de_pdf
+
+    sal = []
+    if p.get("ficha_tecnica_url"):
+        sal.append({"url": p["ficha_tecnica_url"], "leer": lambda u=p["ficha_tecnica_url"]: _bajar_texto(u, True, p.get("modelo"))})
+    for d in CandidatoDocumento.query.filter_by(producto_tipo=tipo, producto_id=p["id"]).filter(CandidatoDocumento.ruta.isnot(None)):
+        def leer(ruta=d.ruta):
+            f = ruta_absoluta(ruta)
+            t = texto_legible_de_pdf(f.read_bytes()) if f else None
+            return t, "ok" if t else ("roto" if not f else "sin_datos")
+        sal.append({"url": d.url, "leer": leer})
+    if tipo in RECURSO and tipo != "tuberia":  # el CHECK de enlace_producto no admite tubería
+        enl = EnlaceProducto.query.filter_by(tipo_producto=tipo, producto_id=p["id"], activo=True).filter(EnlaceProducto.url.isnot(None)).all()
+        enl.sort(key=lambda e: e.es_ficha is not True)
+        for e in enl:
+            sal.append({"url": e.url, "leer": lambda u=e.url, f=bool(e.es_ficha): _bajar_texto(u, f, p.get("modelo"))})
+    return sal
+
+
+def _tienda_de(tipo: str, pid: int):
+    from app.catalogo.models import EnlaceProducto
+    if tipo == "tuberia":
+        return None
+    return EnlaceProducto.query.filter_by(tipo_producto=tipo, producto_id=pid, activo=True) \
+        .filter(EnlaceProducto.url.isnot(None)).order_by(EnlaceProducto.id).first()
+
+
+_LISTADO = re.compile(r"/(marcas?|brands?|categor[ií]as?|category|collections|search|buscar)(/|\?|$)|[?&]s=|/tienda/\?", re.I)
+
+
+def es_listado(url: str) -> bool:
+    """URL de marca, categoría, búsqueda o colección: sirve de proveedor, no de fuente de datos."""
+    return bool(_LISTADO.search(url)) and "/products/" not in url
+
+
+_CODIGO = re.compile(r"\b[A-Za-z]{1,8}-?\d{1,}[A-Za-z0-9-]*\b")
+
+
+def ventana_de_serie(texto: str, modelo: str | None) -> str | None:
+    """Si el texto nombra 3+ códigos distintos de la misma familia que `modelo`, solo ±400 caracteres
+    alrededor del código del producto; None si ese código no aparece. Si no es documento de serie, el texto entero."""
+    cods = [c for c in _CODIGO.findall(modelo or "") if any(ch.isdigit() for ch in c) and len(c) >= 3]
+    if not cods or not texto:
+        return texto
+    pref = {re.match(r"[A-Za-z]+", c).group(0).upper() for c in cods}
+    en_texto = {re.sub(r"[- ]", "", c).upper() for c in _CODIGO.findall(texto)
+                if re.match(r"[A-Za-z]+", c) and re.match(r"[A-Za-z]+", c).group(0).upper() in pref}
+    if len(en_texto) < 3:
+        return texto
+    for c in cods:
+        partes = [re.escape(x) for x in re.split(r"[- ]", c) if x]
+        m = re.search(r"[\s-]*".join(partes), texto, re.I)
+        if m:
+            return texto[max(0, m.start() - 400): m.end() + 400]
+    return None
+
+
+# Los que más se confunden con datos de otro producto: se revisan después de los demás.
+_DEPENDIENTES = {"potencia_hp", "fv_min_kwp", "fv_max_kwp", "num_celdas", "corriente_max_a", "peso_kg"}
+
+
+def _valido(tipo: str, campo: str, v, contexto: dict | None = None) -> bool:
+    if dep._vacio(v):
+        return False
+    from app.catalogo.completitud import coherente
+    if contexto is not None and not coherente(tipo, campo, v, contexto):
+        return False
+    lo_hi = dep.RANGOS.get(tipo, {}).get(campo)
+    if lo_hi:
+        n = dep._num(v)
+        if n is None or not lo_hi[0] <= n <= lo_hi[1]:
+            return False
+    if tipo == "controlador" and campo == "voltaje_entrada_v":
+        from app.calculos.electrico import rango_voltaje_de
+        return rango_voltaje_de(str(v)) is not None
+    return True
+
+
+def _pendientes(tipo, p, nuevos):
+    from app.catalogo.completitud import campos_de, faltantes
+    actual = {**p, **{k: v for k, (v, _u) in nuevos.items()}}
+    est = set(p.get("estimados") or {}) & set(campos_de(tipo, p))
+    return [c for c in faltantes(tipo, actual)] + [c for c in est if c not in nuevos]
+
+
+def _buscar(p, tipo, pausa):
+    """Una búsqueda de ficha; si los buscadores están bloqueados espera como `cmd_fichas`. None = nada o detenido."""
+    from app.scraping import motores
+    from app.scraping.busqueda_abierta import buscar_ficha_tecnica
+    modelo = dep.modelo_corto(p.get("modelo"))
+    seguidos = 0
+    while True:
+        res = buscar_ficha_tecnica(p.get("marca"), modelo, tipo)
+        if res or not motores.bloqueados():
+            return res
+        seguidos += 1
+        if seguidos >= 3:
+            print(f"DETENIDO: 3 bloqueos seguidos ({motores.bloqueados()})")
+            return None
+        print(f"bloqueo de {motores.bloqueados()}: espero 10 min ({seguidos}/3)")
+        time.sleep(600)
+
+
+def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0) -> dict:
+    """Qué cambiaría en el producto `p` (dict de columnas). No escribe nada."""
+    from app.catalogo.completitud import derivados
+    from app.scraping.extraccion_specs import extraer_specs
+
+    log = {"id": p["id"], "tipo": tipo, "material": p.get("material"), "fuentes": [], "nuevos": {}}
+    nuevos: dict[str, tuple] = {}  # campo -> (valor, url)
+
+    def usar(url, texto, rechazados):
+        serie = ventana_de_serie(texto, p.get("modelo"))
+        if serie is None:
+            return "serie_sin_modelo"
+        specs = extraer_specs(serie, tipo) or {}
+        if tipo == "tuberia" and specs.get("material") not in (None, p.get("material")):
+            return "otro_material"
+        pend = set(_pendientes(tipo, p, nuevos))
+        hubo = False
+        for k in sorted((k for k in specs if k in pend), key=lambda k: k in _DEPENDIENTES):
+            v = specs[k]
+            if not _valido(tipo, k, v):
+                rechazados.append({"campo": k, "valor": v, "motivo": "fuera_de_rango"})
+            elif not _valido(tipo, k, v, {**p, **{c: x for c, (x, _u) in nuevos.items()}}):
+                rechazados.append({"campo": k, "valor": v, "motivo": "incoherente"})
+            else:
+                nuevos[k] = (v, url)
+                hubo = True
+        return "ok" if hubo else "sin_datos"
+
+    def probar(url, texto, estado):
+        rech = []
+        r = usar(url, texto, rech) if estado == "ok" and texto else estado
+        log["fuentes"].append({"url": url, "resultado": r, **({"rechazados": rech} if rech else {})})
+
+    if _pendientes(tipo, p, nuevos):
+        for f in _fuentes_locales(tipo, p):
+            if es_listado(f["url"]):
+                log["fuentes"].append({"url": f["url"], "resultado": "listado"})
+                continue
+            texto, estado = f["leer"]()
+            probar(f["url"], texto, estado)
+            if not _pendientes(tipo, p, nuevos):
+                break
+    if _pendientes(tipo, p, nuevos) and not sin_busqueda:
+        res = _buscar(p, tipo, pausa)
+        if res and es_listado(res["url"]):
+            log["fuentes"].append({"url": res["url"], "resultado": "listado"})
+        elif res:
+            texto, estado = _bajar_texto(res["url"], True, p.get("modelo"))
+            if estado == "ok" and not dep.misma_ficha(p.get("marca"), dep.modelo_corto(p.get("modelo")), res["url"], texto)["coincide"]:
+                log["fuentes"].append({"url": res["url"], "resultado": "otra_ficha"})
+            else:
+                probar(res["url"], texto, estado)
+    cambios = {k: v for k, (v, _u) in nuevos.items()}
+    deriv = derivados(tipo, {**p, **cambios})
+    cambios.update(deriv)
+    urls = list(dict.fromkeys(u for _v, u in nuevos.values()))
+    if cambios and urls:
+        cambios["specs_fuente"] = (urls[0] if len(urls) == 1 else "varias: " + " | ".join(urls))[:500]
+    if dep._vacio(p.get("proveedor")) and dep._vacio(p.get("proveedor_url")) and (e := _tienda_de(tipo, p["id"])):
+        cambios.update(proveedor=e.tienda, proveedor_url=e.url)
+    log["nuevos"] = {k: {"valor": v, "fuente": u} for k, (v, u) in nuevos.items()}
+    log["cambios"] = cambios
+    log["estimados_reemplazados"] = [k for k in cambios if k in (p.get("estimados") or {})]
+    log["faltantes_final"] = _pendientes(tipo, p, {**nuevos, **{k: (v, None) for k, v in deriv.items()}})
+    return log
+
+
+# ───────────────────────── completar ─────────────────────────
+
+def aplicar_cambios(cli, tipo, pid, cambios) -> tuple[int, dict]:
+    """PATCH por la API real. `specs_verificadas_en` no está en el esquema: se pone aparte si hubo datos."""
+    from app import db
+    body = {k: v for k, v in cambios.items() if k != "specs_verificadas_en"}
+    r = cli.patch(f"/api/catalogo/{RECURSO[tipo]}/{pid}", json=body)
+    if r.status_code == 200 and "specs_fuente" in cambios:
+        obj = db.session.get(_modelos()[tipo], pid)
+        obj.specs_verificadas_en = datetime.now(timezone.utc)
+        db.session.commit()
+    return r.status_code, (r.get_json() or {})
+
+
+def cmd_completar(args, app):
+    from app import db
+
+    tipos = [args.tipo] if args.tipo else list(_modelos())
+    ids = [int(x) for x in args.ids.split(",")] if args.ids else None
+    prods = [(t, _a_dict(o)) for t in tipos for o in _activos(t, ids)]
+    # También los que solo tienen estimados: siguen «por investigar» y una fuente real los reemplaza.
+    prods = [(t, p) for t, p in prods if _pendientes(t, p, {}) or dep._vacio(p.get("proveedor"))]
+    if args.max:
+        prods = prods[:args.max]
+    print(f"{len(prods)} productos; {'APLICANDO' if args.aplicar else 'en seco'}; bitácora {JSONL}")
+    cli = dep._cliente(app) if args.aplicar else None
+    respaldo, ruta = [], Path(f"/tmp/completar_respaldo_{datetime.now():%Y%m%d_%H%M%S}.json")
+    with JSONL.open("a") as sal:
+        for n, (tipo, p) in enumerate(prods, 1):
+            try:
+                log = planear(tipo, p, args.sin_busqueda, args.pausa)
+                if args.aplicar and log["cambios"]:
+                    respaldo.append({"tipo": tipo, **dep._jsonable(p)})
+                    ruta.write_text(json.dumps(respaldo, ensure_ascii=False))
+                    log["http"], det = aplicar_cambios(cli, tipo, p["id"], log["cambios"])
+                    if log["http"] != 200:
+                        log["error"] = det
+            except Exception as e:  # noqa: BLE001
+                db.session.rollback()
+                log = {"id": p["id"], "tipo": tipo, "error": f"{type(e).__name__}: {e}"}
+            sal.write(json.dumps(dep._jsonable(log), ensure_ascii=False) + "\n")
+            sal.flush()
+            print(f"{n}/{len(prods)} {tipo}#{p['id']} {p.get('marca') or ''} {p.get('modelo') or ''}: "
+                  f"nuevos={list(log.get('cambios', {}))} faltan={log.get('faltantes_final')} {log.get('error', '')}")
+            if n < len(prods) and not args.sin_busqueda:
+                time.sleep(args.pausa)
+    if respaldo:
+        print("respaldo:", ruta)
+
+
+def campos_estimables(tipo: str, p: dict) -> set[str]:
+    """Lo que el cálculo lee (CAMPOS_DEL_MOTOR) más rugosidad_mm."""
+    from app.catalogo.campos import CAMPOS_DEL_MOTOR
+    c = {k for k, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
+         if d.get("usa_el_calculo") and ("aplica" not in d or p.get("material") in d["aplica"])}
+    return c | ({"rugosidad_mm"} if tipo == "tuberia" else set())
+
+
+def planear_estimados(tipo: str, p: dict, catalogo: list[dict]) -> dict:
+    """{campo: {valor, metodo, n}} para lo que SIGUE vacío y el cálculo usa."""
+    from app.catalogo.completitud import faltantes
+    from app.catalogo.estimador import estimar
+    vacios = set(faltantes(tipo, p)) | ({"rugosidad_mm"} if tipo == "tuberia" and dep._vacio(p.get("rugosidad_mm")) else set())
+    return {k: e for k, e in estimar(tipo, p, catalogo).items() if k in vacios & campos_estimables(tipo, p)}
+
+
+def cmd_estimar(args, app):
+    from app import db
+    tipos = [args.tipo] if args.tipo else list(_modelos())
+    ids = [int(x) for x in args.ids.split(",")] if args.ids else None
+    cli = dep._cliente(app) if args.aplicar else None
+    respaldo, ruta = [], Path(f"/tmp/completar_respaldo_estimar_{datetime.now():%Y%m%d_%H%M%S}.json")
+    for tipo in tipos:
+        catalogo = [_a_dict(o) for o in _activos(tipo)]
+        for p in [q for q in catalogo if ids is None or q["id"] in ids]:
+            est = planear_estimados(tipo, p, catalogo)
+            if not est:
+                continue
+            print(f"{tipo}#{p['id']} {p.get('modelo')}: " + "; ".join(f"{k}={e['valor']} ({e['metodo']})" for k, e in est.items()))
+            if args.aplicar:
+                respaldo.append({"tipo": tipo, **dep._jsonable(p)})
+                ruta.write_text(json.dumps(respaldo, ensure_ascii=False))
+                r = cli.patch(f"/api/catalogo/{RECURSO[tipo]}/{p['id']}", json={"estimados": est})
+                print("  ->", r.status_code, "" if r.status_code == 200 else r.get_json())
+                if r.status_code != 200:
+                    db.session.rollback()
+    if respaldo:
+        print("respaldo:", ruta)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("reporte")
+    p = sub.add_parser("completar")
+    p.add_argument("--tipo", choices=list(RECURSO))
+    p.add_argument("--ids")
+    p.add_argument("--max", type=int)
+    p.add_argument("--pausa", type=float, default=20)
+    p.add_argument("--sin-busqueda", action="store_true")
+    p.add_argument("--aplicar", action="store_true")
+    p = sub.add_parser("estimar")
+    p.add_argument("--tipo", choices=list(RECURSO))
+    p.add_argument("--ids")
+    p.add_argument("--aplicar", action="store_true")
+    args = ap.parse_args()
+    from app import create_app
+    app = create_app()
+    with app.app_context():
+        {"reporte": lambda: cmd_reporte(args), "completar": lambda: cmd_completar(args, app),
+         "estimar": lambda: cmd_estimar(args, app)}[args.cmd]()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,269 @@
+"""app/catalogo/completitud.py y el flujo de scripts/completar_catalogo.py con fuentes simuladas."""
+import sys
+from pathlib import Path
+
+import pytest
+from flask_jwt_extended import create_access_token, get_csrf_token
+
+from app import db
+from app.catalogo import completitud as c
+from app.catalogo.models import Tuberia
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import completar_catalogo as cc  # noqa: E402
+
+
+# ───────────── puro ─────────────
+
+def test_faltantes_vacio_es_none_o_blanco():
+    p = {"material": "aspersor", "caudal_lph": 0, "alcance_m": None, "presion_operacion_m": "  "}
+    assert c.faltantes("tuberia", p) == ["alcance_m", "presion_operacion_m"]  # 0 es un dato
+
+
+def test_objetivo_por_material():
+    assert "clase_presion" in c.campos_de("tuberia", {"material": "pvc"})
+    assert "clase_presion" not in c.campos_de("tuberia", {"material": "pead"})
+    assert "alcance_m" in c.campos_de("tuberia", {"material": "aspersor"})
+    assert "diametro_interior_mm" not in c.campos_de("tuberia", {"material": "estructura"})
+    assert c.campos_de("tuberia", {"material": "estructura"}) == ["longitud_tramo_m"]
+    assert "separacion_emisores_m" not in c.campos_de("tuberia", {"material": "cinta_goteo"})
+    assert "potencia_hp" in c.campos_de("bomba", {})
+
+
+def test_todo_campo_objetivo_es_columna():
+    from app.catalogo.campos import _modelos
+    for tipo, obj in c.CAMPOS_OBJETIVO.items():
+        cols = {x.name for x in _modelos()[tipo].__table__.columns}
+        for lista in (obj.values() if isinstance(obj, dict) else [obj]):
+            assert set(lista) <= cols, (tipo, set(lista) - cols)
+
+
+def test_derivados_area_exacta_y_sin_pisar():
+    assert c.derivados("panel_solar", {"largo_mm": 2278, "ancho_mm": 1134, "area_m2": None}) == {"area_m2": 2.58}
+    assert c.derivados("panel_solar", {"largo_mm": 2278, "ancho_mm": 1134, "area_m2": 9}) == {}
+    assert c.derivados("panel_solar", {"largo_mm": 2278}) == {}
+    assert c.derivados("bomba", {"largo_mm": 1, "ancho_mm": 1}) == {}
+
+
+# ───────────── flujo con fuentes simuladas ─────────────
+
+def _p(**kw):
+    return {"id": 1, "material": "aspersor", "marca": "Acme", "modelo": "Acme X100", "caudal_lph": None,
+            "alcance_m": None, "presion_operacion_m": None, "estimados": {}, "proveedor": "x", "proveedor_url": "u", **kw}
+
+
+@pytest.fixture
+def fuentes(monkeypatch):
+    """Una fuente local con texto fijo y extraer_specs devuelve lo que diga `d['specs']`."""
+    d = {"specs": {}, "locales": [], "busqueda": None, "texto_busqueda": "Acme X100 ficha"}
+    from app.scraping import busqueda_abierta, extraccion_specs
+    monkeypatch.setattr(cc, "_fuentes_locales", lambda t, p: [{"url": u, "leer": lambda: ("texto", "ok")} for u in d["locales"]])
+    monkeypatch.setattr(extraccion_specs, "extraer_specs", lambda texto, tipo, *a: dict(d["specs"]))
+    monkeypatch.setattr(busqueda_abierta, "buscar_ficha_tecnica", lambda *a: d["busqueda"])
+    monkeypatch.setattr(cc, "_bajar_texto", lambda u, f, m: (d["texto_busqueda"], "ok"))
+    monkeypatch.setattr(cc, "_tienda_de", lambda t, i: None)
+    return d
+
+
+def test_solo_llena_vacios_y_no_pisa(fuentes):
+    fuentes["locales"] = ["https://f/ficha.pdf"]
+    fuentes["specs"] = {"caudal_lph": 999, "alcance_m": 12, "inventado": 1}
+    r = cc.planear("tuberia", _p(caudal_lph=300), sin_busqueda=True)
+    assert r["cambios"]["alcance_m"] == 12 and "caudal_lph" not in r["cambios"] and "inventado" not in r["cambios"]
+    assert r["cambios"]["specs_fuente"] == "https://f/ficha.pdf"
+    assert r["faltantes_final"] == ["presion_operacion_m"]
+
+
+def test_respeta_rangos(fuentes):
+    fuentes["locales"] = ["https://f/x"]
+    fuentes["specs"] = {"diametro_interior_mm": 9000}
+    r = cc.planear("tuberia", _p(material="pvc", diametro_nominal_pulg=1, presion_max_kg_cm2=1, longitud_tramo_m=6,
+                                 rugosidad_mm=0.1, clase_presion="x"), sin_busqueda=True)
+    assert "diametro_interior_mm" not in r["cambios"]
+
+
+def test_ignora_fuente_de_otro_material(fuentes):
+    fuentes["locales"] = ["https://f/x"]
+    fuentes["specs"] = {"material": "pvc", "alcance_m": 10}
+    assert cc.planear("tuberia", _p(), sin_busqueda=True)["cambios"] == {}
+
+
+def test_busqueda_rechaza_otra_ficha(fuentes):
+    fuentes["busqueda"] = {"url": "https://otra/ficha", "specs": {}}
+    fuentes["texto_busqueda"] = "Zeta Q500 bomba sumergible"
+    fuentes["specs"] = {"alcance_m": 10}
+    r = cc.planear("tuberia", _p())
+    assert r["cambios"] == {} and r["fuentes"][-1]["resultado"] == "otra_ficha"
+
+
+def test_busqueda_acepta_misma_ficha(fuentes):
+    fuentes["busqueda"] = {"url": "https://acme/x100.pdf", "specs": {}}
+    fuentes["texto_busqueda"] = "Acme X100 aspersor"
+    fuentes["specs"] = {"alcance_m": 10}
+    r = cc.planear("tuberia", _p())
+    assert r["cambios"]["alcance_m"] == 10
+
+
+def test_sin_busqueda_no_busca(fuentes):
+    fuentes["busqueda"] = {"url": "https://acme/x100.pdf", "specs": {}}
+    fuentes["specs"] = {"alcance_m": 10}
+    assert cc.planear("tuberia", _p(), sin_busqueda=True)["cambios"] == {}
+
+
+def test_derivado_area_en_panel(fuentes):
+    fuentes["locales"] = ["https://f/x"]
+    fuentes["specs"] = {"largo_mm": 2000, "ancho_mm": 1000}
+    r = cc.planear("panel_solar", {"id": 1, "marca": "A", "modelo": "A1", "estimados": {}, "proveedor": "x"}, sin_busqueda=True)
+    assert r["cambios"]["area_m2"] == 2.0
+
+
+# ───────────── de punta a punta por la API: reemplaza estimados ─────────────
+
+@pytest.fixture
+def cliente(app):
+    tok = create_access_token(identity="1", additional_claims={"nivel": 100})
+    cl = app.test_client()
+    cl.set_cookie("access_token_cookie", tok, domain="localhost")
+    cl.environ_base["HTTP_X_CSRF_TOKEN"] = get_csrf_token(tok)
+    return cl
+
+
+def test_reemplaza_estimado_por_dato_real(fuentes, cliente):
+    from app.catalogo.models import Tuberia
+    Tuberia.query.filter_by(modelo="prueba-completar-1").delete()
+    db.session.commit()
+    est = {"alcance_m": {"valor": 8, "metodo": "mediana", "n": 3}}
+    r = cliente.post("/api/catalogo/tuberias", json={"modelo": "prueba-completar-1", "material": "aspersor",
+                                                    "diametro_interior_mm": 10, "presion_operacion_m": 20, "estimados": est})
+    assert r.status_code == 201, r.get_json()
+    tid = r.get_json()["tuberia"]["id"]
+    try:
+        fuentes["locales"] = ["https://f/ficha.pdf"]
+        fuentes["specs"] = {"alcance_m": 12, "caudal_lph": 400}
+        p = cc._a_dict(db.session.get(Tuberia, tid))
+        assert "alcance_m" in p["estimados"]
+        log = cc.planear("tuberia", p, sin_busqueda=True)
+        assert log["cambios"]["alcance_m"] == 12 and log["estimados_reemplazados"] == ["alcance_m"]
+        st, _ = cc.aplicar_cambios(cliente, "tuberia", tid, log["cambios"])
+        assert st == 200
+        db.session.expire_all()
+        t = db.session.get(Tuberia, tid)
+        assert float(t.alcance_m) == 12 and float(t.caudal_lph) == 400
+        assert "alcance_m" not in (t.estimados or {})
+        assert t.specs_fuente == "https://f/ficha.pdf" and t.specs_verificadas_en is not None
+    finally:
+        db.session.rollback()
+        Tuberia.query.filter_by(id=tid).delete()
+        db.session.commit()
+
+
+# ───────────── coherencia física ─────────────
+
+def test_coherente_corriente_controlador():
+    ctrl = {"potencia_max_w": 4000, "voltaje_salida_v": 220, "fases": "3"}
+    assert not c.coherente("controlador", "corriente_max_a", 150, ctrl)
+    assert c.coherente("controlador", "corriente_max_a", 10, ctrl)
+    assert c.coherente("controlador", "corriente_max_a", 150, {})  # sin cruce pasa
+
+
+def test_coherente_potencia_bomba_con_caudal_y_carga():
+    dos_hp = {"caudal_max_m3h": 12, "carga_max_m": 40}  # Ph = 1.3 kW
+    assert not c.coherente("bomba", "potencia_hp", 10, dos_hp)
+    assert c.coherente("bomba", "potencia_hp", 2, dos_hp)
+
+
+def test_coherente_fv_panel_y_tuberia():
+    assert not c.coherente("bomba", "fv_max_kwp", 20, {"potencia_hp": 2})
+    assert not c.coherente("bomba", "fv_min_kwp", 3, {"potencia_hp": 2, "fv_max_kwp": 2})
+    assert not c.coherente("panel_solar", "num_celdas", 20, {"potencia_w": 550})
+    assert c.coherente("panel_solar", "num_celdas", 72, {"potencia_w": 550})
+    assert not c.coherente("panel_solar", "ancho_mm", 300, {"potencia_w": 550, "largo_mm": 2000})
+    assert c.coherente("panel_solar", "ancho_mm", 1000, {"potencia_w": 400, "largo_mm": 2000})
+    assert not c.coherente("panel_solar", "peso_kg", 80, {"largo_mm": 2000, "ancho_mm": 1000})
+    assert not c.coherente("tuberia", "presion_max_kg_cm2", 150, {})
+
+
+def test_flujo_rechaza_incoherente_y_lo_registra(fuentes):
+    fuentes["locales"] = ["https://f/x.pdf"]
+    fuentes["specs"] = {"potencia_hp": 10}
+    p = {"id": 1, "marca": "K", "modelo": "KOR2 R20-11", "caudal_max_m3h": 12, "carga_max_m": 40, "estimados": {}, "proveedor": "x"}
+    r = cc.planear("bomba", p, sin_busqueda=True)
+    assert "potencia_hp" not in r["cambios"]
+    assert r["fuentes"][0]["rechazados"] == [{"campo": "potencia_hp", "valor": 10, "motivo": "incoherente"}]
+
+
+def test_coherente_con_valores_de_la_misma_fuente(fuentes):
+    fuentes["locales"] = ["https://f/x.pdf"]
+    fuentes["specs"] = {"potencia_hp": 10, "caudal_max_m3h": 12, "carga_max_m": 40}
+    r = cc.planear("bomba", {"id": 1, "marca": "K", "modelo": "K1", "estimados": {}, "proveedor": "x"}, sin_busqueda=True)
+    assert "potencia_hp" not in r["cambios"] and r["cambios"]["caudal_max_m3h"] == 12
+
+
+# ───────────── listado y serie ─────────────
+
+@pytest.mark.parametrize("url,esperado", [
+    ("https://intercompras.com/marcas/usfull", True), ("https://x.com/category/bombas", True),
+    ("https://x.com/collections/bombas", True), ("https://x.com/?s=bomba", True),
+    ("https://x.com/tienda/?marca=a", True), ("https://x.com/search?q=a", True),
+    ("https://x.com/collections/bombas/products/k1", False), ("https://x.com/producto/k1", False),
+])
+def test_es_listado(url, esperado):
+    assert cc.es_listado(url) is esperado
+
+
+def test_fuente_de_listado_no_se_lee(fuentes):
+    fuentes["locales"] = ["https://intercompras.com/marcas/usfull"]
+    fuentes["specs"] = {"alcance_m": 10}
+    r = cc.planear("tuberia", _p(), sin_busqueda=True)
+    assert r["cambios"] == {} and r["fuentes"] == [{"url": "https://intercompras.com/marcas/usfull", "resultado": "listado"}]
+
+
+SERIE = ("KOR4 R10-5 potencia 1 HP. " + "x " * 600 + "KOR4 R20-11 potencia 2 HP. " + "y " * 600 + "KOR4 R30-3 potencia 10 HP.")
+
+
+def test_ventana_de_serie():
+    v = cc.ventana_de_serie(SERIE, "KOR2 R20-11")
+    assert "2 HP" in v and "1 HP" not in v and "10 HP" not in v and len(v) < 900
+    assert cc.ventana_de_serie(SERIE, "KOR2 R99-9") is None
+    assert cc.ventana_de_serie("KOR4 R20-11 2 HP", "KOR2 R20-11") == "KOR4 R20-11 2 HP"  # no es serie
+
+
+def test_serie_sin_modelo_descarta_fuente(fuentes, monkeypatch):
+    monkeypatch.setattr(cc, "_fuentes_locales", lambda t, p: [{"url": "https://f/s.pdf", "leer": lambda: (SERIE, "ok")}])
+    fuentes["specs"] = {"potencia_hp": 10}
+    p = {"id": 1, "marca": "K", "modelo": "KOR2 R99-9", "estimados": {}, "proveedor": "x"}
+    r = cc.planear("bomba", p, sin_busqueda=True)
+    assert r["cambios"] == {} and r["fuentes"][0]["resultado"] == "serie_sin_modelo"
+
+
+def test_faltantes_final_cuenta_derivados(fuentes):
+    fuentes["locales"] = ["https://f/x"]
+    fuentes["specs"] = {"largo_mm": 2000, "ancho_mm": 1000}
+    p = {"id": 1, "marca": "A", "modelo": "A1", "estimados": {}, "proveedor": "x"}
+    r = cc.planear("panel_solar", p, sin_busqueda=True)
+    assert r["cambios"]["area_m2"] == 2.0 and "area_m2" not in r["faltantes_final"]
+
+
+# ───────────── estimar ─────────────
+
+def test_estimados_fv_por_motor_y_rugosidad():
+    bomba = {"id": 1, "tipo_bomba": "superficie", "potencia_hp": 2, "estimados": {}}
+    e = cc.planear_estimados("bomba", bomba, [bomba])
+    assert e["fv_min_kwp"]["valor"] == 1.94 and e["fv_max_kwp"]["valor"] == 2.98 and "Dayliff" in e["fv_min_kwp"]["metodo"]
+    t = {"id": 2, "material": "pvc", "estimados": {}, "rugosidad_mm": None}
+    assert cc.planear_estimados("tuberia", t, [t])["rugosidad_mm"]["valor"] == 0.0015
+    a = {"id": 3, "material": "aspersor", "estimados": {}}
+    assert "rugosidad_mm" not in cc.planear_estimados("tuberia", a, [a])
+
+
+def test_no_estima_fv_si_potencia_es_estimada():
+    bomba = {"id": 1, "potencia_hp": 2, "estimados": {"potencia_hp": {"valor": 2}}}
+    assert "fv_min_kwp" not in cc.planear_estimados("bomba", bomba, [bomba])
+    assert "fv_min_kwp" not in cc.planear_estimados("bomba", {"id": 1, "estimados": {}}, [])
+
+
+def test_la_mediana_de_vecinos_manda_sobre_la_regla_del_motor():
+    vec = [{"id": n, "tipo_bomba": "superficie", "potencia_hp": 2, "fv_min_kwp": 3, "fv_max_kwp": 5, "estimados": {}} for n in (1, 2, 3)]
+    b = {"id": 9, "tipo_bomba": "superficie", "potencia_hp": 2, "estimados": {}}
+    e = cc.planear_estimados("bomba", b, vec + [b])
+    assert e["fv_min_kwp"]["valor"] == 3

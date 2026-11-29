@@ -1,0 +1,115 @@
+"""Qué datos debe tener cada producto del catálogo para dimensionar bien, y qué
+le falta. Los que usa el motor (`campos.CAMPOS_DEL_MOTOR`) más las
+especificaciones físicas de dimensionamiento. Lo que no es dato de
+dimensionamiento (garantía, teléfono, notas, protecciones, curva, traslape,
+controlador_id) no es objetivo.
+
+Anotado: `separacion_emisores_m` (cinta de goteo) NO existe como columna de
+`Tuberia`; no se pide.
+"""
+from __future__ import annotations
+
+_CONDUCCION = ["diametro_nominal_pulg", "diametro_interior_mm", "presion_max_kg_cm2",
+               "longitud_tramo_m", "rugosidad_mm"]
+
+CAMPOS_OBJETIVO: dict[str, list[str] | dict[str, list[str]]] = {
+    "bomba": ["tipo_bomba", "potencia_hp", "carga_max_m", "caudal_max_m3h", "profundidad_max_m",
+              "diametro_descarga_pulg", "alimentacion", "fv_min_kwp", "fv_max_kwp"],
+    "panel_solar": ["potencia_w", "voltaje_mpp_v", "corriente_mpp_a", "voltaje_oc_v", "corriente_sc_a",
+                    "eficiencia_pct", "tipo_celda", "num_celdas", "largo_mm", "ancho_mm", "espesor_mm",
+                    "peso_kg", "area_m2", "coef_temp_pmax_pct"],
+    "controlador": ["tipo", "voltaje_entrada_v", "voltaje_salida_v", "potencia_max_w", "corriente_max_a",
+                    "eficiencia_pct", "proteccion_ip", "fases", "marca"],
+    "tuberia": {
+        "pvc": _CONDUCCION + ["clase_presion"],
+        "pead": _CONDUCCION,
+        "poliducto": _CONDUCCION,
+        "manguera": _CONDUCCION,
+        "aspersor": ["caudal_lph", "alcance_m", "presion_operacion_m"],
+        "cinta_goteo": ["caudal_lph", "presion_operacion_m", "longitud_tramo_m"],
+        "estructura": ["longitud_tramo_m"],
+    },
+}
+
+
+def _vacio(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def campos_de(tipo: str, producto: dict) -> list[str]:
+    obj = CAMPOS_OBJETIVO.get(tipo, [])
+    if isinstance(obj, dict):
+        return obj.get(producto.get("material"), [])
+    return obj
+
+
+def faltantes(tipo: str, producto: dict) -> list[str]:
+    return [c for c in campos_de(tipo, producto) if _vacio(producto.get(c))]
+
+
+def derivados(tipo: str, producto: dict) -> dict:
+    """Solo cálculos exactos sobre datos presentes, para campos vacíos."""
+    salida = {}
+    if tipo == "panel_solar" and _vacio(producto.get("area_m2")):
+        try:
+            l, a = float(producto["largo_mm"]), float(producto["ancho_mm"])
+        except (KeyError, TypeError, ValueError):
+            return salida
+        if l > 0 and a > 0:
+            salida["area_m2"] = round(l * a / 1e6, 2)
+    return salida
+
+
+# ───────────── coherencia física ─────────────
+
+def _n(v):
+    try:
+        return None if _vacio(v) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _en(x, lo, hi) -> bool:
+    return lo <= x <= hi
+
+
+def _area_panel(p):
+    a = _n(p.get("area_m2"))
+    l, w = _n(p.get("largo_mm")), _n(p.get("ancho_mm"))
+    return a if a else (l * w / 1e6 if l and w else None)
+
+
+def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
+    """¿`valor` cuadra con lo que el producto YA tiene? Si falta el dato de cruce, pasa.
+    `producto` debe traer también los valores nuevos ya aceptados de la misma fuente."""
+    p = {**producto, campo: valor}
+    v = _n(valor)
+    if v is None:
+        return True
+    if tipo == "bomba":
+        hp, q, h = _n(p.get("potencia_hp")), _n(p.get("caudal_max_m3h")), _n(p.get("carga_max_m"))
+        if campo in ("potencia_hp", "caudal_max_m3h", "carga_max_m") and hp and q and h:
+            return _en(hp * 0.746 / (q * h / 367), 0.08, 3)
+        if campo in ("fv_min_kwp", "fv_max_kwp"):
+            if hp and not _en(v / (hp * 0.746), 0.6, 4):
+                return False
+            lo, hi = _n(p.get("fv_min_kwp")), _n(p.get("fv_max_kwp"))
+            return not (lo is not None and hi is not None and lo > hi)
+    elif tipo == "panel_solar":
+        w, n, area = _n(p.get("potencia_w")), _n(p.get("num_celdas")), _area_panel(p)
+        if campo == "num_celdas" and w and n:
+            return _en(w / n, 2.5, 10)
+        if campo in ("largo_mm", "ancho_mm", "area_m2") and w:
+            l, a = _n(p.get("largo_mm")), _n(p.get("ancho_mm"))
+            ar = (l * a / 1e6 if l and a else None) if campo != "area_m2" else v
+            if ar:
+                return _en(w / (ar * 1000), 0.10, 0.26)
+        if campo == "peso_kg" and area:
+            return _en(v / area, 5, 20)
+    elif tipo == "controlador" and campo == "corriente_max_a":
+        P, V = _n(p.get("potencia_max_w")), _n(p.get("voltaje_salida_v"))
+        if P and V:
+            return _en(v / (P / (V * (1.73 if ("3" in str(p.get("fases")) or "trif" in str(p.get("fases")).lower()) else 1))), 0.3, 3)
+    elif tipo == "tuberia" and campo == "presion_max_kg_cm2":
+        return _en(v, 2, 40)
+    return True

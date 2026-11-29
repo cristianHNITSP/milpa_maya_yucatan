@@ -16,6 +16,7 @@ from app.catalogo.campos import CAMPOS_DEL_MOTOR
 from app.scraping.dimensiones_tubo import diametro_interior_mm
 
 _CONDUCCION = {"pvc", "pead", "poliducto"}
+_LISA = {"pvc", "pead", "poliducto", "manguera"}
 
 MIN_VECINOS = 3
 
@@ -52,6 +53,8 @@ def _a_estimar(tipo: str, datos: dict) -> list[str]:
     campos = [c for c, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
               if d.get("usa_el_calculo") and ("aplica" not in d or datos.get("material") in d["aplica"])]
     campos += [c for c in _NOT_NULL.get(tipo, ()) if c not in campos]
+    if tipo == "tuberia" and datos.get("material") in _LISA:
+        campos.append("rugosidad_mm")  # el cálculo usa una constante; se guarda el dato para mostrarlo
     return [c for c in campos if _vacio(datos.get(c))]
 
 
@@ -112,7 +115,13 @@ def _bomba(campo, datos, catalogo):
     if campo in ("alimentacion", "tipo_motor"):
         return {"valor": "por confirmar", "n": None, "metodo": "sin dato en la ficha; por confirmar"}
     tb = datos.get("tipo_bomba")
-    return _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "potencia_hp", 0.25, " HP", tipo_bomba=tb)
+    r = _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "potencia_hp", 0.25, " HP", tipo_bomba=tb)
+    hp = _num(datos.get("potencia_hp"))
+    if r is None and campo in ("fv_min_kwp", "fv_max_kwp") and hp and "potencia_hp" not in (datos.get("estimados") or {}):
+        k = 1.3 if campo == "fv_min_kwp" else 2.0
+        return {"valor": round(k * hp * 0.746, 2), "n": None,
+                "metodo": "potencia del motor por 1.3 (Dayliff, ficha sunflo-X) a 2.0 (Instituto Aragonés del Agua, guía de bombeo FV)"}
+    return r
 
 
 def _tipo_de_controlador(datos):
@@ -162,6 +171,10 @@ def _tuberia(campo, datos, catalogo):
     mat, nominal = datos.get("material"), datos.get("diametro_nominal_pulg")
     if _vacio(mat):
         return None
+    if campo == "rugosidad_mm":
+        return {"valor": 0.0015, "n": None,
+                "metodo": "rugosidad absoluta de tubo plástico liso nuevo (tablas Darcy-Weisbach de Bentley HAMMER y Neutrium)"} \
+            if mat in _LISA else None
     if campo == "diametro_interior_mm":
         t = diametro_interior_mm(mat, datos.get("clase_presion"), nominal)
         if t:

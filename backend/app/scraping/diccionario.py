@@ -12,6 +12,7 @@ espacios, puntos y guiones ("altura máx." calza con "altura max").
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -103,16 +104,25 @@ _campo("bomba", "caudal_max_m3h", "Caudal máximo", "Agua que entrega la bomba, 
                              pt=["vazao maxima", "vazao", "capacidade"], sim=["qmax", "q"])])
 _campo("bomba", "profundidad_max_m", "Profundidad máxima", "Profundidad a la que puede trabajar sumergida, en metros (también pies).",
        "largo", "m", [_g("Profundidad",
-                         es=["profundidad de instalacion", "profundidad de inmersion", "profundidad maxima",
-                             "profundidad", "sumergencia"],
-                         en=["installation depth", "immersion depth", "maximum depth", "max depth", "borehole depth",
-                             "depth", "submergence"],
-                         pt=["profundidade"])])
-_campo("bomba", "diametro_descarga_pulg", "Diámetro de descarga", "Diámetro de la salida de la bomba, solo si viene en pulgadas.",
-       "pulgadas", "pulg", [_g("Descarga",
-                               es=["descarga", "salida", "conexion", "rosca", "boca de salida", "boca de descarga"],
-                               en=["outlet", "discharge", "connection", "port"],
-                               pt=["saida", "conexao", "rosca"])],
+                         es=["profundidad de instalacion", "profundidad de inmersion", "inmersion maxima",
+                             "profundidad de sumergencia", "profundidad maxima", "profundidad", "sumergencia"],
+                         en=["installation depth", "immersion depth", "max immersion depth", "maximum immersion depth",
+                             "submersion depth", "maximum depth", "max depth", "borehole depth", "depth", "submergence"],
+                         pt=["profundidade maxima", "profundidade de imersao", "profundidade de instalacao",
+                             "profundidade"]),
+                     _g("Succión (bombas de superficie)",
+                         es=["altura de succion", "succion maxima", "altura maxima de succion", "lift de succion",
+                             "profundidad de succion", "profundidad de aspiracion"],
+                         en=["max suction lift", "maximum suction lift", "suction lift", "max suction height",
+                             "suction height", "max suction head", "suction head", "self priming height"],
+                         pt=["altura de succao", "altura de sucção", "altura maxima de succao", "succao maxima"])])
+_campo("bomba", "diametro_descarga_pulg", "Diámetro de descarga", "Diámetro de la salida de la bomba, en pulgadas. Se acepta pulgadas, mm y cm (se convierten).",
+       "diametro", "pulg", [_g("Descarga",
+                               es=["diametro de descarga", "diametro de salida", "salida de agua", "descarga", "salida",
+                                   "conexion", "rosca", "boca de salida", "boca de descarga"],
+                               en=["outlet diameter", "outlet size", "discharge diameter", "discharge size", "discharge port",
+                                   "outlet", "discharge", "connection", "port"],
+                               pt=["diametro de saida", "diametro de descarga", "saida", "conexao", "rosca"])],
        decimales=2, minimo=0.25, maximo=12)
 
 # Panel solar ─────────────────────────────────────────────────────────────
@@ -168,14 +178,28 @@ _campo("controlador", "potencia_max_w", "Potencia máxima", "Potencia que maneja
 _campo("tuberia", "caudal_lph", "Caudal del emisor", "Agua que entrega un gotero, aspersor o cañón, en l/h. Se acepta l/min, l/s, gpm y m3/h. Una tubería lisa solo acepta l/h.",
        "caudal", "l/h", [_g("Caudal",
                             es=["caudal nominal", "caudal del gotero", "caudal del emisor", "caudal por gotero",
-                                "caudal por emisor", "caudal", "emisor", "gotero", "goteo", "consumo", "descarga"],
-                            en=["flow rate", "flow", "dripper", "emitter", "discharge"], pt=["vazao"])],
+                                "caudal por emisor", "caudal de descarga", "caudal por aspersor", "caudal del aspersor",
+                                "gasto", "caudal", "emisor", "gotero", "goteo", "consumo", "descarga"],
+                            en=["flow rate", "discharge rate", "nozzle flow", "water flow", "flow per emitter", "flow",
+                                "dripper", "emitter", "discharge"],
+                            pt=["vazao nominal", "vazao do emissor", "vazao do aspersor", "vazao do gotejador", "vazao"])],
        decimales=2, respaldo=None)
 _campo("tuberia", "alcance_m", "Alcance", "Radio que moja un aspersor o cañón, en metros (también pies).",
        "largo", "m", [_g("Alcance",
                          es=["alcance maximo", "alcance", "radio de alcance", "radio de riego", "radio de mojado",
-                             "radio"],
-                         en=["throw radius", "radius", "throw"], pt=["raio", "alcance"])], decimales=2)
+                             "radio de cobertura", "radio de accion", "radio"],
+                         en=["throw radius", "radius of throw", "wetted radius", "coverage radius", "spray radius",
+                             "radius", "throw"],
+                         pt=["raio de alcance", "raio de cobertura", "raio molhado", "alcance do jato", "raio", "alcance"])],
+       decimales=2)
+# Un aspersor a veces anuncia el DIÁMETRO que moja: el alcance es la mitad (solo lo usa extraccion_specs).
+_campo("tuberia", "alcance_diametro_m", "Diámetro de cobertura", "Diámetro que moja un aspersor, en metros (también pies). El alcance es la mitad; no es una columna del catálogo.",
+       "largo", "m", [_g("Diámetro de cobertura",
+                         es=["diametro de cobertura", "diametro de riego", "diametro de mojado", "diametro mojado",
+                             "diametro de alcance"],
+                         en=["coverage diameter", "wetted diameter", "throw diameter", "spray diameter",
+                             "diameter of coverage"],
+                         pt=["diametro de cobertura", "diametro de alcance", "diametro molhado"])], decimales=2)
 _campo("tuberia", "longitud_tramo_m", "Largo del rollo o tramo", "Largo que completa el precio de un rollo o tramo, en metros (también pies).",
        "largo", "m", [_g("Rollo o tramo",
                          es=["rollos", "rollo", "tramo", "bobina", "carrete", "longitud", "largo", "metraje"],
@@ -186,9 +210,12 @@ _campo("tuberia", "presion_operacion_m", "Presión de operación", "Presión a l
            _g("Presión nominal", es=["presion nominal"], en=["nominal pressure"], pt=["pressao nominal"]),
            _g("Presión de trabajo",
               es=["presion de trabajo", "presion de operacion", "presion de servicio", "presion de funcionamiento",
-                  "presion recomendada"],
-              en=["working pressure", "operating pressure", "recommended pressure"],
-              pt=["pressao de trabalho", "pressao de servico", "pressao de operacao"]),
+                  "presion recomendada", "presion optima", "presion de riego", "presion de entrada",
+                  "presion minima de trabajo"],
+              en=["working pressure", "operating pressure", "recommended pressure", "inlet pressure",
+                  "optimum pressure", "pressure range", "operating pressure range"],
+              pt=["pressao de trabalho", "pressao de servico", "pressao de operacao", "pressao recomendada",
+                  "pressao de entrada", "pressao minima"]),
        ], rango="min", decimales=2, minimo=0.1, maximo=200, sin_digitos=True, grupo_general=1)
 _campo("tuberia", "diametro_nominal_mm", "Diámetro en mm", "Diámetro nominal en milímetros: 16 mm, Ø16, DN50.",
        "diametro_mm", "mm", [_g("Diámetro",
@@ -210,8 +237,19 @@ _campo("bomba", "alimentacion", "Alimentación", "Tensión y tipo de corriente: 
        "voltaje", "v", [_g("Tensión de alimentación", es=["alimentacion", "voltaje nominal", "tension nominal"],
                            en=["supply voltage", "nominal voltage"], pt=["tensao nominal"])], decimales=1)
 _campo("controlador", "voltaje_entrada_v", "Voltaje de entrada", "Rango o valor de la entrada del controlador, en volts: «30-300 V». Si no dice «entrada», se toma el rango MPPT.",
-       "voltaje", "v", [_g("Entrada", es=["voltaje de entrada", "tension de entrada", "rango de voltaje"],
-                           en=["input voltage", "mppt voltage range"], pt=["tensao de entrada"])], decimales=1)
+       "voltaje", "v", [_g("Ventana MPPT", es=["rango de voltaje mppt", "rango de tension mppt", "rango mppt"],
+                           en=["mppt voltage range", "mppt range"], pt=["faixa de tensao mppt"]),
+                       _g("Entrada",
+                           es=["voltaje de entrada", "tension de entrada", "rango de voltaje", "rango de tension de entrada"],
+                           en=["input voltage range dc", "input voltage range", "dc input voltage", "pv input voltage",
+                               "input voltage"],
+                           pt=["tensao de entrada", "faixa de tensao de entrada"]),
+                       _g("Voc máximo de entrada",
+                           es=["voc maxima de entrada", "voc max de entrada", "voltaje maximo de entrada",
+                               "tension maxima de entrada", "voltaje maximo fv", "tension maxima fv"],
+                           en=["max pv input voltage", "max dc input voltage", "maximum input voltage",
+                               "max input voltage", "maximum pv voltage"],
+                           pt=["tensao maxima de entrada", "tensao maxima fv"])], decimales=1, grupo_general=1)
 _campo("tuberia", "separacion_emisores_m", "Separación entre goteros", "Distancia entre emisores, en metros. Se acepta cm, mm y pulgadas cuando la etiqueta lo dice («espaciamiento entre goteros 30 cm»).",
        "separacion", "m", [_g("Separación", es=["separacion entre goteros", "espaciamiento entre goteros"],
                          en=["emitter spacing"], pt=["espacamento entre gotejadores"])], decimales=3)
@@ -223,6 +261,119 @@ _campo("tuberia", "diametro_interior_mm", "Diámetro interior", "Diámetro inter
                                 pt=["diametro interno"])], decimales=1, minimo=4, maximo=400)
 
 
+# ── Lo que antes no se leía: potencia FV de la bomba, panel completo, controlador y tubería ─────────────
+# Los que tienen `magnitud` los lee `medir`; los demás (None) los lee un patrón propio de extraccion_specs.py y sus
+# etiquetas son de consulta y de respaldo al cargar el glosario.
+
+# Bomba: potencia fotovoltaica recomendada, en kW (= kWp). El mínimo y el máximo comparten las etiquetas genéricas.
+_FV_GENERICA = _g("Potencia FV (recomendada o sin mín/máx)",
+                  es=["potencia fv recomendada", "potencia fotovoltaica recomendada", "potencia solar recomendada",
+                      "potencia fotovoltaica", "potencia fv", "potencia del generador fv",
+                      "potencia del generador fotovoltaico", "potencia del generador solar", "potencia de paneles",
+                      "potencia de los paneles", "potencia de modulos", "potencia del arreglo", "potencia del panel recomendada",
+                      "arreglo fv", "arreglo fotovoltaico", "generador fv", "campo fotovoltaico", "potencia de entrada fv"],
+                  en=["recommended pv power", "recommended solar power", "recommended pv array", "pv array power", "pv array",
+                      "pv input power", "solar input power", "pv power", "pv generator power", "solar panel power",
+                      "solar array", "recommended solar array"],
+                  pt=["potencia fotovoltaica recomendada", "potencia fotovoltaica", "potencia do painel", "potencia dos paineis",
+                      "potencia do gerador fotovoltaico", "potencia fv", "arranjo fotovoltaico", "potencia recomendada do painel"])
+_campo("bomba", "fv_min_kwp", "Potencia FV mínima", "Potencia fotovoltaica mínima que mueve la bomba, en kWp. Se acepta W, Wp, kW y kWp; «4 × 400 W» o «4 paneles de 400 W» se multiplican. Un solo valor «recomendada» es mínimo y máximo a la vez.",
+       "potencia", "kw", [_g("Potencia FV mínima",
+                             es=["potencia fv minima", "potencia fotovoltaica minima", "potencia minima fv",
+                                 "potencia minima fotovoltaica", "potencia minima de paneles", "potencia minima del generador fv",
+                                 "potencia minima de entrada fv"],
+                             en=["min pv power", "minimum pv power", "min pv input power", "minimum pv input power",
+                                 "min solar input power", "pv power min", "min pv array"],
+                             pt=["potencia fotovoltaica minima", "potencia minima do painel", "potencia fv minima",
+                                 "potencia minima fotovoltaica"]),
+                          copy.deepcopy(_FV_GENERICA)],
+       rango="min", decimales=2, minimo=0.05, maximo=100, grupo_general=1)
+_campo("bomba", "fv_max_kwp", "Potencia FV máxima", "Potencia fotovoltaica máxima que admite la bomba, en kWp (mismas unidades que la mínima).",
+       "potencia", "kw", [_g("Potencia FV máxima",
+                             es=["potencia fv maxima", "potencia fotovoltaica maxima", "potencia maxima fv",
+                                 "potencia maxima fotovoltaica", "potencia maxima de paneles", "potencia maxima del generador fv",
+                                 "potencia maxima de entrada fv"],
+                             en=["max pv power", "maximum pv power", "max pv input power", "maximum pv input power",
+                                 "max solar input power", "max pv array power", "max pv array", "pv power max"],
+                             pt=["potencia fotovoltaica maxima", "potencia maxima do painel", "potencia fv maxima",
+                                 "potencia maxima fotovoltaica", "potencia maxima dos paineis"]),
+                          copy.deepcopy(_FV_GENERICA)],
+       rango="max", decimales=2, minimo=0.05, maximo=100, grupo_general=1)
+
+# La garantía, en años (las columnas existen en bomba, panel, controlador y tubería).
+for _tipo in ("bomba", "panel_solar", "controlador", "tuberia"):
+    _campo(_tipo, "garantia_anios", "Garantía", "Años de garantía del producto: «garantía de 2 años», «2 years warranty», «garantia: 24 meses» (se pasan a años enteros). Una garantía sin cifra («garantía de satisfacción») o la de rendimiento del panel (25 años de potencia lineal) no cuentan.",
+           None, "", [_g("Garantía", es=["garantia", "garantia del fabricante", "garantia de fabrica", "garantia limitada"],
+                         en=["warranty", "limited warranty", "manufacturer warranty", "product warranty"],
+                         pt=["garantia", "garantia do fabricante", "garantia limitada"])], decimales=0, minimo=1, maximo=30)
+
+# Panel solar
+_campo("panel_solar", "num_celdas", "Número de celdas", "Celdas del módulo: «144 celdas», «cells: 144 (6×24)», «half-cut 144», «6 × 24 celdas» (se multiplica).",
+       None, "", [_g("Celdas", es=["numero de celdas", "numero de celulas", "cantidad de celdas", "celdas", "celulas"],
+                     en=["number of cells", "cell count", "no of cells", "cells"],
+                     pt=["numero de celulas", "quantidade de celulas", "celulas"])], decimales=0, minimo=20, maximo=300)
+_dimensiones = [_g("Dimensiones", es=["dimensiones", "medidas", "tamano del modulo", "dimensiones del modulo"],
+                   en=["dimensions", "module dimensions", "size", "module size", "dimensions l x w x h"],
+                   pt=["dimensoes", "dimensoes do modulo", "medidas"])]
+_campo("panel_solar", "largo_mm", "Largo", "Lado mayor del módulo, en mm, de «2278 × 1134 × 35 mm» (también cm y pulgadas). Solo si parece un panel: largo de 300 a 3000 mm y espesor de 5 a 60 mm; las medidas de una caja de envío no cuentan.",
+       None, "mm", copy.deepcopy(_dimensiones), decimales=0, minimo=300, maximo=3000)
+_campo("panel_solar", "ancho_mm", "Ancho", "El segundo lado del módulo, en mm.", None, "mm", copy.deepcopy(_dimensiones), decimales=0, minimo=200, maximo=2000)
+_campo("panel_solar", "espesor_mm", "Espesor", "El lado menor del módulo (el marco), en mm.", None, "mm", copy.deepcopy(_dimensiones), decimales=0, minimo=5, maximo=60)
+_campo("panel_solar", "peso_kg", "Peso", "Peso neto del módulo, en kg (también lb). El peso bruto o de envío no cuenta.",
+       "masa", "kg", [_g("Peso", es=["peso neto", "peso liquido", "peso del modulo", "peso del panel", "peso"],
+                         en=["net weight", "module weight", "panel weight", "weight"],
+                         pt=["peso liquido", "peso do modulo", "peso"])], decimales=2, minimo=3, maximo=100)
+_campo("panel_solar", "coef_temp_pmax_pct", "Coeficiente de temperatura de Pmax", "Cuánto baja la potencia por cada °C sobre 25 °C, en %/°C. Se guarda negativo. Solo el de Pmax: el de Voc o Isc no cuenta.",
+       None, "%/°C", [_g("γ (Pmax)",
+                         es=["coeficiente de temperatura de pmax", "coeficiente de temperatura pmax", "coef de temperatura pmax",
+                             "coef temp pmax"],
+                         en=["temperature coefficient of pmax", "temperature coefficient pmax", "temp coefficient of pmax",
+                             "temp coefficient pmax", "temperature coefficient (pmax)"],
+                         pt=["coeficiente de temperatura de pmax", "coeficiente de temperatura pmax"],
+                         sim=["γ pmax", "γ(pmax)", "gamma pmax", "tc pmax"])], decimales=3, minimo=0.05, maximo=1.5)
+
+# Controlador
+_campo("controlador", "corriente_max_a", "Corriente máxima", "Corriente de salida del controlador, en amperes.",
+       "corriente", "a", [_g("Corriente de salida",
+                             es=["corriente de salida maxima", "corriente maxima de salida", "corriente maxima",
+                                 "corriente de salida", "corriente nominal", "corriente del motor"],
+                             en=["max output current", "maximum output current", "max current", "maximum current",
+                                 "max continuous current", "rated current", "output current"],
+                             pt=["corrente maxima de saida", "corrente maxima", "corrente de saida", "corrente nominal"])],
+       decimales=2, minimo=0.1, maximo=1000)
+_campo("controlador", "eficiencia_pct", "Eficiencia", "Eficiencia del controlador, en por ciento. Manda la de conversión o la máxima sobre la de seguimiento MPPT.",
+       "porcentaje", "%", [_g("Eficiencia máxima o de conversión",
+                              es=["eficiencia maxima de conversion", "eficiencia de conversion", "eficiencia maxima", "eficiencia max"],
+                              en=["max conversion efficiency", "maximum conversion efficiency", "conversion efficiency",
+                                  "maximum efficiency", "max efficiency", "peak efficiency"],
+                              pt=["eficiencia maxima", "eficiencia de conversao", "eficiencia max"]),
+                           _g("Eficiencia MPPT", es=["eficiencia mppt", "eficiencia de seguimiento"],
+                              en=["mppt efficiency", "tracking efficiency"], pt=["eficiencia mppt"]),
+                           _g("Eficiencia", es=["eficiencia", "rendimiento"], en=["efficiency"], pt=["eficiencia"])],
+       decimales=2, minimo=50, maximo=100)
+_campo("controlador", "proteccion_ip", "Protección IP", "Grado de protección: «IP65», «grado de protección IP66», «ingress protection IP54». Se guarda como «IP65».",
+       None, "", [_g("Protección", es=["grado de proteccion", "proteccion ip", "grado ip", "clasificacion ip"],
+                     en=["ingress protection", "protection degree", "protection class", "ip rating", "enclosure rating"],
+                     pt=["grau de protecao", "classe de protecao"])])
+_campo("controlador", "fases", "Fases del motor", "«monofásico», «1 fase», «1PH», «single phase» dan 1; «trifásico», «3 fases», «3PH», «three phase» dan 3. Si la página nombra las dos, no se toma ninguna.",
+       None, "", [_g("Fases", es=["monofasico", "trifasico", "fases"], en=["single phase", "three phase", "phase"],
+                     pt=["monofasico", "trifasico", "fases"])])
+
+# Tubería: lo que AGUANTA (no la presión a la que trabaja un emisor).
+_campo("tuberia", "presion_max_kg_cm2", "Presión máxima", "Presión que aguanta el tubo, en kg/cm2. Se acepta bar, psi, kPa, MPa; «PN10» son 10 bar, «clase 7» en PVC son 7 kg/cm2 y el RD o SDR del PVC se pasa por su tabla. Un emisor solo la da con «máxima».",
+       "presion", "kg/cm2", [_g("Presión máxima", es=["presion maxima", "presion maxima de trabajo", "presion de rotura", "presion maxima admisible"],
+                                en=["maximum pressure", "max pressure", "maximum working pressure", "max working pressure"],
+                                pt=["pressao maxima", "pressao maxima de trabalho"]),
+                             _g("Presión de trabajo del tubo", es=["presion de trabajo", "presion nominal", "presion de servicio"],
+                                en=["working pressure", "pressure rating", "nominal pressure"],
+                                pt=["pressao de trabalho", "pressao nominal"])],
+       decimales=2, minimo=0.5, maximo=100, sin_digitos=True)
+
+
+# Campos que el bot lee solo para derivar otro (el alcance es la mitad del diámetro de cobertura): no son del catálogo.
+_SOLO_AUXILIARES = {"alcance_diametro_m"}
+
+
 def campo_de(tipo_producto: str, campo: str) -> dict | None:
     return CAMPOS.get((tipo_producto, campo))
 
@@ -232,9 +383,31 @@ def campo_de(tipo_producto: str, campo: str) -> dict | None:
 CATEGORIAS: dict[tuple[str, str], dict] = {
     ("bomba", "tipo_bomba"): {"nombre": "Tipo de bomba", "descripcion": "Sumergible o de superficie, según las palabras que use la página.",
                               "valores": {
-                                  "sumergible": ["sumergible", "sumergida", "submersible", "submerged"],
-                                  "superficie": ["de superficie", "periférica", "perifer", "centrífuga de superficie",
-                                                 "surface pump", "centrifugal surface", "booster pump"]}},
+                                  "sumergible": ["sumergible", "sumergibles", "sumergida", "submersible", "submerged",
+                                                 "pozo profundo", "bomba de pozo", "bomba para pozo", "bombas de pozo",
+                                                 "bomba lapicero", "deep well", "deep-well", "borehole", "bore hole",
+                                                 "bomba de inmersion", "submersivel", "submersa", "bomba de poco",
+                                                 "poco profundo"],
+                                  "superficie": ["de superficie", "periférica", "periferica", "perifer", "centrífuga de superficie",
+                                                 "surface pump", "centrifugal surface", "booster pump", "booster",
+                                                 "bomba jet", "jet pump", "autocebante", "autocebada", "self-priming",
+                                                 "self priming", "surface mounted", "above ground", "above-ground",
+                                                 "bomba superficial", "presurizadora", "pozo somero", "shallow well",
+                                                 "autoaspirante", "autoescorvante", "poco raso", "bomba de superficie"]}},
+    ("panel_solar", "tipo_celda"): {"nombre": "Tipo de celda", "descripcion": "Tecnología de la celda, con el nombre que usa el catálogo. Half-cut y bifacial no son un tipo de celda: no se mapean solos. El primero de la lista que aparezca gana.",
+                                    "valores": {
+                                        "Monocristalino TOPCon": ["topcon", "top con", "n-type topcon", "tipo n topcon"],
+                                        "Monocristalino HJT": ["hjt", "heterojunction", "heterounion", "heterojuncao"],
+                                        "Monocristalino PERC": ["perc", "mono perc", "monoperc"],
+                                        "Policristalino": ["policristalino", "policristalina", "policristalinos", "policristalinas",
+                                                           "multicristalino", "multicristalina", "polycrystalline",
+                                                           "poly-crystalline", "multicrystalline", "multi-crystalline",
+                                                           "poly crystalline", "poly", "multi-si", "poli-si"],
+                                        "Película delgada": ["pelicula delgada", "película delgada", "thin film", "thin-film",
+                                                             "filme fino", "cdte", "cigs", "silicio amorfo", "amorfo"],
+                                        "Monocristalino": ["monocristalino", "monocristalina", "monocristalinos", "monocristalinas",
+                                                           "monocrystalline", "mono-crystalline", "mono crystalline",
+                                                           "mono-si", "mono si", "mono"]}},
     ("controlador", "tipo"): {"nombre": "Tipo de controlador", "descripcion": "Variador, MPPT, acople directo o inversor.",
                               "valores": {
                                   "vfd": ["vfd", "variador de frecuencia", "variable frequency drive", "frequency inverter",
@@ -375,6 +548,8 @@ def diccionario_publico() -> dict:
         })
     campos = []
     for (tipo, campo), d in CAMPOS.items():
+        if campo in _SOLO_AUXILIARES:
+            continue
         campos.append({
             "tipo_producto": tipo, "campo": campo, "nombre": d["nombre"], "descripcion": d["descripcion"],
             "magnitud": d["magnitud"], "unidad": d["unidad"], "extrae": d["extrae"],

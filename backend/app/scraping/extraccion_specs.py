@@ -24,7 +24,7 @@ import re
 
 from celery.exceptions import SoftTimeLimitExceeded
 
-from app.scraping.diccionario import CATEGORIAS, campo_de, medir, medir_rango
+from app.scraping.diccionario import CATEGORIAS, campo_de, grupos_de_etiquetas, medir, medir_rango, unidades_aprendidas
 from app.scraping.dimensiones_tubo import diametro_interior_mm, normalizar_clase
 from app.scraping.unidades import limpiar, medida, primera_medida
 
@@ -102,6 +102,60 @@ def _med(t, tipo, campo, aprendidas, **kw):
     return medir(t, tipo, campo, aprendidas, **kw)
 
 
+# ── Valores ambiguos ─────────────────────────────────────────────────────
+# En los campos nuevos, si el texto trae dos o más valores DISTINTOS que la misma regla aceptaría («Policristalino
+# 60 Celdas, Policristalino 72 celdas»), no se devuelve el campo: es preferible nada a un valor adivinado. El mismo
+# valor repetido cuenta como uno.
+
+def _distintos(t: str, rx: str, magnitud: str, destino: str, rango="max", valido=lambda v: v > 0, decimales=3,
+               sin_digitos=False, extra=None) -> set:
+    """Los valores distintos que sigue a la etiqueta `rx`: se lee desde cada aparición de la etiqueta, porque
+    `medida` solo da el primero del texto."""
+    valores = set()
+    for m in re.finditer(rx, t):
+        v = medida(t[m.start():m.start() + 110], rx, magnitud, destino, rango=rango, solo_sin_digitos=sin_digitos,
+                   valido=valido, decimales=decimales, extra=extra)
+        if v is not None:
+            valores.add(v)
+    return valores
+
+
+def _unico(valores: set):
+    """El valor si hay uno solo; None si no hay o hay varios distintos."""
+    return next(iter(valores)) if len(valores) == 1 else None
+
+
+def _medir_unico(t: str, tipo: str, campo: str, aprendidas=None) -> float | None:
+    """Como `medir`, pero ambiguo (dos valores distintos bajo las etiquetas del mismo grupo) da None. Los grupos
+    siguen en su orden de prioridad: el primero que da algo decide."""
+    d = campo_de(tipo, campo)
+    t = limpiar(t)
+    valido = lambda v: (d["maximo"] is None or v <= d["maximo"]) and (v >= d["minimo"] if d["minimo"] else v > 0)  # noqa: E731
+    extra = unidades_aprendidas(tipo, campo, aprendidas) or None
+    for rx in grupos_de_etiquetas(tipo, campo, aprendidas):
+        valores = _distintos(t, rx, d["magnitud"], d["unidad"], d["rango"], valido, d["decimales"], d["sin_digitos"], extra)
+        if valores:
+            return _unico(valores)
+    return None
+
+
+def _todos_los_que_aparezcan(texto: str, opciones: dict[str, list[str]]) -> list[str]:
+    """Como `_primero_que_aparezca`, pero todos los valores cuyas palabras aparecen."""
+    t = limpiar(texto)
+    halladas = []
+    for valor, señas in opciones.items():
+        for sena in señas:
+            f = limpiar(sena)
+            if not f.strip():
+                continue
+            previo = r"(?<![a-z0-9])" if f[0].isascii() and f[0].isalnum() else ""
+            cierre = r"(?![a-z0-9])" if f[-1].isascii() and f[-1].isalnum() else ""
+            if re.search(previo + re.escape(f) + cierre, t):
+                halladas.append(valor)
+                break
+    return halladas
+
+
 _TIPOS_BOMBA = CATEGORIAS[("bomba", "tipo_bomba")]["valores"]
 _TIPOS_CONTROLADOR = CATEGORIAS[("controlador", "tipo")]["valores"]
 _VOLTAJES_DE_MOTOR = {110, 115, 127, 220, 230, 380, 400, 440, 460}
@@ -136,6 +190,96 @@ def _alimentacion(texto: str) -> str | None:
     return None
 
 
+# ── Garantía, en años ────────────────────────────────────────────────────
+
+_ANIOS = r"(anos?|years?|yrs?|meses|mes|months?)(?![a-z])"
+_GARANTIA_ANTES = re.compile(rf"(?:garantia|warranty|garantie)(?P<medio>[^\d\n.;]{{0,30}}?)(?P<n>\d{{1,2}})[\s-]*{_ANIOS}")
+_GARANTIA_DESPUES = re.compile(rf"(?P<n>\d{{1,2}})[\s-]*{_ANIOS}\s*(?:de\s+|of\s+|on\s+)?(?:garantia|warranty)")
+# La garantía de rendimiento del panel («25 años de potencia lineal») no es la del producto.
+_DE_RENDIMIENTO = re.compile(r"rendimiento|desempeno|performance|potencia|power|output|lineal|linear|degradacion|degradation")
+
+
+def _garantia_anios(t: str) -> int | None:
+    """«garantía de 2 años», «2 years warranty», «garantia: 24 meses» → años enteros. Sin cifra con unidad
+    («garantía de satisfacción»), con meses que no son años enteros o de rendimiento, no hay dato."""
+    halladas = set()
+    for rx in (_GARANTIA_ANTES, _GARANTIA_DESPUES):
+        for m in rx.finditer(t):
+            cerca = (m.groupdict().get("medio") or "") + re.split(r"[\d,;.]|\b(?:y|and|e)\b", t[m.end():m.end() + 30])[0]
+            if _DE_RENDIMIENTO.search(cerca):
+                continue
+            n = int(m.group("n"))
+            anios = n / 12 if m.group(3 if rx is _GARANTIA_ANTES else 2).startswith(("mes", "month")) else n
+            if anios == int(anios) and 1 <= anios <= 30:
+                halladas.add(int(anios))
+    return _unico(halladas)
+
+
+def _con_garantia(specs: dict, t: str) -> dict:
+    anios = _garantia_anios(t)
+    if anios is not None:
+        specs["garantia_anios"] = anios
+    return specs
+
+
+# ── Potencia fotovoltaica que pide una bomba, en kWp ─────────────────────
+
+_FV_RANGO_CON_BARRA = re.compile(r"(?<=\d) / (?=\d)")
+_CONFIGURACION_FV = re.compile(
+    r"(\d{1,3})\s*(?:paneles?(?:\s+solares?)?\s+de|modulos?\s+de|placas?\s+de|paineis\s+de|panels?\s+of|modules?\s+of)"
+    r"\s*(\d{2,4})\s*(?:wp|w|watts?)(?![a-z])")
+
+
+def _configuraciones_fv(t: str, generica: str) -> set:
+    """kWp de «4 paneles de 400 W» y de «4 × 400 W» (este solo junto a una etiqueta de potencia FV)."""
+    ms = (*_CONFIGURACION_FV.finditer(t),
+          *re.finditer(rf"(?:{generica}).{{0,30}}?(\d{{1,3}})\s*[x×*]\s*(\d{{2,4}})\s*(?:wp|w|watts?)(?![a-z])", t))
+    kwps = {round(int(m.group(1)) * int(m.group(2)) / 1000, 2) for m in ms}
+    return {v for v in kwps if 0.05 <= v <= 100}
+
+
+def _fv_kwp(t: str) -> dict:
+    """fv_min_kwp y fv_max_kwp. Un rango da los dos; un valor «recomendado» da el mismo en ambos; «mín» o «máx»
+    dan solo el que dicen; «4 × 400 W» o «4 paneles de 400 W» se multiplican. Dos valores distintos bajo la misma
+    etiqueta no dan nada."""
+    t = _FV_RANGO_CON_BARRA.sub(" - ", t)
+    kw = lambda rx, rango: _distintos(t, rx, "potencia", "kw", rango=rango, decimales=2,  # noqa: E731
+                                      valido=lambda v: 0.05 <= v <= 100)
+    g_min = grupos_de_etiquetas("bomba", "fv_min_kwp")
+    g_max = grupos_de_etiquetas("bomba", "fv_max_kwp")
+    generica = g_min[1]
+    etapas = (
+        lambda: (kw(g_min[0], "min"), kw(g_max[0], "max")),
+        lambda: (kw(rf"(?:{generica}).{{0,30}}?(?<![a-z])min(?:imo|ima|imum)?(?![a-z])[\s:.=]*", "min"),
+                 kw(rf"(?:{generica}).{{0,30}}?(?<![a-z])max(?:imo|ima|imum)?(?![a-z])[\s:.=]*", "max")),
+        lambda: (lambda c: (c, c))(_configuraciones_fv(t, generica)),
+        lambda: (kw(generica, "min"), kw(generica, "max")),
+    )
+    lo = hi = set()
+    for etapa in etapas:
+        lo, hi = etapa()
+        if lo or hi:
+            break
+    specs = {}
+    if _unico(lo) is not None:
+        specs["fv_min_kwp"] = _unico(lo)
+    if _unico(hi) is not None:
+        specs["fv_max_kwp"] = _unico(hi)
+    return specs
+
+
+_COMERCIALES_PULG = (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8)
+
+
+def _descarga_comercial(pulgadas: float) -> float | None:
+    """Una descarga de «50 mm» (1.97") es la de 2": se ajusta a la medida comercial más cercana si queda a ±8 %.
+    Lo que ya es una fracción de octavo de pulgada (3/8", 1.375") se respeta; lo demás se descarta."""
+    if abs(pulgadas * 8 - round(pulgadas * 8)) <= 0.006 * pulgadas * 8:
+        return pulgadas
+    cercana = min(_COMERCIALES_PULG, key=lambda c: abs(c - pulgadas))
+    return float(cercana) if abs(cercana - pulgadas) <= 0.08 * cercana else None
+
+
 def _specs_bomba(texto: str, aprendidas=None) -> dict:
     # Bilingüe a propósito (y ahora más idiomas): muchas fichas de
     # fabricante (Grundfos, Franklin, genéricos chinos) están en inglés —
@@ -156,10 +300,131 @@ def _specs_bomba(texto: str, aprendidas=None) -> dict:
     # "110 VDC" que sí es común en una tienda. Sin el segundo orden, la
     # ficha de Grundfos (real, comprobada en vivo) no daba alimentación
     # aunque el dato SÍ estaba ahí.
+    if "diametro_descarga_pulg" in specs:
+        comercial = _descarga_comercial(specs["diametro_descarga_pulg"])
+        if comercial is None:
+            del specs["diametro_descarga_pulg"]
+        else:
+            specs["diametro_descarga_pulg"] = comercial
     alimentacion = _alimentacion(texto)
     if alimentacion:
         specs["alimentacion"] = alimentacion
-    return specs
+    specs.update(_fv_kwp(t))
+    return _con_garantia(specs, t)
+
+
+_TIPOS_CELDA = CATEGORIAS[("panel_solar", "tipo_celda")]["valores"]
+_RX_NUM_DIM = r"(\d+(?:[.,]\d+)?)"
+_RX_UNI_DIM = r"(?:\s*(mm|cm|pulgadas|pulg|inches|inch|in|\")(?![a-z]))?"
+_DIMENSIONES = re.compile(rf"{_RX_NUM_DIM}{_RX_UNI_DIM}\s*[x×*]\s*{_RX_NUM_DIM}{_RX_UNI_DIM}\s*[x×*]\s*{_RX_NUM_DIM}{_RX_UNI_DIM}(?![\d.,]*\s*[x×*]\s*\d)")
+_DE_ENVIO = re.compile(r"caja|embalaje|empaque|paquete|package|packag|packing|shipping|envio|carton|pallet|paleta|tarima|palete|"
+                       r"box|embalagem|caixa|container|contenedor")
+_A_MM = {"mm": 1.0, "cm": 10.0, "pulgadas": 25.4, "pulg": 25.4, "inches": 25.4, "inch": 25.4, "in": 25.4, '"': 25.4}
+
+
+_ETIQUETAS_DIM = {
+    "largo_mm": r"largo|longitud|length|comprimento",
+    "ancho_mm": r"ancho|width|largura",
+    "espesor_mm": r"espesor|grosor|thickness|espessura|profundidad",
+}
+_ETIQUETA_DIM = re.compile(rf"(?<![a-z])({'|'.join(_ETIQUETAS_DIM.values())})(?P<medio>[^\d\n]{{0,14}}?){_RX_NUM_DIM}\s*(mm|cm|pulgadas|pulg|inches|inch|in|\")(?![a-z])")
+_PAR_DIM = re.compile(rf"{_RX_NUM_DIM}{_RX_UNI_DIM}\s*[x×*]\s*{_RX_NUM_DIM}\s*(mm|cm|pulgadas|pulg|inches|inch|in|\")(?![a-z])(?!\s*[x×*]\s*\d)")
+_LIMITES_DIM = {"largo_mm": (300, 3000), "ancho_mm": (200, 2000), "espesor_mm": (5, 60)}
+
+
+def _dimensiones_panel(t: str) -> dict:
+    """largo_mm, ancho_mm y espesor_mm: del triple «2278×1134×35 mm» (el mayor es el largo, el siguiente el ancho
+    y el menor el espesor), de etiquetas sueltas («Largo: 2278 mm», «Width 1134 mm», «Espesor 35 mm») o del par
+    «2278 × 1134 mm» (largo y ancho; el espesor solo con su etiqueta). Solo si parece un panel (largo 300-3000 mm,
+    ancho 200-2000, espesor 5-60) y no es la caja de envío ni un cable."""
+    from app.scraping.extractor import a_numero
+    de_envio = lambda pos: bool(_DE_ENVIO.search(t[max(0, pos - 60):pos]))  # noqa: E731
+    triples = set()
+    for m in _DIMENSIONES.finditer(t):
+        if de_envio(m.start()):
+            continue
+        unidades = [m.group(i) for i in (2, 4, 6) if m.group(i)]
+        numeros = [a_numero(m.group(i), humano=True) for i in (1, 3, 5)]
+        if None in numeros:
+            continue
+        if unidades:
+            factor = _A_MM[unidades[-1]]
+        elif max(numeros) >= 300:  # sin unidad y de este tamaño, son milímetros
+            factor = 1.0
+        else:
+            continue
+        largo, ancho, espesor = sorted((n * factor for n in numeros), reverse=True)
+        if 300 <= largo <= 3000 and 200 <= ancho <= 2000 and 5 <= espesor <= 60:
+            triples.add((round(largo), round(ancho), round(espesor)))
+    if triples:  # dos triples distintos: no se sabe cuál es el del panel
+        return dict(zip(("largo_mm", "ancho_mm", "espesor_mm"), next(iter(triples)))) if len(triples) == 1 else {}
+    candidatos: dict[str, set] = {"largo_mm": set(), "ancho_mm": set(), "espesor_mm": set()}
+    for m in _PAR_DIM.finditer(t):
+        if de_envio(m.start()):
+            continue
+        unidad = m.group(4) or m.group(2)
+        numeros = [a_numero(m.group(i), humano=True) for i in (1, 3)]
+        if None in numeros:
+            continue
+        largo, ancho = sorted((n * _A_MM[unidad] for n in numeros), reverse=True)
+        if 300 <= largo <= 3000 and 200 <= ancho <= 2000:
+            candidatos["largo_mm"].add(round(largo))
+            candidatos["ancho_mm"].add(round(ancho))
+    for m in _ETIQUETA_DIM.finditer(t):
+        if de_envio(m.start()) or re.search(r"cable|conector|connector|cord|cabo", m.group("medio")):
+            continue
+        campo = next(c for c, rx in _ETIQUETAS_DIM.items() if re.fullmatch(rx, m.group(1)))
+        valor = a_numero(m.group(3), humano=True)
+        if valor is None:
+            continue
+        mm = valor * _A_MM[m.group(4)]
+        if _LIMITES_DIM[campo][0] <= mm <= _LIMITES_DIM[campo][1]:
+            candidatos[campo].add(round(mm))
+    dim = {c: _unico(v) for c, v in candidatos.items() if _unico(v) is not None}
+    # Las etiquetas sueltas solas no bastan para decir que es un panel: hace falta largo y ancho.
+    return dim if "largo_mm" in dim and "ancho_mm" in dim else {}
+
+
+_CELDAS = r"(?:celdas|celulas|cells)"
+_MEDIA = r"(?:half[\s-]?cut\s*|media\s*)?"
+_NO_ES_CELDA = r"(?![\d.,]*\s*(?:w|wp|mm|cm|v|a|kg|%))"
+
+
+def _num_celdas(t: str) -> int | None:
+    """«144 celdas», «6 × 24 celdas», «cells: 144 (6×24)», «half-cut 144», «número de células 72». Con dos cifras
+    distintas («Policristalino 60 Celdas, Policristalino 72 celdas») no hay dato."""
+    valores = {int(m.group(1)) * int(m.group(2)) for m in re.finditer(
+        rf"(\d{{1,2}})\s*[x×]\s*(\d{{1,2}})\s*{_MEDIA}{_CELDAS}(?![a-z])", t)}
+    for rx in (rf"(?<![x×\d.,])(?<![x×]\s)(\d{{2,3}})\s*{_MEDIA}{_CELDAS}(?![a-z])",
+               rf"{_CELDAS}(?:\s*(?:no|count))?\W{{0,12}}(\d{{2,3}}){_NO_ES_CELDA}",
+               rf"cell\s*count\W{{0,12}}(\d{{2,3}}){_NO_ES_CELDA}",
+               rf"half[\s-]?cut\W{{0,6}}(\d{{2,3}}){_NO_ES_CELDA}"):
+        valores |= {int(m.group(1)) for m in re.finditer(rx, t)}
+    valores = {n for n in valores if 20 <= n <= 300}
+    return _unico(valores)
+
+
+_PESO_DE_ENVIO = re.compile(r"(?:peso\s+bruto|gross\s+weight|peso\s+de\s+envio|shipping\s+weight|peso\s+con\s+embalaje|"
+                            r"packing\s+weight|package\s+weight|peso\s+do\s+envio|peso\s+embalado)[^\n]{0,40}")
+
+
+def _sin_peso_de_envio(t: str) -> str:
+    return _PESO_DE_ENVIO.sub(" ", t)
+
+
+_NUM_COEF = r"([-−–+]?\s*\d+(?:[.,]\d+)?)\s*%\s*(?:/|per)?\s*[°º˚o]?\s*[ck](?![a-z])"
+_COEF_ANTES = re.compile(r"(?<![a-z])(?:coef\w*|temp\w*|γ|gamma|tc|tk)[^\n%]{0,40}?(?:pmax|pmpp|p\s?max|(?<![a-z])pm(?![a-z]))"
+                         rf"[^\d\n%]{{0,20}}?{_NUM_COEF}")
+_COEF_DESPUES = re.compile(r"pmax[^\n%]{0,30}?(?:temperature\s*coeff\w*|coeficiente\s*de\s*temperatura|coef\w*\.?\s*(?:de\s*)?temp\w*|"
+                           rf"temp\w*\.?\s*coeff?\w*)[^\d\n%]{{0,20}}?{_NUM_COEF}")
+
+
+def _coef_temp_pmax(t: str) -> float | None:
+    """«-0.35 %/°C» junto a «coeficiente de temperatura de Pmax», «γ(Pmax)»…: siempre negativo. El de Voc o Isc no.
+    Dos valores distintos no dan nada."""
+    valores = {float(re.sub(r"[^\d.,]", "", m.group(1)).replace(",", ".")) for rx in (_COEF_ANTES, _COEF_DESPUES)
+               for m in rx.finditer(t)}
+    return -round(_unico(valores), 3) if _unico(valores) is not None and 0.05 <= _unico(valores) <= 1.5 else None
 
 
 def _specs_panel(texto: str, aprendidas=None) -> dict:
@@ -174,7 +439,22 @@ def _specs_panel(texto: str, aprendidas=None) -> dict:
         valor = _med(t, "panel_solar", campo, aprendidas)
         if valor is not None:
             specs[campo] = valor
-    return specs
+    tipos = set(_todos_los_que_aparezcan(texto, _TIPOS_CELDA))
+    if any(t_.startswith("Monocristalino ") for t_ in tipos):  # «Monocristalino PERC» dice también «monocristalino»
+        tipos.discard("Monocristalino")
+    if len(tipos) == 1:
+        specs["tipo_celda"] = tipos.pop()
+    celdas = _num_celdas(t)
+    if celdas:
+        specs["num_celdas"] = celdas
+    specs.update(_dimensiones_panel(t))
+    peso = _medir_unico(_sin_peso_de_envio(t), "panel_solar", "peso_kg", aprendidas)
+    if peso is not None:
+        specs["peso_kg"] = peso
+    coef = _coef_temp_pmax(t)
+    if coef is not None:
+        specs["coef_temp_pmax_pct"] = coef
+    return _con_garantia(specs, t)
 
 
 def _specs_controlador(texto: str, aprendidas=None) -> dict:
@@ -199,7 +479,8 @@ def _specs_controlador(texto: str, aprendidas=None) -> dict:
         if rango:
             specs["voltaje_entrada_v"] = f"{rango[0]:g}-{rango[1]:g} V" if rango[0] != rango[1] else f"{rango[1]:g} V"
     salida = _texto(
-        r"salida|output\s*voltage|tens[aã]o\s*de\s*sa[ií]da|ac\s*output",
+        r"salida|output\s*voltage|tens[aã]o\s*de\s*sa[ií]da|ac\s*output|(?:motor|rated\s*output|output\s*ac)\s*voltage"
+        r"|tensi[oó]n\s*del\s*motor|voltaje\s*del\s*motor|tens[aã]o\s*do\s*motor",
         r"\d+(?:\.\d+)?\s*v\s*(?:ac|ca)(?:\s*3\s*[φf]|\s*trif[aá]sic\w*|\s*monof[aá]sic\w*|\s*3\s*phase|\s*single\s*phase)?",
         texto,
     )
@@ -209,17 +490,24 @@ def _specs_controlador(texto: str, aprendidas=None) -> dict:
         # «Voltaje: 230 V» a secas (autosolar.es): en un controlador de bombeo
         # es el voltaje del MOTOR que mueve, o sea la salida. Nunca la entrada:
         # esa es la ventana CD de los paneles y el selector la cruza con su Voc.
-        m = re.search(r"(?:voltaje|tension|voltage)\s*(?:nominal)?\s*:?\s*(\d{3})\s*v(?:ac|ca)?(?![a-z0-9])", t)
+        m = re.search(r"(?:voltaje|tension|voltage)\s*(?:nominal|de\s*salida|del\s*motor|do\s*motor|de\s*saida|ac)?\s*:?\s*(\d{3})\s*v(?:ac|ca)?(?![a-z0-9])", t)
         if m and int(m.group(1)) in _VOLTAJES_DE_MOTOR:
             specs["voltaje_salida_v"] = f"{m.group(1)} VAC"
     # Fases del motor, solo si la página nombra UNA («para bombas mono y
     # trifásicas» no dice cuál). Mismo formato que el catálogo: "1" o "3".
-    fases = {f for f, p in (("3", r"trifasic|3\s*phase|three\s*phase"),
-                             ("1", r"monofasic|single\s*phase"))
+    fases = {f for f, p in (("3", r"trifasic|(?<![\d/.])3[\s-]*phase|three[\s-]*phase|(?<![\d/.])3\s*fases?\b|tres\s*fases|(?<![\d/.])3\s*ph\b|(?<![\d/.])3\s*[φ~]"),
+                             ("1", r"monofasic|mono[\s/-]*(?:y|and|e)?[\s/-]*tri|monofase|mono\s*fase|single[\s-]*phase|(?<![\d/.])1[\s-]*phase|(?<![\d/.])1\s*fase\b|uma\s*fase|(?<![\d/.])1\s*ph\b|(?<![\d/.])1\s*[φ~]"))
              if re.search(p, t)}
     if len(fases) == 1:
         specs["fases"] = fases.pop()
-    return specs
+    for campo in ("corriente_max_a", "eficiencia_pct"):
+        valor = _medir_unico(t, "controlador", campo, aprendidas)
+        if valor is not None:
+            specs[campo] = valor
+    ips = {m.group(1).upper() for m in re.finditer(r"(?<![a-z0-9])ip[\s-]?([0-6x][0-9x])(?![0-9a-z])", t)}
+    if len(ips) == 1:
+        specs["proteccion_ip"] = f"IP{ips.pop()}"
+    return _con_garantia(specs, t)
 
 
 _MATERIALES_TUBERIA = CATEGORIAS[("tuberia", "material")]["valores"]
@@ -380,6 +668,43 @@ def _interior_de_tabla(specs: dict, t: str, material: str | None, aprendidas=Non
             return
 
 
+# kg/cm2 que aguanta un tubo de PVC por RD (= SDR) a 23 °C, de la norma de PVC hidráulico (160 psi = RD 26 = 11.2).
+# Solo PVC: la presión del PEAD depende de si es PE 80 o PE 100 y sin eso no se supone.
+_PVC_KG_POR_RD = {"41": 7.0, "32.5": 8.8, "26": 11.2, "21": 14.1, "17": 17.6, "13.5": 22.1}
+_PVC_CLASES_KG = {5, 7, 10, 14}  # «clase 7» en PVC métrico mexicano es 7 kg/cm2
+
+
+def _presion_max_kg_cm2(t: str, material: str | None, emisor: bool) -> float | None:
+    """Lo que AGUANTA el tubo: con etiqueta (bar, psi, kg/cm2...), «PN10» (bar), «clase 7» y RD/SDR del PVC, o un
+    «160 psi» suelto en PVC, PEAD o poliducto. Un emisor solo la da si dice «máxima»: su «presión de trabajo» es
+    la de operación, otro dato. Dos valores distintos de la misma fuente no dan nada."""
+    grupos = grupos_de_etiquetas("tuberia", "presion_max_kg_cm2")
+    for rx in grupos[:1] if emisor else grupos:
+        valores = _distintos(t, rx, "presion", "kg/cm2", rango="max", sin_digitos=True, decimales=2,
+                             valido=lambda v: 0.5 <= v <= 100)
+        if valores:
+            return _unico(valores)
+    if emisor:
+        return None
+    pn = {round(float(m.group(1).replace(",", ".")) * 1.0197, 2)
+          for m in re.finditer(r"(?<![a-z0-9])pn[\s-]?(\d+(?:[.,]\d+)?)(?![\d])", t)}
+    if pn:
+        v = _unico(pn)
+        return v if v is not None and 0.5 <= v <= 100 else None
+    if material == "pvc":
+        kg = {float(m.group(1)) for m in re.finditer(r"(?<![a-z0-9])clase\s*(\d+)(?![\d.])", t) if int(m.group(1)) in _PVC_CLASES_KG}
+        kg |= {_PVC_KG_POR_RD[m.group(1)] for m in re.finditer(r"(?<![a-z0-9])(?:s?dr|rd)[\s-]?(\d+(?:\.\d+)?)", t)
+               if m.group(1) in _PVC_KG_POR_RD}
+        if kg:
+            return _unico(kg)
+    if material in ("pvc", "pead", "poliducto"):
+        psi = {primera_medida(t[max(0, m.start() - 12):m.end()], "presion", "kg/cm2", solo={"psi"}, decimales=2,
+                              valido=lambda v: 3.5 <= v <= 100)
+               for m in re.finditer(r"(?<![a-z])psi(?![a-z])", t)} - {None}
+        return _unico(psi)
+    return None
+
+
 def _specs_tuberia(texto: str, aprendidas=None) -> dict:
     specs = {}
     t = limpiar(texto)
@@ -413,6 +738,13 @@ def _specs_tuberia(texto: str, aprendidas=None) -> dict:
         valor = _med(t, "tuberia", campo, aprendidas)
         if valor is not None:
             specs[campo] = valor
+    if "alcance_m" not in specs:  # «diámetro de cobertura 24 m»: el alcance es la mitad
+        diametro = _med(t, "tuberia", "alcance_diametro_m", aprendidas)
+        if diametro is not None:
+            specs["alcance_m"] = round(diametro / 2, 2)
+    presion = _presion_max_kg_cm2(t, material, emisor)
+    if presion is not None:
+        specs["presion_max_kg_cm2"] = presion
     # "rollo de 100 m" / "rollos completos de 500 metros" / "(500mts)" /
     # "bobina 330 ft" — el largo que sí completa el precio: sin esto el
     # técnico ve un precio y no tiene con qué dividirlo para saber si es
@@ -423,7 +755,7 @@ def _specs_tuberia(texto: str, aprendidas=None) -> dict:
         tramo = float(entre_parentesis.group(1)) if entre_parentesis else None
     if tramo is not None:
         specs["longitud_tramo_m"] = tramo
-    return specs
+    return _con_garantia(specs, t)
 
 
 # Cómo se nombra cada forma de perfil, para dejarlo en `modelo` (el

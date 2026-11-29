@@ -128,10 +128,12 @@ def test_bomba_prefiere_p2_sobre_p1():
     assert _spec("Power input - P1: 1.4 kW", "bomba", "potencia_hp") == pytest.approx(1.88, rel=0.01)
 
 
+# «Descarga 50 mm» ya no es None: los mm se pasan a pulgadas y se ajustan a la medida comercial más cercana
+# (1.97" -> 2") si quedan a ±8 %; lo que no cae en ninguna se descarta.
 def test_bomba_diametro_de_descarga_en_pulgadas():
     _tabla("bomba", "diametro_descarga_pulg", [
         ('Descarga 1 1/2"', 1.5), ("Salida: 2 pulgadas", 2), ("Outlet 1-1/4 in", 1.25), ("Discharge 1 inch", 1),
-        ("Conexión de descarga 3/4 pulg", 0.75), ("Rosca de salida 1.5 in", 1.5), ("Descarga 50 mm", None),
+        ("Conexión de descarga 3/4 pulg", 0.75), ("Rosca de salida 1.5 in", 1.5), ("Descarga 50 mm", 2.0),
     ])
 
 

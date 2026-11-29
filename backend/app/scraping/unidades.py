@@ -100,7 +100,7 @@ _DEFINICION: dict[str, tuple] = {
     ]),
     "potencia": ("Potencia", "w", "Se guarda en HP (bombas) o W (paneles y controladores).", [
         ("watts", 1.0, ["w", "watt", "watts", "vatio", "vatios", "wp"], "watt"),
-        ("kilowatts", 1000.0, ["kw", "kilowatt", "kilowatts", "kilovatio", "kilovatios"], "kilowatt"),
+        ("kilowatts", 1000.0, ["kw", "kwp", "kilowatt", "kilowatts", "kilovatio", "kilovatios"], "kilowatt"),
         ("caballos de fuerza (HP)", 745.7, ["hp", "bhp", "horsepower"], "horsepower"),
         ("caballos de vapor (CV)", 735.4988, ["cv", "caballo", "caballos", "cavalo", "cavalos"], "metric_horsepower"),
     ]),
@@ -121,6 +121,12 @@ _DEFINICION: dict[str, tuple] = {
         ("amperes", 1.0, ["a", "amp", "amps", "ampere", "amperes", "amperio", "amperios", "adc", "aac",
                                   "ein"], "ampere"),
         ("miliamperes", 0.001, ["ma"], "milliampere"),
+    ]),
+    # Peso de un panel o un equipo. «g» no entra: una letra suelta se confunde con demasiado.
+    "masa": ("Masa", "kg", "Peso. Se guarda en kilogramos; se acepta lb.", [
+        ("kilogramos", 1.0, ["kg", "kgs", "kilo", "kilos", "kilogramo", "kilogramos", "kilogram", "kilograms",
+                             "quilograma", "quilogramas"], "kilogram"),
+        ("libras", 0.45359237, ["lb", "lbs", "libra", "libras", "pound", "pounds"], "pound"),
     ]),
     "porcentaje": ("Porcentaje", "%", "Eficiencias.", [("por ciento", 1.0, ["%"], None)]),
 }
