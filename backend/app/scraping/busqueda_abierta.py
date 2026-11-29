@@ -1318,10 +1318,7 @@ def _procesar_pagina(url: str, titulo: str, consulta_etiqueta: str,
 
     # Reglas por NOMBRE (ver clasificar.py). El tipo nuevo (R3/R4) viaja en
     # `candidato["tipo_producto"]` y quien guarda (tasks.py) lo respeta.
-    for nombre_regla in (nombre_jsonld, modelo, titulo):
-        regla = clasificar(nombre_regla, tipo_producto)
-        if regla["accion"] != "nada":
-            break
+    regla = clasificar(nombre_jsonld or modelo or titulo, tipo_producto)
     if regla["accion"] == "descartar":
         logger.info("Candidato descartado (%s): %s", regla["motivo"], url)
         if bitacora is not None:

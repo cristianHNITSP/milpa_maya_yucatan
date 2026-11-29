@@ -255,7 +255,7 @@ CATEGORIAS: dict[tuple[str, str], dict] = {
                                                   "goteo", "drip tape", "drip line", "drip irrigation"],
                                   "pvc": ["pvc"],
                                   "pead": ["pead", "polietileno de alta densidad", "hdpe", "high density polyethylene",
-                                           "pe 100", "pe100", "pe 80", "pe80", "pe-100", "pe-80"],
+                                           "pe 100", "pe100", "pe 80", "pe80", "pe-100", "pe-80", "pe-ad"],
                                   "poliducto": ["poliducto", "poly pipe", "polytube", "pe 32", "pe32", "pe 40", "pe40",
                                                 "polietileno de baja densidad", "ldpe"],
                                   "manguera": ["manguera", "hose", "tuberia plana", "tubería plana", "manguera plana", "layflat", "lay flat", "lay-flat"]}},

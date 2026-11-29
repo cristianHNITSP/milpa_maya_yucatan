@@ -27,7 +27,7 @@ def main():
         cambios, cuenta = [], Counter()
         print(f"{'id':>6} {'tipo antes->despues':<32} accion")
         for f in filas:
-            nombre = f.titulo_pagina or f.modelo
+            nombre = f.modelo or f.titulo_pagina
             r = clasificar(nombre, f.tipo_producto)
             etiqueta = {"descartar": f"descartar ({r['motivo']})"}.get(r["accion"], r["accion"])
             cuenta[etiqueta] += 1
