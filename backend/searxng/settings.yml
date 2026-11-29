@@ -7,7 +7,16 @@
 # `use_default_settings: true` hereda TODO lo demás (motores, idiomas,
 # etc.) del settings.yml de la imagen oficial — esto solo sobreescribe lo
 # mínimo que hace falta para uso interno vía JSON.
-use_default_settings: true
+# Motores (medido desde el servidor de producción el 28-nov-2026, IP de centro de datos):
+#   responden: bing (10 resultados), yandex (15).
+#   rechazan SIEMPRE: google, mojeek, searchmysite (403) -> fuera. qwant también, pero quitarlo revienta SearXNG (KeyError).
+#   se bloquean con volumen: brave (429), duckduckgo y startpage (CAPTCHA) -> se quedan, se recuperan solos.
+use_default_settings:
+  engines:
+    remove:
+      - google
+      - mojeek
+      - searchmysite
 
 general:
   instance_name: "SIMDES búsqueda interna"
@@ -35,3 +44,9 @@ botdetection:
     # público solo bloquearía nuestras propias búsquedas.
     filter_link_local: false
     link_token: false
+
+engines:
+  - name: bing
+    disabled: false
+  - name: yandex
+    disabled: false
