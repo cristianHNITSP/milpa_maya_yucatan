@@ -78,9 +78,25 @@ def test_controlador_descarta_vecinos_de_otra_potencia():
     assert estimar("controlador", {"tipo": "MPPT", "potencia_max_w": 1000}, cat) == {}
 
 
-def test_el_tipo_de_controlador_nunca_se_estima():
-    cat = [_ctrl(30, 100), _ctrl(40, 120), _ctrl(50, 140)]
-    assert "tipo" not in estimar("controlador", {}, cat)
+import pytest
+
+
+@pytest.mark.parametrize("nombre,esperado", [
+    ("Variador de frecuencia 2HP", "vfd"), ("VFD solar 3kW", "vfd"), ("Inversor de bomba 5HP", "vfd"),
+    ("Frequency drive X", "vfd"), ("Controlador MPPT 60A", "mppt"), ("Controlador directo DC", "directo_dc"),
+    ("Controlador directo CD", "directo_dc"), ("Controlador de bomba XYZ", "mppt"), ("", "mppt"),
+])
+def test_tipo_de_controlador_por_el_nombre(nombre, esperado):
+    r = estimar("controlador", {"modelo": nombre}, [])["tipo"]
+    assert r["valor"] == esperado and r["metodo"]
+
+
+def test_tipo_de_controlador_sin_pista_avisa_que_se_asume():
+    assert "se asume MPPT" in estimar("controlador", {"modelo": "Caja X"}, [])["tipo"]["metodo"]
+
+
+def test_tipo_de_controlador_con_valor_no_se_toca():
+    assert "tipo" not in estimar("controlador", {"tipo": "vfd", "modelo": "MPPT"}, [])
 
 
 def test_bomba_por_vecinos_del_mismo_tipo_y_potencia():

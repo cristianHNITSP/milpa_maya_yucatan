@@ -6,6 +6,7 @@ que la tabla exige; sin base suficiente no propone nada (nunca inventa).
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from statistics import median, quantiles
 
@@ -95,8 +96,25 @@ def _bomba(campo, datos, catalogo):
     return _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "potencia_hp", 0.25, " HP", tipo_bomba=tb)
 
 
+def _tipo_de_controlador(datos):
+    """Solo por el nombre/modelo. Sin pista se asume MPPT: solo afecta la revisión de voltaje, que avisa y no bloquea."""
+    t = " ".join(str(datos.get(k) or "") for k in ("nombre", "modelo")).lower()
+    palabra = lambda w: re.search(rf"\b{w}\b", t)  # noqa: E731
+    if re.search(r"variador|\bvfd\b|inversor de bomba|frequency|frecuencia", t):
+        tipo, por = "vfd", "el nombre dice variador, VFD, inversor de bomba o frecuencia"
+    elif palabra("mppt"):
+        tipo, por = "mppt", "el nombre dice MPPT"
+    elif palabra("directo") and (palabra("dc") or palabra("cd")):
+        tipo, por = "directo_dc", "el nombre dice directo DC"
+    else:
+        return {"valor": "mppt", "n": None, "metodo": "controlador de bombeo solar sin tipo publicado: se asume MPPT, "
+                "el más común; solo afecta la revisión de voltaje, que avisa y no bloquea"}
+    return {"valor": tipo, "n": None, "metodo": f"por el nombre del producto: {por}"}
+
+
 def _controlador(campo, datos, catalogo):
-    # `tipo` nunca se estima: decide si el controlador pasa la prueba MPPT.
+    if campo == "tipo":
+        return _tipo_de_controlador(datos)
     if campo != "voltaje_entrada_v" or _vacio(datos.get("tipo")):
         return None
     pot = _num(datos.get("potencia_max_w"))
