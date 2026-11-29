@@ -53,7 +53,7 @@ _admin_editar_schema = AdminEditarUsuarioSchema()
 # prueba que la persona aceptó "algo", y no se puede saber si aceptó lo que hoy
 # dice el aviso o una redacción anterior. Es también lo que permite pedir de
 # nuevo el consentimiento a quien aceptó una versión vieja.
-AVISO_DATOS_VERSION = "2.0"  # 2.0: términos de uso + aviso de privacidad integral (/terminos, /privacidad)
+AVISO_DATOS_VERSION = "2.1"  # 2.0: términos de uso + aviso de privacidad integral; 2.1: sección «Equipos y datos de terceros»
 
 
 def _hash_token(token: str) -> str:
@@ -657,7 +657,40 @@ def me():
     usuario = db.session.get(Usuario, int(identity))
     if not usuario:
         return jsonify({"error": "Usuario no encontrado"}), 404
-    return jsonify({"user": usuario.to_dict()}), 200
+    # Quien ya tiene cuenta y aceptó otra versión vuelve a aceptar al entrar; el
+    # invitado acepta al crear su sesión, así que nunca se le vuelve a pedir.
+    aceptada = usuario.consentimiento_version
+    return jsonify({
+        "user": usuario.to_dict(),
+        "terminos": {
+            "vigente": AVISO_DATOS_VERSION,
+            "aceptada": aceptada,
+            "debe_aceptar": not usuario.es_invitado and aceptada != AVISO_DATOS_VERSION,
+        },
+    }), 200
+
+
+@auth_bp.post("/aceptar-terminos")
+@jwt_required()
+def aceptar_terminos():
+    """Registra que la persona aceptó la versión vigente de Términos y Privacidad. Idempotente."""
+    usuario = db.session.get(Usuario, int(get_jwt_identity()))
+    if not usuario:
+        return jsonify({"error": "Usuario no encontrado"}), 404
+    antes = usuario.consentimiento_version
+    if antes != AVISO_DATOS_VERSION:
+        usuario.consentimiento_version = AVISO_DATOS_VERSION
+        usuario.consentimiento_en = datetime.now(timezone.utc)
+        log_accion(
+            accion="TERMINOS_ACEPTAR",
+            tabla_afectada="auth.usuario",
+            registro_id=usuario.id,
+            usuario_id=usuario.id,
+            datos_antes={"consentimiento_version": antes},
+            datos_despues={"consentimiento_version": AVISO_DATOS_VERSION},
+        )
+        db.session.commit()
+    return jsonify({"terminos": {"vigente": AVISO_DATOS_VERSION, "aceptada": AVISO_DATOS_VERSION, "debe_aceptar": False}}), 200
 
 
 # ─────────────────────────────────────────────────────────────

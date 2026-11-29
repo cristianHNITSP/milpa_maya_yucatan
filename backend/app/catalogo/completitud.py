@@ -126,7 +126,8 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
                 return _en(q / 3600 / area, 0.25, 7)
             return True
         if campo in ("fv_min_kwp", "fv_max_kwp"):
-            if hp and not _en(v / (hp * 0.746), 0.6, 4):
+            # Piso 0.4: Evans 5 HP acepta desde 1.7 kWp (ficha «Potencia de entrada 1700-5100 W»).
+            if hp and not _en(v / (hp * 0.746), 0.4, 4):
                 return False
             lo, hi = _n(p.get("fv_min_kwp")), _n(p.get("fv_max_kwp"))
             return not (lo is not None and hi is not None and lo > hi)
@@ -149,8 +150,9 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
             ar = (l * a / 1e6 if l and a else None) if campo != "area_m2" else v
             if ar:
                 return _en(w / (ar * 1000), 0.10, 0.26)
-        if campo == "peso_kg" and area:
-            return _en(v / area, 5, 20)
+        if campo == "peso_kg" and area:  # un panel flexible pesa 2-3 kg/m², uno rígido 10-13
+            flexible = "flexib" in f"{p.get('modelo') or ''} {p.get('nombre') or ''}".lower()
+            return _en(v / area, 1.5 if flexible else 5, 20)
     elif tipo == "controlador" and campo == "corriente_max_a":
         P, V = _n(p.get("potencia_max_w")), _n(p.get("voltaje_salida_v"))
         if P and V:

@@ -17,8 +17,8 @@ import { usePreferencias } from '@/lib/preferencias'
  * (backend/app/auth/routes.py), que es lo que queda guardado como constancia de lo aceptado.
  * Lo importante va con rotulador (`Marcado`): aviso = obligatorio, bien = a tu favor, info = opcional.
  */
-export const VERSION = '2.0'
-const FECHA = '26 de noviembre de 2026'
+export const VERSION = '2.1'
+const FECHA = '29 de noviembre de 2026'
 export const TITULO = { terminos: 'Términos de uso', privacidad: 'Aviso de privacidad integral' }
 
 /** Un apartado: icono en chip tintado, título y su texto. */

@@ -66,10 +66,10 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let vivo = true
     apiFetch('/api/auth/me')
-      .then(({ user }) => {
+      .then(({ user, terminos }) => {
         if (!vivo) return
         if (user?.es_invitado) setSesion({ tipo: 'invitado', perfil: user, puedeDimensionar: true })
-        else { recordarInvitado(false); setSesion({ tipo: 'usuario', perfil: user }) }
+        else { recordarInvitado(false); setSesion({ tipo: 'usuario', perfil: user, terminos }) }
       })
       .catch(async (error) => {
         if (!vivo || error?.status !== 401) return // red o servidor caído: sin sesión, sin tocar nada
@@ -99,7 +99,7 @@ export function AuthProvider({ children }) {
       if (Date.now() - ultimaRevision.current < 15_000) return
       ultimaRevision.current = Date.now()
       apiFetch('/api/auth/me')
-        .then(({ user }) => setSesion((s) => (s ? { ...s, perfil: user } : s)))
+        .then(({ user, terminos }) => setSesion((s) => (s ? { ...s, perfil: user, terminos } : s)))
         .catch(async (error) => {
           if (error?.status !== 401) return
           if (sesionRef.current?.tipo === 'invitado') {
@@ -139,6 +139,8 @@ export function AuthProvider({ children }) {
       })
       recordarInvitado(false)
       setSesion({ tipo: 'usuario', perfil: user })
+      // ¿Cambiaron los Términos desde la última vez? El login no lo dice: se pregunta.
+      apiFetch('/api/auth/me').then(({ terminos }) => setSesion((s) => (s ? { ...s, terminos } : s))).catch(() => {})
       sesionRecuperada()
       // El saludo por nombre confirma CON QUÉ CUENTA entraste (aparatos compartidos).
       avisoOk(`Hola, ${user?.nombre || 'de nuevo'}`)
@@ -203,6 +205,12 @@ export function AuthProvider({ children }) {
     return puedeDimensionar
   }, [])
 
+  // Aceptar la versión vigente de Términos y Privacidad (quien ya tenía cuenta, al entrar).
+  const aceptarTerminos = useCallback(async () => {
+    const { terminos } = await apiFetch('/api/auth/aceptar-terminos', { method: 'POST' })
+    setSesion((s) => (s ? { ...s, terminos } : s))
+  }, [])
+
   const cerrarSesion = useCallback(() => {
     const invitado = sesionRef.current?.tipo === 'invitado'
     recordarInvitado(false)
@@ -240,10 +248,10 @@ export function AuthProvider({ children }) {
       puedeAdministrar: Boolean(info?.administra),
       inicio: info?.inicio ?? 'mapa',
       inicioExterno: Boolean(info?.externa),
-      iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil,
+      iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil, aceptarTerminos,
       enRegistro, pedirRegistro: () => setEnRegistro(true), cancelarRegistro: () => setEnRegistro(false),
     }
-  }, [sesion, cargando, iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil, enRegistro])
+  }, [sesion, cargando, iniciarSesion, registrarse, entrarComoInvitado, cerrarSesion, salir, actualizarPerfil, aceptarTerminos, enRegistro])
 
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

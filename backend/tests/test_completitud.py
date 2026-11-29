@@ -580,3 +580,10 @@ def test_fuentes_pdf_solo_de_campos_aplicados():
     linea = {"nuevos": {"a": {"valor": 1, "fuente": "https://f/x.pdf"}, "b": {"valor": 2, "fuente": "https://t/p"},
                         "c": {"valor": 3, "fuente": "https://f/y.pdf"}}}
     assert cc.fuentes_pdf({"a": 1, "b": 2}, linea) == ["https://f/x.pdf"]
+
+
+def test_piso_fv_y_panel_flexible():
+    assert c.coherente("bomba", "fv_min_kwp", 1.7, {"potencia_hp": 5})  # Evans 5 HP: 1700-5100 W
+    flex = {"modelo": "Panel Solar Flexible 100W 12V", "largo_mm": 1000, "ancho_mm": 670}
+    assert c.coherente("panel_solar", "peso_kg", 1.9, flex)
+    assert not c.coherente("panel_solar", "peso_kg", 1.9, {**flex, "modelo": "Panel 100W 12V"})
