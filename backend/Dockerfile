@@ -3,7 +3,9 @@
 # ─────────────────────────────────────────────
 FROM python:3.12-slim AS base
 
-# Dependencias del sistema necesarias para GDAL/GeoPandas
+# Dependencias del sistema necesarias para GDAL/GeoPandas, y OCR de fichas
+# técnicas escaneadas (app/scraping/ocr.py: tesseract + pdftoppm de poppler).
+# Van por apt y no por pip: el lock de pip lleva hashes y no admite paquetes nuevos.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gdal-bin \
     libgdal-dev \
@@ -11,6 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libproj-dev \
     gcc \
     g++ \
+    tesseract-ocr \
+    tesseract-ocr-spa \
+    tesseract-ocr-eng \
+    tesseract-ocr-por \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 ENV GDAL_VERSION=3.6.2 \

@@ -347,3 +347,23 @@ def test_excepciones_ya_resueltas_se_mantienen():
     assert s["largo_mm"] == 2278
     assert _s("Eficiencia MPPT 99.5 %, eficiencia máxima 97.2 %", "controlador")["eficiencia_pct"] == 97.2
     assert _s("Panel monocristalino PERC 550 W", "panel_solar")["tipo_celda"] == "Monocristalino PERC"
+
+
+def test_rangos_de_operacion_no_son_carga_ni_caudal_maximos():
+    linea_real = ('600W 72VDC | (CARGA DINÁMICA RECOMENDADA 60-40 METROS) |\n'
+                  'CAUDAL DIARIO PROMEDIO (3.600 - 7.200 LITROS) HSP 4 |\nDP NY: BOMBA 3" - DESCARGA DE AGUA 1.25" NPT |')
+    s = _s(linea_real, "bomba")
+    assert "carga_max_m" not in s and "caudal_max_m3h" not in s and s["diametro_descarga_pulg"] == 1.25
+    for texto in ("Altura recomendada 20-40 m", "Altura manométrica recomendada: 30 a 50 m", "Rango de operación 10-60 m",
+                  "Punto de trabajo 35 m", "Recommended head 20-40 m", "Operating range 10 - 50 m",
+                  "Caudal recomendado 3-6 m3/h", "Caudal promedio 4 m3/h", "Average daily flow 20 m3/h",
+                  "Caudal diario promedio (3.600 - 7.200 litros)", "Vazão recomendada 5 m3/h"):
+        s = _s(texto, "bomba")
+        assert "carga_max_m" not in s and "caudal_max_m3h" not in s, (texto, s)
+
+
+def test_la_carga_y_el_caudal_maximos_siguen_leyendose_junto_a_los_recomendados():
+    s = _s("Carga máxima: 80 m. Altura recomendada 40-60 m. Caudal máximo 12 m3/h. Caudal promedio 4 m3/h", "bomba")
+    assert s["carga_max_m"] == 80 and s["caudal_max_m3h"] == 12
+    s = _s("Max head 70 m. Recommended head 30-50 m. Max flow 9 m3/h", "bomba")
+    assert s["carga_max_m"] == 70 and s["caudal_max_m3h"] == 9

@@ -356,3 +356,68 @@ def test_celdas_que_no_se_fabrican_y_voc_menor_que_vmp():
     assert not c.coherente("panel_solar", "num_celdas", 166, {"potencia_w": 460})
     assert c.coherente("panel_solar", "num_celdas", 144, {"potencia_w": 550})
     assert not c.coherente("panel_solar", "voltaje_oc_v", 30, {"voltaje_mpp_v": 40})
+
+
+# ───────────── diámetro de descarga, potencia y OCR ─────────────
+
+def _vec(n, q, d, **kw):
+    return {"id": n, "tipo_bomba": "superficie", "caudal_max_m3h": q, "diametro_descarga_pulg": d, "estimados": {}, **kw}
+
+
+def test_diametro_vecinos_mandan_sobre_la_formula():
+    vec = [_vec(n, 10 + n * 0.1, 2) for n in (1, 2, 3)]
+    b = _vec(9, 10, None)
+    e = cc.planear_estimados("bomba", b, vec + [b])
+    assert e["diametro_descarga_pulg"]["valor"] == 2 and e["diametro_descarga_pulg"]["n"] == 3
+
+
+def test_diametro_por_formula_a_medida_comercial_siguiente():
+    # 10 m3/h a 2.5 m/s: D = 1.48 pulg -> 1.5
+    b = _vec(9, 10, None)
+    e = cc.planear_estimados("bomba", b, [b])["diametro_descarga_pulg"]
+    assert e["valor"] == 1.5 and "medida comercial siguiente" in e["metodo"]
+    b2 = _vec(9, 3, None)  # 3 m3/h: D = 0.81 pulg -> 1
+    assert cc.planear_estimados("bomba", b2, [b2])["diametro_descarga_pulg"]["valor"] == 1
+
+
+def test_diametro_no_se_estima_con_caudal_estimado():
+    b = _vec(9, 10, None, estimados={"caudal_max_m3h": {"valor": 10}})
+    assert "diametro_descarga_pulg" not in cc.planear_estimados("bomba", b, [b])
+    assert "diametro_descarga_pulg" not in cc.planear_estimados("bomba", {"id": 1, "tipo_bomba": "superficie", "estimados": {}}, [])
+
+
+def test_potencia_por_vecinos_con_caudal_y_carga_parecidos_sin_formula():
+    vec = [{"id": n, "tipo_bomba": "superficie", "caudal_max_m3h": 12, "carga_max_m": 40, "potencia_hp": 2, "estimados": {}} for n in (1, 2, 3)]
+    b = {"id": 9, "tipo_bomba": "superficie", "caudal_max_m3h": 11, "carga_max_m": 42, "estimados": {}}
+    assert cc.planear_estimados("bomba", b, vec + [b])["potencia_hp"]["valor"] == 2
+    lejos = {**b, "carga_max_m": 100}
+    assert "potencia_hp" not in cc.planear_estimados("bomba", lejos, vec + [lejos])
+    assert "potencia_hp" not in cc.planear_estimados("bomba", b, [b])  # sin vecinos: no inventa
+
+
+def test_ocr_cuando_el_texto_normal_no_trae_nada(monkeypatch):
+    import app.scraping.pdf as pdf
+    monkeypatch.setattr(pdf, "texto_legible_de_pdf", lambda crudo: "")
+    texto = "Acme X100 caudal 300 l/h alcance 12 m " * 5
+    monkeypatch.setattr(cc, "_importar", lambda n: (lambda crudo: (texto, "LAYOUT")) if n == "texto_de_pdf_con_ocr" else None)
+    assert cc._leer_pdf(b"x") == (texto, "ok", "LAYOUT", True)
+    monkeypatch.setattr(pdf, "texto_legible_de_pdf", lambda crudo: texto)
+    assert cc._leer_pdf(b"x")[3] is False  # el texto normal sirve: no hay OCR
+
+
+def test_ocr_ausente_no_truena(monkeypatch):
+    import app.scraping.pdf as pdf
+    monkeypatch.setattr(pdf, "texto_legible_de_pdf", lambda crudo: "")
+    monkeypatch.setattr(cc, "_importar", lambda n: None)
+    assert cc._leer_pdf(b"x")[:2] == (None, "sin_datos") or cc._leer_pdf(b"x")[1] == "sin_datos"
+    assert cc._leer_imagen(b"x")[1] == "sin_datos"
+
+
+def test_imagen_con_ocr_y_bitacora_marca_ocr(fuentes, monkeypatch):
+    texto = "Acme X100 aspersor " * 10
+    monkeypatch.setattr(cc, "_importar", lambda n: (lambda crudo: texto) if n == "texto_ocr_de_imagen" else None)
+    assert cc._leer_imagen(b"x") == (texto, "ok", texto, True)
+    monkeypatch.setattr(cc, "_fuentes_locales", lambda t, p: [{"url": "https://f/ficha.jpg", "leer": lambda: (texto, "ok", None, True)}])
+    fuentes["specs"] = {"alcance_m": 12}
+    r = cc.planear("tuberia", _p(), sin_busqueda=True)
+    assert r["fuentes"][0]["ocr"] is True and r["cambios"]["alcance_m"] == 12

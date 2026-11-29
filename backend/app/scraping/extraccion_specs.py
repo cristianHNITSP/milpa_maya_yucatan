@@ -280,6 +280,25 @@ def _descarga_comercial(pulgadas: float) -> float | None:
     return float(cercana) if abs(cercana - pulgadas) <= 0.08 * cercana else None
 
 
+# Una carga o un caudal «recomendado», «promedio» o «diario» es un RANGO DE OPERACIÓN, no el máximo de la bomba
+# («Carga dinámica recomendada 60-40 metros», «Caudal diario promedio (3.600 - 7.200 litros)»).
+_NO_ES_CARGA_MAXIMA = re.compile(
+    r"(?:carga\s+dinamica\s+recomendada|carga\s+recomendada|altura\s+(?:manometrica\s+)?recomendada|rango\s+de\s+operacion|"
+    r"punto\s+de\s+trabajo|recommended\s+(?:total\s+)?(?:dynamic\s+)?head|operating\s+(?:range|point)|working\s+point|"
+    r"duty\s+point|ponto\s+de\s+trabalho|altura\s+recomendada)[^\n)|]{0,40}")
+_NO_ES_CAUDAL_MAXIMO = re.compile(
+    r"(?:caudal\s+(?:recomendado|promedio|diario(?:\s+promedio)?|medio)|average\s+(?:daily\s+)?flow|daily\s+(?:average\s+)?flow|"
+    r"recommended\s+flow|vazao\s+(?:recomendada|diaria|media))[^\n)|]{0,40}")
+
+
+def _sin_rangos_de_operacion(t: str, campo: str) -> str:
+    if campo == "carga_max_m":
+        return _NO_ES_CARGA_MAXIMA.sub(" ", t)
+    if campo == "caudal_max_m3h":
+        return _NO_ES_CAUDAL_MAXIMO.sub(" ", t)
+    return t
+
+
 def _specs_bomba(texto: str, aprendidas=None) -> dict:
     # Bilingüe a propósito (y ahora más idiomas): muchas fichas de
     # fabricante (Grundfos, Franklin, genéricos chinos) están en inglés —
@@ -291,7 +310,7 @@ def _specs_bomba(texto: str, aprendidas=None) -> dict:
     if tipo_bomba:
         specs["tipo_bomba"] = tipo_bomba
     for campo in ("potencia_hp", "carga_max_m", "caudal_max_m3h", "profundidad_max_m", "diametro_descarga_pulg"):
-        valor = _med(t, "bomba", campo, aprendidas)
+        valor = _med(_sin_rangos_de_operacion(t, campo), "bomba", campo, aprendidas)
         if valor is not None:
             specs[campo] = valor
     # Voltaje: se busca en los DOS órdenes ("110 VDC" y "rated voltage dc:

@@ -112,3 +112,15 @@ def texto_layout_de_pdf(crudo: bytes) -> str | None:
     if sum(c.isalnum() for c in texto) < MIN_ALFANUMERICOS:
         return None
     return texto
+
+
+def texto_de_pdf_con_ocr(crudo: bytes) -> tuple[str, str] | None:
+    """(texto_plano, texto_layout) de un PDF: el texto normal y su layout si el PDF lo trae y, si no (escaneado,
+    solo imágenes), el OCR de sus primeras páginas. None si ninguno da texto.
+
+    Aparte de `texto_legible_de_pdf` a propósito: el OCR cuesta segundos y solo debe correr donde se pide."""
+    plano = texto_legible_de_pdf(crudo)
+    if plano:
+        return plano, texto_layout_de_pdf(crudo) or plano
+    from app.scraping.ocr import texto_ocr_de_pdf
+    return texto_ocr_de_pdf(crudo)

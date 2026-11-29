@@ -6,6 +6,7 @@ que la tabla exige; sin base suficiente no propone nada (nunca inventa).
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -19,6 +20,7 @@ _CONDUCCION = {"pvc", "pead", "poliducto"}
 _LISA = {"pvc", "pead", "poliducto", "manguera"}
 
 MIN_VECINOS = 3
+_MEDIDAS_PULG = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8]
 
 # NOT NULL en la tabla aunque el motor no los lea.
 _NOT_NULL = {
@@ -53,6 +55,8 @@ def _a_estimar(tipo: str, datos: dict) -> list[str]:
     campos = [c for c, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
               if d.get("usa_el_calculo") and ("aplica" not in d or datos.get("material") in d["aplica"])]
     campos += [c for c in _NOT_NULL.get(tipo, ()) if c not in campos]
+    if tipo == "bomba":
+        campos += [c for c in ("diametro_descarga_pulg", "potencia_hp") if c not in campos]
     if tipo == "tuberia" and datos.get("material") in _LISA:
         campos.append("rugosidad_mm")  # el cálculo usa una constante; se guarda el dato para mostrarlo
     return [c for c in campos if _vacio(datos.get(c))]
@@ -115,6 +119,24 @@ def _bomba(campo, datos, catalogo):
     if campo in ("alimentacion", "tipo_motor"):
         return {"valor": "por confirmar", "n": None, "metodo": "sin dato en la ficha; por confirmar"}
     tb = datos.get("tipo_bomba")
+    est = datos.get("estimados") or {}
+    if campo == "diametro_descarga_pulg":
+        r = _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "caudal_max_m3h", 0.25, " m³/h", tipo_bomba=tb)
+        q = _num(datos.get("caudal_max_m3h"))
+        if r is None and q and "caudal_max_m3h" not in est:
+            d_pulg = math.sqrt(4 * (q / 3600) / (math.pi * 2.5)) / 0.0254
+            return {"valor": next((m for m in _MEDIDAS_PULG if m >= d_pulg - 1e-9), _MEDIDAS_PULG[-1]), "n": None,
+                    "metodo": "caudal máximo a 2.5 m/s (velocidad recomendada en la descarga, 1.5 a 3 m/s), medida comercial siguiente"}
+        return r
+    if campo == "potencia_hp":
+        # sin fórmula: no se inventa potencia; solo vecinos de caudal y carga parecidos
+        q, h = _num(datos.get("caudal_max_m3h")), _num(datos.get("carga_max_m"))
+        if not q or not h or _vacio(tb):
+            return None
+        vec = [p for p in _vecinos(catalogo, campo, tipo_bomba=tb)
+               if all((x := _num(p.get(k))) is not None and abs(x - c) <= 0.25 * c + 1e-9
+                      for k, c in (("caudal_max_m3h", q), ("carga_max_m", h)))]
+        return _mediana(vec, campo, f"bombas {tb}s de caudal {_g(q)} m³/h y carga {_g(h)} m (±25 %)")
     r = _por_potencia(catalogo, datos, campo, f"bombas {tb}s", "potencia_hp", 0.25, " HP", tipo_bomba=tb)
     hp = _num(datos.get("potencia_hp"))
     if r is None and campo in ("fv_min_kwp", "fv_max_kwp") and hp and "potencia_hp" not in (datos.get("estimados") or {}):

@@ -95,6 +95,56 @@ def _layout(crudo: bytes) -> str | None:
         return None
 
 
+_IMAGEN = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def _util(texto: str | None) -> bool:
+    return len(re.sub(r"\s+", "", texto or "")) >= 80
+
+
+def _importar(nombre: str):
+    """La función de OCR de pdf.py u ocr.py; None si aún no existe."""
+    for modulo in ("app.scraping.ocr", "app.scraping.pdf"):
+        try:
+            m = __import__(modulo, fromlist=[nombre])
+        except ImportError:
+            continue
+        if hasattr(m, nombre):
+            return getattr(m, nombre)
+    return None
+
+
+def _ocr(nombre: str, crudo: bytes):
+    """(plano, layout) del OCR, o None si falta la función, falla o no lee nada."""
+    fn = _importar(nombre)
+    if fn is None or not crudo:
+        return None
+    try:
+        r = fn(crudo)
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(r, str):
+        r = (r, r)
+    return r if r and _util(r[0]) else None
+
+
+def _leer_pdf(crudo: bytes) -> tuple:
+    """(texto, estado, layout, ocr): el texto normal y, si no trae nada útil, el del OCR."""
+    from app.scraping.pdf import texto_legible_de_pdf
+    texto = texto_legible_de_pdf(crudo)
+    if _util(texto):
+        return texto, "ok", _layout(crudo), False
+    r = _ocr("texto_de_pdf_con_ocr", crudo)
+    if r:
+        return r[0], "ok", r[1], True
+    return texto, ("ok" if texto else "sin_datos"), _layout(crudo) if texto else None, False
+
+
+def _leer_imagen(crudo: bytes) -> tuple:
+    r = _ocr("texto_ocr_de_imagen", crudo)
+    return (r[0], "ok", r[1], True) if r else (None, "sin_datos", None, False)
+
+
 def _fila_de_tabla(layout: str | None, modelo: str | None, tipo: str) -> str | None:
     """Texto sintético de la fila del modelo en una tabla de la ficha; None si no hay o la función aún no existe."""
     if not layout or not modelo:
@@ -117,8 +167,7 @@ def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None,
         crudo, error = obtener_bytes(url)
         if crudo is None:
             return None, dep.estado_de_error(error) if error else "roto"
-        texto = texto_legible_de_pdf(crudo)
-        return texto, ("ok" if texto else "sin_datos"), _layout(crudo)
+        return _leer_pdf(crudo)
     html, error = obtener_html(url)
     if not html:
         return None, dep.estado_de_error(error) if error else "roto"
@@ -128,27 +177,36 @@ def _bajar_texto(url: str, ficha: bool, modelo: str | None) -> tuple[str | None,
     return texto, "ok" if texto else "sin_datos"
 
 
+def _bajar_enlace(url: str, ficha: bool, modelo: str | None) -> tuple:
+    """Enlace del producto: una imagen que es ficha se lee con OCR; lo demás como `_bajar_texto`."""
+    if ficha and url.lower().split("?")[0].endswith(_IMAGEN):
+        from app.scraping.cliente import obtener_bytes
+        crudo, error = obtener_bytes(url)
+        return _leer_imagen(crudo) if crudo else (None, dep.estado_de_error(error) if error else "roto")
+    return _bajar_texto(url, ficha, modelo)
+
+
 def _fuentes_locales(tipo: str, p: dict) -> list[dict]:
     """Fuentes ya conocidas del producto, en orden: ficha_tecnica_url, documentos guardados, enlaces."""
     from app.catalogo.fichas import ruta_absoluta
     from app.catalogo.models import CandidatoDocumento, EnlaceProducto
-    from app.scraping.pdf import texto_legible_de_pdf
 
     sal = []
     if p.get("ficha_tecnica_url"):
         sal.append({"url": p["ficha_tecnica_url"], "leer": lambda u=p["ficha_tecnica_url"]: _bajar_texto(u, True, p.get("modelo"))})
     for d in CandidatoDocumento.query.filter_by(producto_tipo=tipo, producto_id=p["id"]).filter(CandidatoDocumento.ruta.isnot(None)):
-        def leer(ruta=d.ruta):
+        def leer(ruta=d.ruta, url_doc=d.url):
             f = ruta_absoluta(ruta)
             crudo = f.read_bytes() if f else None
-            t = texto_legible_de_pdf(crudo) if crudo else None
-            return t, "ok" if t else ("roto" if not f else "sin_datos"), (_layout(crudo) if crudo else None)
+            if not crudo:
+                return None, "roto", None, False
+            return _leer_imagen(crudo) if url_doc.lower().split("?")[0].endswith(_IMAGEN) else _leer_pdf(crudo)
         sal.append({"url": d.url, "leer": leer})
     if tipo in RECURSO and tipo != "tuberia":  # el CHECK de enlace_producto no admite tubería
         enl = EnlaceProducto.query.filter_by(tipo_producto=tipo, producto_id=p["id"], activo=True).filter(EnlaceProducto.url.isnot(None)).all()
         enl.sort(key=lambda e: e.es_ficha is not True)
         for e in enl:
-            sal.append({"url": e.url, "leer": lambda u=e.url, f=bool(e.es_ficha): _bajar_texto(u, f, p.get("modelo"))})
+            sal.append({"url": e.url, "leer": lambda u=e.url, f=bool(e.es_ficha): _bajar_enlace(u, f, p.get("modelo"))})
     return sal
 
 
@@ -285,10 +343,11 @@ def planear(tipo: str, p: dict, sin_busqueda: bool = False, pausa: float = 0, in
                 hubo = True
         return "ok" if hubo else "sin_datos"
 
-    def probar(url, texto, estado, layout=None):
+    def probar(url, texto, estado, layout=None, ocr=False):
         rech = []
         r = usar(url, texto, rech, layout) if estado == "ok" and texto else estado
-        log["fuentes"].append({"url": url, "resultado": r, **({"rechazados": rech} if rech else {})})
+        log["fuentes"].append({"url": url, "resultado": r, **({"ocr": True} if ocr else {}),
+                               **({"rechazados": rech} if rech else {})})
 
     if _pendientes(tipo, p, nuevos):
         for f in _fuentes_locales(tipo, p):
@@ -390,11 +449,12 @@ def cmd_completar(args, app):
 
 
 def campos_estimables(tipo: str, p: dict) -> set[str]:
-    """Lo que el cálculo lee (CAMPOS_DEL_MOTOR) más rugosidad_mm."""
+    """Lo que el cálculo lee (CAMPOS_DEL_MOTOR) más rugosidad_mm (tubería), diámetro de descarga y potencia (bomba)."""
     from app.catalogo.campos import CAMPOS_DEL_MOTOR
     c = {k for k, d in CAMPOS_DEL_MOTOR.get(tipo, {}).items()
          if d.get("usa_el_calculo") and ("aplica" not in d or p.get("material") in d["aplica"])}
-    return c | ({"rugosidad_mm"} if tipo == "tuberia" else set())
+    extra = {"rugosidad_mm"} if tipo == "tuberia" else {"diametro_descarga_pulg", "potencia_hp"} if tipo == "bomba" else set()
+    return c | extra
 
 
 def planear_estimados(tipo: str, p: dict, catalogo: list[dict]) -> dict:
