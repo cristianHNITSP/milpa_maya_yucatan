@@ -1,7 +1,7 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { apiFetch } from './apiCliente'
-import { RECONECTADO, suscribir } from './hub'
-import { traerCandidatosPendientes } from './panel'
+import { suscribir } from './hub'
+import { traerCandidatosPendientes, usePanelVivo } from './panel'
 
 /**
  * Los numeritos de la navegación (barra y dock del teléfono), reales:
@@ -31,19 +31,20 @@ export function useConteos() {
 }
 
 export function useConteosVivos(haySesion, tecnico) {
+  // Por usePanelVivo y no suscrito a mano: el hub DESCARTA los avisos que caen en los 3 s
+  // siguientes a otro, y sin su segunda mirada el número se quedaba con el de a media ráfaga
+  // (reportado: «59 esperan revisión» con la cola en 0 tras 881 descartes seguidos).
+  const pronto = useRef(() => {})
+  usePanelVivo(['producto_candidato', 'parcela'], () => pronto.current())
   useEffect(() => {
     tecnicoAhora = Boolean(tecnico)
-    if (!haySesion) { fijar({ parcelas: null, pendientes: null }); return undefined }
+    if (!haySesion) { pronto.current = () => {}; fijar({ parcelas: null, pendientes: null }); return undefined }
     recargarConteos()
     let t = 0
-    const pronto = () => { clearTimeout(t); t = setTimeout(recargarConteos, 400) }
-    const quitar = [
-      suscribir('PROYECTO_GUARDADO', pronto),
-      suscribir(RECONECTADO, pronto),
-      suscribir('PANEL_CAMBIO', (x) => { if (!x?.tablas || x.tablas.some((n) => n === 'producto_candidato' || n === 'parcela')) pronto() }),
-    ]
-    const alVolver = () => { if (document.visibilityState === 'visible') pronto() }
+    pronto.current = () => { clearTimeout(t); t = setTimeout(recargarConteos, 400) }
+    const quitar = suscribir('PROYECTO_GUARDADO', () => pronto.current())
+    const alVolver = () => { if (document.visibilityState === 'visible') pronto.current() }
     document.addEventListener('visibilitychange', alVolver)
-    return () => { clearTimeout(t); quitar.forEach((q) => q()); document.removeEventListener('visibilitychange', alVolver) }
+    return () => { clearTimeout(t); pronto.current = () => {}; quitar(); document.removeEventListener('visibilitychange', alVolver) }
   }, [haySesion, tecnico])
 }

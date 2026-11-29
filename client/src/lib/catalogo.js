@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from './apiCliente'
 import { avisoAdvertencia, avisoError, avisoOk } from './avisos'
 import { RECONECTADO, suscribir } from './hub'
+import { usePanelVivo } from './panel'
 
 /**
  * El catálogo, los candidatos y el bot que busca en tiendas, contra la API real.
@@ -538,15 +539,16 @@ export const useBusqueda = (clave) => useBusquedasSel((todas) => todas[clave])
 
 /** Avisa cuando cambian los candidatos (el hub: PANEL_CAMBIO con producto_candidato, o fin de búsqueda). */
 export function useAlCambiarCandidatos(cb) {
+  // Juntados: con el bot guardando candidatos llega un PANEL_CAMBIO por cada uno, varios por
+  // segundo, y cada uno volvía a pedir la lista ENTERA y a pintarla otra vez. Eso era lo que
+  // ponía lenta la pestaña mientras estaba abierta (y por eso al salir todo volvía a ir bien).
+  // Ahora, una sola petición cada 2,5 s como mucho, con lo último que haya pasado.
+  // Por usePanelVivo: su segunda mirada recoge los avisos que el hub descarta en ráfaga.
+  const t = useRef(null)
+  const pedir = useCallback(() => { if (!t.current) t.current = setTimeout(() => { t.current = null; cb() }, 2500) }, [cb])
+  usePanelVivo(['producto_candidato'], pedir)
   useEffect(() => {
-    // Juntados: con el bot guardando candidatos llega un PANEL_CAMBIO por cada uno, varios por
-    // segundo, y cada uno volvía a pedir la lista ENTERA y a pintarla otra vez. Eso era lo que
-    // ponía lenta la pestaña mientras estaba abierta (y por eso al salir todo volvía a ir bien).
-    // Ahora, una sola petición cada 2,5 s como mucho, con lo último que haya pasado.
-    let t = null
-    const pedir = () => { if (!t) t = setTimeout(() => { t = null; cb() }, 2500) }
-    const a = suscribir('PANEL_CAMBIO', (ev) => { if (!Array.isArray(ev?.tablas) || ev.tablas.includes('producto_candidato')) pedir() })
     const b = suscribir('BUSQUEDA_TIENDAS_LISTA', pedir)
-    return () => { a?.(); b?.(); clearTimeout(t) }
-  }, [cb])
+    return () => { b?.(); clearTimeout(t.current); t.current = null }
+  }, [pedir])
 }

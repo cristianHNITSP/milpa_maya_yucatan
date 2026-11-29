@@ -7,6 +7,7 @@ import { Button } from '@/components/coss/button'
 import { Input } from '@/components/coss/input'
 import { Textarea } from '@/components/coss/textarea'
 import { LiquidSwitch } from '@/components/devl/liquid-switch'
+import { SkeletonSweep, SkeletonSweepBlock } from '@/components/devl/skeleton-sweep'
 import { cn } from '@/lib/utils'
 import { useArrastreDeLado, usaArrastreLateral } from '@/simdes/SeccionesDeslizables'
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
@@ -314,7 +315,16 @@ export function SugerenciaEstimada({ c, valores, compacta }) {
   if (!ctx || !vacio(valores[c.clave]) || !aLaVista(c, valores) || !['numero', 'texto'].includes(c.tipo)) return null
   const e = ctx.sug[c.clave]
   const caja = cn('flex min-w-0 items-center gap-x-1.5 rounded-lg text-xs', compacta ? 'h-5 px-1.5 text-[10.5px]' : 'h-8 px-2.5')
-  if (ctx.cargando && !e) return <span aria-hidden className={cn(caja, 'animate-pulse bg-muted/60')} /> // con una anterior, se queda esa
+  // Calculando: la silueta de «≈ valor  ?  Usar» con el barrido de los demás esqueletos (con una anterior, se queda esa).
+  if (ctx.cargando && !e) {
+    return (
+      <SkeletonSweep aria-label="Calculando el estimado" className={cn(caja, 'bg-primary/5')}>
+        <SkeletonSweepBlock className={compacta ? 'h-2 w-9' : 'h-2.5 w-14'} />
+        <SkeletonSweepBlock className={compacta ? 'h-2 w-2.5' : 'h-2.5 w-16'} />
+        <SkeletonSweepBlock className={compacta ? 'h-3 w-7' : 'h-4 w-10'} />
+      </SkeletonSweep>
+    )
+  }
   if (!e || vacio(e.valor)) return <span className={cn(caja, 'text-muted-foreground/80')}>{compacta ? 'sin estimado' : 'Sin base para estimarlo'}</span>
   const u = unidadDe(c, valores)
   return (
