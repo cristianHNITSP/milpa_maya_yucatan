@@ -79,6 +79,9 @@ def _area_panel(p):
     return a if a else (l * w / 1e6 if l and w else None)
 
 
+_CELDAS = {32, 36, 40, 48, 54, 60, 66, 72, 78, 96, 108, 110, 112, 120, 128, 132, 144, 150, 156}
+
+
 def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
     """¿`valor` cuadra con lo que el producto YA tiene? Si falta el dato de cruce, pasa.
     `producto` debe traer también los valores nuevos ya aceptados de la misma fuente."""
@@ -99,8 +102,18 @@ def coherente(tipo: str, campo: str, valor, producto: dict) -> bool:
             return not (lo is not None and hi is not None and lo > hi)
     elif tipo == "panel_solar":
         w, n, area = _n(p.get("potencia_w")), _n(p.get("num_celdas")), _area_panel(p)
+        if campo == "num_celdas" and int(v) not in _CELDAS:  # 166 celdas no se fabrica: salió de otra columna
+            return False
         if campo == "num_celdas" and w and n:
             return _en(w / n, 2.5, 10)
+        vmp, imp = _n(p.get("voltaje_mpp_v")), _n(p.get("corriente_mpp_a"))
+        if campo in ("voltaje_mpp_v", "corriente_mpp_a") and w and vmp and imp and not _en(vmp * imp / w, 0.94, 1.06):
+            return False  # una ficha de varias potencias: Vmp×Imp de otra columna (CSUN 460 W con 525 W)
+        voc, isc = _n(p.get("voltaje_oc_v")), _n(p.get("corriente_sc_a"))
+        if campo in ("voltaje_oc_v", "voltaje_mpp_v") and voc and vmp and not voc > vmp:
+            return False
+        if campo in ("corriente_sc_a", "corriente_mpp_a") and isc and imp and not isc > imp:
+            return False
         if campo in ("largo_mm", "ancho_mm", "area_m2") and w:
             l, a = _n(p.get("largo_mm")), _n(p.get("ancho_mm"))
             ar = (l * a / 1e6 if l and a else None) if campo != "area_m2" else v

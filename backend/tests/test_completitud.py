@@ -344,3 +344,15 @@ def test_rutas_salen_de_completar_dir(monkeypatch, tmp_path):
     assert cc._ruta("a.jsonl") == tmp_path / "a.jsonl"
     monkeypatch.delenv("COMPLETAR_DIR")
     assert str(cc._ruta("a.jsonl")) == "/tmp/a.jsonl"
+
+
+def test_panel_con_vmp_por_imp_de_otra_potencia_es_incoherente():
+    p = {"potencia_w": 460, "voltaje_mpp_v": 40.4, "corriente_mpp_a": 13.0}
+    assert not c.coherente("panel_solar", "voltaje_mpp_v", 40.4, p)
+    assert c.coherente("panel_solar", "voltaje_mpp_v", 35.4, {**p, "corriente_mpp_a": 13.0})
+
+
+def test_celdas_que_no_se_fabrican_y_voc_menor_que_vmp():
+    assert not c.coherente("panel_solar", "num_celdas", 166, {"potencia_w": 460})
+    assert c.coherente("panel_solar", "num_celdas", 144, {"potencia_w": 550})
+    assert not c.coherente("panel_solar", "voltaje_oc_v", 30, {"voltaje_mpp_v": 40})
