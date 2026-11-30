@@ -39,7 +39,7 @@ export function BklitRadarCard({ metrics, series, legendLabel = "Series", classN
               )}
               key={s.label}
               onBlur={() => setHovered(null)}
-              onClick={() => setHovered((h) => (h === i ? null : i))}
+              onClick={() => setHovered(i)}
               onFocus={() => setHovered(i)}
               onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(i)}
               onPointerLeave={(e) => e.pointerType === "mouse" && setHovered(null)}

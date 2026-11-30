@@ -46,6 +46,9 @@ export function StreakHeatmap({
   const reduce = useReducedMotion();
   const scrollRef = useRef(null);
   const sectionRef = useRef(null);
+  // Táctil: los cuadritos miden 8 a 12 px. El primer toque solo señala (tooltip); el segundo en el mismo cuadro elige.
+  const pointerType = useRef("mouse");
+  const touched = useRef(null);
   const [width, setWidth] = useState(560);
   const [active, setActive] = useState(null); // { col, row } (row = -1: total del día)
   const [focusLevel, setFocusLevel] = useState(null);
@@ -103,6 +106,15 @@ export function StreakHeatmap({
     }
   }
   const choose = (col, row) => (row < 0 ? onColumn?.(col) : onCell?.(col, row));
+  function tap(col, row) {
+    const key = `${col}:${row}`;
+    if (pointerType.current !== "touch" || touched.current === key) {
+      touched.current = null;
+      return choose(col, row);
+    }
+    touched.current = key;
+    setActive({ col, row });
+  }
 
   function onKeyDown(e) {
     const cur = active ?? { col: cols - 1, row: -1 };
@@ -164,7 +176,8 @@ export function StreakHeatmap({
           onBlur={() => setActive(null)}
           onFocus={(e) => e.target === e.currentTarget && active === null && cols && move(cols - 1, -1)}
           onKeyDown={onKeyDown}
-          onPointerLeave={() => setActive(null)}
+          onPointerDown={(e) => { pointerType.current = e.pointerType; }}
+          onPointerLeave={(e) => e.pointerType === "mouse" && setActive(null)}
           onScroll={(e) => setScrollX(e.currentTarget.scrollLeft)}
           ref={scrollRef}
           role="application"
@@ -172,7 +185,8 @@ export function StreakHeatmap({
         >
           <svg aria-hidden className="block" height={svgH} width={Math.max(svgW, 0)}>
             {columns.map((c, col) =>
-              c.tick ? (
+              // Sin rótulo si no cabe a la izquierda («30 nov» mide unos 30 px): el SVG lo recortaría.
+              c.tick && col * pitch + cell >= 30 ? (
                 <text className="fill-muted-foreground text-[10px]" key={`t-${c.key}`} textAnchor="end" x={col * pitch + cell} y={10}>
                   {c.tick}
                 </text>
@@ -192,8 +206,8 @@ export function StreakHeatmap({
                       className="cursor-pointer transition-opacity duration-150 ease-out"
                       height={cell}
                       key={row}
-                      onClick={() => choose(col, row)}
-                      onPointerEnter={() => setActive({ col, row })}
+                      onClick={() => tap(col, row)}
+                      onPointerEnter={(e) => e.pointerType === "mouse" && setActive({ col, row })}
                       opacity={focusLevel !== null && focusLevel !== level ? 0.22 : 1}
                       rx={radius}
                       style={{ fill: fill(level) }}
@@ -251,6 +265,9 @@ export function StreakHeatmap({
                   {shown.row < 0 ? ", todo el día" : `, ${shown.row} h`}
                 </span>
               </div>
+              {touched.current === `${shown.col}:${shown.row}` ? (
+                <div className="mt-0.5 text-muted-foreground">Toca otra vez para elegir</div>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>
