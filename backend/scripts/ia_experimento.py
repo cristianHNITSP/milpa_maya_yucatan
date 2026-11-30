@@ -28,8 +28,8 @@ from app.catalogo.campos import CAMPOS_DEL_MOTOR  # noqa: E402  (puro: sus model
 from app.scraping.clasificar import clasificar  # noqa: E402
 from app.scraping.similitud import Indice, jaccard, normalizar, tokens  # noqa: E402
 
-BASE = ("/tmp/claude-1000/-home-pomostropo-Documentos-milpa-maya-yucatan/"
-        "2520892d-1fd2-4357-a3db-bbafa2538561/scratchpad/anexo")
+# Carpeta del anexo (corpus/, resultados/, etiquetado/); se fija con IA_ANEXO_DIR.
+BASE = os.environ.get("IA_ANEXO_DIR", "anexo_ia") + ""
 SEMILLA = 20261129
 APR, DESC, HUM = "auto_aprobar", "auto_descartar", "revisar_humano"
 

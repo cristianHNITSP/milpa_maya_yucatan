@@ -11,8 +11,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.scraping.similitud import Indice  # noqa: E402
 
-BASE = ("/tmp/claude-1000/-home-pomostropo-Documentos-milpa-maya-yucatan/"
-        "2520892d-1fd2-4357-a3db-bbafa2538561/scratchpad/anexo/corpus")
+# Carpeta del anexo (corpus/, resultados/, etiquetado/); se fija con IA_ANEXO_DIR.
+BASE = os.environ.get("IA_ANEXO_DIR", "anexo_ia") + "/corpus"
 
 
 def _texto(fila):
