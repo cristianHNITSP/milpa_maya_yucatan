@@ -192,3 +192,77 @@ def test_una_ficha_que_falla_no_tumba_la_tarea_ni_llena_la_ruta(app, entorno, mo
     finally:
         db.session.delete(fila)
         db.session.commit()
+
+
+# ── Retroalimentación del técnico (29-nov-2026) ──────────────────────────
+
+LONGI = ("Longi Hi-MO X6 LR5-54HTH 430 W panel solar monocristalino. Potencia maxima 430 W. Voltaje de circuito abierto "
+         "37.5 V. Corriente de cortocircuito 14.5 A. Dimensiones 1722 x 1134 x 30 mm. Garantia de 12 anos.")
+
+
+def test_un_pdf_de_pura_imagen_se_guarda_si_el_ocr_da_texto(entorno, monkeypatch):
+    """Riel Aluminext NXT-RX: ficha PDF de imagen. Con OCR es una ficha válida; se guarda el original, sin comprimir."""
+    crudo = _pdf(texto=None)
+    entorno.respuesta = crudo
+    monkeypatch.setattr("app.scraping.pdf.texto_de_pdf_con_ocr", lambda c: ("Riel Aluminext NXT-RX 4.2 m", "Riel"))
+    nombre = fichas.guardar_ficha("https://tienda.example/riel.pdf")
+    assert nombre == hashlib.sha256(crudo).hexdigest() + ".pdf"
+    assert (entorno.dir / nombre).read_bytes() == crudo
+
+
+def test_un_pdf_de_imagen_sin_ocr_ni_texto_sigue_sin_guardarse(entorno, monkeypatch):
+    entorno.respuesta = _pdf(texto=None)
+    monkeypatch.setattr("app.scraping.pdf.texto_de_pdf_con_ocr", lambda c: None)
+    assert fichas.guardar_ficha("https://tienda.example/vacio.pdf") is None
+    monkeypatch.setattr("app.scraping.pdf.texto_de_pdf_con_ocr", lambda c: (_ for _ in ()).throw(RuntimeError("sin tesseract")))
+    assert fichas.guardar_ficha("https://tienda.example/vacio.pdf") is None
+
+
+def test_ficha_que_no_nombra_la_marca_ni_el_modelo_no_es_del_producto(entorno):
+    entorno.respuesta = _pdf(texto=LONGI, imagen=False)
+    nombre = fichas.guardar_ficha("https://tienda.example/longi.pdf")
+    assert fichas.ficha_es_del_producto(nombre, "Longi", "LR5-54HTH")
+    assert fichas.ficha_es_del_producto(nombre, "Otra", "LR5 54HTH")      # el modelo basta (sin espacios ni guiones)
+    assert not fichas.ficha_es_del_producto(nombre, "Austa", "AU-410")
+    assert fichas.ficha_es_del_producto(nombre, None, None)               # nada con qué comparar
+
+
+def _producto_y_pagina(app, monkeypatch, enlace):
+    from app import db
+    from app.catalogo.models import CandidatoDocumento
+    monkeypatch.setattr("app.scraping.cliente.obtener_html",
+                        lambda u: (f'<a href="{enlace}">Ficha técnica</a>' if enlace else "<p>sin enlaces</p>", None))
+    with app.app_context():
+        CandidatoDocumento.query.filter_by(producto_tipo="panel_solar", producto_id=987654).delete()
+        db.session.commit()
+
+
+def test_anexar_ficha_ajena_no_se_anexa_salvo_que_la_tienda_la_enlace(app, entorno, monkeypatch):
+    from app import db
+    from app.catalogo.models import CandidatoDocumento
+    url = "https://tienda.example/longi.pdf"
+    entorno.respuesta = _pdf(texto=LONGI, imagen=False)
+    # la base local puede no tener aún la migración que admite candidato_id NULL: no se escribe la fila
+    monkeypatch.setattr(db.session, "add", lambda fila: None)
+    monkeypatch.setattr(db.session, "flush", lambda: None)
+    with app.app_context():
+        try:
+            _producto_y_pagina(app, monkeypatch, None)
+            # sin enlace de la tienda: ni marca ni modelo del producto en el PDF → no se anexa
+            assert fichas.anexar_documento_a_producto("panel_solar", 987654, url, "Ficha", "ficha", marca="Austa",
+                                                      modelo="AU-410", pagina_tienda="https://tienda.example/p") is None
+            assert CandidatoDocumento.query.filter_by(producto_tipo="panel_solar", producto_id=987654).count() == 0
+            assert not list(entorno.dir.glob("*.pdf"))                    # y el archivo huérfano se borra
+            # la tienda enlaza ese PDF como su ficha → sí
+            _producto_y_pagina(app, monkeypatch, url)
+            doc = fichas.anexar_documento_a_producto("panel_solar", 987654, url, "Ficha", "ficha", marca="Austa",
+                                                     modelo="AU-410", pagina_tienda="https://tienda.example/p")
+            assert doc is not None and doc.tipo == "ficha"
+            # una ficha que sí nombra el modelo pasa sin necesidad de la tienda
+            db.session.rollback()
+            assert fichas.anexar_documento_a_producto("panel_solar", 987655, url, "Ficha", "ficha", marca="Longi",
+                                                      modelo="LR5-54HTH") is not None
+        finally:
+            db.session.rollback()
+            CandidatoDocumento.query.filter(CandidatoDocumento.producto_id.in_([987654, 987655])).delete(synchronize_session=False)
+            db.session.commit()

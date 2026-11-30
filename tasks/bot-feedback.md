@@ -33,3 +33,11 @@ Casos reales que el técnico verificó a mano y el bot aún no entiende. Cada un
 | Riel Aluminext NXT-RX (ficha PDF de pura imagen) | `guardar_ficha` descarta PDFs sin texto («sin texto legible») | con OCR disponible, un PDF de imagen es ficha válida: guardarlo si `%PDF` y el OCR da texto |
 | Cinta Golden Tree: «presión de trabajo recomendada 0,7 - 1,0 bar» | (bien: 10.2 m) | rango de presión de trabajo: el técnico prefiere el máximo (conservador) |
 | Riel: `diametro_interior_mm` NOT NULL en la base | relleno 1 mm en una estructura | el valor no aplica; la ficha ya lo oculta por material. Si se rehace la columna, que admita NULL en estructura |
+
+## Del Anexo IV de IA (29-nov-2026)
+
+| Caso real | Qué salió mal | Regla que falta |
+|---|---|---|
+| Candidato 1050 «Grundfos Pompe» / «Bomba autoaspirante Grundfos JP 4-54» frente al catálogo «GRUNDFOS» / «Bomba centrífuga autocebante JP 4-54» | la marca escrita distinto impidió comparar los códigos de modelo; no se reconoció como duplicado | normalizar la marca a su raíz conocida («Grundfos Pompe», «GRUNDFOS México» → grundfos) antes de comparar códigos |
+| Aviso de duplicado | coseno TF-IDF ≥ 0.95 contra el catálogo previo: 16 de 16 aciertos en la prueba | mostrar «posible duplicado» en la revisión del candidato (no decide solo) |
+| Aprobación automática | precisión 0.80 con 5 casos; no cumple 0.95 | la aprobación sigue siendo del técnico; el clasificador solo ordena la cola |

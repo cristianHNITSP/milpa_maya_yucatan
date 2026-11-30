@@ -367,3 +367,67 @@ def test_la_carga_y_el_caudal_maximos_siguen_leyendose_junto_a_los_recomendados(
     assert s["carga_max_m"] == 80 and s["caudal_max_m3h"] == 12
     s = _s("Max head 70 m. Recommended head 30-50 m. Max flow 9 m3/h", "bomba")
     assert s["carga_max_m"] == 70 and s["caudal_max_m3h"] == 9
+
+
+# ── Retroalimentación del técnico (29-nov-2026) ──────────────────────────
+
+@pytest.mark.parametrize("texto,campo,esperado", [
+    ("Altura máxima (m) Veinte", "carga_max_m", 20),
+    ("Altura máxima (m) Treinta y tres", "carga_max_m", 33),
+    ("Altura máxima (m) Cuarenta", "carga_max_m", 40),
+    ("Altura máxima (m) Setenta y siete", "carga_max_m", 77),
+    ("Altura máxima (m) Noventa y cinco", "carga_max_m", 95),
+    ("Altura máxima (m) Un centenar de siete", "carga_max_m", 107),
+    ("Caudal máximo (m3/h) Veinte", "caudal_max_m3h", 20),
+    ("Máxima velocidad (en altura recomendada min) 16 m3/h", "caudal_max_m3h", 16),
+    ("Velocidad máxima 30 L/min", "caudal_max_m3h", 1.8),
+    ("SQF 3A-10 4.500 Lts / hr.max Desde 25 hasta 70 Mts", "caudal_max_m3h", 4.5),
+    ("SQF 3A-10 4.500 Lts / hr.max Desde 25 hasta 70 Mts", "carga_max_m", 70),
+    ("Prevalencia máxima 51,8 metros", "carga_max_m", 51.8),
+    ("Prevalencia máxima 51,8 metros Predominio 46 metros", "carga_max_m", 51.8),
+    ("Elevación máxima 70 metros (230 pies) Sumersión máxima 30 metros (100 pies)", "profundidad_max_m", 30),
+    ("Elevación máxima 70 metros (230 pies) Sumersión máxima 30 metros (100 pies)", "carga_max_m", 70),
+    ("funciona directa con la energía producida por un panel solar de 200W 24V", "fv_min_kwp", 0.2),
+    ("funciona directa con la energía producida por un panel solar de 200W 24V", "fv_max_kwp", 0.2),
+    ("Voltaje 24 VCC Amperaje 4.0 máximo", "potencia_hp", 0.13),
+])
+def test_bomba_retroalimentacion_tecnico(texto, campo, esperado):
+    assert _s(texto, "bomba")[campo] == pytest.approx(esperado, abs=0.011), texto
+
+
+def test_bomba_predominio_es_la_nominal_no_la_maxima():
+    assert "carga_max_m" not in _s("Predominio 46 metros", "bomba")
+
+
+def test_bomba_voltaje_doble_y_vcc():
+    assert _s("Voltaje doble: 12VCC / 24 VCC nominales", "bomba")["alimentacion"] == "12/24 VDC"
+    assert _s("Alimentación 24 VCC", "bomba")["alimentacion"] == "24 VDC"
+
+
+def test_bomba_potencia_por_voltios_y_amperes_solo_si_no_hay_w_ni_hp():
+    assert "potencia_hp" not in _s("Amperaje 4.0 máximo", "bomba")        # sin voltaje no hay producto
+    assert _s("Bomba 1 HP 24 VCC Amperaje 40", "bomba")["potencia_hp"] == 1.0   # la leída manda sobre la derivada
+    assert "potencia_hp" not in _s("Controlador 24 VCC amperaje 4", "controlador")
+
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("BOMBA CENTRIFUGA GRUNDFOS 1 HP 110V 1F", "AC monofásico"), ("Motor monofásico 220 V", "AC monofásico"),
+    ("Bomba 3F 440V", "AC trifásico"), ("Motor trifásica 1.5 HP", "AC trifásico"),
+    ("Bomba solar de motor sin escobillas", "CD sin escobillas"), ("Brushless DC pump 24V", "CD sin escobillas"),
+    ("Bomba centrífuga hidráulica", None), ("Bomba para motores mono y trifásicos", None),
+])
+def test_bomba_tipo_motor(texto, esperado):
+    assert _s(texto, "bomba").get("tipo_motor") == esperado, texto
+
+
+def test_panel_garantia_lineal_nunca_es_eficiencia():
+    t = "Silicon Valen SV430: con hasta el 87.40% de potencia hasta 30 años. Eficiencia del 22%"
+    assert _s(t, "panel_solar")["eficiencia_pct"] == 22
+    assert "eficiencia_pct" not in _s("Garantía lineal: 87.4% de potencia a 30 años", "panel_solar")
+    assert "eficiencia_pct" not in _s("Eficiencia 87.4%", "panel_solar")   # fuera de 10-25 %
+
+
+def test_panel_coma_decimal_en_corriente():
+    assert _s("ISC: 4,825A", "panel_solar")["corriente_sc_a"] == 4.825
+    assert _s("Imp: 9,13 A", "panel_solar")["corriente_mpp_a"] == 9.13
+    assert "corriente_sc_a" not in _s("Isc 4825 A", "panel_solar")          # un panel no pasa de 25 A

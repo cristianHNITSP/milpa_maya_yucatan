@@ -324,3 +324,16 @@
 {"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP65", "cita": "Protective degree IP65", "clase": "directa"}
 {"tipo": "controlador", "campo": "voltaje_salida_v", "valor": "12 VDC", "cita": "PM5 12V ... Tensión nominal 12V", "clase": "directa"}
 {"tipo": "controlador", "campo": "proteccion_ip", "valor": "IP55", "cita": "Grado de protección IP-55", "clase": "directa"}
+{"tipo": "bomba", "campo": "carga_max_m", "valor": 20, "cita": "Altura máxima (m) Veinte", "clase": "directa"}
+{"tipo": "bomba", "campo": "caudal_max_m3h", "valor": 16, "cita": "Máxima velocidad (en altura recomendada min) 16 m3/h", "clase": "directa"}
+{"tipo": "bomba", "campo": "caudal_max_m3h", "valor": 4.5, "cita": "SQF 3A-10 4.500 Lts / hr.max Desde 25 hasta 70 Mts", "clase": "directa"}
+{"tipo": "bomba", "campo": "carga_max_m", "valor": 70, "cita": "Rango de trabajo óptimo (Altura) SQF 3A-10 4.500 Lts / hr.max Desde 25 hasta 70 Mts", "clase": "directa"}
+{"tipo": "bomba", "campo": "carga_max_m", "valor": 51.8, "cita": "Prevalencia máxima 51,8 metros Predominio 46 metros", "clase": "directa"}
+{"tipo": "bomba", "campo": "profundidad_max_m", "valor": 30, "cita": "Elevación máxima 70 metros (230 pies) Sumersión máxima 30 metros (100 pies)", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_min_kwp", "valor": 0.2, "cita": "funciona directa con la energía producida por un panel solar de 200W 24V", "clase": "directa"}
+{"tipo": "bomba", "campo": "fv_max_kwp", "valor": 0.2, "cita": "funciona directa con la energía producida por un panel solar de 200W 24V", "clase": "directa"}
+{"tipo": "bomba", "campo": "alimentacion", "valor": "12/24 VDC", "cita": "Voltaje doble: 12VCC / 24 VCC nominales", "clase": "directa"}
+{"tipo": "bomba", "campo": "potencia_hp", "valor": 0.13, "cita": "Voltaje 24 VCC Amperaje 4.0 máximo", "clase": "directa"}
+{"tipo": "bomba", "campo": "tipo_motor", "valor": "AC monofásico", "cita": "BOMBA CENTRIFUGA GRUNDFOS 1 HP 110V 1F", "clase": "directa"}
+{"tipo": "panel", "campo": "eficiencia_pct", "valor": 22, "cita": "Silicon Valen SV430 con hasta el 87.40% de potencia hasta 30 años garantizada, eficiencia del 22%", "clase": "directa"}
+{"tipo": "panel", "campo": "corriente_sc_a", "valor": 4.825, "cita": "LLGCP 260 W ISC: 4,825A", "clase": "directa"}

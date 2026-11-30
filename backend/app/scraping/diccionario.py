@@ -94,7 +94,8 @@ _campo("bomba", "carga_max_m", "Carga máxima", "Altura a la que la bomba empuja
        "carga", "m", [_g("Carga",
                          es=["altura manometrica total", "altura manometrica", "altura maxima", "altura total",
                              "altura de bombeo", "carga maxima", "carga dinamica", "carga total", "elevacion maxima",
-                             "columna de agua maxima", "altura de elevacion", "columna maxima", "carga"],
+                             "columna de agua maxima", "altura de elevacion", "columna maxima", "prevalencia maxima", "prevalenza massima",
+                             "prevalencia", "prevalenza", "carga"],
                          en=["total dynamic head", "total head", "max head", "maximum head", "discharge head",
                              "manometric head", "maximum lift", "max lift", "max. lift", "head"],
                          pt=["altura manometrica", "altura maxima"], sim=["cdt", "tdh", "hmax", "h"])])
@@ -106,7 +107,7 @@ _campo("bomba", "caudal_max_m3h", "Caudal máximo", "Agua que entrega la bomba, 
                              pt=["vazao maxima", "vazao", "capacidade"], sim=["qmax", "q"])])
 _campo("bomba", "profundidad_max_m", "Profundidad máxima", "Profundidad a la que puede trabajar sumergida, en metros (también pies).",
        "largo", "m", [_g("Profundidad",
-                         es=["profundidad de instalacion", "profundidad de inmersion", "inmersion maxima",
+                         es=["profundidad de instalacion", "profundidad de inmersion", "inmersion maxima", "sumersion maxima", "sumersion",
                              "profundidad de sumergencia", "profundidad maxima", "profundidad", "sumergencia"],
                          en=["installation depth", "immersion depth", "max immersion depth", "maximum immersion depth",
                              "submersion depth", "maximum depth", "max depth", "borehole depth", "depth", "submergence"],
@@ -153,7 +154,7 @@ _campo("panel_solar", "corriente_mpp_a", "Corriente en máxima potencia (Imp)", 
                              en=["current at pmax", "current at maximum power", "maximum power current",
                                  "max power current", "max. power current", "operating current", "rated current"],
                              pt=["corrente de maxima potencia", "corrente mpp"],
-                             sim=["imp", "impp", "i mp", "i mpp", "ipm", "ipmax"])], decimales=2)
+                             sim=["imp", "impp", "i mp", "i mpp", "ipm", "ipmax"])], decimales=2, maximo=25)  # un panel no pasa de 25 A: «4,825A» no es 4825
 _campo("panel_solar", "voltaje_oc_v", "Voltaje de circuito abierto (Voc)", "Voltaje del panel sin carga, en volts.",
        "voltaje", "v", [_g("Voc",
                            es=["voltaje de circuito abierto", "voltaje circuito abierto", "tension de circuito abierto",
@@ -167,10 +168,10 @@ _campo("panel_solar", "corriente_sc_a", "Corriente de cortocircuito (Isc)", "Cor
                                  "corriente cortocircuito"],
                              en=["short circuit current"],
                              pt=["corrente de curto circuito", "corrente curto circuito"],
-                             sim=["isc", "i sc"])], decimales=2)
+                             sim=["isc", "i sc"])], decimales=2, maximo=25)
 _campo("panel_solar", "eficiencia_pct", "Eficiencia", "Eficiencia del módulo, en por ciento.",
        "porcentaje", "%", [_g("Eficiencia", es=["eficiencia del modulo", "eficiencia", "rendimiento"],
-                              en=["module efficiency", "efficiency"], pt=["eficiencia"])], decimales=2, maximo=100)
+                              en=["module efficiency", "efficiency"], pt=["eficiencia"])], decimales=2, minimo=10, maximo=25)  # la eficiencia de un panel vive en 10-25 %
 
 # Controlador ─────────────────────────────────────────────────────────────
 _campo("controlador", "potencia_max_w", "Potencia máxima", "Potencia que maneja el controlador, en W. Se acepta W, kW, HP o CV. Sin etiqueta, se toma la primera cifra con esas unidades.",

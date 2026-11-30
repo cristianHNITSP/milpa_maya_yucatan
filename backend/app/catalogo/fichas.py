@@ -187,6 +187,45 @@ def _escribir(nombre: str, contenido: bytes) -> str:
     return nombre
 
 
+def _texto_con_ocr(crudo: bytes):
+    """(texto, layout) del PDF con OCR si no trae texto, o None. Nunca lanza (salvo el tope de tiempo)."""
+    from app.scraping.pdf import texto_de_pdf_con_ocr
+    try:
+        return texto_de_pdf_con_ocr(crudo)
+    except Exception as e:  # noqa: BLE001 — sin OCR disponible el PDF simplemente no se lee
+        if type(e).__name__ == "SoftTimeLimitExceeded":
+            raise
+        log.info("OCR de la ficha sin resultado", exc_info=True)
+        return None
+
+
+def _normalizado(texto: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (texto or "").casefold())
+
+
+def ficha_es_del_producto(nombre: str, marca: str | None, modelo: str | None) -> bool:
+    """¿El texto del PDF guardado menciona la marca o el modelo del producto? Una ficha que no nombra
+    ninguno de los dos es de otro producto. Sin marca ni modelo, o sin texto legible (imagen, cifrado), no
+    hay nada con qué comparar y se da por buena.
+
+    ponytail: un PDF de pura imagen se vuelve a leer con OCR aquí (ya se leyó al guardarlo); se paga solo
+    con escaneados y solo al anexar."""
+    m, mod = _normalizado(marca), _normalizado(modelo)
+    claves = [c for c in (m, mod) if len(c) >= 3]
+    ruta = ruta_absoluta(nombre) if nombre.endswith(".pdf") else None
+    if not claves or ruta is None:
+        return True
+    from app.tasks import _texto_de_pdf  # import tardío: tasks importa este módulo
+    crudo = ruta.read_bytes()
+    texto = _texto_de_pdf(crudo)
+    if not texto and (ocr := _texto_con_ocr(crudo)):
+        texto = ocr[0]
+    if not texto:
+        return True
+    plano = _normalizado(texto)
+    return any(c in plano for c in claves)
+
+
 def guardar_ficha(url: str) -> str | None:
     """Baja la ficha PDF (o la imagen de especificaciones png/jpg/webp) de `url` y la guarda. Devuelve su nombre (relativo a
     `FICHAS_DIR`) o `None` si no se pudo o no es una ficha legible."""
@@ -220,13 +259,19 @@ def guardar_ficha(url: str) -> str | None:
         return nombre  # la misma ficha ya estaba guardada
 
     texto = _texto_de_pdf(crudo)
-    if not texto:  # escaneada, cifrada o corrupta: no hay nada que revisar
+    por_ocr = False
+    if not texto:  # escaneada o de pura imagen: con OCR sigue siendo una ficha válida si da texto
+        resultado = _texto_con_ocr(crudo)
+        texto = resultado[0] if resultado else None
+        por_ocr = bool(texto)
+    if not texto:  # cifrada, corrupta o ilegible incluso con OCR: no hay nada que revisar
         log.info("Ficha no guardada (sin texto legible): %s", url)
         return None
     contenido = crudo
     try:
-        comprimido = _comprimir(crudo)
-        if len(comprimido) < len(crudo) and _conserva_el_texto(texto, _texto_de_pdf(comprimido)):
+        # Un PDF de imagen no tiene texto propio que comparar: se guarda el original tal cual.
+        comprimido = None if por_ocr else _comprimir(crudo)
+        if comprimido and len(comprimido) < len(crudo) and _conserva_el_texto(texto, _texto_de_pdf(comprimido)):
             contenido = comprimido
     except Exception:  # noqa: BLE001 — sin comprimir, el original sirve igual
         log.info("Ficha sin comprimir: %s", url, exc_info=True)
@@ -234,11 +279,29 @@ def guardar_ficha(url: str) -> str | None:
     return _escribir(nombre, contenido)
 
 
+def _enlazada_por_la_tienda(pagina_url: str | None, pdf_url: str) -> bool:
+    """¿La página de la tienda del producto enlaza `pdf_url` como su ficha? Es la ficha que la tienda declara."""
+    if not pagina_url:
+        return False
+    from app.scraping.cliente import obtener_html
+    from app.scraping.extractor import enlaces_pdf
+    try:
+        html, _ = obtener_html(pagina_url)
+        return bool(html) and any(d["url"] == pdf_url and d["tipo"] == "ficha" for d in enlaces_pdf(html, pagina_url, 20))
+    except Exception:  # noqa: BLE001 — sin poder comprobarlo, no hay excepción
+        return False
+
+
 def anexar_documento_a_producto(tipo: str, producto_id: int, url: str, titulo: str | None = None,
-                               tipo_doc: str = "ficha"):
+                               tipo_doc: str = "ficha", marca: str | None = None, modelo: str | None = None,
+                               pagina_tienda: str | None = None):
     """Baja el PDF de `url` y lo deja ligado al producto (sin candidato). Devuelve el
     `CandidatoDocumento` nuevo, el ya existente si el producto ya tenía ese archivo (misma
-    huella) o esa url, y `None` si no se pudo guardar. Hace `flush`, no `commit`."""
+    huella) o esa url, y `None` si no se pudo guardar. Hace `flush`, no `commit`.
+
+    Con `marca`/`modelo`, una «ficha» cuyo texto no nombra ni la marca ni el modelo NO se anexa (se
+    registra en el log), salvo que la página de la tienda del producto (`pagina_tienda`) la enlace
+    como su ficha."""
     from app import db
     from app.catalogo.models import CandidatoDocumento
 
@@ -248,6 +311,11 @@ def anexar_documento_a_producto(tipo: str, producto_id: int, url: str, titulo: s
         return existente
     nombre = guardar_ficha(url)
     if nombre is None:
+        return None
+    if (tipo_doc == "ficha" and (marca or modelo) and not ficha_es_del_producto(nombre, marca, modelo)
+            and not _enlazada_por_la_tienda(pagina_tienda, url)):
+        log.info("Ficha no anexada a %s#%s (no nombra «%s» ni «%s»): %s", tipo, producto_id, marca, modelo, url)
+        borrar_huerfanas({nombre})
         return None
     sha = nombre.rsplit(".", 1)[0]
     existente = propios.filter_by(sha256=sha).first()

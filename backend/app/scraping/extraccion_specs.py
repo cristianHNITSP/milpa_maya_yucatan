@@ -175,6 +175,9 @@ _TIPO_POR_PALABRA = (
 
 def _alimentacion(texto: str) -> str | None:
     """«110 VDC», «(60 - 380) VCD», «48 V CC», «Gleichstrom 24 V». Sin tipo de corriente no hay dato."""
+    m = re.search(rf"{_NUM_V}\s*(?:v|volts?)?\s*(?:dc|ac|cd|ca|cc)?\s*(?:/|\sy\s|\so\s)\s*{_NUM_V}\s*(?:v|volts?|voltios?)\s*(dc|ac|cd|ca|cc)\b", texto, re.I)
+    if m:  # «Voltaje doble: 12VCC / 24 VCC»
+        return f"{m.group(1)}/{m.group(2)} V{_CORRIENTE[m.group(3).lower()]}"
     # Valores con rango («30-300 V DC»): vale el máximo, que es el que dimensiona el controlador.
     m = re.search(rf"{_NUM_V}\s*\)?\s*(?:v|volts?|voltios?)\s*(dc|ac|cd|ca|cc)\b", texto, re.I)
     if m:
@@ -303,6 +306,7 @@ def _fv_kwp(t: str) -> dict:
         lambda: _rango_potencia_de_entrada(t),
         lambda: (lambda c: (c, c))(_paneles_por_potencia(t)),
         lambda: _paneles_recomendados(t),
+        lambda: _panel_que_la_alimenta(t),
         lambda: (kw(generica, "min"), kw(generica, "max")),
     )
     lo = hi = set()
@@ -391,6 +395,101 @@ def _caudal_antes_de_etiqueta(t: str) -> float | None:
 def _carga_antes_de_etiqueta(t: str) -> float | None:
     return _antes_de_etiqueta(t, r"(?:de\s+)?(?:altura|carga|elevacion)\s+maxim[oa]|max(?:imum)?\s+(?:head|lift)", "carga", "m", 3)
 
+# ── Retroalimentación del técnico (29-nov-2026) ──────────────────────────
+
+_UNID_LETRA = {"un": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9}
+_ESP_LETRA = {"cero": 0, "diez": 10, "once": 11, "doce": 12, "trece": 13, "catorce": 14, "quince": 15, "dieciseis": 16,
+              "diecisiete": 17, "dieciocho": 18, "diecinueve": 19, "veinte": 20, "veintiun": 21, "veintiuno": 21,
+              "veintidos": 22, "veintitres": 23, "veinticuatro": 24, "veinticinco": 25, "veintiseis": 26,
+              "veintisiete": 27, "veintiocho": 28, "veintinueve": 29}
+_DEC_LETRA = {"treinta": 30, "cuarenta": 40, "cincuenta": 50, "sesenta": 60, "setenta": 70, "ochenta": 80, "noventa": 90}
+_CEN_LETRA = {"cien": 100, "ciento": 100, "centenar": 100, "doscientos": 200, "trescientos": 300, "cuatrocientos": 400,
+              "quinientos": 500, "seiscientos": 600, "setecientos": 700, "ochocientos": 800, "novecientos": 900}
+_TODAS_LETRA = {**_UNID_LETRA, **_ESP_LETRA, **_DEC_LETRA, **_CEN_LETRA}
+_PALABRA_NUM = "|".join(sorted(_TODAS_LETRA, key=len, reverse=True))
+_CORRIDA_NUM = re.compile(rf"(?<![a-z0-9])((?:{_PALABRA_NUM})(?:\s+(?:y\s+|de\s+)?(?:{_PALABRA_NUM}))*)(?![a-z0-9])")
+
+
+def _numeros_en_letra(t: str) -> str:
+    """«Veinte», «treinta y tres», «un centenar de siete» (107) pasan a cifras, en celdas de altura o caudal.
+    Una cifra suelta de 1 a 9 solo se pasa tras «)», «:» o «|» (el resto del texto, «tres fases», se deja)."""
+    def cambia(m):
+        palabras = [p for p in re.split(r"\s+", m.group(1)) if p not in ("y", "de")]
+        if palabras[0] == "un" and len(palabras) > 1 and palabras[1] == "centenar":
+            palabras = palabras[1:]
+        valor = sum(_TODAS_LETRA[p] for p in palabras)
+        previo = t[max(0, m.start() - 4):m.start()].rstrip()
+        if valor < 10 and not previo.endswith((")", ":", "|")):
+            return m.group(0)
+        return str(valor)
+    return _CORRIDA_NUM.sub(cambia, t)
+
+
+_UNI_CAUDAL = r"(?:m3|l|lt|lts|litros?|gal\w*)\s*/\s*(?:h|hr|min|s)(?![a-z])"
+_VELOCIDAD_ES_CAUDAL = re.compile(rf"(?:maxima\s+)?velocidad[^\d\n]{{0,60}}?(?=\d[\d.,]*\s*{_UNI_CAUDAL})")
+_CAUDAL_PEGADO_A_MAX = re.compile(rf"(\d[\d.,]*)\s*({_UNI_CAUDAL})\s*\.?\s*max(?![a-z])")
+_DESDE_HASTA = re.compile(r"desde\s+\d+(?:[.,]\d+)?\s*(?:m|mts?|metros)?\s+hasta\s+(\d+(?:[.,]\d+)?)\s*(?:mts?|metros|m)(?![a-z])")
+
+
+def _caudal_pegado_a_max(t: str) -> float | None:
+    """«4.500 Lts / hr.max»: la cifra con unidad de caudal seguida de «max» es el caudal máximo."""
+    valores = set()
+    for m in _CAUDAL_PEGADO_A_MAX.finditer(t):
+        n = u._valor(m.group(1))
+        v = None if n is None else u.convertir(n, re.sub(r"\s+", "", m.group(2)), "caudal", "m3/h")
+        if v is not None and v > 0:
+            valores.add(round(v, 3))
+    return _unico(valores)
+
+
+def _carga_desde_hasta(t: str) -> float | None:
+    """«Desde 25 hasta 70 Mts» (rango de altura de trabajo): la carga máxima es el extremo mayor (criterio del
+    técnico). Si lo precede la profundidad, un cable o la inmersión no es una altura."""
+    valores = set()
+    for m in _DESDE_HASTA.finditer(t):
+        if re.search(r"profundidad|sumerg|inmersion|cable|longitud", t[max(0, m.start() - 40):m.start()]):
+            continue
+        valores.add(float(m.group(1).replace(",", ".")))
+    return _unico(valores)
+
+
+_MOTORES = (
+    ("CD sin escobillas", r"sin\s+escobillas|brushless|bldc"),
+    ("AC trifásico", r"trifasic\w*|(?:three|3)[\s-]?phase|(?<![\w/.])3f(?![a-z0-9])|(?<![\w/.])3\s*fases"),
+    ("AC monofásico", r"monofasic\w*|mono[\s/-]*(?:y|and|e)?[\s/-]*tri|single[\s-]?phase|(?<![\w/.])1f(?![a-z0-9])"),
+)
+
+
+def _tipo_motor(t: str) -> str | None:
+    """«1F»/«monofásica» → AC monofásico, «3F»/«trifásica» → AC trifásico, «sin escobillas» → CD sin escobillas.
+    «Centrífuga» o «hidráulica» describen la bomba, no el motor. Dos tipos distintos («mono y trifásica») no dan nada."""
+    halladas = [v for v, rx in _MOTORES if re.search(rx, t)]
+    if "CD sin escobillas" in halladas:
+        return "CD sin escobillas"
+    return halladas[0] if len(halladas) == 1 else None
+
+
+def _potencia_hp_por_voltios_y_amperes(t: str, alimentacion: str | None) -> float | None:
+    """V × A cuando la página no publica W ni HP («Amperaje 4.0 máximo» con «24 VCC»): derivado, no leído."""
+    m = re.match(r"(\d+(?:[.,]\d+)?) V", alimentacion or "")
+    a = re.search(r"amperaje[^\d\n]{0,15}(\d+(?:[.,]\d+)?)", t) \
+        or re.search(r"(?:corriente|current|amperes?)[^\d\n]{0,25}(\d+(?:[.,]\d+)?)\s*(?:a|amps?)(?![a-z])", t)
+    if not (m and a):
+        return None
+    volts, amperes = float(m.group(1).replace(",", ".")), float(a.group(1).replace(",", "."))
+    return round(volts * amperes / 745.7, 2) if 5 <= volts <= 600 and 0.1 <= amperes <= 100 else None
+
+
+_CLAUSULA_ALIMENTA = re.compile(
+    r"(?:energia|alimenta\w*|funciona\w*|opera\w*|energiza\w*|abastecid\w*|accionad\w*)[^\n.]{0,80}?"
+    r"panel(?:es)?\s+solar(?:es)?\s+de\s+(\d{2,4})\s*(?:wp|w)(?![a-z])")
+
+
+def _panel_que_la_alimenta(t: str) -> tuple[set, set]:
+    """«directa con la energía producida por un panel solar de 200W» (sin «recomienda»): el panel que la mueve."""
+    vatios = {int(m.group(1)) for m in _CLAUSULA_ALIMENTA.finditer(t) if 50 <= int(m.group(1)) <= 1000}
+    return ({min(vatios) / 1000}, {max(vatios) / 1000}) if vatios else (set(), set())
+
 
 def _specs_bomba(texto: str, aprendidas=None) -> dict:
     # Bilingüe a propósito (y ahora más idiomas): muchas fichas de
@@ -405,6 +504,7 @@ def _specs_bomba(texto: str, aprendidas=None) -> dict:
     if tipo_bomba:
         specs["tipo_bomba"] = tipo_bomba
     t = re.sub(r"\bmedia\s+pulgada", "1/2 pulgada", t)
+    t = _VELOCIDAD_ES_CAUDAL.sub("caudal maximo ", _numeros_en_letra(t))  # «velocidad … 16 m3/h» es un flow rate mal traducido
     for campo in ("potencia_hp", "carga_max_m", "caudal_max_m3h", "profundidad_max_m", "diametro_descarga_pulg"):
         valor = _med(_sin_rangos_de_operacion(t, campo), "bomba", campo, aprendidas)
         if valor is not None:
@@ -416,7 +516,8 @@ def _specs_bomba(texto: str, aprendidas=None) -> dict:
     # ficha de Grundfos (real, comprobada en vivo) no daba alimentación
     # aunque el dato SÍ estaba ahí.
     for campo, fn in (("diametro_descarga_pulg", _descarga_extra), ("profundidad_max_m", _profundidad_extra),
-                      ("caudal_max_m3h", _caudal_antes_de_etiqueta), ("carga_max_m", _carga_antes_de_etiqueta)):
+                      ("caudal_max_m3h", _caudal_antes_de_etiqueta), ("carga_max_m", _carga_antes_de_etiqueta),
+                      ("caudal_max_m3h", _caudal_pegado_a_max), ("carga_max_m", _carga_desde_hasta)):
         if campo not in specs:
             valor = fn(t)
             if valor is not None:
@@ -430,6 +531,13 @@ def _specs_bomba(texto: str, aprendidas=None) -> dict:
     alimentacion = _alimentacion(texto)
     if alimentacion:
         specs["alimentacion"] = alimentacion
+    if "potencia_hp" not in specs:
+        hp = _potencia_hp_por_voltios_y_amperes(t, alimentacion)
+        if hp is not None:
+            specs["potencia_hp"] = hp
+    motor = _tipo_motor(t)
+    if motor:
+        specs["tipo_motor"] = motor
     specs.update(_fv_kwp(t))
     return _con_garantia(specs, t)
 
@@ -611,9 +719,20 @@ def _simbolo_sin_unidad(t: str, campo: str) -> float | None:
     return _unico(valores)
 
 
+_GARANTIA_DE_POTENCIA = re.compile(
+    r"\d+(?:[.,]\d+)?\s*%\s*de\s*(?:la\s*)?potencia[^.\n]{0,50}?(?:anos|years)|garantia\s+lineal[^.\n]{0,60}|"
+    r"potencia\s+garantizada[^.\n]{0,40}")
+
+
+def _sin_garantia_de_potencia(t: str) -> str:
+    """«87.40% de potencia hasta 30 años», «garantía lineal», «potencia garantizada» son GARANTÍA, nunca eficiencia."""
+    return _GARANTIA_DE_POTENCIA.sub(" ", t)
+
+
 def _specs_panel(texto: str, aprendidas=None) -> dict:
     specs = {}
     t = _sin_tolerancias(limpiar(texto))
+    t = _sin_garantia_de_potencia(t)
     # Potencia: con etiqueta ("Pmax: 0.55 kW", "Maximum power 550 Wp") y, si
     # no, la primera cifra en W/Wp del texto ("Panel 550W").
     potencia = _med(t, "panel_solar", "potencia_w", aprendidas)

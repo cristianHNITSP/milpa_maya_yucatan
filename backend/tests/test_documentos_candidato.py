@@ -215,6 +215,28 @@ def test_una_ficha_de_antes_de_la_tabla_se_convierte_en_documento(app, limpio, d
     assert [(d.tipo, bool(d.ruta)) for d in fila.documentos] == [("ficha", True)]
 
 
+def test_un_pdf_hallado_por_busqueda_que_no_nombra_el_producto_no_queda_como_ficha(app, limpio, descargas):
+    """El PDF cuyo url ES el del candidato (búsqueda) debe nombrar la marca o el modelo; el que la página del
+    candidato enlaza (url distinto) es la ficha que la tienda declara y se queda."""
+    ajeno = _pdf(TEXTO)
+    descargas.update({PREFIJO + "11.example/p.pdf": ajeno, PREFIJO + "11.example/enlazada.pdf": ajeno})
+    fila = ProductoCandidato(tipo_producto="bomba", url=PREFIJO + "11.example/p.pdf", marca="Zzmarca", modelo="ZZ-900",
+                             ficha_pdf_url=PREFIJO + "11.example/p.pdf")
+    fila.documentos += [CandidatoDocumento(url=PREFIJO + "11.example/p.pdf", tipo="ficha")]
+    db.session.add(fila)
+    db.session.commit()
+    tasks.guardar_ficha_candidato(fila.id)
+    db.session.refresh(fila)
+    assert [(d.tipo, bool(d.ruta)) for d in fila.documentos] == [("otro", True)]
+    assert fila.ficha_pdf_ruta is None
+
+    fila.documentos.append(CandidatoDocumento(url=PREFIJO + "11.example/enlazada.pdf", tipo="ficha"))
+    db.session.commit()
+    tasks.guardar_ficha_candidato(fila.id)
+    db.session.refresh(fila)
+    assert sorted((d.url.rsplit("/", 1)[1], d.tipo) for d in fila.documentos) == [("enlazada.pdf", "ficha"), ("p.pdf", "otro")]
+
+
 # ── Las rutas ────────────────────────────────────────────────────────────
 
 @pytest.fixture

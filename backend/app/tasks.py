@@ -2110,7 +2110,7 @@ def guardar_ficha_candidato(candidato_id: int):
     confirma al guardarse, así que lo ya bajado no se pierde si el siguiente
     falla o se acaba el tiempo (ése se reintenta la próxima vez que el bot
     encuentre el candidato)."""
-    from app.catalogo.fichas import directorio, guardar_ficha
+    from app.catalogo.fichas import directorio, ficha_es_del_producto, guardar_ficha
     from app.catalogo.models import CandidatoDocumento, ProductoCandidato
 
     app = create_app()
@@ -2146,7 +2146,14 @@ def guardar_ficha_candidato(candidato_id: int):
                 doc.bytes = (directorio() / nombre).stat().st_size
             except OSError:
                 doc.bytes = None
-            if doc.url == candidato.ficha_pdf_url:
+            # Un PDF que la propia página del candidato enlaza es la ficha que la tienda declara; uno hallado
+            # por búsqueda (su url ES la del candidato) debe nombrar la marca o el modelo, o no es «ficha».
+            if (doc.tipo == "ficha" and doc.url == candidato.url and (candidato.marca or candidato.modelo)
+                    and not ficha_es_del_producto(nombre, candidato.marca, candidato.modelo)):
+                logger.info("Documento %s del candidato %s no nombra «%s» ni «%s»: no es su ficha",
+                            doc.id, candidato_id, candidato.marca, candidato.modelo)
+                doc.tipo = "otro"
+            elif doc.url == candidato.ficha_pdf_url:
                 candidato.ficha_pdf_ruta = nombre
             db.session.commit()
             guardadas += 1

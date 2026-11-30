@@ -614,6 +614,16 @@ def coincide_producto(marca: str | None, modelo: str | None, texto_candidato: st
     return False
 
 
+_MODELO_SOLO_POTENCIA = re.compile(r"\s*(\d{2,4})(?:[.,]\d+)?\s*(?:w|wp|watts?|stc)(?:\s*(?:w|wp|stc))?\s*", re.I)
+
+
+def consulta_por_potencia(marca: str | None, modelo: str | None) -> str | None:
+    """Cuando el «modelo» es solo una cifra con unidad («530 STC», «460W»), esa cifra es la potencia y no un
+    modelo: la ficha se busca por marca + potencia («Seraphim 530W ficha técnica pdf»). None si el modelo es otro."""
+    m = _MODELO_SOLO_POTENCIA.fullmatch(modelo or "")
+    return f"{marca.strip()} {m.group(1)}W ficha técnica pdf" if m and marca and marca.strip() else None
+
+
 def buscar_ficha_tecnica(marca: str | None, modelo: str | None,
                          tipo_producto: str | None = None) -> dict | None:
     """Busca el PDF de ficha técnica de un producto YA existente en el
@@ -635,7 +645,9 @@ def buscar_ficha_tecnica(marca: str | None, modelo: str | None,
     from app.scraping.tiendas import EXCLUIDAS
 
     consulta = f"{marca or ''} {modelo} ficha técnica pdf".strip()
-    resultados = buscar_multi_motor(consulta, max_resultados_por_motor=6)
+    por_potencia = consulta_por_potencia(marca, modelo)
+    resultados = (buscar_multi_motor(por_potencia, max_resultados_por_motor=6) if por_potencia else []) \
+        + buscar_multi_motor(consulta, max_resultados_por_motor=6)
 
     candidatas = [
         r.get("href") for r in resultados

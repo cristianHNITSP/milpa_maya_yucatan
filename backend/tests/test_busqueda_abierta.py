@@ -351,3 +351,23 @@ def test_marco_con_menu_de_bombas_no_decide_tipo_bomba():
     from app.scraping.extraccion_specs import extraer_specs
     html = ("<nav>Bombas sumergibles</nav><main><h1>Bomba de superficie 1 HP</h1></main>")
     assert extraer_specs(ba._texto_visible(html), "bomba")["tipo_bomba"] == "superficie"
+
+
+# ── Retroalimentación del técnico (29-nov-2026): modelo que es solo una potencia ──
+
+@pytest.mark.parametrize("marca,modelo,esperado", [
+    ("Seraphim", "530 STC", "Seraphim 530W ficha técnica pdf"), ("Seraphim", "460W", "Seraphim 460W ficha técnica pdf"),
+    ("Longi", "550 Wp", "Longi 550W ficha técnica pdf"),
+    ("Seraphim", "SRP-530-BMA-HV", None), ("Seraphim", "SQF 1.2-3", None), (None, "530 STC", None),
+])
+def test_consulta_por_potencia_solo_cuando_el_modelo_es_una_cifra_con_unidad(marca, modelo, esperado):
+    assert ba.consulta_por_potencia(marca, modelo) == esperado
+
+
+def test_buscar_ficha_tecnica_prueba_marca_y_potencia_primero(monkeypatch):
+    consultas = []
+    monkeypatch.setattr("app.scraping.motores.buscar_multi_motor",
+                        lambda c, max_resultados_por_motor=8: consultas.append(c) or
+                        ([{"href": "https://x.example/Ficha-Tecnica-Seraphim-530w.pdf"}] if "530W" in c else []))
+    assert ba.buscar_ficha_tecnica("Seraphim", "530 STC")["url"].endswith("Seraphim-530w.pdf")
+    assert consultas[0] == "Seraphim 530W ficha técnica pdf" and len(consultas) == 2

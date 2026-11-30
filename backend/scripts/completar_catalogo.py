@@ -303,8 +303,10 @@ _BASURA = re.compile(r"reddit\.com|facebook\.com|youtube\.com|youtu\.be|pinteres
 
 def _consultas(p: dict) -> list[str]:
     marca, modelo = p.get("marca") or "", dep.modelo_corto(p.get("modelo")) or ""
-    return [q.strip() for q in (f"{marca} {modelo} ficha técnica pdf", f"{modelo} datasheet pdf",
-                                f"{marca} {modelo} especificaciones")]
+    from app.scraping.busqueda_abierta import consulta_por_potencia
+    por_potencia = consulta_por_potencia(marca, modelo)  # «Seraphim 530 STC» se busca como «Seraphim 530W»
+    return [q.strip() for q in (por_potencia, f"{marca} {modelo} ficha técnica pdf", f"{modelo} datasheet pdf",
+                                f"{marca} {modelo} especificaciones") if q]
 
 
 def _consultar(consulta: str) -> list[str]:
@@ -549,7 +551,8 @@ def _anexar_fuentes(tipo: str, actual: dict, cambios: dict, linea: dict) -> list
     docs = []
     for u, titulo, tipo_doc in [*((u, f"Ficha técnica {nombre}", "ficha") for u in fuentes_pdf(cambios, linea)),
                                 *((u, f"Especificaciones (imagen) {nombre}", "otro") for u in fuentes_imagenes(cambios, linea))]:
-        d = anexar_documento_a_producto(tipo, actual["id"], u, titulo, tipo_doc)
+        d = anexar_documento_a_producto(tipo, actual["id"], u, titulo, tipo_doc, marca=actual.get("marca"),
+                                       modelo=actual.get("modelo"), pagina_tienda=actual.get("proveedor_url"))
         docs.append({"url": u, "documento_id": d.id if d else None})
     db.session.commit()
     return docs
