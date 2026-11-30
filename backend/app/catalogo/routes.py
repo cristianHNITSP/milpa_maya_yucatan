@@ -41,6 +41,7 @@ from app.catalogo.schemas import (
     TuberiaCreateSchema, TuberiaUpdateSchema, PuntoCurvaSchema,
     EnlaceCreateSchema, EnlaceUpdateSchema,
 )
+from app.catalogo.duplicados import posibles_duplicados
 from app.common.audit import log_accion
 from app.common.candado import tomar
 from app.common.decorators import investigador_required
@@ -1747,7 +1748,25 @@ def listar_candidatos():
     # revisión humana, así que lo que se optimiza es el tiempo de esa
     # revisión, no saltársela.
     meta = {**meta, "listos": query.filter(_condicion_candidato_completo()).count()}
-    return jsonify({"candidatos": [c.to_dict() for c in filas], "meta": meta}), 200
+    dups = _duplicados_de_la_pagina(filas)
+    lista = [{**c.to_dict(), "posible_duplicado": dups.get(c.id)} for c in filas]
+    return jsonify({"candidatos": lista, "meta": meta}), 200
+
+
+def _duplicados_de_la_pagina(filas) -> dict:
+    """Posible duplicado de cada candidato SIN producto relacionado de la página
+    (una consulta por tipo). Solo avisa; si falla, la lista sale igual sin avisos."""
+    try:
+        sin_ligar = [c for c in filas if not c.producto_relacionado_id]
+        productos = {}
+        for tipo in {c.tipo_producto for c in sin_ligar if c.tipo_producto in _MODELO_DE_TIPO}:
+            M = _MODELO_DE_TIPO[tipo]
+            productos[tipo] = M.query.filter(M.deleted_at.is_(None), M.activo.is_(True)).all()
+        return posibles_duplicados(sin_ligar, productos)
+    except Exception:
+        current_app.logger.warning("No se pudo calcular posibles duplicados", exc_info=True)
+        db.session.rollback()
+        return {}
 
 
 def _normalizar_url(texto: str) -> str | None:

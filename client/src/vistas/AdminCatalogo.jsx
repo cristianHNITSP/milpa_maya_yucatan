@@ -661,6 +661,9 @@ export function Candidatos({ movil }) {
                         {c.envia_zona_rural && <Chip tono="info">Zona rural</Chip>}
                         {c.descuento_pct && <Chip tono="warning">−{Math.round(c.descuento_pct)} %</Chip>}
                         {c.producto_relacionado_id && <Chip tono="primary">Actualiza uno del catálogo</Chip>}
+                        {c.posible_duplicado && !c.producto_relacionado_id && (
+                          <span title={`Se parece a ${c.posible_duplicado.marca ?? ''} ${c.posible_duplicado.modelo} del catálogo (similitud ${c.posible_duplicado.coseno.toFixed(2)})`}><Chip tono="warning">Posible duplicado</Chip></span>
+                        )}
                         {c.reingresado && <Chip>Reingresado</Chip>}
                         {!c.marca && <Chip>Sin marca</Chip>}
                       </span>
