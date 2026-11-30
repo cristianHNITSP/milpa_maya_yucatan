@@ -134,3 +134,30 @@ def test_evaluar_tecnico_hoja_chica():
     assert m[DESC]["precision"] == pytest.approx(5 / 6)   # el id 3 lo descarta el clasificador y el técnico lo aprueba
     flip = simular([dict(h) for h in hoja], llave, tasa=1.0, semilla=1)
     assert all(f["decision_tecnico"] != ("aprobar" if int(f["id"]) < 4 else "descartar") for f in flip)
+
+
+def test_codigos_de_modelo():
+    from ia_experimento import codigos
+    assert {"jp454", "jp4", "454"} <= codigos("JP 4-54")
+    assert "sqf123" in codigos("SQF-1,2-3")
+    assert "3a10" in codigos("Bomba Grundfos SQFlex 3A-10")
+    assert "sqflex" not in codigos("Bomba Grundfos SQFlex 3A-10")      # sin dígito no es código
+    assert "10" in codigos("modelo 10") and "7" not in codigos("modelo 7")  # número de 2+ cifras
+    assert codigos("") == set()
+
+
+def test_duplicados_metricas_y_ajuste():
+    from ia_experimento import ajustar_dup, dup_metricas, predice_dup
+
+    def f(cos, cod, ref):
+        return {"cos_prev": cos, "cod_prev": cod, "referencia": ref}
+    filas = [f(0.9, 0.0, True), f(0.8, 0.5, True), f(0.2, 0.9, True), f(0.85, 0.0, False),
+             f(0.1, 0.0, False), f(0.3, 0.1, False)]
+    assert predice_dup(filas[2], 0.5, 0.5) and not predice_dup(filas[4], 0.5, 0.5)
+    m = dup_metricas(filas, 0.5, None)          # predice las filas 0, 1 y 3
+    assert (m["TP"], m["FP"], m["FN"], m["TN"]) == (2, 1, 1, 2)
+    assert m["precision"] == pytest.approx(2 / 3) and m["exhaustividad"] == pytest.approx(2 / 3)
+    assert ajustar_dup(filas, "cos", minimo=0.90) == (0.9, None)   # solo cos>=0.9 (fila 0) llega a 0.90 de precisión
+    assert ajustar_dup(filas, "cos", minimo=1.01) is None
+    uc, ud = ajustar_dup(filas, "or", minimo=0.90)
+    assert dup_metricas(filas, uc, ud)["precision"] >= 0.90

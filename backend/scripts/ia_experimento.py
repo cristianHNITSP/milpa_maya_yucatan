@@ -15,27 +15,18 @@ Fugas que se evitan o se declaran:
     se reporta el resultado por origen de la etiqueta.
 """
 import csv
-import importlib.util
 import json
 import math
 import os
 import random
+import re
 import sys
 from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.catalogo.campos import CAMPOS_DEL_MOTOR  # noqa: E402  (puro: sus modelos se importan perezosamente)
-from app.scraping.similitud import Indice  # noqa: E402
-
-try:
-    from app.scraping.clasificar import clasificar
-except ImportError:  # ponytail: clasificar.py aún no está en esta rama; se carga del checkout principal
-    _ruta = os.environ.get("IA_CLASIFICAR",
-                           "/home/pomostropo/Documentos/milpa_maya_yucatan/backend/app/scraping/clasificar.py")
-    _spec = importlib.util.spec_from_file_location("clasificar_ia", _ruta)
-    _m = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_m)
-    clasificar = _m.clasificar
+from app.scraping.clasificar import clasificar  # noqa: E402
+from app.scraping.similitud import Indice, jaccard, normalizar, tokens  # noqa: E402
 
 BASE = ("/tmp/claude-1000/-home-pomostropo-Documentos-milpa-maya-yucatan/"
         "2520892d-1fd2-4357-a3db-bbafa2538561/scratchpad/anexo")
@@ -146,11 +137,37 @@ def _texto(f):
     return f"{f.get('marca') or ''} {f.get('modelo') or ''}"
 
 
+def _es_codigo(s):
+    return (any(ch.isalpha() for ch in s) and any(ch.isdigit() for ch in s)) or (s.isdigit() and len(s) >= 2)
+
+
+def codigos(modelo):
+    """Códigos de modelo de un nombre: cada fragmento separado por espacios, sin
+    guiones, puntos ni comas internos («SQF-1,2-3» -> sqf123, «3A-10» -> 3a10), si tiene
+    letra y dígito o es un número de 2+ cifras; más las uniones de hasta 4 tokens
+    contiguos («JP 4-54» -> jp4, jp454, 454)."""
+    cods = set()
+    for frag in (modelo or "").split():
+        f = normalizar(frag).replace(" ", "")
+        if _es_codigo(f):
+            cods.add(f)
+    tk = tokens(modelo, quitar_vacias=False)
+    for i in range(len(tk)):
+        for j in range(i + 1, min(i + 4, len(tk))):
+            s = "".join(tk[i:j + 1])
+            if _es_codigo(s):
+                cods.add(s)
+    return cods
+
+
 def rasgos(candidatos, altas):
     """Añade a cada candidato: origen, origen_etiqueta, regla, compl, precio,
-    cos_prev, jac_prev, cos_cand."""
+    cos_prev, jac_prev, cos_cand y los de D-2: cod_prev, prod_cos / prod_cod (producto previo
+    más parecido por coseno / por códigos), referencia (producto_relacionado_id con alta previa),
+    prod_ref (ese producto)."""
     por_tipo_altas = {}
     for a in sorted(altas, key=lambda a: _fecha(a["created_at"])):
+        a["_cod"] = codigos(a["modelo"])
         por_tipo_altas.setdefault(a["tipo"], []).append(a)
     fechas_altas = {t: [_fecha(a["created_at"]) for a in v] for t, v in por_tipo_altas.items()}
     indices = {}                      # (tipo, n_previos) -> Indice
@@ -167,11 +184,24 @@ def rasgos(candidatos, altas):
         c["precio"] = bool(c["precio_mxn"]) and float(c["precio_mxn"]) > 0
         n_prev = sum(f < c["_t"] for f in fechas_altas.get(t, []))
         c["n_catalogo_previo"] = n_prev
-        c["cos_prev"] = c["jac_prev"] = 0.0
+        c["cos_prev"] = c["jac_prev"] = c["cod_prev"] = 0.0
+        c["prod_cos"] = c["prod_cod"] = c["prod_ref"] = None
+        prev = por_tipo_altas.get(t, [])[:n_prev]
         if n_prev:
             if (t, n_prev) not in indices:
-                indices[(t, n_prev)] = Indice([_texto(a) for a in por_tipo_altas[t][:n_prev]])
-            _, c["cos_prev"], c["jac_prev"] = indices[(t, n_prev)].mas_parecidos(_texto(c), k=1)[0]
+                indices[(t, n_prev)] = Indice([_texto(a) for a in prev])
+            i, c["cos_prev"], c["jac_prev"] = indices[(t, n_prev)].mas_parecidos(_texto(c), k=1)[0]
+            c["prod_cos"] = prev[i]
+            cc, marca = codigos(c["modelo"]), normalizar(c["marca"])
+            for a in prev:      # misma marca normalizada; sin marca, sin filtro
+                if marca and normalizar(a["marca"]) != marca:
+                    continue
+                j = jaccard(cc, a["_cod"])
+                if j > c["cod_prev"]:
+                    c["cod_prev"], c["prod_cod"] = j, a
+        rel = c["producto_relacionado_id"]
+        c["prod_ref"] = next((a for a in prev if a["id"] == rel), None) if rel else None
+        c["referencia"] = c["prod_ref"] is not None
     for t, grupo in por_tipo_cand.items():
         ind = Indice([_texto(c) for c in grupo])
         for i, c in enumerate(grupo):
@@ -259,6 +289,81 @@ def ajustar(ajuste, sim, minimo=0.95):
     return mejor[1], mejor[0]
 
 
+# --------------------------------------------- D-2: duplicado del catálogo
+# Referencia RUIDOSA: `producto_relacionado_id` significa «relacionado», no siempre «el mismo»
+# (ECO-WORTHY 594 -> HYUNDAI, AQUA PAK 05N -> FIX15E). Los candidatos sin referencia se cuentan
+# como no duplicados aunque algunos lo sean.
+
+UMBRALES = [0.01] + [i / 20 for i in range(1, 21)]
+
+
+def predice_dup(r, uc, ud):
+    """Duplicado si cos_prev >= uc o cod_prev >= ud (un umbral None no se usa)."""
+    return (uc is not None and r["cos_prev"] >= uc) or (ud is not None and r["cod_prev"] >= ud)
+
+
+def dup_metricas(filas, uc, ud, z=1.96):
+    tp = sum(predice_dup(r, uc, ud) and r["referencia"] for r in filas)
+    fp = sum(predice_dup(r, uc, ud) and not r["referencia"] for r in filas)
+    fn = sum(not predice_dup(r, uc, ud) and r["referencia"] for r in filas)
+    prec = tp / (tp + fp) if tp + fp else None
+    rec = tp / (tp + fn) if tp + fn else None
+    f1 = 2 * prec * rec / (prec + rec) if prec and rec else (0.0 if prec is not None and rec is not None else None)
+    return {"umbral_cos": uc, "umbral_cod": ud, "n": len(filas), "positivos": tp + fn, "TP": tp, "FP": fp, "FN": fn,
+            "TN": len(filas) - tp - fp - fn, "precision": prec, "wilson_precision": wilson(tp, tp + fp, z),
+            "exhaustividad": rec, "wilson_exhaustividad": wilson(tp, tp + fn, z), "f1": f1}
+
+
+def ajustar_dup(ajuste, modo, minimo=0.90):
+    """Rejilla de umbrales en AJUSTE: máximo F1 con precisión ≥ `minimo`. Devuelve (uc, ud)
+    o None si ninguno cumple. modo: cos | cod | or."""
+    mejor = None
+    for uc in (UMBRALES if modo in ("cos", "or") else [None]):
+        for ud in (UMBRALES if modo in ("cod", "or") else [None]):
+            m = dup_metricas(ajuste, uc, ud)
+            if m["precision"] is None or m["precision"] < minimo or not m["f1"]:
+                continue
+            if mejor is None or (m["f1"], m["precision"]) > mejor[0]:
+                mejor = ((m["f1"], m["precision"]), (uc, ud))
+    return mejor[1] if mejor else None
+
+
+def duplicados(ajuste, prueba):
+    out = {"nota": "referencia ruidosa: producto_relacionado_id = relacionado, no siempre el mismo; "
+                   "sin referencia cuenta como no duplicado",
+           "referencias": {"ajuste": sum(r["referencia"] for r in ajuste),
+                           "prueba": sum(r["referencia"] for r in prueba),
+                           "con_producto_relacionado_id_total": sum(bool(r["producto_relacionado_id"])
+                                                                   for r in ajuste + prueba)}}
+    elegidos = {}
+    for modo in ("cos", "cod", "or"):
+        u = ajustar_dup(ajuste, modo)
+        elegidos[modo] = u
+        out[modo] = {"umbrales_ajuste": u,
+                     "ajuste": dup_metricas(ajuste, *u) if u else None,
+                     "prueba": dup_metricas(prueba, *u) if u else dup_metricas(prueba, None, None)}
+    return out, elegidos
+
+
+def filas_discordantes(prueba, u_or, u_cos, u_cod):
+    """TODOS los casos de PRUEBA donde la predicción (cos OR cod) y la referencia no coinciden."""
+    filas = []
+    for r in prueba:
+        pred = predice_dup(r, *u_or) if u_or else False
+        if pred == r["referencia"]:
+            continue
+        p = r["prod_ref"] or r["prod_cod"] or r["prod_cos"]
+        filas.append({"id": r["id"], "tipo": r["tipo_producto"], "estado": r["estado"], "marca": r["marca"],
+                      "modelo": r["modelo"], "marca_producto": p["marca"] if p else "",
+                      "modelo_producto": p["modelo"] if p else "",
+                      "producto_mostrado": "relacionado" if r["prod_ref"] else ("mas_parecido_cod" if r["prod_cod"] else "mas_parecido_cos"),
+                      "cos": f"{r['cos_prev']:.4f}", "cod": f"{r['cod_prev']:.4f}",
+                      "referencia": int(r["referencia"]), "pred_or": int(pred),
+                      "pred_cos": int(bool(u_cos) and predice_dup(r, *u_cos)),
+                      "pred_cod": int(bool(u_cod) and predice_dup(r, *u_cod))})
+    return filas
+
+
 # ---------------------------------------------------------------------- main
 
 def _leer(ruta):
@@ -332,6 +437,18 @@ def main(base=BASE):
                       "acum_aprobado": a, "acum_descartado": d_, "acum_total": a + d_})
     res["crecimiento"] = filas
     _escribir(f"{base}/resultados/crecimiento.csv", filas, list(filas[0]))
+    for c in ajuste:
+        c["particion"] = "ajuste"
+    for c in prueba:
+        c["particion"] = "prueba"
+    _escribir(f"{base}/resultados/rasgos_todos.csv", sorted(cand, key=lambda c: int(c["id"])),
+              ["id", "tipo_producto", "origen", "estado", "origen_etiqueta", "particion", "regla", "compl", "precio",
+               "cos_prev", "jac_prev", "cos_cand", "cod_prev", "encontrado_en"])
+    res["d2_duplicado_catalogo"], elegidos = duplicados(ajuste, prueba)
+    _escribir(f"{base}/resultados/duplicados_discordantes.csv",
+              filas_discordantes(prueba, elegidos["or"], elegidos["cos"], elegidos["cod"]),
+              ["id", "tipo", "estado", "marca", "modelo", "marca_producto", "modelo_producto", "producto_mostrado",
+               "cos", "cod", "referencia", "pred_or", "pred_cos", "pred_cod"])
     campos = ["id", "tipo_producto", "origen", "estado", "origen_etiqueta", "regla", "compl", "precio",
               "cos_prev", "jac_prev", "cos_cand", "salida_solo_reglas", "salida_reglas_mas_similitud"]
     _escribir(f"{base}/resultados/prueba_predicciones.csv", prueba, campos)
