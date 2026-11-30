@@ -76,7 +76,7 @@ export function CurvaKc({ c, kc, antes, onCambio, resaltar }) {
         ))}
         <path d={`${linea(kc)} L${x(ciclo)} ${y(0)} L${x(0)} ${y(0)} Z`} fill="color-mix(in srgb, var(--chart-1) 14%, transparent)" />
         <path d={linea(antes)} fill="none" stroke="var(--muted-foreground)" strokeWidth="1.5" strokeDasharray="4 4" opacity="0.7" />
-        <motion.path d={linea(kc)} animate={{ d: linea(kc) }} transition={{ type: 'spring', stiffness: 300, damping: 30 }} fill="none" stroke="var(--chart-1)" strokeWidth="2.5" strokeLinejoin="round" />
+        <motion.path d={linea(kc)} initial={false} animate={{ d: linea(kc) }} transition={{ type: 'spring', stiffness: 300, damping: 30 }} fill="none" stroke="var(--chart-1)" strokeWidth="2.5" strokeLinejoin="round" />
         {hover != null && !arrastra && (
           <g pointerEvents="none">
             <line x1={x(hover)} x2={x(hover)} y1={M.t} y2={H - M.b} stroke="var(--foreground)" strokeOpacity="0.25" />
@@ -89,7 +89,7 @@ export function CurvaKc({ c, kc, antes, onCambio, resaltar }) {
             onKeyDown={(e) => { const s = e.key === 'ArrowUp' ? 0.05 : e.key === 'ArrowDown' ? -0.05 : 0; if (s) { e.preventDefault(); onCambio({ ...kc, [k]: Math.round(Math.max(0.1, Math.min(YMAX, kc[k] + s)) * 20) / 20 }) } }}
             className="cursor-ns-resize outline-none [&:focus-visible>circle:last-child]:stroke-ring">
             <circle cx={x(dia)} cy={y(kc[k])} r="18" fill="transparent" />
-            <motion.circle cx={x(dia)} animate={{ cy: y(kc[k]), r: arrastra === k || resaltar === k ? 9.5 : 7 }} transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+            <motion.circle cx={x(dia)} initial={false} animate={{ cy: y(kc[k]), r: arrastra === k || resaltar === k ? 9.5 : 7 }} transition={{ type: 'spring', stiffness: 500, damping: 30 }}
               fill="var(--background)" stroke="var(--chart-1)" strokeWidth="3" />
           </g>
         ))}

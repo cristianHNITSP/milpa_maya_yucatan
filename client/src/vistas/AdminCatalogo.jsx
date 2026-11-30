@@ -38,6 +38,7 @@ import { DocumentosProducto, PorRevisarProducto, VersionesProducto } from '@/sim
 import { VisorPdf } from '@/simdes/VisorPdf'
 import { ReglasBot } from '@/simdes/ReglasBot'
 import { CurvaKc, TarjetasKc, kcPromedio } from './CurvaKc'
+import { BklitRadarCard } from '@/components/bklit/bklit-radar-chart'
 import { apiFetch } from '@/lib/apiCliente'
 import { Parametros } from './AdminParametros'
 import { RESORTE_SECCION } from '@/simdes/SeccionesDeslizables'
@@ -1088,6 +1089,7 @@ function Cultivos() {
   const [kc, setKc] = useState({})
   const [guardando, setGuardando] = useState(false)
   const [resaltar, setResaltar] = useState(null)
+  const [contra, setContra] = useState(null)
   if (!listas) return error ? <Fallo error={error} reintentar={recargar} que="los cultivos" /> : <EsqueletoAgronomia tipo="cultivos" />
   const todos = listas.cultivos
   const c = todos.find((x) => x.id === id) ?? todos[0]
@@ -1134,6 +1136,7 @@ function Cultivos() {
           </section>
         </div>
       </Marco>
+      <CompararCultivos c={c} todos={todos.filter(completa)} contra={contra} setContra={setContra} kcDe={(x) => kc[x.id] ?? orig(x)} curva={curva} />
       <Marco titulo="Todos los cultivos" nota="Agregar, retirar, o completar la ficha de cada uno.">
         <TablaRecurso recurso="cultivos" filas={todos} recargar={recargar} nombre="cultivo" buscarEn={(x) => `${x.nombre} ${x.clave ?? ''}`}
           esenciales={['nombre', 'activo']} fuera={CULTIVO_EN_CURVA} extraHoja={({ fila, valores, setValores, errores }) => <CurvaDelCultivo fila={fila} valores={valores} setValores={setValores} errores={errores} />}
@@ -1172,6 +1175,46 @@ function Agronomico({ recurso }) {
         extraHoja={cultivo
           ? ({ fila, valores, setValores, errores }) => <CurvaDelCultivo fila={fila} valores={valores} setValores={setValores} errores={errores} />
           : ({ valores, setValores, errores }) => <MetodoVisual campos={RECURSOS_CATALOGO[recurso].campos} valores={valores} setValores={setValores} errores={errores} />} />
+    </Marco>
+  )
+}
+
+/**
+ * El cultivo elegido contra otro en seis rasgos que mueven el agua (radar de bklit). Cada eje va
+ * contra el mayor de todos los cultivos completos; la tabla lee el valor real. Usa el Kc que se
+ * está arrastrando arriba, así que se ve cómo queda frente al otro antes de guardar.
+ */
+const RASGOS_CULTIVO = [
+  { key: 'ini', label: 'Kc inicial', fmt: (v) => num(v) },
+  { key: 'med', label: 'Kc medio', fmt: (v) => num(v) },
+  { key: 'fin', label: 'Kc final', fmt: (v) => num(v) },
+  { key: 'prom', label: 'Kc promedio', fmt: (v) => num(v) },
+  { key: 'ciclo', label: 'Ciclo', fmt: (v) => `${v} días` },
+  { key: 'agua', label: 'Agua del ciclo', fmt: (v) => `${num(v, 0)} Kc·día` }, // Kc promedio × días: lo que el cultivo pide en todo el ciclo
+]
+function CompararCultivos({ c, todos, contra, setContra, kcDe, curva }) {
+  const otros = todos.filter((x) => x.id !== c.id)
+  if (!todos.some((x) => x.id === c.id) || !otros.length) return null
+  const otro = otros.find((x) => x.id === contra) ?? otros[0]
+  const rasgos = (x) => {
+    const k = kcDe(x)
+    return { ini: Number(k.ini), med: Number(k.med), fin: Number(k.fin), prom: kcPromedio(curva(x), k), ciclo: curva(x).ciclo, agua: kcPromedio(curva(x), k) * curva(x).ciclo }
+  }
+  const tope = Object.fromEntries(RASGOS_CULTIVO.map(({ key }) => [key, Math.max(...todos.map((x) => rasgos(x)[key]))]))
+  const serie = (x, color) => {
+    const r = rasgos(x)
+    return {
+      label: x.nombre.split(' /')[0], color,
+      values: Object.fromEntries(RASGOS_CULTIVO.map(({ key }) => [key, tope[key] > 0 ? (r[key] / tope[key]) * 100 : 0])),
+      shown: Object.fromEntries(RASGOS_CULTIVO.map(({ key, fmt }) => [key, fmt(r[key])])),
+    }
+  }
+  return (
+    <Marco titulo={`${c.nombre.split(' /')[0]} frente a otro cultivo`} nota="Cada eje va contra el mayor de todos los cultivos. Toca un nombre para levantar su figura."
+      extra={<div className="-mx-1 max-w-full overflow-x-auto px-1 [scrollbar-width:none]"><LiquidSegments size="sm" aria-label="Comparar con" value={otro.id} onValueChange={setContra} className="touch-pan-x"
+        options={otros.map((x) => ({ value: x.id, label: x.nombre.split(' /')[0] }))} /></div>}>
+      <BklitRadarCard className="p-4" legendLabel="Cultivos comparados" metrics={RASGOS_CULTIVO.map(({ key, label }) => ({ key, label }))}
+        series={[serie(c, 'var(--chart-1)'), serie(otro, 'var(--chart-2)')]} />
     </Marco>
   )
 }

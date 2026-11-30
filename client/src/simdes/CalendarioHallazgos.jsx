@@ -1,8 +1,8 @@
 /* Filtro por fechas con calendario: cuántos productos hubo en cada día y hora.
  *
  * Arma dos piezas de devl.dev ya instaladas, sin dibujar nada propio:
- *   - CohortGrid (modo conteo): filas = días, columnas = horas 0 a 23. Tocar una celda filtra esa hora;
- *     tocar el nombre del día filtra el día entero.
+ *   - StreakHeatmap (solo los cuadritos): columnas = días, filas = horas 0 a 23, y arriba el total del día.
+ *     Tocar una hora la filtra; tocar el cuadro del total filtra el día entero. El alto ya no crece con 30 días.
  *   - RangeCalendar: rango libre con atajos (Hoy, Ayer, 7 días, 30 días) y el conteo de cada día.
  *
  * Controlado desde fuera: `valor` = { desde, hasta } (ISO 8601, `hasta` exclusivo; '' = sin filtro) y
@@ -10,7 +10,7 @@
  * servidor agrupa, así que el filtro no depende de la zona del teléfono. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { CalendarDaysIcon, CalendarRangeIcon, ChevronDownIcon, XIcon } from 'lucide-react'
-import { CohortGrid } from '@/components/devl/cohort-grid'
+import { StreakHeatmap } from '@/components/devl/streak-heatmap'
 import { RangeCalendar } from '@/components/devl/range-calendar'
 import { LiquidSegments } from '@/components/devl/liquid-segments'
 import { Popover, PopoverPopup, PopoverTrigger } from '@/components/coss/popover'
@@ -71,21 +71,22 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
   const elegir = (desde, hasta) => onCambio({ desde, hasta })
   const quitar = () => onCambio({ desde: '', hasta: '' })
 
-  // Filas = los últimos `dias` días terminando hoy (el último día que cubre el servidor), el más reciente arriba.
+  // Columnas = los últimos `dias` días terminando hoy (el último día que cubre el servidor), el más reciente a la derecha.
   const { filas, porDia, hoy } = useMemo(() => {
     if (!datos) return { filas: [], porDia: {}, hoy: null }
     const ultimo = sumaDias(datos.hasta.slice(0, 10), -1)
     const mapa = {}
     for (const c of datos.celdas) (mapa[c.dia] ??= Array(24).fill(0))[c.hora] = c.n
-    const lista = Array.from({ length: dias }, (_, i) => sumaDias(ultimo, -i))
+    const lista = Array.from({ length: dias }, (_, i) => sumaDias(ultimo, i - dias + 1))
     return {
       hoy: ultimo,
-      filas: lista.map((dia) => ({ dia, label: nombreDia(dia), size: 0, retained: mapa[dia] ?? Array(24).fill(0) })),
+      // Rótulo arriba cada 7 días contando desde hoy (como los meses del original).
+      filas: lista.map((dia, i) => ({ key: dia, dia, label: nombreDia(dia), tick: (dias - 1 - i) % 7 === 0 ? nombreDia(dia) : null, values: mapa[dia] ?? Array(24).fill(0) })),
       porDia: Object.fromEntries(Object.entries(mapa).map(([d, h]) => [d, h.reduce((a, b) => a + b, 0)])),
     }
   }, [datos, dias])
 
-  const seleccion = lectura && lectura.tipo !== 'rango' ? { r: filas.findIndex((f) => f.dia === lectura.dia), c: lectura.tipo === 'hora' ? lectura.hora : null } : null
+  const seleccion = lectura && lectura.tipo !== 'rango' ? { col: filas.findIndex((f) => f.dia === lectura.dia), row: lectura.tipo === 'hora' ? lectura.hora : null } : null
 
   return (
     <div className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2', className)}>
@@ -111,18 +112,16 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
       </div>
 
       {abierto && (
-        // Compacto: una fila de título y controles, la rejilla densa (24 px por fila, el número en el tooltip)
-        // y el rango libre plegado detrás de «Rango». Antes, 14 filas de 40 px más el calendario de dos meses.
+        // Compacto: una fila de título y controles, los cuadritos (el número en el tooltip) con alto fijo
+        // y el rango libre plegado detrás de «Rango». Antes una fila por día: con 30 días medía 1000 px.
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border bg-card p-3">
           {fallo ? <p className="text-muted-foreground text-sm">No se pudo traer el calendario. Cierra y vuelve a abrir «Por fecha».</p>
             : !datos ? <p className="text-muted-foreground text-sm">Trayendo el calendario</p> : (
               <>
-                <CohortGrid
-                  count
-                  dense
-                  className="max-w-none rounded-none border-0 bg-transparent p-0 shadow-none"
+                <StreakHeatmap
+                  className="rounded-none border-0 bg-transparent p-0 shadow-none"
                   title="Productos por día y hora"
-                  caption={`${unidades(filas.reduce((t, f) => t + (porDia[f.dia] ?? 0), 0), unidad)} en ${dias} días, hora de Mérida. Toca una hora o un día.`}
+                  caption={`${unidades(filas.reduce((t, f) => t + (porDia[f.dia] ?? 0), 0), unidad)} en ${dias} días, hora de Mérida. Toca una hora o el total del día.`}
                   action={(
                     <div className="flex shrink-0 items-center gap-1.5">
                       <LiquidSegments size="sm" aria-label="Cuántos días mostrar" value={String(dias)} onValueChange={(v) => setDias(Number(v))} options={OPCIONES_DIAS} />
@@ -148,16 +147,12 @@ export function CalendarioHallazgos({ cargar, valor, onCambio, claveMemoria, ref
                       </Popover>
                     </div>
                   )}
-                  cohorts={filas}
+                  columns={filas}
                   color="var(--chart-1)"
-                  unit={unidad}
-                  headLabel="Día"
-                  columnLabel={(c) => String(c)}
-                  periodName="Hora"
-                  cellTitle={(r, c, n) => `${filas[r].label}, ${c} h: ${unidades(n, unidad)}`}
-                  selected={seleccion && seleccion.r >= 0 ? seleccion : null}
-                  onCell={(r, c) => elegir(iso(filas[r].dia, c), c === 23 ? iso(sumaDias(filas[r].dia, 1)) : iso(filas[r].dia, c + 1))}
-                  onRow={(r) => elegir(iso(filas[r].dia), iso(sumaDias(filas[r].dia, 1)))}
+                  unit={[unidad.replace(/s$/, ''), unidad]}
+                  selected={seleccion && seleccion.col >= 0 ? seleccion : null}
+                  onCell={(c, h) => elegir(iso(filas[c].dia, h), h === 23 ? iso(sumaDias(filas[c].dia, 1)) : iso(filas[c].dia, h + 1))}
+                  onColumn={(c) => elegir(iso(filas[c].dia), iso(sumaDias(filas[c].dia, 1)))}
                 />
               </>
             )}
