@@ -2,9 +2,9 @@
 /* Streak Heatmap de devl.dev (https://devl.dev/r/streak-heatmap.json), adaptado a SIMDES:
  * solo la rejilla de cuadritos, SIN las tarjetas de racha (racha actual, más larga, mejor día).
  *
- * Filas = días (el más reciente arriba), columnas = las 24 horas a todo lo ancho. El alto es FIJO y sin
- * desplazamiento: con más días las filas se adelgazan (7 días: 26 px, 30 días: 4.5 px) y los nombres de
- * día salen espaciados para no encimarse, como los Lun/Mié/Vie del original. Del original se conservan
+ * Filas = días (el más reciente arriba), columnas = las 24 horas. Cuadros CUADRADOS como en el original,
+ * con el lado que quepa en el ancho y en un alto tope fijo, sin desplazamiento: con 7 días son grandes y
+ * con 30 chicos; los nombres de día salen espaciados para no encimarse, como los Lun/Mié/Vie del original. Del original se conservan
  * los cinco niveles por cuantiles con color-mix, el recorrido con flechas, el tooltip, el contorno del
  * cuadro señalado y la leyenda «Menos / Más».
  *
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 const GAP = 2;
 const LABEL_W = 52;
 const HEAD_H = 16;
-const GRID_H = 196; // alto de la rejilla, el mismo con 7, 14 o 30 días
+const GRID_H = 196; // alto máximo de la rejilla, el mismo tope con 7, 14 o 30 días
 const LABEL_MIN = 18; // alto mínimo por rótulo de día; si la fila mide menos, se rotula cada tantas
 const HOURS = 24;
 const MIX = [0, 30, 52, 76, 100];
@@ -44,6 +44,7 @@ export function StreakHeatmap({
 }) {
   const reduce = useReducedMotion();
   const scrollRef = useRef(null);
+  const sectionRef = useRef(null);
   const [width, setWidth] = useState(560);
   const [active, setActive] = useState(null); // { row, hour }
   const [focusLevel, setFocusLevel] = useState(null);
@@ -53,7 +54,8 @@ export function StreakHeatmap({
   const [touched, setTouched] = useState(null);
 
   useEffect(() => {
-    const el = scrollRef.current;
+    // Se mide la tarjeta, no la rejilla: la rejilla toma el ancho de sus cuadros y se retroalimentaría.
+    const el = sectionRef.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width - LABEL_W));
     ro.observe(el);
@@ -63,13 +65,15 @@ export function StreakHeatmap({
   const level = useMemo(() => levelsFor(rows.flatMap((r) => r.values)), [rows]);
 
   const n = rows.length;
-  const cellW = Math.max(8, (width + GAP) / HOURS - GAP);
+  // Cuadros siempre cuadrados: el lado es el que quepa a la vez en el ancho (24 horas) y en el alto
+  // fijo (los días). Con 7 días salen grandes (~26 px); con 30, chicos (~4.6 px). El alto nunca crece.
+  const cellW = Math.max(2, Math.min((width + GAP) / HOURS - GAP, (GRID_H + GAP) / Math.max(n, 1) - GAP));
+  const rowH = cellW;
   const pitchX = cellW + GAP;
+  const pitchY = pitchX;
   const svgW = HOURS * pitchX - GAP;
-  const rowH = Math.max(2, (GRID_H + GAP) / Math.max(n, 1) - GAP);
-  const pitchY = rowH + GAP;
-  const svgH = GRID_H;
-  const radius = Math.min(4, rowH / 2);
+  const svgH = n * pitchY - GAP;
+  const radius = Math.max(1, Math.min(4, cellW / 4));
   const every = Math.ceil(LABEL_MIN / pitchY); // rotular 1 de cada `every` días
 
   const noun = (k) => (k === 1 ? unit[0] : unit[1]);
@@ -125,7 +129,7 @@ export function StreakHeatmap({
   );
 
   return (
-    <section aria-label={title} className={cn("@container w-full rounded-2xl border bg-card p-5 text-card-foreground shadow-xs/5", className)}>
+    <section aria-label={title} ref={sectionRef} className={cn("@container w-full rounded-2xl border bg-card p-5 text-card-foreground shadow-xs/5", className)}>
       {(title || action) && (
         <header className="flex flex-wrap items-start justify-between gap-3 gap-y-2">
           <div className="min-w-0">
@@ -136,8 +140,10 @@ export function StreakHeatmap({
         </header>
       )}
 
-      <div className="relative mt-4">
-        <svg aria-hidden className="block" height={HEAD_H} width="100%">
+      <div className="w-fit max-w-full">
+      {/* Reserva el alto tope: en el teléfono el ancho manda y con 7 días la rejilla mide menos; así la tarjeta no brinca. */}
+      <div className="relative mt-4" style={{ minHeight: HEAD_H + GRID_H }}>
+        <svg aria-hidden className="block" height={HEAD_H} width={LABEL_W + Math.max(svgW, 0)}>
           <text className="fill-muted-foreground text-[10px]" x={0} y={10}>Día</text>
           {hourTicks.map((h) => (
             <text className="fill-muted-foreground text-[10px] tabular-nums" key={h} x={LABEL_W + h * pitchX} y={10}>
@@ -158,7 +164,7 @@ export function StreakHeatmap({
         >
           <div className="flex">
             {/* Toda la fila del nombre se puede tocar; el texto solo va 1 de cada `every` (y en la elegida). */}
-            <div className="grid shrink-0 content-start" style={{ width: LABEL_W, gridAutoRows: pitchY, height: GRID_H }}>
+            <div className="grid shrink-0 content-start" style={{ width: LABEL_W, gridAutoRows: pitchY, height: Math.max(svgH, 0) }}>
               {rows.map((r, i) => (
                 <button
                   aria-label={`Elegir el ${r.label} entero`}
@@ -272,6 +278,7 @@ export function StreakHeatmap({
           <span>Más</span>
         </div>
       </footer>
+      </div>
     </section>
   );
 }
