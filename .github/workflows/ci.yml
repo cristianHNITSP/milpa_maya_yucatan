@@ -2,7 +2,7 @@ name: SIMDES CI Pipeline
 
 on:
   push:
-    branches: [ main, development ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
 
@@ -55,6 +55,17 @@ jobs:
         # backend/pytest.ini) y siguen corriendo en local con docker.
         PYTHONPATH=./backend pytest backend/tests/test_calculos_engine.py \
             -m "not integracion" --cov=backend/app/calculos
+
+    - name: 🧪 Pruebas sin base de datos (bot, catálogo y motor)
+      run: |
+        # Lógica pura: no tocan Postgres, Redis ni la red. Incluye la exactitud del bot
+        # sobre citas reales de fichas (test_citas_reales.py: piso global 0.90).
+        cd backend && PYTHONPATH=. pytest -q -m "not integracion" \
+            tests/test_citas_reales.py tests/test_unidades_specs.py \
+            tests/test_extraccion_specs.py tests/test_extraccion_specs_completa.py \
+            tests/test_extractor.py tests/test_estimador.py tests/test_por_investigar.py \
+            tests/test_similitud.py tests/test_clasificar_candidatos.py \
+            tests/test_dimensiones_tubo.py tests/test_penman_fao56.py tests/test_estimacion.py
 
     - name: 🏗️ Docker Build Check
       run: |

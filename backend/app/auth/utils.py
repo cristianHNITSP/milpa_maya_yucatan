@@ -5,7 +5,7 @@ Conforme a:
   • DOC4 CIB-2402 §4 — Flujo JWT + TLS 1.3
     Access token: firmado HS256, claims {sub, rol, nivel}
   • DOC4 DID-2401 OWASP A02 — Fallos Criptográficos
-    bcrypt via Werkzeug (cost factor por defecto 12)
+    scrypt vía Werkzeug (método por omisión desde Werkzeug 3: N=32768, r=8, p=1)
   • DOC4 DID-2401 OWASP A07 — Fallos de Autenticación
     Refresh token separado, revocable por Sesion.revocada
 """
@@ -17,7 +17,7 @@ from sqlalchemy import or_
 
 
 def hash_password(plain: str) -> str:
-    """Hashea la contraseña con bcrypt (Werkzeug). Función pura."""
+    """Hashea la contraseña con scrypt (método por omisión de Werkzeug). Función pura."""
     return generate_password_hash(plain)
 
 
