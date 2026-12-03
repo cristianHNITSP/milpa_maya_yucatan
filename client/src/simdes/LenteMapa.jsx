@@ -33,6 +33,13 @@ const PASO = 70 // separación entre capas sobre el arco
 const MEDIO_MAX = 1.22 // rad (~70°): medio arco máximo de capas antes de agrandar la semi rueda
 const ICONOS = { parcelas: LandPlotIcon, mecates: Grid3x3Icon, riego: DropletsIcon, equipo: SolarPanelIcon, vegetacion: TreesIcon, suelo: LayersIcon, agua: WavesIcon, relieve: MountainIcon, relieve3d: MountainSnowIcon, edificios: Building2Icon, rotulos: CaseSensitiveIcon, negocios: StoreIcon, limites: SquareDashedIcon, cielo: CloudRainIcon }
 const CORTO = { parcelas: 'Parcelas', mecates: 'Mecates', riego: 'Riego', equipo: 'Equipo', vegetacion: 'Vegetación', suelo: 'Suelo', agua: 'Agua', relieve: 'Relieve', relieve3d: 'Relieve 3D', edificios: 'Edificios', rotulos: 'Nombres', negocios: 'Negocios', limites: 'Municipios' }
+// «Mes de los datos» brota de la rueda como una gota: entra aplastada (más ancha que alta) y se estira con rebote; se va
+// recogiéndose hacia arriba, sin rebote. Solo transform y opacidad (nada de blur: pedido, y barato en gama baja).
+const HOJA_MES = {
+  oculta: { opacity: 0, y: -18, scaleX: 0.82, scaleY: 0.4 },
+  visible: { opacity: 1, y: 0, scaleX: 1, scaleY: 1, transition: { ...resortes.gota, scaleX: { type: 'spring', stiffness: 420, damping: 16 }, opacity: { duration: 0.12 } } },
+  fuera: { opacity: 0, y: -14, scaleX: 0.9, scaleY: 0.5, transition: { duration: 0.16, ease: 'easeIn' } },
+}
 const sinPresion = 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
 
 /** La foto del centro del mapa (la tesela de Esri que lo contiene), para la lente y el disco del anillo. */
@@ -386,11 +393,16 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
   if (!montado) return null
   const verUno = listo && nivel === 'uno', verClima = listo && nivel === 'clima'
   return (
-    <div ref={caja} onKeyDown={teclas} onPointerDown={alPresionar} onPointerOver={alPasar} onPointerLeave={() => { if (!basico) programarCierre() }} onFocus={alEnfocar} onBlur={alDesenfocar} onContextMenu={(e) => e.preventDefault()}
+    // layoutScroll: la caja se desplaza en pantallas bajas; sin él, el reacomodo de la rueda partiría de donde no es.
+    <motion.div layoutScroll ref={caja} onKeyDown={teclas} onPointerDown={alPresionar} onPointerOver={alPasar} onPointerLeave={() => { if (!basico) programarCierre() }} onFocus={alEnfocar} onBlur={alDesenfocar} onContextMenu={(e) => e.preventDefault()}
       className={cn('absolute inset-0 z-(--z-menu) flex flex-col overflow-y-auto overscroll-contain', movil && 'pb-[var(--alto-dock,92px)]', sinPresion)}>
       <motion.div aria-hidden onClick={onCerrar} initial={false} animate={{ opacity: listo ? 1 : 0 }} transition={{ duration: calma ? 0 : 0.18 }} className="absolute inset-0 bg-background/75" />
-      <div className="pointer-events-none relative z-10 m-auto flex flex-col items-center gap-3 py-4">
-        <div className="grid place-items-center">
+      {/* Sin `relative`: la hoja que se va (popLayout) se ancla a la caja quieta, no a esta columna, que se vuelve a centrar
+          al irse ella (anclada aquí brincaba 80 px hacia abajo). El z-10 funciona igual: es hija de un flex. */}
+      <div className="pointer-events-none z-10 m-auto flex flex-col items-center gap-3 py-4">
+        {/* La columna va centrada: cuando brota «Mes de los datos» la rueda sube media hoja. Se desliza con el resorte
+            (solo posición, por transform: barato) en vez de saltar; al irse la hoja regresa igual. */}
+        <motion.div layout="position" transition={calma ? { duration: 0 } : { layout: resortes.gota }} className="grid place-items-center">
           <div ref={capaUno} data-nivel="uno" className="relative col-start-1 row-start-1">
             <DropletRing abierto={verUno} elevar vaiven={false} tam={tamUno} label="Capas del mapa" tituloCentro="Cerrar" centro={centro('Cerrar')} onCentro={onCerrar}
               opciones={opcionesUno} onElegir={elegirUno} />
@@ -404,13 +416,17 @@ export function AnilloMapa({ abierto, onCerrar, mapa, basico = false, movil = fa
                 opciones={opcionesClima} onElegir={elegirClima} />
             </div>
           )}
-        </div>
-        {verClima && mensual && (
-          <div className="pointer-events-auto w-[min(20rem,calc(100vw-2rem))] rounded-2xl border bg-popover p-3 shadow-lg/10">
-            <MesDeLosDatos mes={mes} mesActivo={mesDe({ mes })} hoy={hoy} fijarVista={fijarVista} />
-          </div>
-        )}
+        </motion.div>
+        {/* popLayout: al irse, la hoja sale del flujo en ese mismo cuadro y la rueda baja mientras ella se recoge. */}
+        <AnimatePresence mode="popLayout">
+          {verClima && mensual && (
+            <motion.div key="mes" variants={HOJA_MES} initial={calma ? false : 'oculta'} animate="visible" exit={calma ? undefined : 'fuera'}
+              className="pointer-events-auto w-[min(20rem,calc(100vw-2rem))] origin-top rounded-2xl border bg-popover p-3 shadow-lg/10">
+              <MesDeLosDatos mes={mes} mesActivo={mesDe({ mes })} hoy={hoy} fijarVista={fijarVista} />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-    </div>
+    </motion.div>
   )
 }

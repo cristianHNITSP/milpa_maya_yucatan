@@ -159,7 +159,7 @@ export const GRUPOS = [
   { id: 'edificios', label: 'Edificios en 3D', capas: ['edificios-3d', 'edificios-lejos'], soloEn: ['ciudad'], nota: 'solo en Calles' },
   // La sombra de lomas y hondonadas (2D) sobre cualquier base. En «Relieve» ya va siempre. Nace apagada:
   // pide las teselas de relieve también sobre la foto, y en el equipo viejo eso se nota. El 3D sigue solo en «Relieve».
-  { id: 'relieve', label: 'Relieve (sombra de lomas y hondonadas)', capas: ['sombras', 'relieve-color'], noEn: ['relieve'], nota: 'en Relieve ya va', apagado: true },
+  { id: 'relieve', label: 'Relieve (sombra de lomas y hondonadas)', capas: ['sombras'], noEn: ['relieve'], nota: 'en Relieve ya va', apagado: true },
   // El relieve en 3D al inclinar, en las tres bases. No es capa del estilo: lo pone motor.js (`permitirRelieve`).
   // NUNCA se prende solo (pedido del usuario): solo con el interruptor, en cualquier aparato y base. En un iPhone X
   // costaba ~26 de los 30 ms de cada cuadro; en Satélite y Calles el gobernador lo quita si el aparato no llega.
@@ -183,13 +183,9 @@ const CERCA = 15
 // Metros → píxeles a cualquier zoom (Yucatán, ~21° N; teselas de 512): el radio mojado de un aspersor.
 const enMetros = (prop) => ['interpolate', ['exponential', 2], ['zoom'], 10, ['*', ['get', prop], 0.014], 22, ['*', ['get', prop], 57.3]]
 
-/** colorDe pierde el alfa: se lo pone después. */
-const conAlfa = (css, a) => colorDe(css).replace('rgb(', 'rgba(').replace(')', `, ${a})`)
-
 /** ¿Esta capa se ve con esta base y estos grupos? (la misma regla al armar el estilo y en ponerVista) */
 function visibleEn(id, base, grupos) {
   if (id === 'sombras') return base === 'relieve' || grupos.includes('relieve') // de la base Relieve, o encima de otra
-  if (id === 'relieve-color') return base !== 'relieve' && grupos.includes('relieve') // el color solo encima de otra base
   if (TODAS.includes(id)) return CAPAS_BASE[base].includes(id) && (!ROTULOS.includes(id) || grupos.includes('rotulos'))
   const g = GRUPOS.find((x) => x.id !== 'rotulos' && x.capas.includes(id))
   return g ? grupos.includes(g.id) && grupoEnBase(g, base) : null
@@ -218,12 +214,6 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
     humedal: colorDe('color-mix(in srgb, var(--agua) 18%, var(--success))'),
     limite: colorDe('color-mix(in srgb, var(--foreground) 55%, transparent)'),
     edificio: colorDe('var(--map-ciudad-edificio-bajo)'), edificioAlto: colorDe('var(--map-ciudad-edificio-alto)'),
-    alturaCero: conAlfa('var(--tierra)', 0),
-    altura1: conAlfa('var(--tierra)', 0.25),
-    altura2: conAlfa('var(--tierra)', 0.5),
-    altura3: conAlfa('var(--tierra)', 0.75),
-    altura4: colorDe('color-mix(in srgb, var(--oro) 85%, var(--tierra))'),
-    altura5: colorDe('color-mix(in srgb, var(--foreground) 30%, var(--oro))'),
     concreto: colorDe('color-mix(in srgb, var(--card) 72%, var(--foreground))'),
     manglar: colorDe('var(--map-ciudad-manglar)'), cienaga: colorDe('var(--map-ciudad-cienaga)'), marisma: colorDe('var(--map-ciudad-marisma)'),
     hoja1: colorDe('color-mix(in srgb, var(--success) 40%, var(--card))'),
@@ -291,9 +281,11 @@ export function estiloBase(base = 'satelite', grupos = GRUPOS_POR_DEFECTO) {
       { id: 'mundo-tierra', type: 'fill', source: 'mundo-tierra', layout: { visibility: ve('mundo-tierra') }, paint: { 'fill-color': c.tierra, 'fill-antialias': false } },
       { id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: ve('satelite') }, paint: sinFundido },
       { id: 'topo', type: 'raster', source: 'topo', layout: { visibility: ve('topo') }, paint: sinFundido },
-      { id: 'sombras', type: 'hillshade', source: 'dem', layout: { visibility: visibleEn('sombras', base, grupos) ? 'visible' : 'none' }, paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': 'rgba(60, 45, 30, 0.55)' } },
-      // Color por altura sobre la foto (Yucatán es casi plano: la sombra sola no se nota). Tinte de tierra que crece con los metros.
-      { id: 'relieve-color', type: 'color-relief', source: 'dem', layout: { visibility: visibleEn('relieve-color', base, grupos) ? 'visible' : 'none' }, paint: { 'color-relief-opacity': 0.4, 'color-relief-color': ['interpolate', ['linear'], ['elevation'], 0, c.alturaCero, 5, c.alturaCero, 15, c.altura1, 40, c.altura2, 80, c.altura3, 150, c.altura4, 250, c.altura5] } },
+      // El volumen sin 3D (equipo sin tarjeta de video o relieve 3D apagado): la misma sombra de siempre más una luz cálida en
+      // la ladera que mira al sol y el sol bajo (35° en vez de 45°), así lomas y hondonadas se leen con bulto en un estado
+      // casi plano. El sol queda fijo al TERRENO ('map', del noroeste como el de árboles y nubes): al girar el mapa la luz no
+      // gira con la pantalla, como en un relieve real. Costo: el mismo de antes (una capa, colores y ángulos de la luz).
+      { id: 'sombras', type: 'hillshade', source: 'dem', layout: { visibility: visibleEn('sombras', base, grupos) ? 'visible' : 'none' }, paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': 'rgba(60, 45, 30, 0.55)', 'hillshade-highlight-color': 'rgba(255, 240, 205, 0.4)', 'hillshade-illumination-altitude': 35, 'hillshade-illumination-anchor': 'map' } },
       // ── Base «Calles» (propia) ──
       // Humedales como en el mapa viejo: manglar y ciénaga (ESA WorldCover), y los de OSM (manglar,
       // ciénaga, marisma), cada uno con su color.
