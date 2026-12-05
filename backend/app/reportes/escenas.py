@@ -618,20 +618,22 @@ def _recortado(pts, x0, x1, y0, y1):
     return [t for t in tramos if len(t) >= 2]
 
 
-def riego(ancho, alto=140):
+def riego(ancho, alto=140, apilado=False):
     """Dos trozos iguales de terreno, cortados de frente, a la misma escala.
     Arriba se ve qué se moja; en el corte, hasta dónde baja el agua: con
     aspersión una capa pareja que cubre todo, con goteo un bulbo bajo cada
     cinta y tierra seca entre ellas. Esa diferencia es el agua que hay que
-    mover, y de ahí el tamaño de la bomba."""
+    mover, y de ahí el tamaño de la bomba. `apilado`: los dos trozos uno sobre
+    otro, en una columna (el teléfono); `alto` es el de cada trozo."""
     rng = random.Random(5)  # nosec B311
-    d = Drawing(ancho, alto)
-    d.add(Rect(0.5, 0.5, ancho - 1, alto - 1, rx=9, ry=9, fillColor=g.GRIS_SUAVE,
+    total = alto * 2 if apilado else alto
+    d = Drawing(ancho, total)
+    d.add(Rect(0.5, 0.5, ancho - 1, total - 1, rx=9, ry=9, fillColor=g.GRIS_SUAVE,
                strokeColor=alfa(g.FILO, 0.9), strokeWidth=0.6))
     Wb, Db, Hs = 158.0, 140.0, 38.0
     ancho_bloque = Wb + Db * 0.416
     hueco = 34.0
-    x_ini = (ancho - 2 * ancho_bloque - hueco) / 2
+    x_ini = (ancho - ancho_bloque) / 2 if apilado else (ancho - 2 * ancho_bloque - hueco) / 2
     seco = claro(mezcla(g.SUELO, g.NARANJA, 0.18), 0.05)
     mojado = mezcla(seco, g.AGUA, 0.32)
     corte = claro(mezcla(g.NARANJA, g.ROJIZO, 0.4), 0.7)
@@ -641,7 +643,8 @@ def riego(ancho, alto=140):
 
     for n, (titulo, pie) in enumerate((("Aspersión", "Moja toda la tierra"),
                                         ("Goteo", "Moja franjas, entre ellas queda seco"))):
-        P = Vista(x_ini + n * (ancho_bloque + hueco), 18 + Hs)
+        dy = n * alto if apilado else 0
+        P = Vista(x_ini + (0 if apilado else n * (ancho_bloque + hueco)), 18 + Hs + dy)
         es_asp = n == 0
         # Terreno y costado.
         poli(d, [P(0, 0), P(Wb, 0), P(Wb, Db), P(0, Db)], mojado if es_asp else seco,
@@ -704,7 +707,7 @@ def riego(ancho, alto=140):
             rotulo(d, P(Wb / 2, 0, -9)[0], P(0, 0, -9)[1] - 2.4, "Tierra mojada", 6.4, g.TINTA,
                    ancla="middle", fondo=fondo)
             a_ = P(Wb * 0.27, Db * 0.27, 10)
-            b_ = (a_[0] - 22, alto - 34)
+            b_ = (a_[0] - 22, dy + alto - 34)
             guia(d, a_, b_)
             rotulo(d, b_[0] - 2, b_[1] - 2.2, "Aspersor", 6.4, g.TINTA, ancla="end")
         else:
@@ -717,8 +720,8 @@ def riego(ancho, alto=140):
             a_ = P(filas[0], 18, 0.3)
             guia(d, a_, (a_[0] - 14, a_[1] + 18))
             rotulo(d, a_[0] - 16, a_[1] + 17, "Cinta", 6.4, g.TINTA, ancla="end")
-        rotulo(d, P(0, 0)[0], alto - 13, titulo, 8, g.TINTA, g.NEGRITA)
-        rotulo(d, fx0, 6, pie, 6.8, g.GRIS)
+        rotulo(d, P(0, 0)[0], dy + alto - 13, titulo, 8, g.TINTA, g.NEGRITA)
+        rotulo(d, fx0, dy + 6, pie, 6.8, g.GRIS)
     return d
 
 

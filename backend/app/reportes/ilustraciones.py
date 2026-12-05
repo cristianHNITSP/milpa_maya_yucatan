@@ -92,6 +92,7 @@ def de_zona(nombre: str, res: dict, parcela, numero: int, paleta: str) -> bytes 
 # «Cómo se conecta» se arma al ancho que le den (el bloque se estira; los
 # rótulos no): angosta, sus letras salen un tercio más grandes en un globo de
 # teléfono, donde no hay cómo ampliarla. El riego tiene sus medidas fijas.
+RIEGO_ANGOSTO = (250, 142)  # ancho y alto de CADA trozo: aspersión arriba, goteo abajo
 FORMAS = {"ancha": (g.ANCHO_UTIL, 176), "angosta": (420, 205)}
 
 
@@ -102,6 +103,8 @@ def generica(nombre: str, paleta: str, forma: str = "ancha") -> bytes:
     with _candado:
         g.usar_paleta(paleta)
         if nombre == "riego":
+            if forma == "angosta":
+                return _a_svg(g._diagrama_riego(*RIEGO_ANGOSTO, apilado=True))
             return _a_svg(g._diagrama_riego(g.ANCHO_UTIL))
         e = _EJEMPLO
         ancho, alto = FORMAS[forma]

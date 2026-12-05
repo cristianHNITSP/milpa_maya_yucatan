@@ -6,6 +6,7 @@ lo pedido se valide contra una lista y que la respuesta sea un SVG que el
 navegador no reinterprete.
 """
 import gzip
+import re
 
 from flask_jwt_extended import create_access_token
 
@@ -54,6 +55,13 @@ def test_genericas_en_las_tres_paletas(app, cliente):
     # La forma angosta (el globo de la bienvenida en el teléfono).
     r = c.get("/api/reportes/ilustraciones/sistema?forma=angosta")
     assert r.status_code == 200 and _es_svg(r)
+    # El riego angosto: los dos trozos apilados, más alto que ancho.
+    r = c.get("/api/reportes/ilustraciones/riego?forma=angosta")
+    assert r.status_code == 200 and _es_svg(r)
+    txt = r.get_data(as_text=True)
+    m = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', txt)
+    assert m and float(m.group(2)) > float(m.group(1)) / 1.2, m and m.groups()
+    assert "Aspersión" in txt and "Goteo" in txt
     # Comprimido cuando el navegador lo acepta: sin eso pesa ~300 KB.
     r = c.get("/api/reportes/ilustraciones/sistema", headers={"Accept-Encoding": "gzip"})
     assert r.headers.get("Content-Encoding") == "gzip" and _es_svg(r)

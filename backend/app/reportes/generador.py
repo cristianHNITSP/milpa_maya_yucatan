@@ -550,13 +550,13 @@ def _sistema_de(res, ancho):
         tipo_bomba=tipo_bomba)
 
 
-def _diagrama_riego(ancho, alto=140):
+def _diagrama_riego(ancho, alto=140, apilado=False):
     """Aspersión y goteo lado a lado y a la misma escala, en dos trozos de
     terreno cortados: uno moja todo, el otro deja bulbos bajo cada cinta y
     tierra seca entre ellas. De esa diferencia sale cuánta agua hay que
     mover, y de ahí el tamaño de la bomba."""
     from app.reportes import escenas
-    return escenas.riego(ancho, alto)
+    return escenas.riego(ancho, alto, apilado)
 
 
 def _croquis_de_zonas(parcela, ancho):
