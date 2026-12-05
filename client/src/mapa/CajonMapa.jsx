@@ -57,7 +57,7 @@ export function CajonMapa({ abierto, setAbierto, titulo, cabecera, panel, childr
       </motion.aside>
 
       <motion.div style={{ x, scale: escala, transformOrigin: '0% 50%' }} className="absolute inset-0">
-        <div className="absolute inset-0 overflow-hidden bg-background">{children}</div>
+        <div className="absolute inset-0 overflow-clip bg-background">{children}</div>
         {/* 1 px más afuera que la tarjeta: el lienzo escalado se suaviza un píxel más allá de su orilla y asomaba
             como un filo oscuro junto a la esquina (ese píxel de más queda bajo la sombra, que va encima). */}
         {[['-top-px -left-px', '100% 100%', '0% 0%'], ['-top-px -right-px', '0% 100%', '100% 0%'], ['-bottom-px -left-px', '100% 0%', '0% 100%'], ['-bottom-px -right-px', '0% 0%', '100% 100%']].map(([sitio, centro, origen]) => (

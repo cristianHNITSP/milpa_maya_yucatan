@@ -195,7 +195,8 @@ export function LiquidSegments(
   const segmentClass = cn(
     "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
     iconOnly ? (size === "sm" ? "h-8 min-w-0 px-0" : "h-9 min-w-0 px-0") : size === "sm" ? "h-7 px-3 text-xs" : "h-8 px-3.5 text-sm",
-    fullWidth && "flex-1",
+    // Ancho justo (letra grande, pantalla angosta): menos relleno y letra un poco menor, sin cortar palabras.
+    fullWidth && "flex-1 @max-[19rem]:px-1.5 @max-[19rem]:text-[0.6875rem]",
   );
   const content = (option, selected) => (
     <>

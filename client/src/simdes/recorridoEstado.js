@@ -32,32 +32,55 @@ export function guia(s, a) {
 /** Qué hace «Siguiente» (o «Saltar paso»): pasar al que sigue, terminar, o (guía por partes) esperar minimizada. */
 export const alAvanzar = (i, total, alFinal) => (i < total - 1 ? 'siguiente' : alFinal === 'minimizar' ? 'minimizar' : 'terminar')
 
+/** Lo que una caja `{ x, y, w, h }` tapa de otra, en px² (0 si no se enciman). */
+const tapa = (a, b) => {
+  if (!b) return 0
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? w * h : 0
+}
+
 /**
- * Dónde va el globo (`{ left, top }`, siempre DENTRO de la pantalla) para no tapar la pieza que explica.
- * `hueco`: la pieza con su aire ({ x, y, w, h }) o null; `W`/`H`: el ancho y el alto medidos del globo.
+ * Dónde va el globo (`{ left, top, lugar, tira }`, siempre DENTRO de la pantalla) para tapar lo menos posible.
+ * Se prueban varios candidatos (debajo de la pieza, encima, a los lados en la computadora, y en el teléfono
+ * una TIRA baja y ancha arriba, bajo la fila de arriba, o abajo, sobre el pie) y gana el que tape menos:
+ * el hueco de la pieza pesa 1 y cada cosa de `respetar` (el pie con «Continuar», la fila de arriba) pesa 3.
+ *  - `hueco`: la pieza con su aire ({ x, y, w, h }) o null; `W`/`H`: ancho y alto medidos del globo; `Hc`: el alto de la tira.
+ *  - `respetar`: cajas que el globo no debe tapar. `tira`: «siempre tira» (los pasos libres del teléfono: se actúa sobre el mapa);
+ *    `sinTira`: nunca tira (un paso con botones propios, que en una tira quedarían escondidos).
+ *  - `previo`: el `lugar` de la vez anterior; se conserva mientras no sea peor que el mejor por más de ~600 px²
+ *    (así no salta por 1 o 2 px de diferencia).
  * Antes se ponía con `bottom` sin medir el globo: con la pieza más abajo de la pantalla (el detalle sin
  * desplazar) `bottom` salía negativo y el globo, con sus botones, quedaba FUERA de la vista.
  */
-export function colocar({ hueco, ancho, alto, W, H, movil, margen = 12 }) {
-  const dentro = (top) => Math.max(margen, Math.min(top, alto - H - margen))
-  const centrado = (ancho - W) / 2
-  if (!hueco) return { left: centrado, top: dentro(alto / 2 - H / 2) }
+export function colocar({ hueco, ancho, alto, W, H, Hc = 124, movil, margen = 12, respetar = [], tira = false, sinTira = false, previo = null }) {
+  const dentro = (top, h) => Math.max(margen, Math.min(top, alto - h - margen))
+  if (!hueco) return { left: (ancho - W) / 2, top: dentro(alto / 2 - H / 2, H), lugar: 'centro', tira: false }
   const left = movil ? margen : Math.min(Math.max(margen, hueco.x + hueco.w / 2 - W / 2), ancho - W - margen)
-  const abajo = alto - (hueco.y + hueco.h) - margen // lo libre bajo la pieza
-  const arriba = hueco.y - margen // lo libre sobre ella
-  // `dentro` también aquí: con la pieza todavía fuera de la vista (mientras se desplaza hacia ella),
-  // «arriba de ella» también quedaba fuera.
-  if (abajo >= H + 12) return { left, top: dentro(hueco.y + hueco.h + 12) }
-  if (arriba >= H + 12) return { left, top: dentro(hueco.y - 12 - H) }
-  if (!movil) {
-    // A un lado, si cabe (lo que va arriba o abajo de una columna alta).
-    if (hueco.x + hueco.w + 12 + W + margen <= ancho) return { left: hueco.x + hueco.w + 12, top: dentro(hueco.y) }
-    if (hueco.x - 12 - W >= margen) return { left: hueco.x - 12 - W, top: dentro(hueco.y) }
+  const mitad = alto / 2
+  // El borde bajo la fila de arriba (lo respetado que está en el cuarto de arriba) y el techo del pie.
+  const bajoFila = Math.max(margen, ...respetar.filter((r) => r.y + r.h <= alto * 0.3).map((r) => r.y + r.h + 8))
+  const sobrePie = Math.min(alto - margen, ...respetar.filter((r) => r.y >= mitad).map((r) => r.y - 8))
+  const reserva = sobrePie < alto - margen ? alto - sobrePie : movil ? 96 : 72
+  const c = (lugar, l, t, h, esTira = false) => ({ lugar, left: l, top: dentro(t, h), h, tira: esTira })
+  const lista = []
+  if (!tira) {
+    lista.push(c('abajo', left, hueco.y + hueco.h + 12, H), c('arriba', left, hueco.y - 12 - H, H))
+    if (!movil) {
+      lista.push(c('derecha', Math.min(hueco.x + hueco.w + 12, ancho - W - margen), hueco.y, H), c('izquierda', Math.max(hueco.x - 12 - W, margen), hueco.y, H))
+    }
+    lista.push(c('sobre-el-pie', left, alto - reserva - H, H))
   }
-  // No cabe sin taparla: la pieza ocupa casi toda la pantalla (el mapa). Abajo de ella, dejando ver el
-  // pie (en el teléfono, el botón «Continuar» de la hoja plegada).
-  if (hueco.w * hueco.h > ancho * alto * 0.45) return { left, top: dentro(Math.min(alto, hueco.y + hueco.h) - (movil ? 96 : 72) - H) }
-  return { left, top: abajo >= arriba ? alto - H - margen : margen }
+  if (movil && !sinTira) lista.push(c('tira-arriba', left, bajoFila, Hc, true), c('tira-sobre-el-pie', left, alto - reserva - Hc, Hc, true))
+  const medir = (k) => {
+    const caja = { x: k.left, y: k.top, w: W, h: k.h }
+    return tapa(caja, hueco) + 3 * respetar.reduce((t, r) => t + tapa(caja, r), 0)
+  }
+  const puntos = lista.map((k) => [k, medir(k)])
+  // El primero de los mejores (el orden es la preferencia: debajo, encima, a un lado...).
+  let [mejor, pm] = puntos.reduce((m, p) => (p[1] < m[1] ? p : m))
+  const ant = previo && puntos.find(([k]) => k.lugar === previo)
+  if (ant && ant[1] <= pm + 600) [mejor, pm] = ant
+  return { left: mejor.left, top: mejor.top, lugar: mejor.lugar, tira: mejor.tira, tapa: pm }
 }
 
 /** ¿Este paso pide HACER algo con lo señalado (y por eso se deja tocar)? Los que solo explican se miran, no se tocan. */
@@ -82,7 +105,7 @@ export function interseccion(a, b) {
  */
 export function plan(paso, hueco, { deshabilitada = false } = {}) {
   if (!hueco) {
-    if (paso.objetivo) return { velo: false, bloqueo: [], aro: false }
+    if (paso.objetivo || paso.velo === false) return { velo: false, bloqueo: [], aro: false }
     return { velo: true, bloqueo: paso.bloquear === false ? [] : [{ inset: 0 }], aro: false }
   }
   let bloqueo = []

@@ -147,16 +147,19 @@ export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, 
     if (m && vertices.length >= 3 && (paso === 2 || paso === 4)) mapaRef.current?.encuadrar(vertices, paso === 4 ? 17.5 : 19)
   }, [m, paso]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Teléfono: la columna de botones va encima de la hoja y la sigue.
+  // Teléfono: la pila (columna de botones y pastilla) cuelga del borde de la hoja (`top` + -translate-y-full), sin
+  // números en px: crece hacia arriba según su contenido real. Con la hoja arriba no hay mapa a la vista y se esconde.
   const yQuieto = useMotionValue(0)
-  const colTop = useTransform(yHoja ?? yQuieto, (v) => Math.max(arribaHoja, v - 4 * 46 - 8))
-  const pillTop = useTransform(yHoja ?? yQuieto, (v) => Math.max(arribaHoja, v - 40))
+  const yH = yHoja ?? yQuieto
+  const visible = useTransform(yH, (v) => (v < arribaHoja + 140 ? 'hidden' : 'visible'))
   return (
     <div className="relative size-full overflow-hidden bg-muted" data-guia="lienzo">
       <MapaBasico ref={mapaRef} onListo={setM} className="absolute inset-0" base={base} grupos={grupos} parcelas={parcelas} claseLetrero="bottom-16 max-sm:hidden" />
-      <motion.div style={movil ? { top: pillTop } : undefined} className={cn('pointer-events-none absolute z-10 flex flex-wrap items-center gap-1.5', movil ? 'left-3' : 'bottom-4 left-4')}>
-        <AnimatePresence>{conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}</AnimatePresence>
-      </motion.div>
+      {!movil && (
+        <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex flex-wrap items-center gap-1.5">
+          <AnimatePresence>{conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}</AnimatePresence>
+        </div>
+      )}
       {/* Los mismos botones y en el mismo orden que en el mapa grande y en el lienzo con WebGL (mapa/Brujula.jsx), sin brújula ni 3D. */}
       {(() => {
         const botones = botonesMapa({
@@ -166,7 +169,12 @@ export default function LienzoBasico({ mapaRef, esquinaNueva, hiloDeGuia, paso, 
             className={movil ? BOTON : botonMapa(conMalla)}><Grid3x3Icon className="size-4" /></BotonMapa>]],
           final: movil ? [] : [['lente', <LenteMapa key="lente" variants={BROTE} mapa={dameMapa} abierto={capasAbiertas} onClick={() => setCapasAbiertas((a) => !a)} />]],
         }).map(([, boton]) => boton)
-        return movil ? <motion.div style={{ top: colTop }} className="absolute right-3 z-10 grid gap-1.5">{botones}</motion.div>
+        return movil ? (
+          <motion.div style={{ top: yH, visibility: visible }} className="pointer-events-none absolute inset-x-3 z-10 flex -translate-y-full flex-col gap-2 pb-2">
+            <div className="pointer-events-auto grid gap-1.5 self-end">{botones}</div>
+            <div className="flex flex-wrap items-center gap-1.5"><AnimatePresence>{conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}</AnimatePresence></div>
+          </motion.div>
+        )
           : <div className="pointer-events-none absolute right-4 bottom-4 z-10"><ColumnaMapa>{botones}</ColumnaMapa></div>
       })()}
       {!movil && <AnilloMapa abierto={capasAbiertas} onCerrar={() => setCapasAbiertas(false)} mapa={dameMapa} basico movil={false} ocultar={ocultar} />}

@@ -477,6 +477,10 @@ ion-popover.simdes-avisos { --width: 500px; --max-width: calc(100vw - 24px); --m
 ion-popover.simdes-avisos::part(content) { overflow: hidden; }
 
 /* Accesibilidad (Preferencias): se aplica al momento sobre <html>. */
+/* La letra cambia SUAVE (Preferencias → Tamaño de texto): todo lo que mide en rem la sigue cuadro a cuadro. Sin
+   rebote aquí: con --resorte la página entera pasaba de 140 % (hasta ~146 %) y se reacomodaba dos veces; el rebote
+   lo ponen las piezas que cambian de forma (layout con resortes). */
+@media (prefers-reduced-motion: no-preference) { html:not(.sin-movimiento) { transition: font-size 0.32s cubic-bezier(0.22, 1, 0.36, 1); } }
 html.alto-contraste { --muted-foreground: var(--foreground); --border: color-mix(in srgb, var(--foreground) 45%, transparent); --input: color-mix(in srgb, var(--foreground) 55%, transparent); }
 html.negrita body { font-weight: 500; }
 html.negrita :is(b, strong, h1, h2, h3, .font-medium) { font-weight: 650; }
@@ -812,6 +816,15 @@ html.np-abierta [data-scroll-app] { overflow: hidden !important; }
 /* Las pastillas y tarjetas (no los botones redondos): sin desenfoque de fondo (solo el mapa se desenfoca), más opacas
    para que se lea lo que hay debajo. */
 .np-vidrio--desenfoque { background: color-mix(in srgb, var(--card) 92%, transparent); }
+/* La superficie de un conjunto líquido (simdes/GrupoLiquido.jsx): el mismo vidrio de las pastillas, recortado con el trazo del grupo. */
+.np-liquido { fill: var(--card); stroke: var(--card); }
+/* Las piezas dentro de un conjunto no pintan fondo (lo pinta el grupo); apretadas o prendidas sí se tiñen. */
+.np-pieza { position: relative; isolation: isolate; color: var(--foreground); }
+.np-pieza::before { content: ''; position: absolute; inset: 0.25rem; z-index: -1; border-radius: 9999px; transition: background-color 160ms ease; }
+.np-pieza:hover::before { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+/* Encendido, el verde es un disco METIDO dentro de su cuerpo de vidrio: el cuello une vidrio con vidrio. */
+.np-pieza[aria-pressed="true"] { color: var(--primary-foreground); }
+.np-pieza[aria-pressed="true"]::before, .np-pieza[aria-pressed="true"]:hover::before { background: var(--primary); }
 button.np-vidrio { transition: background-color 160ms ease; }
 button.np-vidrio:hover { background: var(--np-vidrio-hover); }
 .np-vidrio[aria-pressed="true"], button.np-vidrio[aria-pressed="true"]:hover { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }

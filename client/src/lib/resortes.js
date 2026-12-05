@@ -10,6 +10,8 @@ import { useSpring, useTransform, useVelocity } from 'motion/react'
  *   suave    barras, leyendas y números que crecen sin prisa
  *   vivo     lo que celebra: rebote corto y claro (rebanadas, anillos)
  *   gota     brotes y retracciones (rebote de ~9 %, sin exagerar)
+ *   forma    lo que cambia de TAMAÑO con contenido dentro (el globo de la guía): rebote corto, sin bambolear el texto
+ *   estela   lo que sigue a otra cosa un pelo atrasado (el aro de la guía tras su hueco): se siente elástico
  */
 export const resortes = {
   asienta: { type: 'spring', stiffness: 380, damping: 38 },
@@ -17,6 +19,8 @@ export const resortes = {
   suave: { type: 'spring', stiffness: 260, damping: 30 },
   vivo: { type: 'spring', stiffness: 400, damping: 25 },
   gota: { type: 'spring', stiffness: 300, damping: 21 },
+  forma: { type: 'spring', stiffness: 340, damping: 27 },
+  estela: { type: 'spring', stiffness: 420, damping: 30 },
 }
 
 /** Lo que aparece en el HUD del mapa: brota pequeño y llega con rebote (se pasa un poco y se asienta). */

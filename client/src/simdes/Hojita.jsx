@@ -5,6 +5,7 @@ import { usePreferencias } from '@/lib/preferencias'
 import { cn } from '@/lib/utils'
 import { useEscalaTexto } from './escala'
 import { useGestoCerrar } from '@/lib/gestoCerrar'
+import { useModoEntrada } from '@/lib/modoEntrada'
 
 /**
  * Hojita, la mascota de SIMDES. Es la hoja del logo hecha personaje:
@@ -233,6 +234,7 @@ export const Hojita = forwardRef(function Hojita({ animo = 'contento', tam = 40,
  */
 export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCerrar, className, lado = 'izquierda', tam = 48 }) {
   const [prefs] = usePreferencias()
+  const { tactil } = useModoEntrada()
   const texto = useRef(null)
   const { gesto, salida, estilo } = useGestoCerrar(onCerrar) // lanzarlo hacia cualquier lado lo cierra, como los avisos
   const [hablando, setHablando] = useState(false)
@@ -266,10 +268,13 @@ export function Consejo({ animo = 'pensativo', titulo, children, acciones, onCer
       className={cn('touch-pan-y flex items-end gap-2', derecha && 'flex-row-reverse', className)}>
       <Hojita animo={hablando ? 'feliz' : animo} tam={tam} señala={derecha ? 'izquierda' : 'derecha'} />
       <div className={cn('relative mb-3 min-w-0 flex-1 rounded-2xl border bg-popover p-3.5 text-sm shadow-lg/5', derecha ? 'rounded-br-[6px]' : 'rounded-bl-[6px]')}>
-        {onCerrar && <button type="button" onClick={onCerrar} aria-label="Cerrar el consejo de Hojita" className="absolute top-2 right-2 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>}
-        <div ref={texto}>
-          {titulo && <p className={cn('font-medium', onCerrar && 'pe-7')}>{titulo}</p>}
-          <div className={cn('text-muted-foreground', titulo && 'mt-0.5')}>{children}</div>
+        {/* Una fila: el texto (que se parte por palabras) y, en su propia columna, la × (2.75rem con el dedo). Nunca se encima. */}
+        <div className="flex flex-wrap items-start gap-x-2">
+          <div ref={texto} className="min-w-[min(8rem,100%)] flex-1 wrap-break-word">
+            {titulo && <p className="font-medium">{titulo}</p>}
+            <div className={cn('text-muted-foreground', titulo && 'mt-0.5')}>{children}</div>
+          </div>
+          {onCerrar && <button type="button" onClick={onCerrar} aria-label="Cerrar el consejo de Hojita" className={cn('-me-1.5 -mt-1.5 ms-auto grid shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent', tactil ? 'size-11' : 'size-7')}><XIcon className="size-3.5" /></button>}
         </div>
         {(acciones || puedeHablar) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">

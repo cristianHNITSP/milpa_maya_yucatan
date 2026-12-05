@@ -14,7 +14,7 @@ const FILA = 'group/fila relative flex h-10 w-full cursor-pointer items-center r
 const CELDA = 'grid size-10 shrink-0 place-items-center'
 
 const ES_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-const TECLAS = 'h-4.5 min-w-4.5 text-[10px]' // el mismo estilo de tecla que el pie de la paleta de comandos
+const TECLAS = 'h-4.5 min-w-4.5 text-[0.625rem]' // el mismo estilo de tecla que el pie de la paleta de comandos
 const AtajoPlegar = ({ plegada }) => (
   <span className="flex items-center gap-2">{plegada ? 'Desplegar' : 'Plegar'}
     <Kbd className={TECLAS}>[</Kbd>
@@ -112,7 +112,7 @@ export default function Barra({ vista, ir, plegada, onPlegar, sub, setSub }) {
         <div className="flex h-full min-h-0 flex-col [--barra:var(--sidebar)]" style={{ background: 'var(--barra)' }}>
           <div className="flex h-16 shrink-0 items-center px-2">
             <span className={CELDA}><Sello className="size-8" tecnico={puedeAdministrar} /></span>
-            <span className={cn('grid leading-tight', ocultar)}><Nombre /><small className="text-muted-foreground text-xs">{subtituloDe(esInvitado ? 'invitado' : rol)}</small></span>
+            <span className={cn('grid min-w-0 flex-1 leading-tight [&>*]:truncate', ocultar)}><Nombre /><small className="text-muted-foreground text-xs">{subtituloDe(esInvitado ? 'invitado' : rol)}</small></span>
             <ConGlobo plegada texto={<AtajoPlegar plegada={plegada} />}>
               <button type="button" onClick={onPlegar} aria-label={plegada ? 'Desplegar barra' : 'Plegar barra'}
                 className={cn('group/plegar flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-muted-foreground hover:bg-accent hover:text-foreground', plegada ? 'absolute top-14 left-4 mt-2 hidden' : 'ms-auto')}>

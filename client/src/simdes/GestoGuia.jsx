@@ -1,5 +1,8 @@
 import { useId, useRef } from 'react'
 import { motion, useInView, useReducedMotion } from 'motion/react'
+import { Kbd } from '@/components/coss/kbd'
+import { useModoEntrada } from '@/lib/modoEntrada'
+import { cn } from '@/lib/utils'
 
 /**
  * Los gestos de las guías, dibujados y en bucle (el estilo de «Marcar» de la guía del trazo: fondo verde
@@ -9,14 +12,19 @@ import { motion, useInView, useReducedMotion } from 'motion/react'
  *   <GestoGuia tipo="acercar" tactil={movil} className="h-28" />
  *
  * `tipo`: marcar (tocar cada esquina) · tocar (un toque o clic) · acercar (pellizco o rueda) · mover
- * (arrastrar el mapa) · pintar (arrastrar sobre varios mecates) · mantener (dejar presionado).
- * `tactil`: el dedo (teléfono, tableta) o el cursor del ratón (computadora): el criterio `movil` de la guía.
+ * (arrastrar el mapa) · girar (dos dedos girando, o clic derecho con el ratón) · pintar (arrastrar sobre
+ * varios mecates) · mantener (dejar presionado).
+ * `tactil`: el dedo o el cursor del ratón. Si no se dice, sale del modo de entrada real (lib/modoEntrada.js),
+ * no del ancho de la pantalla.
+ *
+ * `GestoModo` (abajo) dibuja el gesto que le toca a la persona y, con teclado, las teclas que lo hacen.
  */
 const ETIQUETA = {
   marcar: 'Toca cada esquina de tu terreno en el mapa',
   tocar: 'Un toque en el mapa',
   acercar: 'Para acercar el mapa',
   mover: 'Arrastra el mapa para moverlo',
+  girar: 'Para girar e inclinar el mapa',
   pintar: 'Arrastra sobre varios mecates para pintarlos',
   mantener: 'Deja presionado hasta que salga el menú',
 }
@@ -56,7 +64,9 @@ const Parcela = () => (
   </>
 )
 
-export function GestoGuia({ tipo = 'marcar', tactil = true, className }) {
+export function GestoGuia({ tipo = 'marcar', tactil: tactilProp, className }) {
+  const modo = useModoEntrada()
+  const tactil = tactilProp ?? modo.tactil
   const ref = useRef(null)
   const dentro = useInView(ref, { amount: 0.1 })
   const reducir = useReducedMotion()
@@ -141,6 +151,31 @@ export function GestoGuia({ tipo = 'marcar', tactil = true, className }) {
         <path d="M60 88 H34 m5 -4 l-5 4 l5 4" fill="none" stroke={ORO} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.9" />
       </>
     )
+  } else if (tipo === 'girar') {
+    // El mapa gira y lo que lo gira (dos dedos, o el ratón con su botón derecho) gira con él.
+    const giro = A({ rotate: [0, 0, -38, -38, 0] }, { rotate: -38 })
+    const tr = bucle(T, [0, 0.12, 0.6, 0.85, 1])
+    const eje = { transformOrigin: '50px 50px' }
+    cuerpo = (
+      <>
+        <defs><clipPath id={clip}><rect x="6" y="6" width="88" height="88" rx="8" /></clipPath></defs>
+        <Mapita clip={clip}>
+          <motion.g style={eje} initial={false} animate={giro} transition={tr}><Parcela /></motion.g>
+        </Mapita>
+        {tactil ? (
+          <motion.g style={eje} initial={false} animate={giro} transition={tr}>
+            <g transform="translate(30 58) scale(0.8)"><Dedo /></g>
+            <g transform="translate(70 40) scale(0.8)"><Dedo /></g>
+          </motion.g>
+        ) : (
+          <g transform="translate(70 56)">
+            <rect x="0" y="0" width="17" height="28" rx="8.5" fill="var(--card)" stroke="var(--foreground)" strokeWidth="1" />
+            <path d="M8.5 0 a8.5 8.5 0 0 1 8.5 8.5 V11 H8.5 Z" fill={ORO} />
+            <path d="M0 11 H17 M8.5 0 V11" stroke="var(--foreground)" strokeWidth="0.8" fill="none" />
+          </g>
+        )}
+      </>
+    )
   } else if (tipo === 'pintar') {
     const celdas = [[0, 0], [1, 0], [2, 0], [3, 0], [0, 1], [1, 1], [2, 1], [3, 1]]
     cuerpo = (
@@ -179,5 +214,51 @@ export function GestoGuia({ tipo = 'marcar', tactil = true, className }) {
       <Fondo />
       {cuerpo}
     </motion.svg>
+  )
+}
+
+// Las teclas de cada gesto, con un pulso que va de una a otra (solo mientras se ven).
+const TECLAS_GESTO = {
+  mover: [['←', '↑', '↓', '→']],
+  acercar: [['+', '−']],
+  girar: [['Shift'], ['←', '→', '↑', '↓']],
+}
+function Teclas({ filas }) {
+  const ref = useRef(null)
+  const dentro = useInView(ref, { amount: 0.1 })
+  const reducir = useReducedMotion()
+  return (
+    <span ref={ref} className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1">
+      {filas.map((fila, f) => (
+        <span key={f} className="inline-flex items-center gap-1">
+          {f > 0 && <span className="text-muted-foreground text-xs">+</span>}
+          {fila.map((t, j) => {
+            const k = filas.slice(0, f).flat().length + j
+            return (
+              <motion.span key={t} className="inline-flex" initial={false}
+                animate={dentro && !reducir ? { scale: [1, 1, 1.25, 1, 1] } : { scale: 1 }}
+                transition={{ duration: 2.8, times: [0, 0.06, 0.14, 0.24, 1], repeat: Infinity, delay: k * 0.3 }}>
+                <Kbd className="h-6 min-w-6 text-sm">{t}</Kbd>
+              </motion.span>
+            )
+          })}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/**
+ * El gesto que le toca a la persona: el dedo (táctil), el ratón, y las teclas si usa teclado o está en una
+ * computadora. `mini`: solo el dibujo, llenando su caja (la tira compacta de la guía).
+ */
+export function GestoModo({ gesto = 'mover', mini = false, className }) {
+  const modo = useModoEntrada()
+  const teclas = !mini && (modo.teclado || !modo.tactil) ? TECLAS_GESTO[gesto] : null
+  return (
+    <div className={cn('flex flex-col items-center', !mini && 'gap-2', className)}>
+      <GestoGuia tipo={gesto} tactil={modo.tactil} className={mini ? 'size-full' : 'mx-auto h-24 w-24'} />
+      {teclas && <Teclas filas={teclas} />}
+    </div>
   )
 }

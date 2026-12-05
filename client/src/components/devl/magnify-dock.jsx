@@ -11,7 +11,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { DripBadge } from "@/components/devl/drip-badge";
-import { APRIETA } from "@/lib/resortes";
+import { APRIETA, resortes } from "@/lib/resortes";
 import { useEscalaTexto } from "@/simdes/escala";
 
 const LAUNCH_MS = 1100;
@@ -39,6 +39,10 @@ export function MagnifyDock({
   size = size * k;
   magnification = magnification * k;
   const reduce = useReducedMotion();
+  // El ancho del que dispone la barra (el contenedor del Dock): con letra grande o pantalla angosta las celdas se
+  // achican para CABER (tamaño = min(el suyo, lo que sobra entre el número de celdas)) y el aumento nunca empuja la
+  // barra fuera de la pantalla.
+  const [disp, setDisp] = useState(Number.POSITIVE_INFINITY);
   const pointerX = useMotionValue(Number.POSITIVE_INFINITY);
   // SIMDES: el puntito es la pantalla EN LA QUE ESTÁS (lo dice `app.running`), no «las que ya abriste»: como
   // en macOS se iban sumando y, con las pantallas guardadas ocultas (App.jsx, <Activity>), parecía que todas
@@ -65,6 +69,23 @@ export function MagnifyDock({
   );
 
   const all = [...apps, ...trailing];
+  useEffect(() => {
+    const caja = dockEl?.parentElement?.parentElement;
+    if (!caja) return undefined;
+    const ro = new ResizeObserver(() => setDisp(caja.clientWidth));
+    ro.observe(caja);
+    return () => ro.disconnect();
+  }, [dockEl]);
+  {
+    const rem = 16 * k;
+    const peso = all.reduce((t, a) => t + (a.principal ? K_PRINCIPAL : 1), 0);
+    // borde + rellenos (px-1.5) + huecos (gap-1) + el separador (mx-1 + 1 px) + un margen a cada lado
+    const fijo = 2 + 0.75 * rem + (all.length - 1) * 0.25 * rem + (trailing.length ? 0.5 * rem + 1 : 0) + 1 * rem;
+    const cabe = Math.max(0, (disp - fijo) / peso);
+    size = Math.min(size, cabe);
+    // Los vecinos también crecen con el aumento: lo que sobra se reparte entre ellos (~2.8 celdas de aumento).
+    magnification = Math.max(size, Math.min(magnification, size + Math.max(0, disp - fijo - peso * size) / 2.8));
+  }
 
   const showLabel = (id) => {
     clearTimeout(labelTimer.current);
@@ -172,7 +193,7 @@ export function MagnifyDock({
   );
 
   return (
-    <div
+    <motion.div
       aria-label="Dock"
       aria-orientation="horizontal"
       className={cn(
@@ -227,13 +248,16 @@ export function MagnifyDock({
       }}
       onPointerCancel={() => toque.current && sueltaElDedo()}
       role="toolbar"
-      style={{ height: size + 18 }}
+      // El alto sigue a la celda con resorte (letra o pantalla que cambian): rebota en vez de saltar.
+      initial={false}
+      animate={{ height: size + 18 }}
+      transition={reduce ? { duration: 0 } : resortes.gota}
     >
       {apps.map((app, i) => tile(app, i))}
       {trailing.length > 0 && <div aria-hidden className="mx-1 w-px self-stretch bg-border" />}
       {trailing.map((app, i) => tile(app, apps.length + i))}
       {dockEl && <PuntoActivo activo={all.findIndex((a) => a.running)} dock={dockEl} reduce={!!reduce} refs={refs} />}
-    </div>
+    </motion.div>
   );
 }
 

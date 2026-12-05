@@ -80,7 +80,45 @@ describe('dónde va el globo', () => {
   })
 
   it('sin pieza, al centro', () => {
-    expect(colocar({ hueco: null, ...pantalla })).toEqual({ left: 12, top: 290 })
+    expect(colocar({ hueco: null, ...pantalla })).toMatchObject({ left: 12, top: 290 })
+  })
+
+  it('teléfono: un objetivo enorme (el lienzo) deja una TIRA, no un globo que tapa medio mapa', () => {
+    const hueco = { x: 0, y: 0, w: 390, h: 800 }
+    const p = colocar({ hueco, ...pantalla, Hc: 124 })
+    expect(p.tira).toBe(true)
+    const pie = { x: 0, y: 700, w: 390, h: 100 }
+    const q = colocar({ hueco, ...pantalla, Hc: 124, respetar: [pie] })
+    expect(q.tira).toBe(true)
+    expect(q.top + 124).toBeLessThanOrEqual(pie.y) // la tira no pisa el pie
+  })
+
+  it('teléfono: con la pieza arriba, el globo va abajo (y con la pieza abajo, arriba)', () => {
+    const arriba = { x: 20, y: 10, w: 300, h: 50 }
+    expect(colocar({ hueco: arriba, ...pantalla }).lugar).toBe('abajo')
+    const abajo = { x: 20, y: 700, w: 300, h: 60 }
+    expect(colocar({ hueco: abajo, ...pantalla }).lugar).toBe('arriba')
+  })
+
+  it('respeta el pie: el globo no lo tapa aunque quepa ahí', () => {
+    const hueco = { x: 20, y: 100, w: 300, h: 100 }
+    const pie = { x: 0, y: 330, w: 390, h: 100 }
+    const p = colocar({ hueco, ...pantalla, respetar: [pie] })
+    expect(choca(p, pie, pantalla.W, p.tira ? 124 : pantalla.H)).toBe(false)
+  })
+
+  it('pasos libres del teléfono: siempre tira, y arriba si el pie está abajo', () => {
+    const pie = { x: 0, y: 740, w: 390, h: 100 }
+    const p = colocar({ hueco: { x: 0, y: 0, w: 390, h: 844 }, ...pantalla, alto: 844, tira: true, respetar: [pie] })
+    expect(p.tira).toBe(true)
+    expect(p.top + 124).toBeLessThanOrEqual(pie.y)
+  })
+
+  it('no salta por una diferencia mínima: conserva el lugar anterior', () => {
+    const hueco = { x: 20, y: 380, w: 300, h: 60 }
+    const a = colocar({ hueco, ...pantalla })
+    const b = colocar({ hueco: { ...hueco, y: hueco.y + 2 }, ...pantalla, previo: a.lugar })
+    expect(b.lugar).toBe(a.lugar)
   })
 })
 

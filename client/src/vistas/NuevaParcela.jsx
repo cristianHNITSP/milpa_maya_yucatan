@@ -1,15 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DibujoTierra, IconoCultivo, hayDibujoTierra } from '@/simdes/dibujosCampo'
 import { rotulosDeCultivos } from '@/mapa/rotulosCultivo'
 import { useTierras } from '@/lib/tierras'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
-import { GestoGuia } from '@/simdes/GestoGuia'
+import { GestoGuia, GestoModo } from '@/simdes/GestoGuia'
+import { useModoEntrada } from '@/lib/modoEntrada'
 import { Ilustracion } from '@/simdes/Ilustracion'
 import { rutaGenerica } from '@/lib/ilustraciones'
 import { avisosDelCalculo, costosPorPartida } from '@/lib/propuesta'
 import { cloneElement } from 'react'
-import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent } from 'motion/react'
+import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, useIsPresent, useReducedMotion, useVelocity } from 'motion/react'
 import { CalendarRangeIcon, CloudRainIcon, DropletsIcon, Grid3x3Icon, SprayCanIcon, SunIcon } from 'lucide-react'
 import { PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { FlagIcon, WalletIcon, AlertTriangleIcon, ArrowLeftIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CompassIcon, EraserIcon, InfoIcon, MapPinIcon, PaintRollerIcon, PanelLeftOpenIcon, PlusIcon, RotateCcwIcon, ScissorsIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
@@ -37,7 +38,8 @@ import { buscarLugares } from '@/mapa/Buscador'
 import { MapaVivo } from '@/mapa/MapaVivo'
 import { HAY_WEBGL } from '@/mapa/webgl'
 import { BotonMapa, ColumnaMapa, botonMapa, botonesMapa } from '@/mapa/Brujula'
-import { BROTE } from '@/lib/resortes'
+import { APRIETA, BROTE, resortes } from '@/lib/resortes'
+import { GrupoLiquido } from '@/simdes/GrupoLiquido'
 import { AnilloMapa, LenteMapa } from '@/simdes/LenteMapa'
 import { IndicadorGiro } from '@/mapa/IndicadorGiro'
 import { crearMalla } from '@/mapa/mallaEscala'
@@ -703,7 +705,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
           </motion.div>
         </AnimatePresence>
       </div>
-      <footer data-guia="pie-asistente" className="relative flex items-center gap-2 border-t bg-background/95 px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <footer data-guia="pie-asistente" className="@container relative flex items-center gap-2 border-t bg-background/95 px-[min(1.25rem,5vw)] py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         {paso > 1 && <DropletButton tone="neutral" disabled={guardando} onClick={() => ir(paso - 1)} aria-label="Paso anterior" data-guia="atras"><ArrowLeftIcon /><span className="max-sm:hidden">Atrás</span></DropletButton>}
         {/* Las herramientas del trazo, a la mano junto a «Continuar» (antes rompían el panel). */}
         {paso === 1 && vertices.length > 0 && (
@@ -718,7 +720,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
         {guardando && <LiquidProgress value={null} size="sm" className="w-24" aria-label="Guardando la parcela" />}
         <span {...motivoContinuar.envoltura}>
           <DropletButton data-guia="continuar" {...motivoContinuar.boton} disabled={!puede || guardando} onClick={() => (paso < 5 ? ir(paso + 1) : guardar())}>
-            {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
+            {guardando ? 'Guardando…' : paso < 5 ? <>Continuar <ArrowRightIcon className="@max-[17rem]:hidden" /></> : editar?.p ? <>Guardar cambios <CheckIcon /></> : <>Guardar <CheckIcon /></>}
           </DropletButton>
         </span>
         {motivoContinuar.aviso}
@@ -758,7 +760,7 @@ export default function NuevaParcela({ abierta, onCerrar, movil, verParcela, edi
   const terminarGuia = () => { setGuiando(false); marcarGuiaVista('asistente') }
   // En la computadora el buscador es la barra de arriba (como en el mapa grande): la guía la abre.
   const abrirBuscador = () => { setPestana('lugares'); barra.setAbierta(true) }
-  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta: mensajePie || null, alerta: consejo[0] === 'preocupado' ? consejo : null })
+  const pasosGuia = guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta: mensajePie || null, alerta: consejo[0] === 'preocupado' ? consejo : null, mapa: () => mapaRef.current?.mapa() })
     // En el teléfono: lo del mapa con la hoja abajo; lo de la hoja, con la hoja arriba (el pie con
     // «Continuar» se ve siempre). Los botones del mapa (la lupa, «Ir a donde estoy», orientar) también
     // son del mapa: con la hoja arriba quedaban tapados y la guía señalaba algo que no se veía.
@@ -887,7 +889,7 @@ function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso,
   return (
     <div ref={caja} className="relative h-full overflow-hidden [--alto-dock:0px]">
       <CajonMapa abierto={cajon} setAbierto={setCajon} titulo="Panel del mapa" cabecera={<PestanasPanel {...panel} />} panel={<CuerpoPanel {...panel} />}>
-        <div className="absolute inset-0">{cloneElement(mapa, { yHoja: y, arribaHoja: ALTURAS.arriba })}</div>
+        <div className="absolute inset-0">{cloneElement(mapa, { yHoja: y, arribaHoja: ALTURAS.arriba, subirHoja: nivel === 'abajo' ? () => ir('arriba') : null })}</div>
         {/* Sin atrapar toques entre los botones: la fila cubría la pastilla del panel de rendimiento
             (que va en ella, ver index.css) y tocarla no hacía nada. */}
         <div className="pointer-events-none absolute inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-30 flex items-start gap-2 *:pointer-events-auto">
@@ -915,12 +917,6 @@ function Movil({ mapa, panel, hojita, cajon, setCajon, children, onCerrar, paso,
           <div onPointerDown={(e) => { if (e.target.closest('[data-asa]') || !e.target.closest('button, input, a, label, [data-desplaza]')) controles.start(e) }}
             onClick={(e) => { if (nivel === 'abajo' && !e.target.closest('button, a, input')) ir('arriba') }}
             className={cn('flex min-h-0 flex-1 flex-col', nivel === 'abajo' && '[&>:not(footer)]:hidden')}>{children}</div>
-          <AnimatePresence>
-            {nivel === 'abajo' && (
-              <motion.button key="abrir" type="button" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} onClick={() => ir('arriba')} aria-label="Abrir el paso"
-                className="np-vidrio absolute -top-5 left-1/2 z-10 grid size-10 -translate-x-1/2 place-items-center rounded-full"><ChevronUpIcon className="size-5" /></motion.button>
-            )}
-          </AnimatePresence>
         </motion.section>
       </CajonMapa>
     </div>
@@ -988,8 +984,15 @@ function CuerpoPanel({ pestana, base, grupos, datos, industrial, buscar, alElegi
 // `enMapa`: la pieza está sobre el mapa (en el teléfono, la hoja se pliega para que se vea).
 // Cada herramienta que se menciona se SEÑALA y se dice cómo se usa (reportado: «Busca tu terreno» no
 // enseñaba ni el buscador ni el botón de ir a donde estás).
-function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta, alerta }) {
-  const gesto = (tipo) => <GestoGuia tipo={tipo} tactil={movil} className="mx-auto h-24 w-24" />
+function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo, nombre, movil, abrirBuscador, falta, alerta, mapa }) {
+  // El gesto sale del modo de entrada real (dedo, ratón, teclado), no del ancho: `tactil` no se pasa.
+  const gesto = (tipo) => <GestoGuia tipo={tipo} className="mx-auto h-24 w-24" />
+  // La tira compacta del teléfono lleva el dibujo en miniatura (≈3.5rem).
+  const mini = (tipo) => <GestoModo gesto={tipo} mini />
+  // Lo que la guía no ve en el estado de React (la cámara del mapa): se mira el mapa mismo. Sin mapa de WebGL nunca se cumple (queda «Saltar paso»).
+  const cam = () => mapa?.() ?? null
+  const respetaFila = movil ? ['[aria-label="Buscar una parcela o un lugar"]', '[data-hojita-consejo]'] : undefined
+  const clicEn = (sel) => () => document.querySelector(sel)?.click()
   // Lo que se oscurece ENCIMA del mapa en el teléfono (la hoja plegada con sus botones): lo que el paso no pide usar
   // no debe parecer «el siguiente paso». «Deshacer» y «Borrar» sí se dejan: sirven al trazar.
   // En la computadora lo que flota sobre el mapa y estorba es el panel del buscador; en el teléfono, la lupa.
@@ -1007,20 +1010,34 @@ function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo,
     : { objetivo: donde, enMapa: donde === 'lienzo', libre: true, listo: false, tapar: donde === 'lienzo' ? sinContinuar : sinPie, titulo: 'Todavía falta algo', animo: 'preocupado', tono: 'aviso', texto: `${falta ?? 'Falta un dato'}${/[.…!?]$/.test(falta ?? '') ? '' : '.'}`, aviso: 'En cuanto esté, te digo que sigas.' })
   return {
     1: [
-      movil
-        // La lupa abre el panel con el buscador: al tocarla la guía se minimiza (si no, su globo tapaba los resultados).
-        ? { objetivo: '[aria-label="Buscar una parcela o un lugar"]', enMapa: true, bloquear: false, alTocar: 'minimizar', titulo: 'Busca tu terreno', texto: 'Toca **la lupa**, escribe **tu pueblo o comisaría** y elige uno de la lista: el mapa te lleva. Mientras buscas me hago a un lado.' }
-        : { objetivo: 'buscador', bloquear: false, alEntrar: abrirBuscador, titulo: 'Busca tu terreno', texto: 'Escribe **tu pueblo o comisaría** en **este buscador** y elige uno de la lista: el mapa te lleva.' },
-      { objetivo: '[aria-label="Ir a donde estoy"]', enMapa: true, tocable: true, titulo: 'O ve a donde estás', tono: 'info', texto: 'Si estás en tu terreno, toca **este botón** y el mapa se va ahí. El navegador te pedirá **permiso para ver tu ubicación**: elige **Permitir**.' },
-      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Muévete por el mapa', boton: 'Ya lo veo', dibujo: gesto('mover'), texto: movil ? '**Arrastra el mapa con un dedo** hasta llegar a tu terreno.' : '**Arrastra el mapa con el ratón** (mantén el botón y mueve) hasta llegar a tu terreno.' },
-      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Acércate a tu terreno', boton: 'Ya estoy ahí', dibujo: gesto('acercar'), texto: movil ? 'Abre **dos dedos** sobre el mapa para acercarte hasta ver bien tu terreno.' : 'Gira **la rueda del ratón** sobre el mapa (o usa **+ y −**) hasta ver bien tu terreno.' },
-      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, aviso, dibujo: <GestoGuia tipo="marcar" tactil={movil} className="mx-auto h-24 w-24" />, texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` }),
+      // «Encuentra tu terreno»: un solo paso con los dos caminos (buscar un lugar, o ir a donde se está). No bloquea nada.
+      // La lupa abre el panel con el buscador: al elegir «Buscar» la guía se minimiza (si no, su globo tapaba los resultados).
+      { objetivo: movil ? '[aria-label="Buscar una parcela o un lugar"]' : 'buscador', enMapa: true, bloquear: false, alTocar: 'minimizar', alEntrar: movil ? undefined : abrirBuscador, titulo: 'Encuentra tu terreno',
+        texto: 'Busca **tu pueblo o comisaría** y elige uno de la lista, o ve **a donde estás** (el navegador te pedirá **permiso para ver tu ubicación**: elige **Permitir**).',
+        acciones: [
+          { texto: 'Buscar un lugar', onClick: movil ? clicEn('[aria-label="Buscar una parcela o un lugar"]') : abrirBuscador, despues: 'minimizar' },
+          { texto: 'Ir a donde estoy', tono: 'neutral', onClick: clicEn('[aria-label="Ir a donde estoy"]'), despues: 'siguiente' },
+        ] },
+      // Estos dos avanzan SOLOS cuando la persona lo hace (la cámara del mapa), y el segundo se salta si ya estaba cerca.
+      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, respetar: respetaFila, titulo: 'Muévete por el mapa',
+        base: () => { const m = cam(); return m ? m.getCenter() : null },
+        cumple: (c) => { const m = cam(); if (!m || !c) return false; const a = m.project(c), b = m.project(m.getCenter()); return Math.hypot(a.x - b.x, a.y - b.y) > 60 },
+        dibujo: () => <GestoModo gesto="mover" />, mini: () => mini('mover'),
+        texto: (m) => (m.tactil ? '**Arrastra el mapa con un dedo** hasta llegar a tu terreno.' : `**Arrastra el mapa con el ratón** (mantén el botón y mueve) hasta llegar a tu terreno.${m.teclado ? ' También puedes usar las **flechas** del teclado.' : ''}`) },
+      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, respetar: respetaFila, titulo: 'Acércate a tu terreno',
+        cumple: () => (cam()?.getZoom() ?? 0) >= ZOOM_TRAZO,
+        dibujo: () => <GestoModo gesto="acercar" />, mini: () => mini('acercar'),
+        texto: (m) => (m.tactil ? '**Pellizca el mapa**: abre **dos dedos** sobre él para acercarte hasta ver bien tu terreno.' : `Gira **la rueda del ratón** sobre el mapa (o usa los botones **+ y −**) hasta ver bien tu terreno.${m.teclado ? ' Con el teclado, **+ y −**.' : ''}`) },
+      { objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, respetar: respetaFila, titulo: 'Gira e inclina el mapa', boton: 'Entendido',
+        dibujo: () => <GestoModo gesto="girar" />, mini: () => mini('girar'),
+        texto: (m) => (m.tactil ? 'Con **dos dedos**, gíralos para **girar** el mapa y deslízalos hacia arriba para **inclinarlo**. **Mantén presionado** un punto para abrir su menú.' : `Mantén el **clic derecho** (o **Ctrl** y arrastrar) y mueve para **girar e inclinar** el mapa.${m.teclado ? ' Con el teclado, **Shift** y las flechas.' : ''}`) },
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca las esquinas', listo: vertices.length >= 3 && !errorTrazo, aviso, respetar: respetaFila, dibujo: <GestoGuia tipo="marcar" className="mx-auto h-24 w-24" />, mini: mini('marcar'), texto: `${movil ? 'Toca' : 'Haz clic'} en **cada esquina** de tu parcela, en orden. Con tres ya se cierra; si te equivocas, **arrastra la esquina**.` }),
       { objetivo: 'panel-paso', tapar: sinPie, titulo: 'Así quedó', animo: 'feliz', tono: 'bien', texto: 'Aquí ves **cuánto mide** y a cuántos mecates equivale. Si algo cae en calles o agua, te lo marco **en ámbar**.' },
       seguir('a lo que siembras', 'lienzo'),
     ],
     2: [
       { objetivo: 'paleta', titulo: '¿Qué siembras?', listo: cultivo != null, texto: 'Toca **un cultivo** de esta lista. «Sin usar» sirve para borrar lo que pintaste.' },
-      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Pinta sus mecates', listo: usados.length > 0, aviso, dibujo: gesto('pintar'), texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` }),
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Pinta sus mecates', listo: usados.length > 0, aviso, respetar: respetaFila, mini: mini('pintar'), dibujo: gesto('pintar'), texto: `${movil ? 'Toca' : 'Haz clic en'} un mecate **o arrastra sobre varios**. Puedes mezclar cultivos.` }),
       seguir('al riego', 'lienzo'),
     ],
     3: [
@@ -1028,7 +1045,7 @@ function guiaDelPaso(paso, { vertices, errorTrazo, usados, cultivo, puede, pozo,
       seguir('a tu pozo', 'panel-paso'),
     ],
     4: [
-      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca tu pozo', listo: Boolean(pozo), aviso, dibujo: gesto('tocar'), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` }),
+      avisa({ objetivo: 'lienzo', enMapa: true, libre: true, tapar: sinContinuar, titulo: 'Marca tu pozo', listo: Boolean(pozo), aviso, respetar: respetaFila, mini: mini('tocar'), dibujo: gesto('tocar'), texto: `${movil ? 'Toca' : 'Haz clic en'} el mapa **donde está tu pozo** (es obligatorio). Luego lo puedes arrastrar.` }),
       { objetivo: 'pozo-distancia', tapar: sinPie, titulo: '¿No sabes dónde está?', tono: 'info', texto: 'Elige aquí **qué tan lejos** de la orilla está y yo lo pongo.' },
       { objetivo: 'orientar', enMapa: true, titulo: 'Hacia dónde va el equipo', tono: 'info', dibujo: movil ? gesto('mantener') : undefined, texto: 'Toca **Orientar el equipo** (o mantén presionada su zona) y elige un rumbo: así los paneles **no caen sobre tus cultivos**.' },
       seguir('a ponerle nombre', 'lienzo'),
@@ -1085,6 +1102,7 @@ function useApartarPanelRendimiento(raiz, abierta) {
 }
 
 function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinConsejos = false, onGuia, mensaje = null }) {
+  const { tactil } = useModoEntrada()
   // Con la guía abierta TODO lo dice ella (también los avisos, en el paso que espera lo que los arregla): Hojita
   // se queda quieta. Con los consejos apagados (Preferencias) nunca se abre sola; tocarla sí la abre.
   const [abierto, setAbierto] = useState(() => !oculto && !sinConsejos)
@@ -1126,18 +1144,18 @@ function ConsejoFlotante({ paso, animo, texto, tono, movil, oculto = false, sinC
           // Computadora: el arrastre vive en la caja de adentro (la de afuera ya anima su `y`).
           {...(movil ? { drag: 'y', dragSnapToOrigin: true, whileDrag: { scale: 0.97 }, dragConstraints: { top: 0, bottom: 0 }, dragElastic: { top: 0.7, bottom: 0.08 },
             onDragEnd: (_, i) => { if (i.offset.y < -48 || i.velocity.y < -450) setAbierto(false) } } : {})}
-          className={cn('absolute z-10', movil ? 'np-vidrio np-vidrio--desenfoque top-12 right-0 w-[calc(100vw-24px)] max-w-[420px] rounded-2xl p-2.5 pe-8 text-sm' : 'top-1 right-[60px] w-[min(350px,calc(100vw-160px))]')}>
-          <motion.div {...(movil ? {} : { ...gesto, style: estilo })} className={cn('relative', !movil && 'cursor-grab rounded-2xl border bg-popover p-2.5 pe-8 text-sm shadow-lg/10 active:cursor-grabbing')}>
-          <button type="button" onClick={() => setAbierto(false)} aria-label="Esconder el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
-          {/* Un dibujo de lo que pide el paso, junto al texto: se entiende sin leerlo todo. */}
-          <div className="flex items-start gap-3">
-            <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_8%,var(--background))]"><DibujoPaso paso={paso} tactil={movil} /></span>
+          className={cn('absolute z-10', movil ? 'np-vidrio np-vidrio--desenfoque top-12 right-0 w-[calc(100vw-24px)] max-w-[420px] rounded-2xl p-2.5 text-sm' : 'top-1 right-[60px] w-[min(350px,calc(100vw-160px))]')}>
+          <motion.div {...(movil ? {} : { ...gesto, style: estilo })} className={cn('relative', !movil && 'cursor-grab rounded-2xl border bg-popover p-2.5 text-sm shadow-lg/10 active:cursor-grabbing')}>
+          {/* Una fila: el dibujo de lo que pide el paso, el texto (que se parte por palabras) y, en su propia columna, la × (2.75rem con el dedo). */}
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+            <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_8%,var(--background))]"><DibujoPaso paso={paso} tactil={tactil} /></span>
             <AnimatePresence mode="wait" initial={false}>
-              <motion.p key={texto} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="min-w-0"><Marcado texto={texto} tono={tono ?? (animo === 'preocupado' ? 'aviso' : 'bien')} /></motion.p>
+              <motion.p key={texto} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="min-w-[min(7rem,100%)] flex-1 wrap-break-word"><Marcado texto={texto} tono={tono ?? (animo === 'preocupado' ? 'aviso' : 'bien')} /></motion.p>
             </AnimatePresence>
+            <button type="button" onClick={() => setAbierto(false)} aria-label="Esconder el consejo de Hojita" className={cn('-me-1.5 -mt-1.5 ms-auto grid shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent', tactil ? 'size-11' : 'size-7')}><XIcon className="size-3.5" /></button>
           </div>
-          {faltante && <p className="mt-1.5 ms-[68px] text-muted-foreground text-xs">Para seguir: {faltante}</p>}
-          {onGuia && <button type="button" onClick={() => { setAbierto(false); onGuia() }} className="mt-2 ms-[68px] flex h-7 items-center gap-1 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ArrowRightIcon className="size-3.5" /></button>}
+          {faltante && <p className="mt-1.5 ms-[4.25rem] text-muted-foreground text-xs">Para seguir: {faltante}</p>}
+          {onGuia && <button type="button" onClick={() => { setAbierto(false); onGuia() }} className="mt-2 ms-[4.25rem] flex h-7 items-center gap-1 rounded-full px-2 font-medium text-primary text-xs hover:bg-accent">Guíame paso a paso<ArrowRightIcon className="size-3.5" /></button>}
           </motion.div>
         </motion.div>
       )}
@@ -1232,7 +1250,41 @@ function apartarCifra(cifra) {
 
 const BOTON = 'np-vidrio grid size-10 place-items-center rounded-full'
 
-function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, industrial, movil, tapadoAbajo, yHoja, arribaHoja = 64, cultivos = [], expandidas = {}, partir, unir, zonasConflicto = null, colocando = null, onColocar, onCancelarColocar, setCultivo, cuantos, anguloRejilla = 0, red = null, equipo = null, onOrientar, orientacion = null, sinTuberia = null, errorTrazo = null }) {
+/**
+ * El ^ que sube la hoja, dentro del conjunto líquido de la fila de abajo. NO entra ni sale por presencia: su `ancho`
+ * (rem, un MotionValue) es lo único que anima, con el resorte `gota`, y de él salen TODAS las partes en el mismo cuadro:
+ * el hueco que abre en la fila (la pastilla se acorta o se alarga), su posición (queda fija donde vive: nace DENTRO de
+ * la pastilla y al irse se reabsorbe en ella), su tamaño (con el rebote del resorte) y su estirón (según la velocidad,
+ * más largo hacia donde crece y se redondea al asentarse). Si la hoja cambia a mitad, el resorte sigue desde donde
+ * está y con la velocidad que llevaba (animate recibe getVelocity()). Sin movimiento: aparece y desaparece seco.
+ */
+const ANCHO_SUBIR = 3 // rem: el botón (2.5) más el respiro hasta el siguiente
+function SubirHoja({ activo, onSubir }) {
+  const quieto = useReducedMotion()
+  const ancho = useMotionValue(activo ? ANCHO_SUBIR : 0)
+  const llevaba = useRef(null)
+  useEffect(() => {
+    llevaba.current?.stop()
+    llevaba.current = animate(ancho, activo ? ANCHO_SUBIR : 0, quieto ? { duration: 0 } : { ...resortes.gota, velocity: ancho.getVelocity() })
+  }, [activo, quieto, ancho])
+  const vel = useVelocity(ancho)
+  const estiron = useTransform(vel, (v) => Math.min(0.45, Math.abs(v) * 0.014))
+  const crece = useTransform(ancho, (a) => Math.max(0, Math.min(1.25, a / ANCHO_SUBIR)))
+  const scaleX = useTransform([crece, estiron], ([c, e]) => c * (1 + e))
+  const scaleY = useTransform([crece, estiron], ([c, e]) => c * (1 - 0.6 * e))
+  const w = useTransform(ancho, (a) => `${Math.max(0, a)}rem`)
+  const x = useTransform(ancho, (a) => `${a - ANCHO_SUBIR}rem`)
+  return (
+    <motion.div style={{ width: w }} inert={!activo} className="shrink-0">
+      <motion.span style={{ x, scaleX, scaleY }} className="block size-10">
+        <motion.button data-liquido="" type="button" onClick={onSubir} aria-label="Subir la hoja del paso" whileTap={APRIETA} transition={resortes.vivo}
+          className="np-pieza pointer-events-auto grid size-10 place-items-center rounded-full"><ChevronUpIcon className="size-5" /></motion.button>
+      </motion.span>
+    </motion.div>
+  )
+}
+
+function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigentes, setCeldas, cultivo, cultivoDe, pozo, tubo, onPozo, parcelas, base, grupos, industrial, movil, tapadoAbajo, yHoja, arribaHoja = 64, cultivos = [], expandidas = {}, partir, unir, zonasConflicto = null, colocando = null, onColocar, onCancelarColocar, setCultivo, cuantos, subirHoja = null, anguloRejilla = 0, red = null, equipo = null, onOrientar, orientacion = null, sinTuberia = null, errorTrazo = null }) {
   // Los datos del estado (clima y suelo) de la vista compartida con el mapa grande (mapa/vista.js).
   const [{ datos: datosMapa }] = useVista()
   const [map, setMap] = useState(null)
@@ -1251,19 +1303,25 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
   useEffect(() => { if (paso !== 2) setMenu(null) }, [paso])
   const yQuieto = useMotionValue(0)
   const yH = yHoja ?? yQuieto
-  // Teléfono: la columna va pegada ENCIMA de la hoja y la sigue; si no cabe entre la barra y la
-  // hoja, se va desvaneciendo y se corre a la derecha (cede, no se aplasta).
-  // Teléfono: la columna va pegada ENCIMA de la hoja y la sigue. Cuando la hoja sube y ya no caben
-  // todos, salen uno por uno hacia la derecha, los MENOS importantes primero (3D, cuadrícula,
-  // ubicación, brújula); acercar y alejar son los últimos en irse.
-  const cabenDe = (v) => Math.max(0, Math.min(6, Math.floor((v - arribaHoja - 14 + 6) / 46)))
+  // Teléfono: lo de abajo del mapa (flotantes del paso, columna de botones y la fila pastilla + subir + cuadrícula) es
+  // UNA pila anclada al borde de la hoja (`top: yH` y -translate-y-full): crece hacia arriba según su contenido real,
+  // sin números en px. Cuando la hoja sube y ya no caben todos, los botones salen uno por uno hacia la derecha, los
+  // MENOS importantes primero; acercar y alejar son los últimos en irse. Las medidas salen del font-size de <html>
+  // (la letra va del 80 al 140 %) y de la fila ya dibujada.
+  const filaRef = useRef(null)
+  const cabenDe = (v) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    const fila = filaRef.current?.offsetHeight ?? 2.5 * rem
+    return Math.max(0, Math.min(6, Math.floor((v - arribaHoja - fila - 1 * rem + 0.375 * rem) / (2.875 * rem))))
+  }
   const [caben, setCaben] = useState(() => cabenDe(yH.get()))
-  useEffect(() => yH.on('change', (v) => setCaben((c) => { const n = cabenDe(v); return n === c ? c : n })), [yH]) // eslint-disable-line react-hooks/exhaustive-deps
-  const colTop = useTransform(yH, (v) => Math.max(arribaHoja, v - Math.min(6, cabenDe(v)) * 46 - 8))
-  const pillTop = useTransform(yH, (v) => Math.max(arribaHoja, v - 40))
-  // Lo flotante de cada paso va encima de la pastilla de la cuadrícula y la sigue; con la hoja
-  // arriba no hay mapa a la vista, así que se esconde.
-  const flotanteTop = useTransform(yH, (v) => Math.max(arribaHoja + 8, v - 104))
+  const recontar = () => setCaben((c) => { const n = cabenDe(yH.get()); return n === c ? c : n })
+  useEffect(() => yH.on('change', recontar), [yH]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!movil || !filaRef.current) return undefined
+    const ro = new ResizeObserver(recontar); ro.observe(filaRef.current)
+    return () => ro.disconnect()
+  }, [movil]) // eslint-disable-line react-hooks/exhaustive-deps
   const hojaAltaDe = (v) => v < arribaHoja + 140
   const [hojaAlta, setHojaAlta] = useState(() => hojaAltaDe(yH.get()))
   useEffect(() => yH.on('change', (v) => setHojaAlta((a) => (hojaAltaDe(v) === a ? a : !a))), [yH]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -2049,45 +2107,16 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       {/* `isolate`: lo que va DENTRO del mapa (chinchetas, asa) apila solo ahí y nunca sube sobre la hoja. */}
       {montarMapa && <MapaVivo ref={mapaRef} className="absolute inset-0 isolate" base={base} grupos={grupos} datos={datosMapa} parcelas={parcelas} industrial={industrial}
         onRumbo={(b) => rumbo.set(b)} onInclinacion={(x) => inclinacion.set(x)} onInclinado={setEn3d} />}
-      {/* Abajo a la izquierda: cuánto mide cada cuadro (cambia sola con el zoom) y, al pintar, la nota
-          del mecate. En el teléfono va justo encima de la hoja y la sigue. */}
-      <motion.div style={movil ? { top: pillTop } : undefined} className={cn('pointer-events-none absolute z-10 flex flex-wrap items-center gap-1.5', movil ? 'left-3' : 'bottom-4 left-4')}>
-        <AnimatePresence>
-          {conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}
-          {paso === 2 && !movil && <motion.span key="nota" layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="np-vidrio np-vidrio--desenfoque flex h-8 items-center rounded-full px-3 text-xs">Mantén presionado un mecate para su menú</motion.span>}
-        </AnimatePresence>
-      </motion.div>
-      {/* Flotantes del paso (pedido: en el teléfono, no tener que bajar en la hoja para lo de cada paso). */}
-      <motion.div style={movil ? { top: flotanteTop } : undefined} className={cn('pointer-events-none absolute z-20 flex justify-center', movil ? 'right-[68px] left-3' : 'inset-x-3 bottom-16')}>
-        <AnimatePresence mode="popLayout">
-          {colocando && paso === 1 && (
-            <motion.div key="colocar" role="status" initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.96 }} transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              className={FLOTANTE}>
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><MiniMecates cols={colocando.cols} filas={colocando.filas} /></span>
-              <span className="min-w-0 px-1 text-sm leading-tight"><b className="block font-medium">Toca dónde va el centro</b><small className="text-muted-foreground">{colocando.mecates.toLocaleString('es-MX')} {colocando.mecates === 1 ? 'mecate' : 'mecates'} · {colocando.cols * 20} × {colocando.filas * 20} m</small></span>
-              <button type="button" onClick={onCancelarColocar} aria-label="Cancelar: no poner este tamaño" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-4" /></button>
-            </motion.div>
-          )}
-          {movil && paso === 2 && !hojaAlta && !menu && cultivos.length > 0 && (
-            <motion.div key="paleta" role="radiogroup" aria-label="Con qué pintas" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              className={cn(FLOTANTE, 'max-w-full gap-1 overflow-x-auto p-1.5 [scrollbar-width:none]')}>
-              {[...cultivos, { id: SIN_USAR, nombre: 'Sin usar' }].map((c) => {
-                const elegido = cultivo === c.id
-                return (
-                  <motion.button key={c.id} type="button" role="radio" aria-checked={elegido} onClick={() => setCultivo?.(c.id)} whileTap={{ scale: 0.94 }}
-                    className={cn('flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5 text-sm transition-colors', elegido ? 'bg-background shadow-sm ring-2 ring-primary' : 'hover:bg-background/60')}>
-                    {c.id === SIN_USAR
-                      ? <EraserIcon className="size-4 text-muted-foreground" />
-                      : <span className="size-4 shrink-0 rounded-[5px]" style={{ background: c.color }} />}
-                    <span className="font-medium">{c.nombre.split(' / ')[0]}</span>
-                    {c.id !== SIN_USAR && cuantos?.(c.id) > 0 && <small className="text-muted-foreground tabular-nums">{Math.round(cuantos(c.id) * 10) / 10}</small>}
-                  </motion.button>
-                )
-              })}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.div>
+      {/* Computadora: abajo a la izquierda, cuánto mide cada cuadro (cambia sola con el zoom) y, al pintar, la nota
+          del mecate. */}
+      {!movil && (
+        <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex flex-wrap items-center gap-1.5">
+          <AnimatePresence>
+            {conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} />}
+            {paso === 2 && <motion.span key="nota" layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="np-vidrio np-vidrio--desenfoque flex h-8 items-center rounded-full px-3 text-xs">Mantén presionado un mecate para su menú</motion.span>}
+          </AnimatePresence>
+        </div>
+      )}
       {/* La cifra viva del arrastre: la escribe pintarVivo directo al DOM (nunca React a medio gesto). En el
           teléfono va arriba, lejos del dedo (abajo tapaba la esquina que se arrastraba); por encima del
           consejo, que mientras arrastras no se lee. Sin puntero: el ratón pasa sin soltar la chincheta. */}
@@ -2101,22 +2130,72 @@ function Lienzo({ mapaRef, paso, vertices, setVertices, rejilla, porClave, vigen
       {/* Los botones del mapa, los mismos y en el mismo orden que en el mapa grande (mapa/Brujula.jsx); aquí además la cuadrícula.
           Computadora: con la lente de capas al final. Teléfono: sin lente (el panel del mapa va en su botón de arriba). */}
       {(() => {
+        const alternarMalla = () => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })
+        const etiquetaMalla = conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'
         const botones = botonesMapa({
           mapaRef, rumbo, inclinacion, en3d, webgl: true, variants: movil ? undefined : BROTE, clase: movil ? () => BOTON : botonMapa, etiquetaUbicar: 'Ir a donde estoy',
-          extra: [['malla', <BotonMapa key="malla" variants={movil ? undefined : BROTE} aria-pressed={conMalla} aria-label={conMalla ? 'Quitar la cuadrícula a escala' : 'Poner la cuadrícula a escala'} title="Cuadrícula a escala"
-            onClick={() => setConMalla((v) => { try { localStorage.setItem('simdes:np-malla', v ? '0' : '1') } catch { /* solo esta visita */ } return !v })}
-            className={movil ? BOTON : botonMapa(conMalla)}><Grid3x3Icon className="size-4" /></BotonMapa>]],
+          extra: movil ? [] : [['malla', <BotonMapa key="malla" variants={BROTE} aria-pressed={conMalla} aria-label={etiquetaMalla} title="Cuadrícula a escala" onClick={alternarMalla}
+            className={botonMapa(conMalla)}><Grid3x3Icon className="size-4" /></BotonMapa>]],
           final: movil ? [] : [['lente', <LenteMapa key="lente" variants={BROTE} mapa={dameMapa} abierto={capasAbiertas} onClick={() => setCapasAbiertas((a) => !a)} />]],
         })
-        return movil ? (
-          <motion.div style={{ top: colTop }} className="absolute right-3 z-10 grid gap-1.5">
-            <AnimatePresence initial={false}>
-              {botones.slice(0, caben).map(([id, boton]) => (
-                <motion.div key={id} layout initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 48 }} transition={{ type: 'spring', stiffness: 520, damping: 34 }}>{boton}</motion.div>
-              ))}
-            </AnimatePresence>
+        if (!movil) return <div className="pointer-events-none absolute right-4 bottom-4 z-10"><ColumnaMapa>{botones.map(([, boton]) => boton)}</ColumnaMapa></div>
+        return (
+          // La pila entera cuelga del borde de la hoja y se esconde con la hoja alta (no hay mapa a la vista).
+          <motion.div style={{ top: yH }} className={cn('pointer-events-none absolute inset-x-3 z-20 flex -translate-y-full flex-col gap-2 pb-2 transition-opacity duration-150', hojaAlta && 'invisible opacity-0')}>
+            <div className="flex items-end gap-2">
+              {/* Flotantes del paso (pedido: en el teléfono, no tener que bajar en la hoja para lo de cada paso). */}
+              <div className="pointer-events-none relative flex min-w-0 flex-1 justify-center">
+                <AnimatePresence mode="popLayout">
+                  {colocando && paso === 1 && (
+                    <motion.div key="colocar" role="status" initial={{ opacity: 0, y: 10, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.96 }} transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                      className={FLOTANTE}>
+                      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><MiniMecates cols={colocando.cols} filas={colocando.filas} /></span>
+                      <span className="min-w-0 px-1 text-sm leading-tight"><b className="block font-medium">Toca dónde va el centro</b><small className="text-muted-foreground">{colocando.mecates.toLocaleString('es-MX')} {colocando.mecates === 1 ? 'mecate' : 'mecates'} · {colocando.cols * 20} × {colocando.filas * 20} m</small></span>
+                      <button type="button" onClick={onCancelarColocar} aria-label="Cancelar: no poner este tamaño" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-4" /></button>
+                    </motion.div>
+                  )}
+                  {paso === 2 && !hojaAlta && !menu && cultivos.length > 0 && (
+                    <motion.div key="paleta" role="radiogroup" aria-label="Con qué pintas" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                      className={cn(FLOTANTE, 'max-w-full gap-1 overflow-x-auto p-1.5 [scrollbar-width:none]')}>
+                      {[...cultivos, { id: SIN_USAR, nombre: 'Sin usar' }].map((c) => {
+                        const elegido = cultivo === c.id
+                        return (
+                          <motion.button key={c.id} type="button" role="radio" aria-checked={elegido} onClick={() => setCultivo?.(c.id)} whileTap={{ scale: 0.94 }}
+                            className={cn('flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5 text-sm transition-colors', elegido ? 'bg-background shadow-sm ring-2 ring-primary' : 'hover:bg-background/60')}>
+                            {c.id === SIN_USAR
+                              ? <EraserIcon className="size-4 text-muted-foreground" />
+                              : <span className="size-4 shrink-0 rounded-[5px]" style={{ background: c.color }} />}
+                            <span className="font-medium">{c.nombre.split(' / ')[0]}</span>
+                            {c.id !== SIN_USAR && cuantos?.(c.id) > 0 && <small className="text-muted-foreground tabular-nums">{Math.round(cuantos(c.id) * 10) / 10}</small>}
+                          </motion.button>
+                        )
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+              {/* Brújula, acercar, alejar y ubicar: encima del botón de la cuadrícula, a la derecha. */}
+              <div className="pointer-events-auto grid shrink-0 gap-1.5">
+                <AnimatePresence initial={false}>
+                  {botones.slice(0, caben).map(([id, boton]) => (
+                    <motion.div key={id} layout initial={{ opacity: 0, x: 48 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 48 }} transition={{ type: 'spring', stiffness: 520, damping: 34 }}>{boton}</motion.div>
+                  ))}
+                </AnimatePresence>
+              </div>
+            </div>
+            {/* La fila de abajo es UN conjunto líquido: pastilla de la cuadrícula + subir la hoja + botón de la cuadrícula,
+                con una sola superficie y cuellos entre ellos (simdes/GrupoLiquido.jsx). El ^ solo existe con la hoja plegada:
+                se encoge hacia la pastilla (el cuello se retrae) y al volver brota con rebote. */}
+            <GrupoLiquido ref={filaRef} className="flex items-center justify-end">
+              <AnimatePresence>
+                {conMalla && pasoMalla && <PastillaCuadro key="malla" paso={pasoMalla} unido className="me-2 min-w-0 flex-1" />}
+              </AnimatePresence>
+              <SubirHoja activo={Boolean(subirHoja)} onSubir={subirHoja} />
+              <BotonMapa data-liquido="" aria-pressed={conMalla} aria-label={etiquetaMalla} title="Cuadrícula a escala" onClick={alternarMalla}
+                className="np-pieza pointer-events-auto grid size-10 shrink-0 place-items-center rounded-full"><Grid3x3Icon className="size-4" /></BotonMapa>
+            </GrupoLiquido>
           </motion.div>
-        ) : <div className="pointer-events-none absolute right-4 bottom-4 z-10"><ColumnaMapa>{botones.map(([, boton]) => boton)}</ColumnaMapa></div>
+        )
       })()}
       {!movil && <AnilloMapa abierto={capasAbiertas} onCerrar={() => setCapasAbiertas(false)} mapa={dameMapa} basico={!HAY_WEBGL} movil={false} ocultar={NO_AL_TRAZAR} />}
       {/* El anillo de una esquina: quitarla, poner otra entre esta y la siguiente, o que la cuadrícula
@@ -2207,12 +2286,15 @@ function Paso1({ guiada = false, tactil = true, vertices, area, orilla, suelo, p
   return (
     <>
       {/* Lo que manda, dibujado: tu parcela con sus mecates (o cómo se marca, mientras no hay). */}
-      <motion.section layout className="relative grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] overflow-hidden rounded-2xl border bg-card">
+      {/* Si la tarjeta mide menos de ~26rem (teléfono, o letra grande), el dibujo va ARRIBA a todo el ancho y el
+          texto debajo: en dos columnas la del texto quedaba de una palabra por renglón. Cambia con resorte (layout). */}
+      <div className="@container">
+      <motion.section layout transition={resortes.gota} className="relative grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] overflow-hidden rounded-2xl border bg-card @max-[26rem]:grid-cols-1">
         <button type="button" onClick={() => minimizar(true)} aria-expanded aria-label="Minimizar la tarjeta"
           className="absolute end-1.5 top-1.5 z-10 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-muted"><ChevronUpIcon className="size-4" /></button>
-        <div className="relative aspect-square border-e bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-2">
+        <motion.div layout="position" transition={resortes.gota} className="relative aspect-square border-e bg-[color-mix(in_srgb,var(--success)_6%,var(--background))] p-2 @max-[26rem]:aspect-[2/1] @max-[26rem]:border-e-0 @max-[26rem]:border-b">
           {hay ? <CroquisTrazo vertices={vertices} rejilla={rejilla} vigentes={vigentes} cultivoDe={cultivoDe} className="size-full" /> : <IlustracionMarcar tactil={tactil} className="size-full" />}
-        </div>
+        </motion.div>
         <div className="grid content-center gap-3 p-4">
           {hay ? (
             <>
@@ -2237,6 +2319,7 @@ function Paso1({ guiada = false, tactil = true, vertices, area, orilla, suelo, p
           )}
         </div>
       </motion.section>
+      </div>
       <RestoPaso1 {...{ suelo, ponerTamano, colocando, grupo, setGrupo }} />
     </>
   )
@@ -2286,14 +2369,14 @@ function RestoPaso1({ suelo, ponerTamano, colocando, grupo, setGrupo }) {
         </ul>
       )}
       {/* ¿Ya sabe cuánto mide? Cada tamaño con su dibujo: se reconoce sin leer números. */}
-      <section className="grid gap-2.5 rounded-2xl border bg-card p-3">
+      <section className="@container grid gap-2.5 rounded-2xl border bg-card p-3">
         <b className="font-medium text-sm">¿Ya sabes cuántos mecates mide?</b>
         <LiquidSegments fullWidth size="sm" aria-label="Tamaño" value={grupo} onValueChange={setGrupo} options={GRUPOS_TAMANO.map(({ value, label }) => ({ value, label }))} />
-        <div className="grid grid-cols-3 gap-1.5 @container">
+        <div className="grid grid-cols-3 gap-1.5 @max-[25rem]:grid-cols-1">
           {PRESETS_TAMANO_PARCELA.filter((t) => GRUPOS_TAMANO.find((g) => g.value === grupo).grupos.includes(t.grupo)).map((t) => (
             <motion.button key={`${t.mecates}-${t.cols}`} type="button" onClick={() => ponerTamano(t)} whileTap={{ scale: 0.95 }}
-              aria-pressed={colocando?.cols === t.cols && colocando?.filas === t.filas}
-              className="grid justify-items-center gap-1 rounded-xl border bg-background p-2 text-center transition-colors hover:border-primary/40 hover:bg-primary/5 aria-pressed:border-primary aria-pressed:bg-primary/8 aria-pressed:ring-1 aria-pressed:ring-primary">
+              aria-pressed={colocando?.cols === t.cols && colocando?.filas === t.filas} layout transition={resortes.gota}
+              className="grid justify-items-center gap-1 rounded-xl border bg-background p-2 text-center transition-colors @max-[25rem]:min-h-11 @max-[25rem]:grid-cols-[2.75rem_minmax(0,1fr)_auto] @max-[25rem]:items-center @max-[25rem]:gap-x-3 @max-[25rem]:justify-items-start @max-[25rem]:px-2 @max-[25rem]:py-1 @max-[25rem]:text-left focus-visible:outline-2 focus-visible:outline-primary hover:border-primary/40 hover:bg-primary/5 aria-pressed:border-primary aria-pressed:bg-primary/8 aria-pressed:ring-1 aria-pressed:ring-primary">
               <MiniMecates cols={t.cols} filas={t.filas} />
               <b className="font-semibold text-sm tabular-nums leading-none">{t.mecates.toLocaleString('es-MX')} <small className="font-normal text-muted-foreground">{t.mecates === 1 ? 'mecate' : 'mec.'}</small></b>
               <small className="text-[10.5px] text-muted-foreground tabular-nums">{t.cols * 20} × {t.filas * 20} m</small>
@@ -2460,10 +2543,14 @@ const TIERRA_DICE = {
   franco_arcilloso: { como: 'Se pega un poco a los dedos.', agua: 'El agua **se abre a los lados**: las cintas pueden ir más separadas.', bulbo: [11.5, 9], grano: 1.3, granos: 48 },
   arcilloso: { como: 'Pega, hace bolita y se agrieta al secar.', agua: 'El agua **se extiende mucho** a los lados y baja despacio.', bulbo: [13.5, 7.5], grano: 1, granos: 62 },
 }
+const ANGOSTO_TEL = '(max-width: 640px)'
+const suscribirAnchoTel = (cb) => { const m = matchMedia(ANGOSTO_TEL); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb) }
+const useTelefonoAngosto = () => useSyncExternalStore(suscribirAnchoTel, () => matchMedia(ANGOSTO_TEL).matches, () => false)
 function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros, gotero, setGotero, tierra, setTierra, estimada }) {
   const TIERRAS = useTierras()
   // Dos partes para no ahogar (pedido: «puedes dividir eso en un segment»): el riego y la tierra.
   const [parte, setParte] = useState('riego')
+  const telefono = useTelefonoAngosto() // el riego en teléfono sale apilado (una columna), no en dos trozos lado a lado
   return (
     <>
       <LiquidSegments fullWidth size="sm" aria-label="Qué capturar en este paso" value={parte} onValueChange={setParte}
@@ -2471,21 +2558,21 @@ function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros,
       {parte === 'riego' ? (
         <>
           {/* Primero la diferencia (antes iba hasta abajo, escondida): con su dibujo, lo importante marcado. */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="grid gap-1 rounded-2xl border bg-card p-3">
-              <span className="w-12"><Manguera separacion={0.3} /></span>
-              <b className="font-medium text-sm">Goteo</b>
-              <small className="text-muted-foreground text-xs"><Marcado texto="El agua al pie de la planta: **gasta menos** y pide menos presión, pero lleva manguera." tono="info" /></small>
-            </div>
-            <div className="grid gap-1 rounded-2xl border bg-card p-3">
-              <svg viewBox="0 0 48 28" className="h-7 w-12" aria-hidden="true"><path d="M24 26 V14" stroke="color-mix(in srgb, var(--foreground) 55%, transparent)" strokeWidth="2.4" strokeLinecap="round" />{[-16, -8, 0, 8, 16].map((dx) => <circle key={dx} cx={24 + dx} cy={8 + Math.abs(dx) * 0.25} r="1.8" fill="var(--agua)" />)}</svg>
-              <b className="font-medium text-sm">Aspersión</b>
-              <small className="text-muted-foreground text-xs"><Marcado texto="Moja todo el mecate como lluvia: menos material, **más presión y más agua**." tono="aviso" /></small>
-            </div>
-          </div>
+          <div className="@container"><div className="grid grid-cols-2 gap-2 @max-[25rem]:grid-cols-1">
+            <motion.div layout transition={resortes.gota} className="grid gap-1 rounded-2xl border bg-card p-3 @max-[25rem]:grid-cols-[3rem_minmax(0,1fr)] @max-[25rem]:items-center @max-[25rem]:gap-x-3">
+              <span className="w-12 @max-[25rem]:row-span-2"><Manguera separacion={0.3} /></span>
+              <b className="font-medium text-sm @max-[25rem]:col-start-2">Goteo</b>
+              <small className="text-muted-foreground text-xs @max-[25rem]:col-start-2"><Marcado texto="El agua al pie de la planta: **gasta menos** y pide menos presión, pero lleva manguera." tono="info" /></small>
+            </motion.div>
+            <motion.div layout transition={resortes.gota} className="grid gap-1 rounded-2xl border bg-card p-3 @max-[25rem]:grid-cols-[3rem_minmax(0,1fr)] @max-[25rem]:items-center @max-[25rem]:gap-x-3">
+              <svg viewBox="0 0 48 28" className="h-7 w-12 @max-[25rem]:row-span-2" aria-hidden="true"><path d="M24 26 V14" stroke="color-mix(in srgb, var(--foreground) 55%, transparent)" strokeWidth="2.4" strokeLinecap="round" />{[-16, -8, 0, 8, 16].map((dx) => <circle key={dx} cx={24 + dx} cy={8 + Math.abs(dx) * 0.25} r="1.8" fill="var(--agua)" />)}</svg>
+              <b className="font-medium text-sm @max-[25rem]:col-start-2">Aspersión</b>
+              <small className="text-muted-foreground text-xs @max-[25rem]:col-start-2"><Marcado texto="Moja todo el mecate como lluvia: menos material, **más presión y más agua**." tono="aviso" /></small>
+            </motion.div>
+          </div></div>
           {/* La escena del PDF («Aspersión y goteo, a la misma escala»): la diferencia, antes de escoger. */}
           <div className="grid gap-1.5">
-            <Ilustracion ruta={rutaGenerica('riego')} proporcion={527 / 140} titulo="Aspersión y goteo, a la misma escala"
+            <Ilustracion ruta={rutaGenerica('riego', telefono ? 'angosta' : undefined)} proporcion={telefono ? 250 / 284 : 527 / 140} titulo="Aspersión y goteo, a la misma escala"
               alt="Dos trozos de tierra cortados a la misma escala: con aspersión se moja toda; con goteo, un bulbo húmedo bajo cada cinta y tierra seca entre ellas" />
             <p className="text-muted-foreground text-xs">Así se moja la tierra con cada uno. Lo seco entre cintas es agua que no hay que bombear.</p>
           </div>
@@ -2505,21 +2592,21 @@ function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros,
       <AnimatePresence>
         {hayGoteo && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <fieldset className="grid gap-1.5 rounded-2xl border bg-card p-3">
+            <fieldset className="@container grid gap-1.5 rounded-2xl border bg-card p-3">
               <legend className="sr-only">Cada cuánto trae goteros la manguera</legend>
               <b className="font-medium text-sm">Cada cuánto trae goteros la manguera</b>
               <small className="text-muted-foreground text-xs">Cuenta cuántos goteros trae un metro de tu manguera y toca el que se parece.</small>
               {/* Cada uno con su dibujo: un metro de manguera con sus goteros a la separación real. */}
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 @max-[25rem]:grid-cols-1">
                 {goteros.map((g) => {
                   const elegido = gotero === g.id
                   return (
-                    <motion.button key={g.id} type="button" onClick={() => setGotero(g.id)} aria-pressed={elegido} whileTap={{ scale: 0.97 }}
-                      className={cn('relative grid gap-1 rounded-xl border p-2.5 text-left transition-[border-color,box-shadow,background-color]', elegido ? 'border-primary bg-primary/8 ring-2 ring-primary/30' : 'bg-background hover:border-primary/40')}>
+                    <motion.button key={g.id} type="button" onClick={() => setGotero(g.id)} aria-pressed={elegido} whileTap={{ scale: 0.97 }} layout transition={resortes.gota}
+                      className={cn('relative grid min-h-11 gap-1 rounded-xl border p-2.5 text-left transition-[border-color,box-shadow,background-color] @max-[25rem]:grid-cols-[6rem_minmax(0,1fr)] @max-[25rem]:items-center @max-[25rem]:gap-x-3 focus-visible:outline-2 focus-visible:outline-primary', elegido ? 'border-primary bg-primary/8 ring-2 ring-primary/30' : 'bg-background hover:border-primary/40')}>
                       <AnimatePresence>{elegido && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} className="absolute top-1.5 right-1.5 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"><CheckIcon className="size-3" /></motion.span>}</AnimatePresence>
-                      <Manguera separacion={g.separacion_m} />
-                      <b className="pe-5 font-medium text-sm leading-tight">{g.nombre}</b>
-                      <small className="text-muted-foreground text-xs tabular-nums">≈ {Math.round(1 / g.separacion_m)} por metro · {Math.round(g.separacion_m * 100)} cm</small>
+                      <span className="@max-[25rem]:row-span-2"><Manguera separacion={g.separacion_m} /></span>
+                      <b className="pe-5 font-medium text-sm leading-tight @max-[25rem]:col-start-2">{g.nombre}</b>
+                      <small className="text-muted-foreground text-xs tabular-nums @max-[25rem]:col-start-2">≈ {Math.round(1 / g.separacion_m)} por metro · {Math.round(g.separacion_m * 100)} cm</small>
                     </motion.button>
                   )
                 })}
@@ -2531,18 +2618,18 @@ function Paso3({ usados, cultivoDe, metodos, riego, setRiego, hayGoteo, goteros,
       </AnimatePresence>
         </>
       ) : (
-        <section className="grid gap-3">
+        <section className="@container grid gap-3">
           <p className="text-sm"><Marcado texto="Con goteo, la tierra decide **qué tan juntas van las cintas**: en arenosa el agua baja y casi no se abre; en barrosa se extiende a los lados." tono="info" /></p>
-          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3" role="radiogroup" aria-label="Tipo de tierra">
+          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @max-[25rem]:grid-cols-1" role="radiogroup" aria-label="Tipo de tierra">
             {[['auto', 'Que lo estime'], ...TIERRAS].map(([id, nombre, clave, reconoce]) => {
               const elegida = tierra === id, t = TIERRA_DICE[clave]
               return (
-                <motion.button key={id} type="button" role="radio" aria-checked={elegida} onClick={() => setTierra(id)} whileTap={{ scale: 0.97 }}
-                  className={cn('relative grid content-start gap-1.5 rounded-2xl border p-2.5 text-left transition-[border-color,box-shadow,background-color]', elegida ? 'border-primary bg-primary/8 ring-2 ring-primary/30' : 'bg-card hover:border-primary/40')}>
+                <motion.button key={id} type="button" role="radio" aria-checked={elegida} onClick={() => setTierra(id)} whileTap={{ scale: 0.97 }} layout transition={resortes.gota}
+                  className={cn('relative grid min-h-11 content-start gap-1.5 rounded-2xl border p-2.5 text-left transition-[border-color,box-shadow,background-color] @max-[25rem]:grid-cols-[6rem_minmax(0,1fr)] @max-[25rem]:content-center @max-[25rem]:gap-x-3 focus-visible:outline-2 focus-visible:outline-primary', elegida ? 'border-primary bg-primary/8 ring-2 ring-primary/30' : 'bg-card hover:border-primary/40')}>
                   <AnimatePresence>{elegida && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} className="absolute top-1.5 right-1.5 z-10 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground"><CheckIcon className="size-3" /></motion.span>}</AnimatePresence>
-                  {(id === 'auto' || hayDibujoTierra(clave)) && <span className="grid h-16 place-items-center overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--success)_6%,var(--background))]">{id === 'auto' ? <Hojita tam={36} animo={elegida ? 'feliz' : 'pensativo'} sombra={false} /> : <DibujoTierra clave={clave} activo={elegida} />}</span>}
-                  <b className="font-medium text-sm leading-tight">{nombre}</b>
-                  <small className="text-muted-foreground text-xs leading-snug">{t ? t.como : id !== 'auto' ? reconoce ?? '' : estimada ? `Uso el mapa de suelos: ${estimada.nombre.toLowerCase()}.` : 'Uso el mapa de suelos de tu zona.'}</small>
+                  {(id === 'auto' || hayDibujoTierra(clave)) && <span className="grid h-16 place-items-center overflow-hidden rounded-xl @max-[25rem]:col-start-1 @max-[25rem]:row-span-2 bg-[color-mix(in_srgb,var(--success)_6%,var(--background))]">{id === 'auto' ? <Hojita tam={36} animo={elegida ? 'feliz' : 'pensativo'} sombra={false} /> : <DibujoTierra clave={clave} activo={elegida} />}</span>}
+                  <b className="font-medium text-sm leading-tight @max-[25rem]:col-start-2 @max-[25rem]:self-end">{nombre}</b>
+                  <small className="text-muted-foreground text-xs leading-snug @max-[25rem]:col-start-2 @max-[25rem]:self-start">{t ? t.como : id !== 'auto' ? reconoce ?? '' : estimada ? `Uso el mapa de suelos: ${estimada.nombre.toLowerCase()}.` : 'Uso el mapa de suelos de tu zona.'}</small>
                 </motion.button>
               )
             })}

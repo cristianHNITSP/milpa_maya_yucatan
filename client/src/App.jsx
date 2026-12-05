@@ -262,8 +262,8 @@ export default function App() {
         {/* Plegada mide JUSTO la celda del ícono más su margen (Barra.jsx: px-2 + size-10 = 3.5rem) y crece con
             la letra (× escala). Con 60 px fijos los íconos quedaban 2 px a la izquierda del centro y, al 140 %,
             9 px corridos con el sello y las iniciales cortados (las celdas miden en rem). Así quedan al centro
-            a cualquier tamaño y en la misma columna al plegar y desplegar. Desplegada se queda en 252. */}
-        <motion.aside animate={{ width: plegada ? 56 * escala : 252 }} initial={false} transition={resortes.firme} className="relative h-full shrink-0 overflow-hidden supports-[overflow:clip]:overflow-clip">
+            a cualquier tamaño y en la misma columna al plegar y desplegar. Desplegada mide 252 × escala (15.75rem): también crece con la letra. */}
+        <motion.aside animate={{ width: (plegada ? 56 : 252) * escala }} initial={false} transition={resortes.firme} className="relative h-full shrink-0 overflow-hidden supports-[overflow:clip]:overflow-clip">
           <Barra vista={vista} ir={ir} plegada={plegada} onPlegar={() => setPlegada((p) => !p)} sub={sub} setSub={setSub} />
         </motion.aside>
         {/* Preferencias se despliega como un segundo panel junto a la barra y
@@ -468,7 +468,7 @@ function Telefono({ enMarco, vista, ir, campana, accionTema, onPrefs, onNueva, p
       {/* overflow-x-hidden: nada que se pase de ancho deja recorrer la pantalla de lado (Mi resumen se movía). */}
       {/* En el marco de teléfono, el mapa redondeado con el marco (clip-path: el WebGL se salía del radio). */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <motion.div layoutScroll ref={lienzo} data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden supports-[overflow:clip]:overflow-clip' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain pb-32', vista === 'mapa' && enMarco && '[clip-path:inset(0_round_0_0_36px_36px)]')}>
+      <motion.div layoutScroll ref={lienzo} data-scroll-app="" className={cn('relative isolate min-h-0 flex-1 surcos', vista === 'mapa' ? 'overflow-hidden supports-[overflow:clip]:overflow-clip' : 'overflow-x-hidden overflow-y-auto overscroll-y-contain pb-[calc(var(--alto-dock,5rem)+1.5rem)]', vista === 'mapa' && enMarco && '[clip-path:inset(0_round_0_0_36px_36px)]')}>
         {vista !== 'mapa' && <h1 ref={titulo} key={vista} className="px-4 pt-1 font-semibold text-[30px] leading-[44px] tracking-tight">{NOMBRE[vista]}</h1>}
         {pantalla}
       </motion.div>

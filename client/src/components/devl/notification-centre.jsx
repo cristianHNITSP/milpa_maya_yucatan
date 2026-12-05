@@ -29,7 +29,7 @@ import { Popover as PopoverMas, PopoverPopup as PopoverMasPopup, PopoverTrigger 
 import { Tabs, TabsList, TabsTab } from "@/components/coss/tabs";
 import { cn } from "@/lib/utils";
 import { DripBadge } from "@/components/devl/drip-badge";
-import { EMERGE } from "@/lib/resortes";
+import { EMERGE, resortes } from "@/lib/resortes";
 
 const TONES = {
   violet: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
@@ -262,16 +262,18 @@ export function NotificationCentre({
       <Popover.Portal>
         <Popover.Positioner align="end" className="z-50" collisionPadding={16} sideOffset={8}>
           <Popover.Popup
-            className={cn("flex w-[min(440px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg/5 outline-none", EMERGE)}
+            className={cn("@container flex max-h-[calc(100dvh-var(--alto-dock,0px)-5.5rem)] w-[min(440px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-lg/5 outline-none", EMERGE)}
             initialFocus={(type) => (type === "keyboard" ? true : type === "" ? false : popupRef.current)}
             ref={popupRef}
           >
-            <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
+            {/* La cabecera se parte si no cabe (letra grande, pantalla angosta): en contenedores angostos el botón queda
+                solo con su ícono, y al reacomodarse rebota (layout) en vez de saltar. */}
+            <motion.div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 pt-3.5 pb-2" layout transition={reduce ? { duration: 0 } : resortes.gota}>
               <Popover.Title className="font-semibold text-sm">Avisos</Popover.Title>
-              <div className="flex items-center gap-0.5">
-                <Button className="text-muted-foreground" disabled={!unreadLista} onClick={markAll} size="xs" variant="ghost">
+              <motion.div className="ms-auto flex items-center gap-0.5" layout transition={reduce ? { duration: 0 } : resortes.gota}>
+                <Button aria-label="Marcar todo como leído" className="text-muted-foreground" disabled={!unreadLista} onClick={markAll} size="xs" variant="ghost">
                   <CheckCheckIcon />
-                  Marcar todo como leído
+                  <span className="@max-[20rem]:sr-only">Marcar todo como leído</span>
                 </Button>
                 {silencio && (
                   <Button aria-label={silencio.apagados ? "Volver a recibir avisos" : "Silenciar avisos"} aria-pressed={silencio.apagados} className="relative overflow-hidden text-muted-foreground" onClick={silencio.alternar} size="icon-xs" title={silencio.apagados ? "Volver a recibir avisos" : "Silenciar avisos"} variant="ghost">
@@ -289,13 +291,13 @@ export function NotificationCentre({
                     </AnimatePresence>
                   </Button>
                 )}
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
             <Tabs onValueChange={(v) => setTab(v)} value={tab}>
               <BarraPestanas contar={counts} elegida={tab} elegir={setTab} pestanas={pestanasVisibles} />
             </Tabs>
             {/* Sin indicador propio: en el iPhone se veían dos barras de desplazamiento a la derecha (reportado). */}
-            <div className="relative h-[min(420px,60vh)] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tabpanel">
+            <div className="relative h-[min(26.25rem,60vh)] min-h-16 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tabpanel">
               {/* SIMDES: lo de arriba depende de la pestaña (función): antes salía en TODAS y, largo, empujaba los
                   avisos filtrados fuera de la vista: cambiar de pestaña parecía no hacer nada (reportado). */}
               {arribaVisible}
@@ -339,12 +341,12 @@ export function NotificationCentre({
                 </AnimatePresence>
               )}
             </div>
-            <div className="relative flex h-10 items-center border-t px-4 text-xs">
+            <div className="relative flex min-h-10 items-center border-t px-4 py-1.5 text-xs">
               <AnimatePresence initial={false} mode="popLayout">
                 {archived ? (
                   <motion.div
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex w-full items-center justify-between gap-2"
+                    className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1"
                     exit={{ opacity: 0, y: -6 }}
                     initial={reduce ? false : { opacity: 0, y: 6 }}
                     key="undo"
@@ -360,13 +362,13 @@ export function NotificationCentre({
                 ) : (
                   <motion.div
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex w-full items-center justify-between gap-2 text-muted-foreground"
+                    className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-muted-foreground"
                     exit={{ opacity: 0, y: -6 }}
                     initial={reduce ? false : { opacity: 0, y: 6 }}
                     key="hint"
                     transition={{ duration: 0.18, ease }}
                   >
-                    <span>{unread ? `${unread} sin leer` : "Todo leído"}</span>
+                    <span className="whitespace-nowrap">{unread ? `${unread} sin leer` : "Todo leído"}</span>
                     {onVerMas && <Popover.Close render={<Button className="-me-2" size="xs" variant="ghost" />} onClick={onVerMas}>Ver más notificaciones <ArrowRightIcon /></Popover.Close>}
                   </motion.div>
                 )}

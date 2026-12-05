@@ -405,8 +405,13 @@ const TEMA = `.lil-gui.gui-tema, .lil-gui.gui-tema .lil-gui {
 .lil-gui.gui-tema [data-estado='critical'] { --carga: var(--destructive); }
 /* En el hueco del HUD del mapa (vistas/Mapa.jsx) va en su fila, no en una esquina del mapa. */
 [data-hueco-rendimiento] > .lil-gui.gui-tema.root.closed { position: relative !important; inset: auto !important; width: fit-content !important; max-width: 100%; }
-/* Sin sitio (teléfono con la letra grande): solo los cuadros por segundo; la memoria sigue en el menú. */
-@container (max-width: 13rem) { [data-hueco-rendimiento] .lil-gui.gui-tema .gui-ram { display: none; } }
+/* Sin sitio (teléfono con la letra grande): se van las ETIQUETAS («FPS», « RAM») y el ícono, nunca los números.
+   Antes se escondía la RAM entera bajo 13rem: el hueco cambia de ancho con Hojita, el botón del panel y la letra,
+   y la RAM salía y se iba sola entre el mapa y el asistente (reportado). */
+@container (max-width: 13rem) { [data-hueco-rendimiento] .lil-gui.gui-tema :is(.gui-cps, .gui-ram)::after { content: ''; }
+  [data-hueco-rendimiento] .lil-gui.gui-tema .gui-ram { min-width: 0; }
+  [data-hueco-rendimiento] .lil-gui.gui-tema .gui-cps::after { content: ' fps'; } }
+@container (max-width: 9rem) { [data-hueco-rendimiento] .lil-gui.gui-tema .gui-icono { display: none; } }
 .gui-fondo { position: absolute; inset: 0; z-index: 4; }
 .gui-fondo[hidden] { display: none; }`
 // Los estados de la Compute Pressure API, como los lee la persona.

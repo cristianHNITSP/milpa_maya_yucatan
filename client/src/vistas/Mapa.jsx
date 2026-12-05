@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Recorrido, guiaVista, marcarGuiaVista } from '@/simdes/Recorrido'
 import { Marcado } from '@/simdes/Marcado'
+import { GestoModo } from '@/simdes/GestoGuia'
+import { useModoEntrada } from '@/lib/modoEntrada'
 import { AnimatePresence, motion, useMotionValue } from 'motion/react'
 import { createPortal } from 'react-dom'
 import { ArrowRightIcon, BookOpenIcon, BoxIcon, BuildingIcon, ChevronRightIcon, CopyrightIcon, CrosshairIcon, DropletsIcon, LayersIcon, LeafIcon, MapPinIcon, PanelLeftOpenIcon, RulerIcon, SearchIcon, SproutIcon, StoreIcon, TreesIcon, WavesIcon, XIcon } from 'lucide-react'
@@ -79,6 +81,12 @@ const bienvenida = (movil, abrirBuscar) => {
     texto: 'El sol le da a **los paneles**, el controlador mueve **la bomba** dentro del pozo y el agua sube por la tubería hasta tus surcos: **riega mientras hay sol**. Este es un ejemplo; cuando calcules tu parcela, el dibujo sale con sus medidas.',
     dibujo: <Ilustracion ruta={sistema} ampliable={false} proporcion={movil ? 420 / 205 : 527 / 176}
       alt="Un sistema de riego solar armado: los paneles, el controlador, la bomba dentro del pozo bajo el nivel del agua y la tubería hasta los surcos con su cinta de goteo" /> },
+  // Cómo moverse, según lo que la persona usa de verdad (dedo, ratón, teclado): modo de entrada, no el ancho de pantalla.
+  { titulo: 'Cómo moverte por el mapa', animo: 'contento', tono: 'info',
+    dibujo: () => <GestoModo gesto="mover" />,
+    texto: (m) => (m.tactil
+      ? '**Arrastra con un dedo** para moverte, **pellizca con dos** para acercar y **gíralos** para girar o inclinar el mapa. **Mantén presionado** para abrir un menú.'
+      : `**Arrastra** para moverte, usa **la rueda del ratón** para acercar y **clic derecho** (o **Ctrl** y arrastrar) para girar e inclinar. Los botones **+ y −** también acercan.${m.teclado ? ' Con el teclado: **flechas** para moverte, **+ y −** para acercar.' : ''}`) },
   { objetivo: movil ? '#cabecera-mapa' : 'input[placeholder^="Buscar"]', bloquear: false, alTocar: 'minimizar', alEntrar: movil ? undefined : abrirBuscar, titulo: 'Busca tu terreno',
     texto: 'Toca **este buscador** y escribe el nombre de **tu pueblo, tu comisaría o un negocio** cercano. Elige uno de la lista y el mapa te lleva; mientras buscas me hago a un lado. Tus parcelas también salen aquí.' },
   { objetivo: '[aria-label="Mi ubicación"]', tocable: true, titulo: 'O ve a donde estás', tono: 'info',
@@ -195,6 +203,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   const [anillo, setAnillo] = useState(false)
   // Teléfono (<768 px): el panel de antes, un cajón lateral con «Parcelas y lugares», «Capas» y «Leyenda».
   const telefono = useTelefono()
+  const entrada = useModoEntrada()
   const [pestana, setPestana] = useState('buscar')
   const [cajon, setCajon] = useState(false)
   const abrirCajon = (tab) => { if (tab) setPestana(tab); setCajon(true) }
@@ -284,7 +293,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
   const terminarGuia = useCallback(() => { setGuia(false); marcarGuiaVista('bienvenida') }, [])
   // «Guíame paso a paso» con la guía minimizada: la retoma en su paso (con `guia` ya en true no pasaba nada).
   const [llamarGuia, setLlamarGuia] = useState(0)
-  const pasosGuia = useMemo(() => bienvenida(movil), [movil])
+  const pasosGuia = useMemo(() => bienvenida(movil, () => setBuscadorAbierto(true)), [movil])
   // Como la gota de la app: si te quedas quieto un rato, Hojita ofrece ayuda (no mientras guía).
   useEffect(() => { if (movil || guia) return undefined; const t = setTimeout(() => setAyuda(true), 6000); return () => clearTimeout(t) }, [movil, guia])
 
@@ -378,6 +387,29 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
     return () => ro.disconnect()
   }, [movil, ayuda])
   const abajo = !movil && bajo
+  // Teléfono: el consejo va entre el botón del panel y la columna de botones. Si ese hueco mide menos de ~17rem (letra
+  // grande, 320 px) se MIDE y la tarjeta pasa bajo la fila de arriba, a todo el ancho pero sin llegar a la columna de botones
+  // (que no debe quedar tapada); `null` = se queda en su lugar de siempre.
+  const [apilada, setApilada] = useState(null)
+  useLayoutEffect(() => {
+    if (!movil || !ayuda) { setApilada(null); return undefined }
+    const medir = () => {
+      const f = filaArribaCaja.current, a = filaArriba.current
+      if (!f || !a) return
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      const F = f.getBoundingClientRect()
+      const hueco = F.width - (3.25 * rem + 8) - (parseFloat(a.style.getPropertyValue('--ancho-hojita')) || 54)
+      if (hueco >= 17 * rem) { setApilada(null); return }
+      const col = document.querySelector('[data-columna-controles]')?.firstElementChild?.getBoundingClientRect()
+      const right = col && col.width > 0 ? Math.max(0, Math.round(F.right - col.left + 8)) : 0
+      setApilada((v) => (v?.right === right ? v : { right }))
+    }
+    medir()
+    const ro = new ResizeObserver(medir)
+    ro.observe(filaArribaCaja.current)
+    window.addEventListener('resize', medir)
+    return () => { ro.disconnect(); window.removeEventListener('resize', medir) }
+  }, [movil, ayuda])
   // Hojita va fuera del líquido, encima de la fila: la fila le guarda su lugar (y el consejo «abajo» se pone
   // bajo ella) con su medida, que cambia con el tamaño de texto.
   const filaArriba = useRef(null)
@@ -414,21 +446,25 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
         // Afuera: dónde va y cómo nace de Hojita y regresa a ella. Adentro: la tarjeta que se arrastra, con gelatina.
         <motion.div ref={tarjetaConsejo} role="status" data-tarjeta-hud=""
           variants={TARJETA_CONSEJO} initial="brota" animate="vivo" exit="sale"
-          style={abajo ? { top: 'calc(var(--alto-hojita, 64px) + 8px)', left: abajo.corre, width: abajo.ancho } : undefined}
+          style={abajo ? { top: 'calc(var(--alto-hojita, 64px) + 8px)', left: abajo.corre, width: abajo.ancho } : apilada ? { top: 'calc(var(--alto-hojita, 64px) + 8px)', left: 0, right: apilada.right } : undefined}
+          layout="position" transition={{ layout: resortes.asienta }}
           // Teléfono: Hojita a la derecha, el consejo junto al botón del panel y sin llegar a la columna de botones
           // (bajo Hojita: su mismo ancho). Con la pastilla de rendimiento en su hueco, baja bajo ella sin taparla.
           // Computadora: Hojita junto al panel, el consejo hacia el mapa.
           className={cn('pointer-events-auto absolute top-1 z-10', movil ? 'right-[var(--ancho-hojita,54px)] left-[calc(3.25rem+8px)] group-has-[[data-hueco-rendimiento]>*]/fila:top-[calc(2.75rem+8px)]' : 'top-3 left-[70px] w-[min(290px,calc(100vw-96px))]')}>
           {/* Lanzarlo hacia cualquier lado (lib/gestoCerrar.js) o la × lo cierran: regresa a Hojita. */}
-          <motion.div {...gestoConsejo} style={{ x: cxConsejo, y: cyConsejo, ...gelConsejo }} className="relative rounded-2xl border bg-card p-3 text-sm shadow-lg/10">
+          <motion.div {...gestoConsejo} style={{ x: cxConsejo, y: cyConsejo, ...gelConsejo }} className={cn('relative rounded-2xl border bg-card p-3 text-sm shadow-lg/10', apilada && 'max-h-[calc(100dvh-var(--alto-hojita,64px)-var(--alto-dock,92px)-3rem)] overflow-y-auto')}>
           <motion.div variants={CONTENIDO_CONSEJO}>
-          <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar el consejo de Hojita" className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-accent"><XIcon className="size-3.5" /></button>
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={consejo} initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}>
-              <p className="pe-6 font-medium">{CONSEJOS[consejo][0]}</p>
-              <p className="mt-0.5 text-muted-foreground"><Marcado texto={CONSEJOS[consejo][1]} tono="bien" /></p>
-            </motion.div>
-          </AnimatePresence>
+          {/* Una fila: el consejo (que se parte por palabras) y, en su propia columna, la × (2.75rem con el dedo). */}
+          <div className="flex flex-wrap items-start gap-x-2">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div key={consejo} className="min-w-[min(5rem,100%)] flex-1 wrap-break-word" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ duration: 0.18 }}>
+                <p className="font-medium">{CONSEJOS[consejo][0]}</p>
+                <p className="mt-0.5 text-muted-foreground"><Marcado texto={CONSEJOS[consejo][1]} tono="bien" /></p>
+              </motion.div>
+            </AnimatePresence>
+            <button type="button" onClick={() => setAyuda(false)} aria-label="Cerrar el consejo de Hojita" className={cn('-me-1.5 -mt-1.5 ms-auto grid shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent', entrada.tactil ? 'size-11' : 'size-7')}><XIcon className="size-3.5" /></button>
+          </div>
           <div className="mt-2 flex items-center gap-1">
             {CONSEJOS.map((_, k) => <button key={k} type="button" onClick={() => setConsejo(k)} aria-label={`Consejo ${k + 1}`} className="grid size-6 place-items-center"><span className={cn('h-1.5 rounded-full transition-all', k === consejo ? 'w-4 bg-primary' : 'w-1.5 bg-muted-foreground/35')} /></button>)}
             <button type="button" onClick={() => setConsejo((c) => (c + 1) % CONSEJOS.length)} className="ms-auto flex h-7 items-center gap-1 rounded-full px-2 text-primary text-xs hover:bg-accent">Otro<ChevronRightIcon className="size-3.5" /></button>
@@ -557,7 +593,7 @@ export default function Mapa({ movil, abrirParcela, abrirNueva, parcelaInicial =
             <div className="pointer-events-auto absolute top-0 right-0">{hojita}</div>
           </div>
           {/* Arriba se detiene bajo la fila de Hojita. */}
-          <div className="pointer-events-none absolute top-[calc(1.25rem+max(2.75rem,56px))] right-3 bottom-[calc(var(--alto-dock,92px)+12px)] z-(--z-hud)">{controles(false)}</div>
+          <div data-columna-controles="" className="pointer-events-none absolute top-[calc(1.25rem+max(2.75rem,56px))] right-3 bottom-[calc(var(--alto-dock,92px)+12px)] z-(--z-hud)">{controles(false)}</div>
           {/* Con la letra grande, si no caben juntos, el aviso del modo básico sube sobre «Créditos». */}
           <div className="pointer-events-none absolute bottom-[calc(var(--alto-dock,92px)+14px)] left-5 z-(--z-hud) flex max-w-[calc(100%-5.5rem)] flex-wrap-reverse items-center gap-2">{leyenda && <div className="pointer-events-none">{leyenda}</div>}{!HAY_WEBGL && <div ref={setHuecoBasico} className="contents" />}</div>
           {/* La hoja del buscador cae sobre el mapa (no lo empuja) y mide lo que mide su contenido; Hojita queda arriba, sobre ella. */}
